@@ -41,6 +41,7 @@ let shown = new Set<string>();
 let mode: "3d" | "plan" = "3d";
 let adding = false;               // the "+ Note" tool is on: the next click pins a note
 let selected = "";
+let canNote = true;               // may write notes (in the CDE, the right notes)
 
 const viewer = new Viewer($("view"));
 const plan = new Plan($("plan"));
@@ -86,7 +87,11 @@ async function startCde(pick = "") {
     stats.textContent = "This project isn't on the server (or you can't see it).";
     return;
   }
-  const { versions, project } = (await r.json()) as { versions: any[]; project: string };
+  const { versions, project, can } = (await r.json()) as { versions: any[]; project: string; can?: { design: boolean; notes: boolean } };
+  // what this person may do here (the rights design and notes in sumi-contract)
+  canNote = can?.notes ?? true;
+  $("addNote").hidden = !canNote;
+  $("importBcf").parentElement!.hidden = !canNote;
   document.title = `${project || "Untitled"}: design viewer`;
   const brand = document.querySelector(".toolbar .brand")!;
   brand.replaceChildren(h("b", {}, project || "Untitled"), " · design");
@@ -104,6 +109,7 @@ async function startCde(pick = "") {
     if (!x.ok) stats.textContent = res.error || "Not published.";
     else startCde(String(res.version));
   });
+  if (can && !can.design) publish.hidden = true;
   if (!document.querySelector(".toolbar label.publish")) {
     publish.classList.add("publish");
     fileSelect.after(publish);
@@ -246,6 +252,7 @@ function showProperties(id: string) {
   const about = notes.filter((n) => n.element === id);
   const add = h("button", { type: "button", class: "tool accent" }, "+ Note on it");
   add.addEventListener("click", () => newNote(id, centerOf(id)));
+  add.hidden = !canNote;
   const actions = h("div", { class: "actions" }, add);
   if (about.length) {
     const see = h("button", { type: "button", class: "tool" }, `Its notes (${about.length})`);
@@ -363,7 +370,7 @@ function showNote(id: string, go: boolean) {
   if (go) goTo(n);
   const back = h("button", { type: "button", class: "linkish" }, "‹ All notes");
   back.addEventListener("click", listNotes);
-  const status = h("select", {}, ...STATUSES.map((s) => new Option(s, s, s === n.status, s === n.status)));
+  const status = h("select", { disabled: !canNote }, ...STATUSES.map((s) => new Option(s, s, s === n.status, s === n.status)));
   status.addEventListener("change", () => update(n, () => { n.status = status.value; }));
   const dl = h("dl");
   const el = n.element ? design.info.get(n.element) : undefined;
@@ -389,7 +396,7 @@ function showNote(id: string, go: boolean) {
     if (!text) return;
     update(n, () => n.comments.push({ guid: guid(), date: now(), author: you.value.trim() || "(no name)", text }));
   });
-  box.append(reply, send);
+  if (canNote) box.append(reply, send);
   $("notesTitle").textContent = "Note " + (notes.indexOf(n) + 1);
   notesBox.replaceChildren(box);
 }
