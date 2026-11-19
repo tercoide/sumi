@@ -12,6 +12,9 @@ import { fileURLToPath } from "node:url";
 
 const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const RUNTIME = [
+  // the rights and roles of the design (2026-11-19)
+  "Design versions", "Review notes", "Publish versions of the design (sumi-designer) for the project",
+  "Write review notes (BCF) on the design, reply to them and change their status", "Designer", "Reviewer (advisor)",
   // the design versions (server/designs.ts)
   "That isn't a sumi-designer file (.designer-proj).",
   // the roles and rights (model/roles.ts)

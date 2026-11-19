@@ -39,3 +39,27 @@ test("notes: added and replaced by guid", () => {
   assert.ok(d.saveNote("p-abc", g, { guid: "other", title: "x" }), "the guid must match");
   fs.rmSync(dir, { recursive: true });
 });
+
+test("the budget takes the published design's quantities (design.load {version}); the new rights", async () => {
+  const { run } = await import("../src/model/cmd.ts");
+  const { PERSON } = await import("../src/model/change.ts");
+  const Co = await import("../src/model/company.ts");
+  const { newProject } = await import("../src/model/project.ts");
+  const { rightsOf, ROLES } = await import("../src/model/roles.ts");
+  const file = JSON.stringify({ format: "designer-e", version: 42, quantities: { date: "2026-11-19", rows: [{ key: "Structure|H21, columns", group: "Structure", item: "H21, columns", unit: "m3", qty: 1.62 }] }, analyses: {} });
+  const s: any = {
+    project: newProject("p-pub"), company: Co.newCompany(), group: "",
+    who: { name: "Ana", userId: "u-ana", via: PERSON, model: "" },
+    published: (v: string) => (v === "latest" || v === "1" ? { name: "v1 casa.designer-proj", text: file } : undefined),
+  };
+  const r: any = run(s, "design.load", { version: "latest" });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(r.rows, 1);
+  assert.ok("error" in run(s, "design.load", { version: "7" }), "a version that doesn't exist");
+  assert.ok("error" in run({ ...s, published: undefined }, "design.load", { version: "latest" }), "nothing published");
+  assert.ok(!JSON.stringify(s.project.changes.at(-1)).includes("H21, columns\\\""), "the file isn't kept in the log");
+  // the advisor writes notes and nothing else; the designer publishes
+  assert.deepEqual([...rightsOf(["reviewer"])], ["notes"]);
+  assert.ok(rightsOf(["designer"]).has("design") && !rightsOf(["estimator"]).has("design"));
+  assert.ok(ROLES.find((x) => x.id === "admin")!.rights.includes("design"));
+});

@@ -206,7 +206,7 @@ How to use the tab:
 - **PDF** prints the issued entries, oldest first: the whole work's, or one contract's when a contract is chosen.
 - The AI assistant can do it too: "Hacé el parte diario de hoy: llovió, día no apto, 4 personas de Juan Pérez".
 
-## 12b. The design (top bar: Design)
+## 12b. The design (top bar: Visor del diseño)
 
 Opens the design viewer for this project in a new tab: the published versions of the sumi-designer design (the
 newest first), in 3D or as storey plans, with the filter on the left, properties and review notes on the right.

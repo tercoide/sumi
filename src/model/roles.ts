@@ -11,7 +11,7 @@
 
 import { isObj } from "./text.ts";
 
-export const RIGHTS = ["project", "prices", "budget", "schedule", "contracts", "certify", "payments", "contractors", "standard", "sitebook", "orders", "ai", "admin"] as const;
+export const RIGHTS = ["project", "prices", "budget", "schedule", "contracts", "certify", "payments", "contractors", "standard", "sitebook", "orders", "design", "notes", "ai", "admin"] as const;
 export type Right = (typeof RIGHTS)[number];
 
 /** Each right's name, for people (shown with tr(): listed in scripts/i18n.mjs's RUNTIME) */
@@ -27,6 +27,8 @@ export const RIGHT_NAMES: Record<Right, string> = {
   standard: "Standard library",
   sitebook: "Site book",
   orders: "Service orders",
+  design: "Design versions",
+  notes: "Review notes",
   ai: "AI assistant",
   admin: "People and roles",
 };
@@ -44,6 +46,8 @@ export const RIGHT_TEXTS: Record<Right, string> = {
   standard: "The company's standard price library",
   sitebook: "Daily reports and requests in the site book; replying to orders",
   orders: "Issue service orders to the contractors; replying to requests",
+  design: "Publish versions of the design (sumi-designer) for the project",
+  notes: "Write review notes (BCF) on the design, reply to them and change their status",
   ai: "Ask the AI assistant (it can do what the person can)",
   admin: "People, roles and project members",
 };
@@ -57,9 +61,11 @@ export interface Role {
 /** The roles (fixed for now; the user may want to make their own: a question for them) */
 export const ROLES: Role[] = [
   { id: "admin", name: "Administrator", rights: [...RIGHTS] },
-  { id: "director", name: "Site direction", rights: ["project", "budget", "schedule", "contracts", "certify", "sitebook", "orders", "ai"] },
+  { id: "director", name: "Site direction", rights: ["project", "budget", "schedule", "contracts", "certify", "sitebook", "orders", "notes", "ai"] },
+  { id: "designer", name: "Designer", rights: ["design", "notes", "ai"] },
+  { id: "reviewer", name: "Reviewer (advisor)", rights: ["notes"] },
   { id: "site", name: "Site manager", rights: ["schedule", "contracts", "sitebook", "ai"] },
-  { id: "estimator", name: "Estimator", rights: ["project", "prices", "budget", "standard", "ai"] },
+  { id: "estimator", name: "Estimator", rights: ["project", "prices", "budget", "standard", "notes", "ai"] },
   { id: "planner", name: "Planner", rights: ["schedule", "ai"] },
   { id: "contracts", name: "Contracts administration", rights: ["contracts", "contractors", "ai"] },
   { id: "treasury", name: "Treasury", rights: ["payments"] },

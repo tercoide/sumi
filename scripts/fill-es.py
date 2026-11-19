@@ -250,6 +250,16 @@ ES = {
     "The project has no published design yet.": "El proyecto todavía no tiene un diseño publicado.",
     "Design": "Diseño",
     "The design in 3D and plans, its versions and the review notes (BCF)": "El diseño en 3D y en plantas, sus versiones y las notas de revisión (BCF)",
+    # rights for the design and notes (2026-11-19)
+    "Design versions": "Versiones del diseño",
+    "Review notes": "Notas de revisión",
+    "Publish versions of the design (sumi-designer) for the project": "Publicar versiones del diseño (sumi-designer) en el proyecto",
+    "Write review notes (BCF) on the design, reply to them and change their status": "Escribir notas de revisión (BCF) sobre el diseño, responderlas y cambiar su estado",
+    "Designer": "Proyectista",
+    "Reviewer (advisor)": "Revisor (asesor)",
+    "Take the published design": "Tomar el diseño publicado",
+    "The quantities of the design's latest published version (top bar: Design viewer)": "Las cantidades de la última versión publicada del diseño (barra superior: Visor del diseño)",
+    "Design viewer": "Visor del diseño",
 }
 
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "i18n", "es.po")

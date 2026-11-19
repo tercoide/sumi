@@ -4,9 +4,9 @@
 //   GET  /api/projects                   the projects
 //   POST /api/projects                   a new one -> {id}
 //   POST /api/projects/import            a .contract-proj in the body -> {id}
-//   GET  /api/projects/<id>/designs      the design's published versions; POST (a .designer-proj, ?name=&comment=) publishes one
+//   GET  /api/projects/<id>/designs      the design's published versions; POST (a .designer-proj, ?name=&comment=) publishes one (right: design)
 //   GET  /api/projects/<id>/designs/<v>  a version's file (v = a number or latest)
-//   GET  /api/projects/<id>/notes        the review notes (BCF topics); PUT .../notes/<guid> adds or replaces one
+//   GET  /api/projects/<id>/notes        the review notes (BCF topics); PUT .../notes/<guid> adds or replaces one (right: notes)
 //   GET  /viewer/?project=<id>           the design viewer (~/sumi-suite/designer-web-test-ts, built; SUMI_VIEWER)
 //   GET  /api/projects/<id>/file         the .contract-proj, to download
 //   GET  /api/projects/<id>/report/<kind>?contract=&cert=&lang=   a PDF report (model/reports.ts)
@@ -167,6 +167,13 @@ function session(projectId: string, person: Person | null): Session {
     library,
     references,
     reference,
+    published: (version) => {
+      if (!project) return undefined;
+      const list = designs.list(project.id);
+      const v = version === "latest" ? list.at(-1) : list.find((y) => String(y.version) === version);
+      const text = v ? designs.file(project.id, String(v.version)) : undefined;
+      return v && text !== undefined ? { name: `v${v.version} ${v.name}`, text } : undefined;
+    },
     projects: () => store.all(),
     extra: {
       // the PDF is made to see it can be; the screens (or the person the AI works for) download it from the url
@@ -260,18 +267,22 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     res.writeHead(200, { "content-type": "application/pdf", "content-length": r.pdf.length, "cache-control": "no-store", "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(r.name!)}` });
     return void res.end(r.pdf);
   }
-  // the design's versions and their review notes (designs.ts): reading needs no right; publishing needs budget
+  // the design's versions and their review notes (designs.ts): reading needs no right; publishing needs design,
+  // writing notes needs notes
   if (parts[1] === "projects" && (parts[3] === "designs" || parts[3] === "notes")) {
     const p = store.get(parts[2]);
     if (!p) return send(res, 404, { error: "no such project" });
     if (parts[3] === "designs") {
-      if (req.method === "GET" && !parts[4]) return send(res, 200, { versions: designs.list(p.id), project: p.name });
+      if (req.method === "GET" && !parts[4]) {
+        const r = rights(person, p);
+        return send(res, 200, { versions: designs.list(p.id), project: p.name, can: { design: !r || r.has("design"), notes: !r || r.has("notes") } });
+      }
       if (req.method === "GET") {
         const text = designs.file(p.id, parts[4]);
         return text === undefined ? send(res, 404, { error: tr("The project has no published design yet.") }) : send(res, 200, text);
       }
       if (req.method === "POST") {
-        if (rights(person, p) && !rights(person, p)!.has("budget")) return cant("budget");
+        if (rights(person, p) && !rights(person, p)!.has("design")) return cant("design");
         const q = new URL(url, "http://x").searchParams;
         const v = designs.publish(p.id, await readBody(req), q.get("name") ?? "", q.get("comment") ?? "", who(person).name);
         return "error" in v ? send(res, 400, { error: tr(v.error) }) : send(res, 200, { ok: true, ...v });
@@ -279,6 +290,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     }
     if (req.method === "GET" && !parts[4]) return send(res, 200, designs.notes(p.id));
     if (req.method === "PUT" && parts[4]) {
+      if (rights(person, p) && !rights(person, p)!.has("notes")) return cant("notes");
       const why = designs.saveNote(p.id, parts[4], JSON.parse((await readBody(req)) || "null"));
       return why ? send(res, 400, { error: why }) : send(res, 200, { ok: true });
     }

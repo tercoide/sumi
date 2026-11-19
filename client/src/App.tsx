@@ -322,7 +322,7 @@ function Workspace({ id, tab }: { id: string; tab: string }) {
           </a>
           <PdfMenu id={id} setStatus={setStatus} />
           <a className="button" href={`/viewer/?project=${id}`} target="_blank" rel="noopener" title={tr("The design in 3D and plans, its versions and the review notes (BCF)")}>
-            <Icon name="view-3d" /> {tr("Design")}
+            <Icon name="view-3d" /> {tr("Design viewer")}
           </a>
           {can("ai") && <button className={aiOpen ? "on" : ""} onClick={() => showAi(!aiOpen)} title={tr("Claude works on the project for you: prices from the web, analyses, the budget...")}>
             <Icon name="light-bulb" /> {tr("AI assistant")}

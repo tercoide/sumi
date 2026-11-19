@@ -729,3 +729,33 @@ msgstr "El diseño en 3D y en plantas, sus versiones y las notas de revisión (B
 msgid "The project has no published design yet."
 msgstr "El proyecto todavía no tiene un diseño publicado."
 
+msgid "Design versions"
+msgstr "Versiones del diseño"
+
+msgid "Designer"
+msgstr "Proyectista"
+
+msgid "Publish versions of the design (sumi-designer) for the project"
+msgstr "Publicar versiones del diseño (sumi-designer) en el proyecto"
+
+msgid "Review notes"
+msgstr "Notas de revisión"
+
+msgid "Reviewer (advisor)"
+msgstr "Revisor (asesor)"
+
+msgid "Take the published design"
+msgstr "Tomar el diseño publicado"
+
+msgid "The quantities of the design's latest published version (top bar: Design)"
+msgstr "Las cantidades de la última versión publicada del diseño (barra superior: Diseño)"
+
+msgid "Write review notes (BCF) on the design, reply to them and change their status"
+msgstr "Escribir notas de revisión (BCF) sobre el diseño, responderlas y cambiar su estado"
+
+msgid "Design viewer"
+msgstr "Visor del diseño"
+
+msgid "The quantities of the design's latest published version (top bar: Design viewer)"
+msgstr "Las cantidades de la última versión publicada del diseño (barra superior: Visor del diseño)"
+

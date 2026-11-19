@@ -52,6 +52,8 @@ export interface Session {
   /** The reference prices (prices-db): the months of a source ("cifras"), newest first, and a month's files */
   references?: (source: string) => string[];
   reference?: (source: string, month: string) => R.RefFiles | undefined;
+  /** A design version published in the project (server/designs.ts): "latest" or its number */
+  published?: (version: string) => { name: string; text: string } | undefined;
   /** Extra commands (prices.import, design.*, report.pdf) the server adds, with what they need */
   extra?: Record<string, (x: Op, c: Args) => Result>;
   // the change being made
@@ -1487,8 +1489,15 @@ function entryCmd(x: Op, command: string, c: Args): Result {
 function designCmd(x: Op, command: string, c: Args): Result {
   const p = x.p;
   if (command === "design.load") {
-    const name = str(c.name) || "design.designer-proj";
-    const r = D.readDesign(name, str(c.text), nowStamp());
+    let name = str(c.name) || "design.designer-proj";
+    let text = str(c.text);
+    if (has(c, "version")) {
+      // a version published in the project (the CDE), instead of an uploaded file
+      const v = x.s.published?.(str(c.version) || "latest");
+      if (!v) return fail(tr("The project has no published design yet."));
+      ({ name, text } = v);
+    }
+    const r = D.readDesign(name, text, nowStamp());
     if (r.error) return fail(r.error);
     // the file's text is not kept in the log (the quantities are, in the after)
     x.start(command, { name }, tr("Design loaded: &1 (saved &2), &3 rows", name, r.design!.date, r.design!.rows.length));

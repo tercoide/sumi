@@ -191,6 +191,9 @@ function DesignPanel() {
     <section className="design">
       <h2>{tr("From the design")}</h2>
       <div className="toolbar">
+        <button onClick={() => w.run("design.load", { version: "latest" })} title={tr("The quantities of the design's latest published version (top bar: Design viewer)")}>
+          {tr("Take the published design")}
+        </button>
         <label className="button">
           {tr("Load a sumi-designer file...")}
           <input type="file" accept=".designer-proj,application/json" hidden onChange={(e) => load(e.target.files?.[0])} />
