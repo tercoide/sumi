@@ -27,6 +27,22 @@ export class CheckTree {
     this.host.appendChild(list);
   }
 
+  /** The leaves not checked (to keep with a note and put back later) */
+  unchecked(): string[] {
+    return [...this.boxes].filter(([k, b]) => !b.checked && !this.kids.get(k)!.length).map(([k]) => k);
+  }
+
+  /** Checks everything except these leaves */
+  setUnchecked(keys: string[]) {
+    const off = new Set(keys);
+    for (const [k, b] of this.boxes) {
+      if (!this.kids.get(k)!.length) b.checked = !off.has(k);
+    }
+    for (const [k] of this.boxes) {
+      if (!this.kids.get(k)!.length) this.updateParents(this.parent.get(k)!);
+    }
+  }
+
   isChecked(key: string) {
     return this.boxes.get(key)?.checked ?? false;
   }

@@ -20,6 +20,8 @@ export interface Info {
   type: string;       // the section or wall type: R30x30, Brick 18
   level: string;      // the storey
   size: string;       // its measures, as text
+  concrete: number;   // m³ of concrete (structure), for the totals
+  area: number;       // m² (walls, slabs, meshes)
 }
 
 export interface Design {
@@ -27,6 +29,7 @@ export interface Design {
   shapes: Shape[];
   info: Map<string, Info>;
   levels: string[];   // the storeys, low to high
+  elevations: Map<string, number>;  // storey -> its elevation
   skipped: number;    // elements not understood
 }
 
@@ -53,7 +56,10 @@ export function readDesign(name: string, file: any): Design {
   const lv = (file.levels || []).map((l: any) => ({ name: String(l.Name), elevation: Number(l.Elevation) }));
   lv.sort((a: any, b: any) => a.elevation - b.elevation);
 
-  const d: Design = { name, shapes: [], info: new Map(), levels: lv.map((l: any) => l.name), skipped: 0 };
+  const d: Design = {
+    name, shapes: [], info: new Map(), levels: lv.map((l: any) => l.name), skipped: 0,
+    elevations: new Map(lv.map((l: any) => [l.name, l.elevation])),
+  };
 
   // the storey an element belongs to: the highest level at or below its lowest point
   // (the lowest level for what is below them all, such as footings)
@@ -63,8 +69,8 @@ export function readDesign(name: string, file: any): Design {
     return lv[0].name;
   };
 
-  const describe = (e: any, kind: string, type: string, size: string, minY: number) =>
-    d.info.set(e.id, { kind, layer: e.layer || "0", type, level: levelOf(minY), size });
+  const describe = (e: any, kind: string, type: string, size: string, minY: number, concrete = 0, area = 0) =>
+    d.info.set(e.id, { kind, layer: e.layer || "0", type, level: levelOf(minY), size, concrete, area });
 
   // a prism: returns its volume = the base's area vector · the push
   const prism = (e: any, color: string, base: Vec[], push: Vec) => {
@@ -92,14 +98,14 @@ export function readDesign(name: string, file: any): Design {
       const u: Vec = [Math.cos(ang), 0, Math.sin(ang)], w: Vec = [-Math.sin(ang), 0, Math.cos(ang)];
       const base = [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([i, j]) => add(a, add(mul(u, (i * B) / 2), mul(w, (j * H) / 2))));
       const r = prism(e, "#8d939c", base, axis);
-      describe(e, "Column", section, `Height ${m(len(axis))} m, concrete ${m(r.volume, 3)} m³`, r.minY);
+      describe(e, "Column", section, `Height ${m(len(axis))} m, concrete ${m(r.volume, 3)} m³`, r.minY, r.volume);
     } else {
       // a beam: its top on the axis, as wide as the section across it
       let u = unit(cross(axis, UP));
       if (!len(u)) u = [1, 0, 0];
       const base = [add(a, mul(u, B / 2)), add(a, mul(u, -B / 2)), add(add(a, mul(u, -B / 2)), mul(UP, -H)), add(add(a, mul(u, B / 2)), mul(UP, -H))];
       const r = prism(e, "#a7adb6", base, axis);
-      describe(e, "Beam", section, `Span ${m(len(axis))} m, concrete ${m(r.volume, 3)} m³`, r.minY);
+      describe(e, "Beam", section, `Span ${m(len(axis))} m, concrete ${m(r.volume, 3)} m³`, r.minY, r.volume);
     }
   };
 
@@ -107,7 +113,7 @@ export function readDesign(name: string, file: any): Design {
     const p = pt(e, 0), B = fp(e, 0, 1), L = fp(e, 1, 1), H = fp(e, 2, 0.4), y = p[1] - H;
     const base: Vec[] = [[p[0] - B / 2, y, p[2] - L / 2], [p[0] + B / 2, y, p[2] - L / 2], [p[0] + B / 2, y, p[2] + L / 2], [p[0] - B / 2, y, p[2] + L / 2]];
     const r = prism(e, "#7f7569", base, [0, H, 0]);
-    describe(e, "Footing", sp(e, 0), `${m(B)} × ${m(L)} × ${m(H)} m, concrete ${m(B * L * H, 3)} m³`, r.minY);
+    describe(e, "Footing", sp(e, 0), `${m(B)} × ${m(L)} × ${m(H)} m, concrete ${m(B * L * H, 3)} m³`, r.minY, B * L * H);
   };
 
   const slab = (e: any) => {
@@ -118,7 +124,7 @@ export function readDesign(name: string, file: any): Design {
       base.push([p[0], p[1] - t, p[2]]);
     }
     const r = prism(e, "#cbc5b8", base, [0, t, 0]);
-    describe(e, "Slab", sp(e, 0), `Area ${m(r.volume / t)} m², ${m(t)} m thick, concrete ${m(r.volume, 3)} m³`, r.minY);
+    describe(e, "Slab", sp(e, 0), `Area ${m(r.volume / t)} m², ${m(t)} m thick, concrete ${m(r.volume, 3)} m³`, r.minY + t, r.volume, r.volume / t);   // a slab is the floor of the storey on it
   };
 
   const wall = (e: any) => {
@@ -130,7 +136,7 @@ export function readDesign(name: string, file: any): Design {
     const n = mul(unit(cross(sub(b, a), UP)), t / 2);
     const r = prism(e, "#d4a27c", [add(a, n), add(b, n), sub(b, n), sub(a, n)], [0, h, 0]);
     const length = len(sub(b, a));
-    describe(e, "Wall", type, `Length ${m(length)} m, height ${m(h)} m, ${m(t)} m thick, ${m(length * h)} m² (openings not subtracted)`, r.minY);
+    describe(e, "Wall", type, `Length ${m(length)} m, height ${m(h)} m, ${m(t)} m thick, ${m(length * h)} m² (openings not subtracted)`, r.minY, 0, length * h);
   };
 
   const mesh = (e: any) => {
@@ -148,7 +154,7 @@ export function readDesign(name: string, file: any): Design {
     }
     if (!tris.length) return;
     d.shapes.push({ id: e.id, color: "#9db6c8", tris });
-    describe(e, "Mesh", "", `Surface ${m(area)} m²`, minY);
+    describe(e, "Mesh", "", `Surface ${m(area)} m²`, minY, 0, area);
   };
 
   for (const model of file.Models || []) {
