@@ -4,7 +4,7 @@
 
 import { useRef, useState } from "react";
 import { Num, Row } from "../fields.tsx";
-import { tr } from "../tr.ts";
+import { fmt, tr } from "../tr.ts";
 import { useCommand, useWork } from "../work.ts";
 import { AnalysesPage } from "./pricing/AnalysesPage.tsx";
 import { ResourcesPage } from "./pricing/ResourcesPage.tsx";
@@ -81,6 +81,17 @@ function ImportPanel({ done }: { done: (report: string[]) => void }) {
   const [added, setAdded] = useState(true);
   const files = useRef<HTMLInputElement>(null);
   const finish = (r: Record<string, any>) => !r.error && done(r.report);
+  const months: string[] = useCommand(w, "prices.references", { source: "cifras" })?.months ?? [];
+  const [month, setMonth] = useState("");
+  const cifrasFile = useRef<HTMLInputElement>(null);
+
+  /** CIFRAS's report, with the prices that changed most */
+  const cifras = (r: Record<string, any>) => {
+    if (r.error) return;
+    const changes = [...(r.changes ?? [])].sort((a: any, b: any) => Math.abs(b.after / (b.before || 1) - 1) - Math.abs(a.after / (a.before || 1) - 1));
+    const lines = changes.slice(0, 15).map((c: any) => `  ${c.code}  ${c.name}: ${fmt(c.before)} -> ${fmt(c.after)}${c.before ? ` (${fmt((c.after / c.before - 1) * 100, 1)}%)` : ""}`);
+    done([...r.report, ...(lines.length ? [tr("The biggest changes:"), ...lines] : [])]);
+  };
 
   const upload = async (list: FileList | null) => {
     if (!list?.length) return;
@@ -101,6 +112,32 @@ function ImportPanel({ done }: { done: (report: string[]) => void }) {
           </label>
         </span>
       </Row>
+      <Row label="CIFRAS">
+        <span className="inline">
+          {months.length > 0 && (
+            <>
+              <select value={month || months[0]} onChange={(e) => setMonth(e.target.value)}>
+                {months.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+              <button onClick={async () => cifras(await w.run("prices.reference", { source: "cifras", month: month || months[0] }))}>{tr("Bring or update CIFRAS's prices")}</button>
+            </>
+          )}
+          <button onClick={() => cifrasFile.current?.click()}>{tr("Choose unit-costs.csv...")}</button>
+          <span className="muted small">{tr("An analysis CIF-<code> for each CIFRAS item (materials + execution); a later month updates their prices.")}</span>
+        </span>
+      </Row>
+      <input
+        ref={cifrasFile}
+        type="file"
+        accept=".csv,text/csv"
+        hidden
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          if (f) cifras(await w.run("prices.reference", { files: { "unit-costs.csv": await f.text() }, name: f.name.replace(/\.csv$/i, "") }));
+        }}
+      />
       <Row label={tr("Other files")}>
         <span className="inline">
           <button onClick={() => files.current?.click()}>{tr("Choose the CSV files...")}</button>

@@ -33,7 +33,11 @@ fs.writeFileSync(canned, JSON.stringify([
   msg("tool_use", [{ type: "text", text: "Agrego el insumo.", citations: null }, { type: "tool_use", id: "toolu_1", name: "sumi", input: { command: "resource.add", args: { kind: "material", name: "Arena gruesa IA", unit: "m3", price: 30000 } } }]),
   msg("end_turn", [{ type: "text", text: "Listo: agregué Arena gruesa IA.", citations: null }]),
 ]));
-const server = spawn(process.execPath, ["dist/src/server/main.js"], { cwd: web, env: { ...process.env, GOOGLE_CLIENT_ID: "", SUMI_GOOGLE_KEYS: "/nonexistent", SUMI_DATA: data, SUMI_PORT: String(port), SUMI_USER: "Tester", SUMI_AI_CANNED: canned }, stdio: ["ignore", "pipe", "inherit"] });
+// reference prices (made-up, in CIFRAS's shape) for the Pricing tab's CIFRAS button
+const db = path.join(data, "prices-db");
+fs.mkdirSync(path.join(db, "cifras", "2026-11"), { recursive: true });
+fs.writeFileSync(path.join(db, "cifras", "2026-11", "unit-costs.csv"), "code,rubro,rubro_name,group,description,unit,materials,execution,total,note\n01.01,01,PRELIMINARES DE OBRA,,Cartel de Obra,m2,100.00,50.00,150.00,\n11.01,11,PISOS,,Piso cerámico,m2,20.00,10.00,30.00,\n");
+const server = spawn(process.execPath, ["dist/src/server/main.js"], { cwd: web, env: { ...process.env, GOOGLE_CLIENT_ID: "", SUMI_GOOGLE_KEYS: "/nonexistent", SUMI_DATA: data, SUMI_PRICES_DB: db, SUMI_PORT: String(port), SUMI_USER: "Tester", SUMI_AI_CANNED: canned }, stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((ok) => server.stdout.once("data", ok));
 
 const browser = await chromium.launch();
@@ -92,6 +96,14 @@ try {
   await page.waitForSelector(".report pre");
   check((await api("book.get")).analyses >= 467, "the licita2003 library imported from the screen");
   await shot("pricing-imported");
+  // CIFRAS's month, from the same panel
+  const analysesBefore = (await api("book.get")).analyses;
+  await page.click(".toolbar button:first-of-type");
+  await page.click(`section button:has-text('${lang === "es" ? "Traer o actualizar" : "Bring or update"}')`);
+  await page.waitForFunction(() => document.querySelector(".report pre")?.textContent.includes("CIFRAS 2026-11"));
+  check((await api("book.get")).analyses === analysesBefore + 2, "CIFRAS's two items came in as analyses");
+  await shot("pricing-cifras");
+  await page.click(".report h2 button");
   await page.fill(".listside input.search", "Excavacion para sanjas");
   await page.locator(".listside tr.link").first().click();
   await page.waitForSelector("table.sheet tr.rubro");

@@ -192,6 +192,21 @@ ES = {
     "storm": "tormenta",
     "sunny": "soleado",
     "wind": "viento",
+    "&1 &2: CIFRAS gives no price (skipped).": "&1 &2: CIFRAS no da precio (se omite).",
+    "&1 prices changed, &2% on average.": "&1 precios cambiaron, &2% en promedio.",
+    "&1: &2 analyses added, &3 updated.": "&1: &2 análisis agregados, &3 actualizados.",
+    "An analysis CIF-<code> for each CIFRAS item (materials + execution); a later month updates their prices.": "Un análisis CIF-<código> por cada ítem de CIFRAS (materiales + ejecución); un mes posterior actualiza sus precios.",
+    "Bring or update CIFRAS's prices": "Traer o actualizar los precios de CIFRAS",
+    "Choose unit-costs.csv...": "Elegir unit-costs.csv...",
+    "It needs unit-costs.csv with CIFRAS's unit costs (made by prices-db's tools/cifras.py).": "Hace falta unit-costs.csv con los costos unitarios de CIFRAS (lo hace tools/cifras.py de prices-db).",
+    "New rubros: &1": "Rubros nuevos: &1",
+    "No longer in &1 (left as they were): &2": "Ya no están en &1 (quedan como estaban): &2",
+    "Reference prices: &1": "Precios de referencia: &1",
+    "The biggest changes:": "Los cambios más grandes:",
+    "There are no reference prices of &1 for &2.": "No hay precios de referencia de &1 para &2.",
+    "There are no reference prices of &1.": "No hay precios de referencia de &1.",
+    "execution (labor and equipment)": "ejecución (mano de obra y equipos)",
+    "materials": "materiales",
 }
 
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "i18n", "es.po")

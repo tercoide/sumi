@@ -121,6 +121,25 @@ function library(name: string) {
   return files && { files, added: read(path.join(root, "library", "added")) };
 }
 
+/** The reference prices (prices-db): SUMI_PRICES_DB, or prices-db next to the program's folder */
+const pricesDb = process.env.SUMI_PRICES_DB || path.resolve(root, "../prices-db");
+
+/** The months of a source with their unit costs made (cifras/2026-11/unit-costs.csv), newest first */
+function references(source: string): string[] {
+  const dir = path.join(pricesDb, source);
+  if (!/^[a-z0-9-]+$/.test(source) || !fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((m) => /^\d{4}-\d\d$/.test(m) && fs.existsSync(path.join(dir, m, "unit-costs.csv"))).sort().reverse();
+}
+
+/** A month's files (the CSVs only) */
+function reference(source: string, month: string): Record<string, string> | undefined {
+  if (!references(source).includes(month)) return undefined;
+  const dir = path.join(pricesDb, source, month);
+  const files: Record<string, string> = {};
+  for (const f of fs.readdirSync(dir)) if (f.endsWith(".csv")) files[f] = fs.readFileSync(path.join(dir, f), "utf8");
+  return files;
+}
+
 /** Where a report can be downloaded */
 function reportUrl(project: string, kind: string, contract = "", cert = ""): string {
   const q = new URLSearchParams();
@@ -138,6 +157,8 @@ function session(projectId: string, person: Person | null): Session {
     rights: rights(person, project),
     group: "",
     library,
+    references,
+    reference,
     projects: () => store.all(),
     extra: {
       // the PDF is made to see it can be; the screens (or the person the AI works for) download it from the url

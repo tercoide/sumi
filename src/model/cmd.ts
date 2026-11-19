@@ -27,6 +27,7 @@ import { needs, RIGHT_NAMES, RIGHT_TEXTS, rightsOf, roleIds, ROLES, type Right }
 import { membersFromJson, membersToJson } from "./project.ts";
 import * as D from "./design.ts";
 import * as E from "./sitebook.ts";
+import * as R from "./reference.ts";
 
 export const ABSENT = "~absent~"; // a snapshot of something that didn't exist
 export const COALESCE_SECONDS = 120; // edits of the same field in a row become one change
@@ -48,6 +49,9 @@ export interface Session {
   projects?: () => Iterable<Project>;
   /** The libraries shipped with the program (licita2003...): its files and its added files */
   library?: (name: string) => { files: LibraryFiles; added?: LibraryFiles } | undefined;
+  /** The reference prices (prices-db): the months of a source ("cifras"), newest first, and a month's files */
+  references?: (source: string) => string[];
+  reference?: (source: string, month: string) => R.RefFiles | undefined;
   /** Extra commands (prices.import, design.*, report.pdf) the server adds, with what they need */
   extra?: Record<string, (x: Op, c: Args) => Result>;
   // the change being made
@@ -529,6 +533,10 @@ function dispatch(x: Op, command: string, c: Args): Result {
       return analysisFlatten(x, c);
     case "prices.import":
       return pricesImport(x, c);
+    case "prices.references":
+      return ok({ months: x.s.references?.(str(c.source) || "cifras") ?? [] });
+    case "prices.reference":
+      return pricesReference(x, c);
     case "budget.list":
       return budgetList(x, c);
     case "item.add":
@@ -605,6 +613,8 @@ export function help(): Record<string, string> {
     "analysis.setline": "{key, index, qty}",
     "analysis.removeline": "{key, index}",
     "analysis.flatten": "{key} sub-analyses become their resources (the link is lost)",
+    "prices.references": "{source? (default \"cifras\")} -> {months}: the months of reference prices there are (prices-db), newest first",
+    "prices.reference": "{source? (default \"cifras\"), month? (default the newest)} or {files: {\"unit-costs.csv\": text}, name} brings CIFRAS's unit costs into the prices: an analysis CIF-<code> per item (materials + execution as two resources), or updates their prices if they are there -> the report and the changes",
     "prices.import": "{library: \"licita2003\" (shipped with the program), added? (default true: its added files too)} or {files: {\"resources.csv\": text, ...}, added?: {files}} imports a CSV library (Tincho's licita2003 format) -> the report",
     "budget.list": "{rubro?} -> the budget: items (code, description, unit, qty, unit direct cost, unit price, total, problem) and totals by rubro and overall",
     "item.add": "{analysis: key | description + unitCost (a manual item), qty?, rubro? (default: the analysis's), unit?, note?} -> its id and code",
@@ -1076,6 +1086,33 @@ function pricesImport(x: Op, c: Args): Result {
   x.touch("prices");
   x.p.prices = test;
   return ok({ report: r.report });
+}
+
+function pricesReference(x: Op, c: Args): Result {
+  let files: R.RefFiles | undefined;
+  let name: string;
+  if (isObj(c.files)) {
+    files = Object.fromEntries(Object.entries(c.files).map(([k, t]) => [k.split("/").pop()!.toLowerCase(), str(t)]));
+    name = str(c.name) || tr("uploaded files");
+  } else {
+    const source = str(c.source) || "cifras";
+    const month = str(c.month) || x.s.references?.(source)[0] || "";
+    if (!month) return fail(tr("There are no reference prices of &1.", source));
+    files = x.s.reference?.(source, month);
+    if (!files) return fail(tr("There are no reference prices of &1 for &2.", source, month));
+    name = `${source.toUpperCase()} ${month}`;
+  }
+  const items = R.parseUnitCosts(files["unit-costs.csv"]);
+  if (!items) return fail(tr("It needs unit-costs.csv with CIFRAS's unit costs (made by prices-db's tools/cifras.py)."));
+  // tried on a copy first, as an import
+  const test = P.bookFromJson({ ...P.newBook(), charges: [] }, P.bookToJson(x.p.prices));
+  const m = /(\d{4}-\d\d)/.exec(name);
+  const r = R.importReference(test, items, name, m ? m[1] + "-01" : todayDay());
+  if (r.error) return fail(r.error);
+  x.start("prices.reference", without(c, "files"), tr("Reference prices: &1", r.report[0]));
+  x.touch("prices");
+  x.p.prices = test;
+  return ok({ report: r.report, added: r.added, updated: r.updated, changes: r.changes });
 }
 
 // THE BUDGET

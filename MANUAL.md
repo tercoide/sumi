@@ -57,6 +57,19 @@ Each field is saved when you leave it or press Enter, and every change goes in t
 
 - **Importar licita2003** brings in the 467 analyses and 395 resources of the licita2003 library
   that ships with the program. It can be undone.
+- **CIFRAS** (in the same "Importar biblioteca..." panel): choose the month and press **Traer o
+  actualizar los precios de CIFRAS**.
+  - The first time, every CIFRAS item becomes an analysis `CIF-01.01`, `CIF-01.02`... with two
+    lines: its materials and its execution (labor and equipment), at CIFRAS's prices. They go to the
+    rubro of the same name (CIFRAS's PISOS, CONTRAPISOS and ZÓCALOS go to licita's SOLADOS); rubros the
+    project lacks are made.
+  - Every later month only changes those prices. Budget items that use them update by themselves,
+    and lines you added to a CIF analysis stay. The report lists the biggest changes.
+  - The months come from the price database, `~/sumi-suite/prices-db` (see its README: put CIFRAS's
+    files in the month's `source` folder and run one command). **Elegir unit-costs.csv...** takes
+    the file from elsewhere.
+  - CIFRAS's prices are direct costs: general expenses, profit and taxes are added by the project's
+    coefficients, as for every analysis.
 - **Análisis**: search on the left; the sheet on the right shows A materials, B equipment, C labor,
   sub-analyses, yields and totals. Change a quantity in the grid; add lines with the search boxes.
 - **Insumos** (resources): materials, labor and equipment.

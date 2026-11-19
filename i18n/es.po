@@ -564,3 +564,48 @@ msgstr "soleado"
 msgid "wind"
 msgstr "viento"
 
+msgid "&1 &2: CIFRAS gives no price (skipped)."
+msgstr "&1 &2: CIFRAS no da precio (se omite)."
+
+msgid "&1 prices changed, &2% on average."
+msgstr "&1 precios cambiaron, &2% en promedio."
+
+msgid "&1: &2 analyses added, &3 updated."
+msgstr "&1: &2 análisis agregados, &3 actualizados."
+
+msgid "It needs unit-costs.csv with CIFRAS's unit costs (made by prices-db's tools/cifras.py)."
+msgstr "Hace falta unit-costs.csv con los costos unitarios de CIFRAS (lo hace tools/cifras.py de prices-db)."
+
+msgid "New rubros: &1"
+msgstr "Rubros nuevos: &1"
+
+msgid "No longer in &1 (left as they were): &2"
+msgstr "Ya no están en &1 (quedan como estaban): &2"
+
+msgid "Reference prices: &1"
+msgstr "Precios de referencia: &1"
+
+msgid "There are no reference prices of &1 for &2."
+msgstr "No hay precios de referencia de &1 para &2."
+
+msgid "There are no reference prices of &1."
+msgstr "No hay precios de referencia de &1."
+
+msgid "execution (labor and equipment)"
+msgstr "ejecución (mano de obra y equipos)"
+
+msgid "materials"
+msgstr "materiales"
+
+msgid "An analysis CIF-<code> for each CIFRAS item (materials + execution); a later month updates their prices."
+msgstr "Un análisis CIF-<código> por cada ítem de CIFRAS (materiales + ejecución); un mes posterior actualiza sus precios."
+
+msgid "Bring or update CIFRAS's prices"
+msgstr "Traer o actualizar los precios de CIFRAS"
+
+msgid "Choose unit-costs.csv..."
+msgstr "Elegir unit-costs.csv..."
+
+msgid "The biggest changes:"
+msgstr "Los cambios más grandes:"
+

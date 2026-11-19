@@ -75,7 +75,7 @@ export function rightsOf(roles: Iterable<string>): Set<Right> {
 }
 
 /** The commands that only read: anyone may run them */
-const READING = new Set(["entry.list", "entry.get", "company.get", "help", "info", "log", "change.get", "project.get", "book.get", "resource.list", "resource.get", "analysis.list", "analysis.get", "budget.list", "schedule.get", "contractor.list", "contractor.get", "contract.list", "contract.get", "design.rows", "report.pdf", "person.list", "member.list", "role.list"]);
+const READING = new Set(["entry.list", "entry.get", "company.get", "help", "info", "log", "change.get", "project.get", "book.get", "resource.list", "resource.get", "analysis.list", "analysis.get", "budget.list", "schedule.get", "contractor.list", "contractor.get", "contract.list", "contract.get", "design.rows", "report.pdf", "person.list", "member.list", "role.list", "prices.references"]);
 
 const BY_COMMAND: Record<string, Right> = {
   "project.set": "project",
@@ -97,6 +97,7 @@ const BY_COMMAND: Record<string, Right> = {
   "analysis.removeline": "prices",
   "analysis.flatten": "prices",
   "prices.import": "prices",
+  "prices.reference": "prices",
   "prices.fromstandard": "prices",
   "item.add": "budget",
   "item.set": "budget",
