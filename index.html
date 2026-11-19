@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>sumi-designer: web viewer test (TypeScript)</title>
+</head>
+<body>
+  <header class="bar">
+    <span class="title"><b>sumi-designer</b> in the browser: a three.js test in TypeScript</span>
+    <select id="file" aria-label="Design"></select>
+    <button id="fit" type="button">Fit the view</button>
+  </header>
+  <main class="body">
+    <div id="view" class="view"></div>
+    <aside class="side">
+      <div id="tree" class="tree-box"></div>
+      <div id="info" class="info">Click an element in the view to see what it is.</div>
+      <small class="help">Left drag turns, right drag pans, the wheel zooms. Everything here runs in the browser; the server only hands out the design files.</small>
+    </aside>
+  </main>
+  <footer id="status" class="status"></footer>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

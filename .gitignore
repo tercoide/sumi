@@ -1,0 +1,4 @@
+node_modules/
+dist/
+# the designs shown (the user's files)
+data/

@@ -1,0 +1,168 @@
+// The 3D view: three.js, on the person's graphics card. Turning (left drag), panning (right drag), zooming (wheel)
+// and picking (a click) all happen here. The same drawing as the Gambas test's viewer.js.
+
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import type { Shape } from "./design";
+
+const PICKED = new THREE.Color("#ff8a1f");
+
+export class Viewer {
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(45, 1, 0.05, 2000);
+  private renderer = new THREE.WebGLRenderer({ antialias: true });
+  private controls: OrbitControls;
+  private model = new THREE.Group();
+  private grid: THREE.GridHelper | null = null;
+  private byId = new Map<string, THREE.Mesh>();
+  private picked: string | null = null;
+
+  /** onPick gets the id of the element clicked, or "" for nothing */
+  constructor(private host: HTMLElement, private onPick: (id: string) => void) {
+    this.scene.background = new THREE.Color("#eef1f4");
+    this.scene.add(new THREE.HemisphereLight("#ffffff", "#8a8070", 1.6));
+    const sun = new THREE.DirectionalLight("#ffffff", 1.8);
+    sun.position.set(30, 50, 20);
+    this.scene.add(sun, this.model);
+    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.domElement.style.display = "block";
+    this.renderer.domElement.style.touchAction = "none";
+    host.appendChild(this.renderer.domElement);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    new ResizeObserver(() => this.resize()).observe(host);
+    this.resize();
+    this.listenForClicks();
+    this.renderer.setAnimationLoop(() => {
+      this.controls.update();
+      this.renderer.render(this.scene, this.camera);
+    });
+  }
+
+  private resize() {
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  // a click (not a drag) picks the element under the pointer
+  private listenForClicks() {
+    const canvas = this.renderer.domElement;
+    let down: [number, number] | null = null;
+    canvas.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; });
+    canvas.addEventListener("pointerup", (e) => {
+      if (!down || e.button !== 0) return;
+      const moved = Math.hypot(e.clientX - down[0], e.clientY - down[1]);
+      down = null;
+      if (moved > 4) return;
+      const r = canvas.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(ndc, this.camera);
+      const shown = this.model.children.filter((o) => o.visible);
+      const hit = ray.intersectObjects(shown, false)[0];
+      const id = hit ? (hit.object.userData.id as string) : "";
+      this.select(id);
+      this.onPick(id);
+    });
+  }
+
+  /** Draws these shapes instead of what was shown */
+  show(shapes: Shape[]) {
+    for (const o of [...this.model.children]) {
+      this.model.remove(o);
+      o.traverse((x: any) => { x.geometry?.dispose(); x.material?.dispose(); });
+    }
+    this.byId.clear();
+    this.picked = null;
+    const edges = new THREE.LineBasicMaterial({ color: "#3a414a" });
+    for (const s of shapes) {
+      let g: THREE.BufferGeometry;
+      try {
+        g = s.tris ? finish(s.tris) : prismGeometry(s.base!, s.push!);
+      } catch (err) {
+        console.warn("viewer: skipped", s.id, err);
+        continue;
+      }
+      const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+        color: s.color, roughness: 0.85, side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+      }));
+      mesh.userData = { id: s.id, color: s.color };
+      mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edges));   // its edges go with it
+      this.model.add(mesh);
+      this.byId.set(s.id, mesh);
+    }
+    this.fit();
+  }
+
+  /** Shows only the elements whose id is in the set */
+  showOnly(ids: Set<string>) {
+    for (const [id, mesh] of this.byId) mesh.visible = ids.has(id);
+    if (this.picked && !ids.has(this.picked)) this.select("");
+  }
+
+  select(id: string) {
+    const old = this.picked ? this.byId.get(this.picked) : undefined;
+    if (old) (old.material as THREE.MeshStandardMaterial).color.set(old.userData.color);
+    this.picked = id || null;
+    const now = id ? this.byId.get(id) : undefined;
+    if (now) (now.material as THREE.MeshStandardMaterial).color.copy(PICKED);
+  }
+
+  fit() {
+    const box = new THREE.Box3().setFromObject(this.model);
+    if (box.isEmpty()) return;
+    if (this.grid) this.scene.remove(this.grid);
+    const size = Math.max(10, Math.ceil(Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * 1.5));
+    this.grid = new THREE.GridHelper(size, size, "#9aa3ad", "#d3d8de");
+    const c = box.getCenter(new THREE.Vector3());
+    this.grid.position.set(c.x, box.min.y - 0.01, c.z);
+    this.scene.add(this.grid);
+    const r = box.getSize(new THREE.Vector3()).length() / 2;
+    const d = r / Math.sin((this.camera.fov * Math.PI) / 360);
+    this.camera.position.copy(c).add(new THREE.Vector3(1, 0.75, 1).normalize().multiplyScalar(d));
+    this.camera.near = d / 100;
+    this.camera.far = d * 20;
+    this.camera.updateProjectionMatrix();
+    this.controls.target.copy(c);
+    this.controls.update();
+  }
+}
+
+function prismGeometry(base: number[], push: number[]) {
+  const n = base.length / 3;
+  const pts: THREE.Vector3[] = [];
+  for (let i = 0; i < n; i++) pts.push(new THREE.Vector3(base[i * 3], base[i * 3 + 1], base[i * 3 + 2]));
+  const e = new THREE.Vector3(push[0], push[1], push[2]);
+  // the base's plane: its normal and two directions in it, to triangulate it as a flat shape
+  const normal = new THREE.Vector3();
+  for (let i = 0; i < n; i++) normal.add(new THREE.Vector3().crossVectors(pts[i], pts[(i + 1) % n]));
+  normal.normalize();
+  const u = new THREE.Vector3().subVectors(pts[1], pts[0]).normalize();
+  const w = new THREE.Vector3().crossVectors(normal, u);
+  const flat = pts.map((p) => new THREE.Vector2(p.clone().sub(pts[0]).dot(u), p.clone().sub(pts[0]).dot(w)));
+  const tris = THREE.ShapeUtils.triangulateShape(flat, []);
+  const pos: number[] = [];
+  const put = (p: THREE.Vector3) => pos.push(p.x, p.y, p.z);
+  const top = pts.map((p) => p.clone().add(e));
+  for (const [a, b, c] of tris) {
+    put(pts[a]); put(pts[c]); put(pts[b]);
+    put(top[a]); put(top[b]); put(top[c]);
+  }
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    put(pts[i]); put(pts[j]); put(top[j]);
+    put(pts[i]); put(top[j]); put(top[i]);
+  }
+  return finish(pos);
+}
+
+function finish(pos: number[]) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}

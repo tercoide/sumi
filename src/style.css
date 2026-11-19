@@ -1,0 +1,21 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; font: 15px/1.4 system-ui, sans-serif; color: #1b2430; padding: 8px; gap: 8px; }
+.bar { display: flex; align-items: center; gap: 8px; }
+.bar .title { flex: 1; }
+.bar select { width: 20em; padding: 4px; font: inherit; }
+.bar button { padding: 4px 12px; font: inherit; }
+.body { flex: 1; display: flex; gap: 8px; min-height: 0; }
+.view { flex: 1; min-width: 0; position: relative; overflow: hidden; }
+.side { width: 24em; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.tree-box { flex: 1; min-height: 0; overflow: auto; border: 1px solid #b9c3cf; padding: 4px; }
+.info { height: 8em; }
+.help { color: #5b6878; }
+.status { min-height: 1.4em; }
+ul.tree, ul.tree ul { list-style: none; margin: 0; padding: 0; }
+ul.tree ul { padding-left: 1.2em; }
+.tree-line { display: flex; align-items: center; gap: 4px; padding: 1px 0; }
+.tree-line:hover { background: #f0f3f6; }
+.tree-arrow { width: 1.4em; border: 0; background: none; cursor: pointer; padding: 0; font-size: 0.9em; color: #5b6878; }
+.tree-arrow:disabled { cursor: default; }
+.tree-line label { cursor: pointer; }
