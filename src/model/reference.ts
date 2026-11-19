@@ -1,4 +1,4 @@
-// Reference prices (prices-db, ~/sumi-suite/prices-db): a month of CIFRAS's unit costs brought into a project's
+// Reference prices (prices-db, ~/prices-db): a month of CIFRAS's unit costs brought into a project's
 // price book, and brought again every month to update it.
 //
 // Each CIFRAS item (code "01.01", a description, a unit, materials, execution = labor + equipment) becomes an

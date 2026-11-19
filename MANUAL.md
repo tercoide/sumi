@@ -8,7 +8,7 @@ English in parentheses where it helps. Status as of 2026-11-18.
 Once, in a terminal:
 
 ```
-cd ~/sumi-suite/sumi-contract
+cd ~/sumi-contract-web
 npm install
 ```
 
@@ -65,7 +65,7 @@ Each field is saved when you leave it or press Enter, and every change goes in t
     project lacks are made.
   - Every later month only changes those prices. Budget items that use them update by themselves,
     and lines you added to a CIF analysis stay. The report lists the biggest changes.
-  - The months come from the price database, `~/sumi-suite/prices-db` (see its README: put CIFRAS's
+  - The months come from the price database, `~/prices-db` (see its README: put CIFRAS's
     files in the month's `source` folder and run one command). **Elegir unit-costs.csv...** takes
     the file from elsewhere.
   - CIFRAS's prices are direct costs: general expenses, profit and taxes are added by the project's

@@ -1,6 +1,6 @@
 // The design's side of the CDE (2026-11-19, first step): each project keeps the versions of its sumi-designer
 // design as they are published, and the review notes (BCF topics) written on them in the viewer
-// (~/sumi-suite/designer-web-test-ts). In the data folder:
+// (~/sumi-designer-viewer). In the data folder:
 //   designs/<project id>/v<n>.designer-proj   a version, as published (never changed)
 //   designs/<project id>/versions.json        [{version, date, who, comment, name, size}]
 //   designs/<project id>/notes.json           the notes (one list for all the versions: they point at elements)
