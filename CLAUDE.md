@@ -4,10 +4,11 @@ The paperwork part of the **sumi suite** (GambasCAD for 2D plans, sumi-e for 3D 
 
 **The user doesn't know TypeScript or web programming** (said 2026-11-18): Claude writes, tests and explains the code; explain things by what the program does and how to use it (`MANUAL.md`), not the code.
 
-## Three folders (decided 2026-11-18)
+## The folders (decided 2026-11-18; TypeScript chosen 2026-11-19)
 - `~/sumi-contract`: the Gambas PC version (github.com/tercoide/sumi-contract), **frozen**. Its `web/` folder is the old copy of this one: don't work there.
 - `~/sumi-suite/sumi-contract` (this folder): the TypeScript web version, split out of `web/` with its history (`git subtree split`). No remote yet.
-- `~/sumi-suite/sumi-contract-gweb`: a **Gambas web trial** (gb.web.gui) on a copy of the PC model, because the user can maintain Gambas. The user will compare it with this one and decide; until then both move forward, and the `.contract-proj` format stays the same in both.
+- `~/sumi-suite/sumi-contract-gweb`: a **Gambas web trial** (gb.web.gui), **frozen 2026-11-19**: the user compared both and chose **TypeScript** for the suite's web programs ("best looks, best flow"; room for forms, panels, menus). Desktop programs (GambasCAD, sumi-e, sumi-designer) stay Gambas; the two sides meet through files and formats (`.designer-proj`, published 3D and plans, quantities, BCF).
+- `~/sumi-suite/designer-web-test-ts`: the sumi-designer web viewer test in TypeScript (three.js, read-only, filter tree, picking, light and dark), the start of the designer's viewer; `~/sumi-suite/designer-web-test` is its frozen Gambas web twin. The big picture (desktop authoring -> CDE -> viewer with BCF notes, sumi-contract, sumi-connect): https://claude.ai/artifact/LKZyuor1Rg4Cw8a5s8TUVT
 - The Gambas version's Spanish is kept here as `i18n/gambas-es.po` (frozen); a file written by it is in `test/gambas/`.
 - Reference material (`starting.txt`, `answers*.txt`, `questions-*.txt`, `licita2003.xls`, its VBA as `licita-macros.txt` and `frm*.txt`) is in the folder but out of git. Work is committed on `main` (the only branch).
 - The user's task lists are the bare minimum: add what a real work's paperwork needs.
