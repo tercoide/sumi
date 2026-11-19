@@ -206,6 +206,16 @@ How to use the tab:
 - **PDF** prints the issued entries, oldest first: the whole work's, or one contract's when a contract is chosen.
 - The AI assistant can do it too: "Hacé el parte diario de hoy: llovió, día no apto, 4 personas de Juan Pérez".
 
+## 12b. The design (top bar: Design)
+
+Opens the design viewer for this project in a new tab: the published versions of the sumi-designer design (the
+newest first), in 3D or as storey plans, with the filter on the left, properties and review notes on the right.
+- **Publish…** sends a new version (a `.designer-proj`) with a comment on what changed. Every version is kept.
+  (Later sumi-designer will publish by itself.)
+- **+ Note**, then a click on an element or a point: a review note (BCF) with type, priority, who should answer
+  and by when; replies and status in the panel; **Export BCF** for other BIM tools, **Import BCF** to bring theirs.
+- Notes belong to the project, so they stay when a new version is published (they point at the elements).
+
 ## 13. Testing
 
 In the project folder:

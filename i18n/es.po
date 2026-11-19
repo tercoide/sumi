@@ -720,3 +720,12 @@ msgstr "Día laborable"
 msgid "Written by &1."
 msgstr "Escrito por &1."
 
+msgid "That isn't a sumi-designer file (.designer-proj)."
+msgstr "Eso no es un archivo de sumi-designer (.designer-proj)."
+
+msgid "The design in 3D and plans, its versions and the review notes (BCF)"
+msgstr "El diseño en 3D y en plantas, sus versiones y las notas de revisión (BCF)"
+
+msgid "The project has no published design yet."
+msgstr "El proyecto todavía no tiene un diseño publicado."
+

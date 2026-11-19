@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 
 const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const RUNTIME = [
+  // the design versions (server/designs.ts)
+  "That isn't a sumi-designer file (.designer-proj).",
   // the roles and rights (model/roles.ts)
   "Site manager", "Site book", "Service orders", "Daily reports and requests in the site book; replying to orders", "Issue service orders to the contractors; replying to requests",
   "daily", "order", "request", "sunny", "cloudy", "rain", "storm", "wind", "cold", "heat",

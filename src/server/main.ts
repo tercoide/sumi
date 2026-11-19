@@ -4,6 +4,10 @@
 //   GET  /api/projects                   the projects
 //   POST /api/projects                   a new one -> {id}
 //   POST /api/projects/import            a .contract-proj in the body -> {id}
+//   GET  /api/projects/<id>/designs      the design's published versions; POST (a .designer-proj, ?name=&comment=) publishes one
+//   GET  /api/projects/<id>/designs/<v>  a version's file (v = a number or latest)
+//   GET  /api/projects/<id>/notes        the review notes (BCF topics); PUT .../notes/<guid> adds or replaces one
+//   GET  /viewer/?project=<id>           the design viewer (~/sumi-suite/designer-web-test-ts, built; SUMI_VIEWER)
 //   GET  /api/projects/<id>/file         the .contract-proj, to download
 //   GET  /api/projects/<id>/report/<kind>?contract=&cert=&lang=   a PDF report (model/reports.ts)
 //   POST /api/run {project?, command, args}   a command (see model/cmd.ts) -> its result
@@ -29,6 +33,7 @@ import { makeReport } from "../model/reports.ts";
 import { apiSender, cannedSender, Chat, hasKey, loadAIConfig, type Sender } from "./assistant.ts";
 import { Auth, loadAuth, type Person } from "./auth.ts";
 import { Store } from "./store.ts";
+import { Designs } from "./designs.ts";
 import * as Co from "../model/company.ts";
 import type { Project } from "../model/project.ts";
 import { rightsIn } from "../model/cmd.ts";
@@ -39,6 +44,9 @@ const root = path.resolve(here, "../../.."); // web/
 const port = Number(process.env.SUMI_PORT || process.env.PORT || 8064); // PORT: Cloud Run's
 const store = new Store(process.env.SUMI_DATA || path.join(root, "data"));
 const clientDir = path.join(root, "dist/client");
+const designs = new Designs(store.dir);
+// the design viewer (~/sumi-suite/designer-web-test-ts, built): served at /viewer/?project=<id>
+const viewerDir = path.resolve(process.env.SUMI_VIEWER || path.join(root, "../designer-web-test-ts/dist"));
 let auth: Auth | null = null;
 try {
   const c = loadAuth(store.dir, port);
@@ -195,6 +203,15 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json", ".woff2": "font/woff2" };
 
 function serveStatic(url: string, res: http.ServerResponse): void {
+  if (url === "/viewer" || url.startsWith("/viewer/") || url.startsWith("/viewer?")) {
+    const rel = decodeURIComponent(url.split("?")[0]).slice("/viewer".length) || "/";
+    let vf = path.normalize(path.join(viewerDir, rel));
+    if (!vf.startsWith(viewerDir)) return send(res, 404, "not found", "text/plain");
+    if (!fs.existsSync(vf) || fs.statSync(vf).isDirectory()) vf = path.join(viewerDir, "index.html");
+    if (!fs.existsSync(vf)) return send(res, 404, "The viewer isn't built: npm run build in ~/sumi-suite/designer-web-test-ts", "text/plain; charset=utf-8");
+    res.writeHead(200, { "content-type": TYPES[path.extname(vf)] ?? "application/octet-stream" });
+    return void fs.createReadStream(vf).pipe(res);
+  }
   let file = path.normalize(path.join(clientDir, decodeURIComponent(url.split("?")[0])));
   if (!file.startsWith(clientDir)) return send(res, 404, "not found", "text/plain");
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(clientDir, "index.html"); // the screens route themselves
@@ -242,6 +259,30 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     if (r.error || !r.pdf) return send(res, 400, r.error ?? "?", "text/plain; charset=utf-8");
     res.writeHead(200, { "content-type": "application/pdf", "content-length": r.pdf.length, "cache-control": "no-store", "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(r.name!)}` });
     return void res.end(r.pdf);
+  }
+  // the design's versions and their review notes (designs.ts): reading needs no right; publishing needs budget
+  if (parts[1] === "projects" && (parts[3] === "designs" || parts[3] === "notes")) {
+    const p = store.get(parts[2]);
+    if (!p) return send(res, 404, { error: "no such project" });
+    if (parts[3] === "designs") {
+      if (req.method === "GET" && !parts[4]) return send(res, 200, { versions: designs.list(p.id), project: p.name });
+      if (req.method === "GET") {
+        const text = designs.file(p.id, parts[4]);
+        return text === undefined ? send(res, 404, { error: tr("The project has no published design yet.") }) : send(res, 200, text);
+      }
+      if (req.method === "POST") {
+        if (rights(person, p) && !rights(person, p)!.has("budget")) return cant("budget");
+        const q = new URL(url, "http://x").searchParams;
+        const v = designs.publish(p.id, await readBody(req), q.get("name") ?? "", q.get("comment") ?? "", who(person).name);
+        return "error" in v ? send(res, 400, { error: tr(v.error) }) : send(res, 200, { ok: true, ...v });
+      }
+    }
+    if (req.method === "GET" && !parts[4]) return send(res, 200, designs.notes(p.id));
+    if (req.method === "PUT" && parts[4]) {
+      const why = designs.saveNote(p.id, parts[4], JSON.parse((await readBody(req)) || "null"));
+      return why ? send(res, 400, { error: why }) : send(res, 200, { ok: true });
+    }
+    return send(res, 405, { error: "not allowed" });
   }
   if (parts[1] === "assistant") {
     const q = new URL(url, "http://x").searchParams;

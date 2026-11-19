@@ -245,6 +245,11 @@ ES = {
     "What was done": "Lo que se hizo",
     "Workable day": "Día laborable",
     "Written by &1.": "Escrito por &1.",
+    # the design viewer in the CDE (2026-11-19)
+    "That isn't a sumi-designer file (.designer-proj).": "Eso no es un archivo de sumi-designer (.designer-proj).",
+    "The project has no published design yet.": "El proyecto todavía no tiene un diseño publicado.",
+    "Design": "Diseño",
+    "The design in 3D and plans, its versions and the review notes (BCF)": "El diseño en 3D y en plantas, sus versiones y las notas de revisión (BCF)",
 }
 
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "i18n", "es.po")
