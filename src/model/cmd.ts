@@ -649,7 +649,7 @@ export function help(): Record<string, string> {
     "design.rows": "{} -> the quantities of the last sumi-designer file loaded, each row with its key and its analyses (and whether they come from the designer)",
     "design.sync": "{} creates and updates the budget items from the design's quantities and the analyses of each row",
     "design.map": "{key (a row's key), analyses [{code, factor}...]} the analyses of a design row in this project, while sumi-designer has none for it",
-    "report.pdf": "{kind (budget, summary, analyses, gantt, certificate, account), contract? (certificate, account) and cert? (certificate)} makes a PDF report -> {url (to download it), name, pages}",
+    "report.pdf": "{kind (budget, summary, analyses, gantt, certificate, account, sitebook), contract? (certificate, account; sitebook: only that contract's) and cert? (certificate)} makes a PDF report -> {url (to download it), name, pages}",
     "rubro.coefs": "{rubro, coefs [{name, pct}...]} the coefficients of a rubro in the budget (on top of the project's)",
     "role.list": "{} -> the roles (id, name, rights) and what each right lets do",
     "company.get": "{} -> the company's own data (what its papers say of it)",

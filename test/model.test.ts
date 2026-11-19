@@ -562,6 +562,9 @@ test("the PDF reports", async () => {
     }
   })();
   const out = process.env.SMOKE_PDF_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "sumi-pdf-"));
+  // the site book needs an issued entry (the Gambas file has none: the site book is the web's own)
+  const { newEntry } = await import("../src/model/sitebook.ts");
+  p.siteBook.push({ ...newEntry("daily"), number: 1, date: "2026-11-10", status: "issued", subject: "Excavación", text: "Se excavaron las zapatas.", weather: "sunny", author: "Ana" });
   for (const kind of REPORT_KINDS) {
     const r = makeReport(p, co, kind, "C-01", kind === "certificate" ? "3" : "");
     assert.ok(r.pdf && !r.error, `the ${kind} report: ${r.error ?? ""}`);

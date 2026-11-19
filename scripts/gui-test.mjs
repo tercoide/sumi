@@ -59,7 +59,7 @@ try {
   check(!!id, "a Gambas file imported");
 
   // every tab
-  for (const tab of ["project", "budget", "gantt", "pricing", "contracts", "history"]) {
+  for (const tab of ["project", "budget", "gantt", "pricing", "contracts", "sitebook", "history"]) {
     await page.goto(`${base}/#/p/${id}/${tab}`);
     await page.waitForFunction(() => !document.querySelector("main.tab")?.textContent?.trim().startsWith("…"));
     await page.waitForTimeout(150);
@@ -251,6 +251,30 @@ try {
   await page.waitForTimeout(300);
   check((await api("member.list")).members?.[0]?.name === "Juan", "a member of the project's team");
   check(errors.length === 0, "people and roles: " + errors.join("; "));
+
+  // the Site book tab: a daily report written, with a crew, and issued; then a service order and its PDF
+  await page.goto(`${base}/#/p/${id}/sitebook`);
+  await page.click("button:has-text('" + (lang === "es" ? "Nuevo parte diario" : "New daily report") + "')");
+  await page.waitForSelector(".detail textarea");
+  await page.fill(".detail textarea", "Hormigonado de la losa del primer piso");
+  await page.locator(".detail textarea").blur();
+  await page.click("button:has-text('" + (lang === "es" ? "Agregar una cuadrilla" : "Add a crew") + "')");
+  await page.waitForTimeout(300);
+  await page.click(".detail button.primary");
+  await page.waitForTimeout(300);
+  const daily = (await api("entry.list", { kind: "daily" })).entries;
+  check(daily.length === 1 && daily[0].status === "issued" && daily[0].people === 1, "a daily report written and issued: " + JSON.stringify(daily));
+  await page.click("button:has-text('" + (lang === "es" ? "Nueva orden de servicio" : "New service order") + "')");
+  await page.waitForTimeout(300);
+  check((await api("entry.list", { kind: "order" })).entries.length === 1, "a service order, to the first contract");
+  const sbPdfs = [];
+  page.context().on("response", (r) => r.url().includes("/report/sitebook") && sbPdfs.push([r.headers()["content-type"], r.status()]));
+  await page.click(".toolbar button:has-text('PDF')");
+  await page.waitForTimeout(800);
+  check(sbPdfs.some(([t, st]) => t === "application/pdf" && st === 200), "the site book's PDF: " + JSON.stringify(sbPdfs));
+  for (const p of page.context().pages()) if (p !== page) await p.close();
+  await shot("sitebook");
+  check(errors.length === 0, "the site book: " + errors.join("; "));
 
   // the History tab shows it, with its before and after
   await page.goto(`${base}/#/p/${id}/history`);

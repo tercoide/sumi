@@ -8,12 +8,13 @@ import { findContractor, infoLine, type Company } from "./company.ts";
 import { amount, balance, findCert, findContract, measuredBefore, numbers, progress, PROGRESS } from "./contracts.ts";
 import { PdfDoc } from "./pdf.ts";
 import * as P from "./prices.ts";
-import { addDays } from "./dates.ts";
+import { addDays, todayDay } from "./dates.ts";
+import * as E from "./sitebook.ts";
 import { isWorkDay, type Project } from "./project.ts";
 import * as S from "./schedule.ts";
 import { locale, today, tr } from "./text.ts";
 
-export const REPORT_KINDS = ["budget", "summary", "analyses", "gantt", "certificate", "account"];
+export const REPORT_KINDS = ["budget", "summary", "analyses", "gantt", "certificate", "account", "sitebook"];
 
 const MARGIN = 15;
 const LINE_H = 4.6; // mm a table row
@@ -53,6 +54,10 @@ export function makeReport(p: Project, company: Company, kind: string, contract 
       break;
     case "account":
       why = r.account(company, contract);
+      name = r.title;
+      break;
+    case "sitebook":
+      why = r.siteBook(company, contract);
       name = r.title;
       break;
     default:
@@ -403,6 +408,73 @@ class Report {
     this.pdf.line(this.pdf.pageW() - MARGIN - 70, this.y - 3.6, this.pdf.pageW() - MARGIN, this.y - 3.6, 0.3);
     this.amount(tr("Balance") + " (" + p.currency + ")", left, true);
     return "";
+  }
+
+  // THE SITE BOOK: the issued entries, oldest first (a book is read in order); one contract's or the whole work's
+
+  siteBook(company: Company, contract: string): string {
+    const p = this.p;
+    const t = contract ? findContract(p.contracts, contract) : undefined;
+    if (contract && !t) return tr("There is no contract &1.", contract);
+    const all = p.siteBook.filter((e) => !t || e.contract === t.id || (e.kind === E.DAILY && !e.contract));
+    const list = all.filter((e) => e.status === "issued")
+      .sort((a, b) => (a.date === b.date ? E.ENTRY_KINDS.indexOf(a.kind) - E.ENTRY_KINDS.indexOf(b.kind) || a.number - b.number : a.date < b.date ? -1 : 1));
+    if (!list.length) return tr("The site book has no issued entries.");
+    this.start(t ? tr("Site book of contract &1", t.code) : tr("Site book"));
+    const days = E.dayCount(p.siteBook.filter((e) => e.status === "issued"));
+    const pend = E.pending(all, todayDay());
+    this.note(tr("&1 daily reports: &2 workable days, &3 lost.", days.reports, days.workable, days.lost), 9, true);
+    this.note(tr("Orders and requests open: &1; past their date: &2.", pend.open.length, pend.late.length), 8.5);
+    const drafts = all.length - list.length;
+    if (drafts) this.note(tr("&1 drafts not printed.", drafts), 8);
+    this.gap(LINE_H * 0.5);
+    const w = this.pdf.pageW();
+    for (const e of list) {
+      this.need(LINE_H * 4);
+      this.pdf.line(MARGIN, this.y - 3.6, w - MARGIN, this.y - 3.6, 0.2, 0x999999);
+      const k = e.contract ? findContract(p.contracts, e.contract) : undefined;
+      const kind = e.kind === E.DAILY ? tr("Daily report") : e.kind === E.ORDER ? tr("Service order") : tr("Request");
+      this.pdf.text(MARGIN, this.y + 1, `${kind} ${e.number}${k ? "  (" + tr("Contract") + " " + k.code + ")" : ""}`, 10, true);
+      this.pdf.text(w - MARGIN, this.y + 1, day(e.date), 10, true, "r");
+      this.gap(LINE_H + 1.4);
+      if (e.subject) this.para(e.subject, 9.5, true);
+      if (e.kind === E.DAILY) {
+        const crews = e.crews.map((c) => `${c.contractor ? (findContractor(company, c.contractor)?.name ?? "?") : tr("Own people")} ${c.people}`).join(", ");
+        this.para([e.weather ? tr("Weather") + ": " + tr(e.weather) : "", e.workable ? tr("Workable day") : tr("Day lost"),
+          crews ? tr("On site") + ": " + crews : ""].filter(Boolean).join(".  ") + ".", 8.5);
+      }
+      if (e.text) this.para(e.text, 9);
+      if (e.kind !== E.DAILY) {
+        if (e.due) this.para(tr("To be done or answered by &1.", day(e.due)), 8.5);
+        if (e.reply) this.para(tr("Reply") + (e.replied ? " (" + day(e.replied) + ")" : "") + ": " + e.reply, 9);
+        else this.para(tr("Not answered yet."), 8.5);
+        if (e.closed) this.para(tr("Closed."), 8.5, true);
+      }
+      this.para(tr("Written by &1.", e.author || "?"), 7.5);
+      this.gap(2);
+    }
+    return "";
+  }
+
+  /** Text wrapped to the page's width; each line of the text a paragraph */
+  private para(text: string, size = 9, bold = false): void {
+    const width = this.pdf.pageW() - 2 * MARGIN;
+    const h = size * 0.45 + 0.6;
+    for (const block of text.split(/\r?\n/)) {
+      let line = "";
+      for (const word of block.split(/\s+/)) {
+        const next = line ? line + " " + word : word;
+        if (line && this.pdf.textWidth(next, size, bold) > width) {
+          this.need(h);
+          this.pdf.text(MARGIN, this.y, line, size, bold);
+          this.gap(h);
+          line = word;
+        } else line = next;
+      }
+      this.need(h);
+      this.pdf.text(MARGIN, this.y, line, size, bold);
+      this.gap(h);
+    }
   }
 
   private amount(what: string, f: number, bold = false): void {

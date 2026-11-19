@@ -187,12 +187,24 @@ To go back to no logins, remove `google-keys.json`.
 
 The assistant has never been tried with a real key: please tell me how it does.
 
-## 12. The site book (only through the AI for now)
+## 12. Libro de obra (the site book)
 
-The model and commands exist, but the screen doesn't yet. Meanwhile you can try it through the AI
-assistant, for example:
-- "Hacé el parte diario de hoy: llovió, día no apto, 4 personas de Juan Pérez"
-- "Emití una orden de servicio al contrato C-01: rehacer el revoque del baño, plazo viernes"
+The work's written record, as an Argentine site keeps it:
+- **Parte diario** (daily report): the date, the weather, whether the day was workable (a rain day is a day lost
+  and extends the deadline), the crews on site (each contractor and how many people, or your own), what was done.
+- **Orden de servicio** (service order): the site direction orders a contractor something, with a due date.
+- **Nota de pedido** (request): a contractor asks or tells the site direction something.
+
+How to use the tab:
+- The buttons on top make a new entry; orders and requests go to the contract chosen in the filter (or the first).
+  Each kind is numbered on its own; orders and requests per contract.
+- Click an entry to fill it in on the right. While it is a **draft** everything can change, and the last draft of
+  its numbering can be deleted. **Emitir** (issue) locks it: from then on only the **reply** (with its date, put
+  by itself) and **Cerrada** (closed) can change.
+- The line above the list counts the daily reports, workable and lost days, and the orders and requests still open
+  or past their date (in red).
+- **PDF** prints the issued entries, oldest first: the whole work's, or one contract's when a contract is chosen.
+- The AI assistant can do it too: "Hacé el parte diario de hoy: llovió, día no apto, 4 personas de Juan Pérez".
 
 ## 13. Testing
 

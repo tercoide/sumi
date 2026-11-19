@@ -761,3 +761,10 @@ section.due h2 {
 section.due ul {
   margin: 4px 0;
 }
+
+/* the site book tab */
+dl.facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 8px 0; }
+dl.facts dt { color: var(--muted, #667); }
+dl.facts dd { margin: 0; }
+p.pre { white-space: pre-wrap; }
+.detail .actions { display: flex; gap: 8px; margin-top: 10px; }

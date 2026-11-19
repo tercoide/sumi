@@ -609,3 +609,114 @@ msgstr "Elegir unit-costs.csv..."
 msgid "The biggest changes:"
 msgstr "Los cambios más grandes:"
 
+msgid "&1 daily reports: &2 workable days, &3 lost."
+msgstr "&1 partes diarios: &2 días laborables, &3 perdidos."
+
+msgid "&1 drafts not printed."
+msgstr "&1 borradores no impresos."
+
+msgid "&1 people"
+msgstr "&1 personas"
+
+msgid "Add a crew"
+msgstr "Agregar una cuadrilla"
+
+msgid "All contracts"
+msgstr "Todos los contratos"
+
+msgid "All entries"
+msgstr "Todos los asientos"
+
+msgid "Answered"
+msgstr "Respondida"
+
+msgid "Answered on &1."
+msgstr "Respondida el &1."
+
+msgid "Closed"
+msgstr "Cerrada"
+
+msgid "Day lost"
+msgstr "Día perdido"
+
+msgid "Draft"
+msgstr "Borrador"
+
+msgid "Due"
+msgstr "Plazo"
+
+msgid "Due &1"
+msgstr "Plazo &1"
+
+msgid "Entry"
+msgstr "Asiento"
+
+msgid "Issue"
+msgstr "Emitir"
+
+msgid "New daily report"
+msgstr "Nuevo parte diario"
+
+msgid "New request"
+msgstr "Nueva nota de pedido"
+
+msgid "New service order"
+msgstr "Nueva orden de servicio"
+
+msgid "No entries yet: add a daily report, a service order or a request."
+msgstr "Todavía no hay asientos: agregue un parte diario, una orden de servicio o una nota de pedido."
+
+msgid "Not answered yet."
+msgstr "Todavía sin respuesta."
+
+msgid "On site"
+msgstr "En obra"
+
+msgid "Once issued it can't change: only its reply and whether it is closed"
+msgstr "Una vez emitido no puede cambiar: solo su respuesta y si está cerrado"
+
+msgid "Orders and requests open: &1; past their date: &2."
+msgstr "Órdenes y notas abiertas: &1; vencidas: &2."
+
+msgid "Reply"
+msgstr "Respuesta"
+
+msgid "Search"
+msgstr "Buscar"
+
+msgid "Service orders and requests are to a contract: make one in the Contracts tab first."
+msgstr "Las órdenes de servicio y notas de pedido son de un contrato: primero haga uno en la pestaña Contratos."
+
+msgid "Site book of contract &1"
+msgstr "Libro de obra del contrato &1"
+
+msgid "Subject"
+msgstr "Asunto"
+
+msgid "Text"
+msgstr "Texto"
+
+msgid "The issued entries, oldest first (one contract's when a contract is chosen)"
+msgstr "Los asientos emitidos, del más antiguo al más nuevo (los de un contrato si hay uno elegido)"
+
+msgid "The other side's answer"
+msgstr "La respuesta de la otra parte"
+
+msgid "The site book has no issued entries."
+msgstr "El libro de obra no tiene asientos emitidos."
+
+msgid "To be done or answered by &1."
+msgstr "A cumplir o responder antes del &1."
+
+msgid "Weather"
+msgstr "Clima"
+
+msgid "What was done"
+msgstr "Lo que se hizo"
+
+msgid "Workable day"
+msgstr "Día laborable"
+
+msgid "Written by &1."
+msgstr "Escrito por &1."
+

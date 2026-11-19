@@ -11,6 +11,7 @@ import { HistoryTab } from "./tabs/HistoryTab.tsx";
 import { PricingTab } from "./tabs/PricingTab.tsx";
 import { GanttTab } from "./tabs/GanttTab.tsx";
 import { ContractsTab } from "./tabs/ContractsTab.tsx";
+import { SiteBookTab } from "./tabs/SiteBookTab.tsx";
 import { AssistantPanel } from "./Assistant.tsx";
 import { People } from "./People.tsx";
 
@@ -20,6 +21,7 @@ const TABS = [
   { id: "gantt", label: () => tr("Gantt") },
   { id: "pricing", label: () => tr("Pricing") },
   { id: "contracts", label: () => tr("Contracts") },
+  { id: "sitebook", label: () => tr("Site book") },
   { id: "history", label: () => tr("History") },
 ];
 
@@ -340,6 +342,7 @@ function Workspace({ id, tab }: { id: string; tab: string }) {
           {tab === "pricing" && <PricingTab />}
           {tab === "gantt" && <GanttTab />}
           {tab === "contracts" && <ContractsTab />}
+          {tab === "sitebook" && <SiteBookTab />}
         </main>
         <footer className={"status" + (status.error ? " error" : "")}>
           {status.text || (info ? tr("&1 items, &2 changes in the log", info.budgetItems, info.changes) : "")}
