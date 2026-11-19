@@ -5,6 +5,7 @@ export interface Node {
   key: string;
   label: string;
   children: Node[];
+  count?: number;     // how many elements it holds, shown beside it
 }
 
 export class CheckTree {
@@ -45,6 +46,12 @@ export class CheckTree {
     label.htmlFor = box.id;
     label.textContent = node.label;
     line.append(arrow, box, label);
+    if (node.count !== undefined) {
+      const n = document.createElement("span");
+      n.className = "count";
+      n.textContent = String(node.count);
+      line.append(n);
+    }
     li.appendChild(line);
 
     this.boxes.set(node.key, box);

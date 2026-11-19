@@ -40,7 +40,7 @@ async function open(name: string) {
   }
   viewer.show(design.shapes);
   tree.build(treeOf(design));
-  info.textContent = "Click an element in the view to see what it is.";
+  showInfo("");
   status.textContent = `${name}: ${design.shapes.length} elements` +
     (design.skipped ? `, ${design.skipped} not understood` : "") +
     ` (read and drawn in ${((performance.now() - t) / 1000).toFixed(3)} s)`;
@@ -63,6 +63,16 @@ function treeOf(d: Design): Node[] {
     }
     return [...groups.values()];
   };
+  // how many elements each key holds (a group: the sum of its children)
+  const counts = new Map<string, number>();
+  for (const i of d.info.values()) {
+    for (const k of ["L:" + i.layer, "S:" + i.level, "T:" + i.kind + "|" + i.type]) counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  const withCounts = (n: Node): Node => {
+    n.children = n.children.map(withCounts);
+    n.count = n.children.length ? n.children.reduce((s, c) => s + (c.count || 0), 0) : counts.get(n.key) || 0;
+    return n;
+  };
   return [
     {
       key: "P", label: "Parts",
@@ -76,7 +86,7 @@ function treeOf(d: Design): Node[] {
       key: "T", label: "Types",
       children: group([...types], (t) => [t.split("|")[0], t.split("|")[1] || "(no type)"], (t) => "T:" + t, "K:"),
     },
-  ];
+  ].map(withCounts);
 }
 
 function applyFilter() {
@@ -91,13 +101,27 @@ function applyFilter() {
 
 function showInfo(id: string) {
   const i = id ? design?.info.get(id) : undefined;
+  info.replaceChildren();
   if (!i) {
-    info.textContent = "Nothing there.";
+    const p = document.createElement("div");
+    p.className = "empty";
+    p.textContent = id === "" && design ? "Click an element in the view to see what it is." : "Nothing there.";
+    info.append(p);
     return;
   }
-  info.replaceChildren();
-  const title = document.createElement("b");
-  title.textContent = `${i.kind} ${id}`;
-  const lines = [i.type ? `Type: ${i.type}` : "", `Layer: ${i.layer} · ${i.level}`, i.size].filter(Boolean);
-  info.append(title, ...lines.flatMap((l) => [document.createElement("br"), l]));
+  const name = document.createElement("div");
+  name.className = "name";
+  const swatch = document.createElement("span");
+  swatch.className = "swatch";
+  swatch.style.background = viewer.colorOf(id);
+  name.append(swatch, `${i.kind} ${id}`);
+  const dl = document.createElement("dl");
+  for (const [k, v] of [["Type", i.type], ["Layer", i.layer], ["Storey", i.level], ["Size", i.size]]) {
+    if (!v) continue;
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = k;
+    dd.textContent = v;
+    dl.append(dt, dd);
+  }
+  info.append(name, dl);
 }

@@ -1,21 +1,89 @@
+/* Follows the system's light or dark mode. Every colour is a variable here; the 3D view reads the same ones
+   (viewer.ts, theme()). */
+:root {
+  color-scheme: light;
+  --bg: #f3f5f7;
+  --panel: #ffffff;
+  --panel-2: #f7f9fb;
+  --line: #d5dce4;
+  --ink: #1d242d;
+  --muted: #637081;
+  --accent: #e07a1f;
+  --hover: #eef2f6;
+  --view-top: #f4f6f9;
+  --view-bottom: #dfe5ec;
+  --grid-major: #a3adb8;
+  --grid-minor: #d0d7df;
+  --edge: #3a414a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #1b1e22;
+    --panel: #24282d;
+    --panel-2: #2a2f35;
+    --line: #3a4048;
+    --ink: #e4e8ec;
+    --muted: #9aa5b1;
+    --accent: #ff9a3d;
+    --hover: #2f353c;
+    --view-top: #2c3238;
+    --view-bottom: #191c20;
+    --grid-major: #4d5660;
+    --grid-minor: #343a41;
+    --edge: #15181b;
+  }
+}
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { display: flex; flex-direction: column; font: 15px/1.4 system-ui, sans-serif; color: #1b2430; padding: 8px; gap: 8px; }
-.bar { display: flex; align-items: center; gap: 8px; }
+body {
+  display: flex; flex-direction: column; gap: 8px; padding: 8px;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--bg); color: var(--ink);
+}
+.bar { display: flex; align-items: center; gap: 8px; padding: 2px 4px; }
 .bar .title { flex: 1; }
-.bar select { width: 20em; padding: 4px; font: inherit; }
-.bar button { padding: 4px 12px; font: inherit; }
+.bar .title b { font-weight: 600; }
+.bar .title span { color: var(--muted); }
+select, button {
+  font: inherit; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px;
+}
+select { width: 18em; }
+button { cursor: pointer; }
+button:hover, select:hover { border-color: var(--muted); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
 .body { flex: 1; display: flex; gap: 8px; min-height: 0; }
-.view { flex: 1; min-width: 0; position: relative; overflow: hidden; }
-.side { width: 24em; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
-.tree-box { flex: 1; min-height: 0; overflow: auto; border: 1px solid #b9c3cf; padding: 4px; }
-.info { height: 8em; }
-.help { color: #5b6878; }
-.status { min-height: 1.4em; }
+.view {
+  flex: 1; min-width: 0; position: relative; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 8px;
+}
+.side { width: 22em; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; min-height: 0; }
+.panel h2 {
+  margin: 0; padding: 8px 12px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--muted); border-bottom: 1px solid var(--line);
+}
+.panel.grow { flex: 1; }
+.tree-box { flex: 1; min-height: 0; overflow: auto; padding: 6px 4px; }
+.info { padding: 10px 12px; min-height: 9em; }
+.info .empty { color: var(--muted); }
+.info .name { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.info .swatch { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); }
+.info dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; }
+.info dt { color: var(--muted); }
+.info dd { margin: 0; }
+.help { color: var(--muted); font-size: 12px; padding: 0 4px; }
+.status { min-height: 1.4em; color: var(--muted); padding: 0 4px; font-variant-numeric: tabular-nums; }
+
 ul.tree, ul.tree ul { list-style: none; margin: 0; padding: 0; }
-ul.tree ul { padding-left: 1.2em; }
-.tree-line { display: flex; align-items: center; gap: 4px; padding: 1px 0; }
-.tree-line:hover { background: #f0f3f6; }
-.tree-arrow { width: 1.4em; border: 0; background: none; cursor: pointer; padding: 0; font-size: 0.9em; color: #5b6878; }
+ul.tree ul { padding-left: 18px; }
+.tree-line { display: flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: 4px; }
+.tree-line:hover { background: var(--hover); }
+.tree-arrow { width: 18px; border: 0; background: none; padding: 0; color: var(--muted); font-size: 10px; cursor: pointer; }
 .tree-arrow:disabled { cursor: default; }
-.tree-line label { cursor: pointer; }
+.tree-line input { accent-color: var(--accent); margin: 0 2px; }
+.tree-line label { cursor: pointer; flex: 1; }
+.tree-line .count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tree > li > .tree-line > label { font-weight: 600; }

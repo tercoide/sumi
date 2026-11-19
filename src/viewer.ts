@@ -5,7 +5,31 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { Shape } from "./design";
 
-const PICKED = new THREE.Color("#ff8a1f");
+/** The page's colours (style.css), so the 3D view follows light and dark mode */
+function theme() {
+  const css = getComputedStyle(document.documentElement);
+  const get = (name: string) => css.getPropertyValue(name).trim();
+  return {
+    top: get("--view-top"), bottom: get("--view-bottom"), gridMajor: get("--grid-major"),
+    gridMinor: get("--grid-minor"), edge: get("--edge"), picked: get("--accent"),
+  };
+}
+
+/** A vertical gradient for the background, as a texture */
+function sky(top: string, bottom: string) {
+  const c = document.createElement("canvas");
+  c.width = 2;
+  c.height = 256;
+  const g = c.getContext("2d")!;
+  const grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, top);
+  grad.addColorStop(1, bottom);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 2, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 
 export class Viewer {
   private scene = new THREE.Scene();
@@ -14,12 +38,17 @@ export class Viewer {
   private controls: OrbitControls;
   private model = new THREE.Group();
   private grid: THREE.GridHelper | null = null;
+  private gridSize = 10;
   private byId = new Map<string, THREE.Mesh>();
   private picked: string | null = null;
+  private colors = theme();
+  private edges = new THREE.LineBasicMaterial({ color: this.colors.edge });
 
   /** onPick gets the id of the element clicked, or "" for nothing */
   constructor(private host: HTMLElement, private onPick: (id: string) => void) {
-    this.scene.background = new THREE.Color("#eef1f4");
+    this.scene.background = sky(this.colors.top, this.colors.bottom);
+    // follow the system when it switches between light and dark
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.restyle());
     this.scene.add(new THREE.HemisphereLight("#ffffff", "#8a8070", 1.6));
     const sun = new THREE.DirectionalLight("#ffffff", 1.8);
     sun.position.set(30, 50, 20);
@@ -73,11 +102,10 @@ export class Viewer {
   show(shapes: Shape[]) {
     for (const o of [...this.model.children]) {
       this.model.remove(o);
-      o.traverse((x: any) => { x.geometry?.dispose(); x.material?.dispose(); });
+      o.traverse((x: any) => { x.geometry?.dispose(); if (x.material !== this.edges) x.material?.dispose(); });
     }
     this.byId.clear();
     this.picked = null;
-    const edges = new THREE.LineBasicMaterial({ color: "#3a414a" });
     for (const s of shapes) {
       let g: THREE.BufferGeometry;
       try {
@@ -91,7 +119,7 @@ export class Viewer {
         polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
       }));
       mesh.userData = { id: s.id, color: s.color };
-      mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edges));   // its edges go with it
+      mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), this.edges));   // its edges go with it
       this.model.add(mesh);
       this.byId.set(s.id, mesh);
     }
@@ -109,7 +137,27 @@ export class Viewer {
     if (old) (old.material as THREE.MeshStandardMaterial).color.set(old.userData.color);
     this.picked = id || null;
     const now = id ? this.byId.get(id) : undefined;
-    if (now) (now.material as THREE.MeshStandardMaterial).color.copy(PICKED);
+    if (now) (now.material as THREE.MeshStandardMaterial).color.set(this.colors.picked);
+  }
+
+  /** The colour of an element (to show beside its name) */
+  colorOf(id: string) {
+    return (this.byId.get(id)?.userData.color as string) || "";
+  }
+
+  private restyle() {
+    this.colors = theme();
+    (this.scene.background as THREE.Texture)?.dispose();
+    this.scene.background = sky(this.colors.top, this.colors.bottom);
+    this.edges.color.set(this.colors.edge);
+    if (this.picked) this.select(this.picked);
+    if (this.grid) {
+      const keep = this.grid.position.clone();
+      this.scene.remove(this.grid);
+      this.grid = new THREE.GridHelper(this.gridSize, this.gridSize, this.colors.gridMajor, this.colors.gridMinor);
+      this.grid.position.copy(keep);
+      this.scene.add(this.grid);
+    }
   }
 
   fit() {
@@ -117,7 +165,8 @@ export class Viewer {
     if (box.isEmpty()) return;
     if (this.grid) this.scene.remove(this.grid);
     const size = Math.max(10, Math.ceil(Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * 1.5));
-    this.grid = new THREE.GridHelper(size, size, "#9aa3ad", "#d3d8de");
+    this.gridSize = size;
+    this.grid = new THREE.GridHelper(size, size, this.colors.gridMajor, this.colors.gridMinor);
     const c = box.getCenter(new THREE.Vector3());
     this.grid.position.set(c.x, box.min.y - 0.01, c.z);
     this.scene.add(this.grid);
