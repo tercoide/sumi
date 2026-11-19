@@ -1,6 +1,6 @@
 # designer-web-test-ts
 
-**The start of sumi-designer's web viewer** (TypeScript chosen 2026-11-19). Began as a test (2026-11-19): the same sumi-designer web viewer as `~/sumi-suite/designer-web-test`
+**The start of sumi-designer's web viewer** (TypeScript chosen 2026-11-19). Began as a test (2026-11-19): the same sumi-designer web viewer as `~/sumi-suite/old/designer-web-test`
 (Gambas web), written in TypeScript, so the user can compare the two before deciding (they don't know TypeScript).
 Same designs, same shapes (`src/design.ts` follows Gambas's `Design.module` rule by rule), same 3D drawing,
 same filter tree (parts, storeys, types), same picking. Read-only, as decided for the designer's web part.
