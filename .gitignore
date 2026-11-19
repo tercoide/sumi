@@ -1,3 +1,15 @@
 node_modules/
 data/
 dist/
+
+# Core dumps
+core
+core.*
+
+# Reference material kept out of the repository
+licita2003.xls
+licita-macros.txt
+frm*.txt
+starting.txt
+answers*.txt
+questions-*.txt

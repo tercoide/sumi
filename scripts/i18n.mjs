@@ -1,5 +1,5 @@
 // The Spanish of the web version: every text written tr("...") in src/ and client/src/ is looked up in the
-// Gambas version's translation (../.lang/es.po) and in the web's own (i18n/es.po), and the catalog
+// Gambas version's translation (i18n/gambas-es.po, a frozen copy of its .lang/es.po) and in the web's own (i18n/es.po), and the catalog
 // src/i18n/es.json is written with what is used. Texts with no Spanish are added to i18n/es.po with an empty
 // msgstr and listed: fill them in and run it again (npm run i18n) until it says 0. npm test fails while any
 // text has no Spanish.
@@ -79,7 +79,7 @@ export function usedTexts() {
 }
 
 export function build() {
-  const gambas = readPo(path.join(web, "../.lang/es.po"));
+  const gambas = readPo(path.join(web, "i18n/gambas-es.po"));
   const ownFile = path.join(web, "i18n/es.po");
   const own = readPo(ownFile);
   const catalog = {};
@@ -93,7 +93,7 @@ export function build() {
   const add = missing.filter((t) => !own.has(t));
   if (add.length) {
     fs.mkdirSync(path.dirname(ownFile), { recursive: true });
-    let text = fs.existsSync(ownFile) ? fs.readFileSync(ownFile, "utf8") : "# The Spanish of the web version's own texts (those not in ../.lang/es.po). npm run i18n\n\n";
+    let text = fs.existsSync(ownFile) ? fs.readFileSync(ownFile, "utf8") : "# The Spanish of the web version's own texts (those not in i18n/gambas-es.po). npm run i18n\n\n";
     for (const t of add) text += `msgid ${quote(t)}\nmsgstr ""\n\n`;
     fs.writeFileSync(ownFile, text);
   }

@@ -1,4 +1,4 @@
-# The Spanish of the web version's own texts (those not in ../.lang/es.po). npm run i18n
+# The Spanish of the web version's own texts (those not in i18n/gambas-es.po). npm run i18n
 
 msgid "The project has no field &1 (or a bad value)."
 msgstr "El proyecto no tiene el campo &1 (o el valor no sirve)."
