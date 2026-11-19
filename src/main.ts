@@ -11,6 +11,12 @@ import {
   exportBcf, guid, importBcf, loadNotes, now, PRIORITIES, saveNote, STATUS_COLORS, STATUSES, TYPES, type Note,
 } from "./notes";
 
+// Two ways to run: on its own (the designs in its data folder: /api/designs, /api/notes/<design>), or inside
+// sumi-contract's server, the CDE, at /viewer/?project=<id>: the project's published design versions and its notes.
+const cde = new URLSearchParams(location.search).get("project");
+const designUrl = (name: string) => (cde ? `/api/projects/${cde}/designs/${name}` : "/api/designs/" + encodeURIComponent(name));
+const notesUrl = (name: string) => (cde ? `/api/projects/${cde}/notes` : "/api/notes/" + encodeURIComponent(name));
+
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, any> = {}, ...kids: (globalThis.Node | string)[]) {
   const e = document.createElement(tag);
@@ -66,15 +72,49 @@ plan.onPin = (id) => showNote(id, true);
 start();
 
 async function start() {
+  if (cde) return startCde();
   const names: string[] = await (await fetch("/api/designs")).json();
   for (const n of names) fileSelect.add(new Option(n, n));
   if (names.length) open(names[0]);
   else stats.textContent = "No .designer-proj files in the data folder.";
 }
 
+/** In the CDE: the project's versions, newest first; a new one can be published (until sumi-designer does it) */
+async function startCde(pick = "") {
+  const r = await fetch(`/api/projects/${cde}/designs`);
+  if (!r.ok) {
+    stats.textContent = "This project isn't on the server (or you can't see it).";
+    return;
+  }
+  const { versions, project } = (await r.json()) as { versions: any[]; project: string };
+  document.title = `${project || "Untitled"}: design viewer`;
+  const brand = document.querySelector(".toolbar .brand")!;
+  brand.replaceChildren(h("b", {}, project || "Untitled"), " · design");
+  fileSelect.replaceChildren(...[...versions].reverse().map((v) =>
+    new Option(`v${v.version} · ${v.date.slice(0, 10)}${v.comment ? " · " + v.comment : ""}`, String(v.version))));
+  const publish = h("label", { class: "tool", title: "Publish a new version of the design (a .designer-proj from sumi-designer)" }, "Publish…");
+  const input = h("input", { type: "file", accept: ".designer-proj", hidden: true }) as HTMLInputElement;
+  publish.append(input);
+  input.addEventListener("change", async () => {
+    const f = input.files?.[0];
+    if (!f) return;
+    const comment = prompt("What changed in this version?", "") ?? "";
+    const x = await fetch(`/api/projects/${cde}/designs?name=${encodeURIComponent(f.name)}&comment=${encodeURIComponent(comment)}`, { method: "POST", body: await f.text() });
+    const res = await x.json();
+    if (!x.ok) stats.textContent = res.error || "Not published.";
+    else startCde(String(res.version));
+  });
+  if (!document.querySelector(".toolbar label.publish")) {
+    publish.classList.add("publish");
+    fileSelect.after(publish);
+  }
+  if (versions.length) open(pick || String(versions.at(-1).version));
+  else stats.textContent = "This project has no published design yet: Publish… sends one (a .designer-proj).";
+}
+
 async function open(name: string) {
   try {
-    const file = await (await fetch("/api/designs/" + encodeURIComponent(name))).json();
+    const file = await (await fetch(designUrl(name))).json();
     design = readDesign(name, file);
   } catch (err) {
     stats.textContent = `${name}: ${(err as Error).message}`;
@@ -84,7 +124,8 @@ async function open(name: string) {
   tree.build(treeOf(design));
   storeySelect.replaceChildren(...design.levels.map((l) => new Option(l, l)));
   selected = "";
-  notes = await loadNotes(name);
+  fileSelect.value = name;
+  notes = await loadNotes(notesUrl(name));
   applyFilter();
   showProperties("");
   listNotes();
@@ -283,7 +324,7 @@ function newNote(element: string, point: Vec) {
       },
     };
     try {
-      await saveNote(design.name, note);
+      await saveNote(notesUrl(design.name), note);
     } catch (err) {
       $("noteWhere").textContent = "The note wasn't saved: " + (err as Error).message;
       return;
@@ -360,7 +401,7 @@ async function update(n: Note, change: () => void) {
   n.modified = now();
   n.modifiedBy = you.value.trim() || "(no name)";
   try {
-    await saveNote(design.name, n);
+    await saveNote(notesUrl(design.name), n);
   } catch (err) {
     Object.assign(n, JSON.parse(before));
     stats.textContent = "Not saved: " + (err as Error).message;
@@ -417,7 +458,7 @@ async function importNotes(file: File | undefined) {
   for (const n of incoming) {
     if (!n.point && n.element) n.point = centerOf(n.element);
     if (!n.viewpoint.storey && n.point) n.viewpoint.storey = storeyOf(n.point[1]);
-    await saveNote(design.name, n);
+    await saveNote(notesUrl(design.name), n);
     const i = notes.findIndex((x) => x.guid === n.guid);
     if (i >= 0) notes[i] = n;
     else notes.push(n);
@@ -441,7 +482,7 @@ function showStats() {
   const open = notes.filter((n) => n.status === "Open" || n.status === "In progress").length;
   const sel = selected ? design.info.get(selected) : undefined;
   const parts: [string, string][] = [
-    ["", design.name],
+    ["", cde ? "v" + design.name : design.name],
     ["Shown ", `${shown.size} of ${design.shapes.length}`],
     ["Concrete ", `${concrete.toFixed(2)} m³`],
     ["Walls ", `${walls.toFixed(1)} m²`],

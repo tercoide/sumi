@@ -23,6 +23,12 @@ same filter tree (parts, storeys, types), same picking. Read-only, as decided fo
   MIT): elements as `AuthoringToolId` until the designer has IFC GUIDs; BCF is Z up, the design Y up (converted).
 - "You": the author's name, kept in the browser until there are logins.
 
+- **Inside the CDE** (2026-11-19): built with `base: "./"`, sumi-contract's server serves `dist/` at
+  `/viewer/?project=<id>`; then the list is the project's published versions (`/api/projects/<id>/designs`),
+  **Publish…** uploads a new one, and notes go to `/api/projects/<id>/notes` (one list per project). Without
+  `?project=` it works on its own as before (`npm start`, port 8072). After changing it: `npx vite build` so
+  sumi-contract serves the new one.
+
 ## How it's made
 - Everything runs in the browser: the server (Vite, `vite.config.ts`) only lists and hands out the design files
   (`/api/designs`, `/api/designs/<name>`; only names from the list).

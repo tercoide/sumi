@@ -59,13 +59,14 @@ export const now = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
 
 // ---- the server
 
-export async function loadNotes(design: string): Promise<Note[]> {
-  const r = await fetch("/api/notes/" + encodeURIComponent(design));
+/** where = the notes' address: /api/notes/<design> here, /api/projects/<id>/notes in sumi-contract (the CDE) */
+export async function loadNotes(where: string): Promise<Note[]> {
+  const r = await fetch(where);
   return r.ok ? r.json() : [];
 }
 
-export async function saveNote(design: string, note: Note) {
-  const r = await fetch(`/api/notes/${encodeURIComponent(design)}/${note.guid}`, {
+export async function saveNote(where: string, note: Note) {
+  const r = await fetch(`${where}/${note.guid}`, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(note),
   });
   if (!r.ok) throw new Error(await r.text());

@@ -90,6 +90,7 @@ const designsPlugin: Plugin = {
 };
 
 export default defineConfig({
+  base: "./",          // the built page works from any folder: sumi-contract serves it at /viewer/
   plugins: [designsPlugin],
   server: { host: "localhost" },
   preview: { host: "localhost" },
