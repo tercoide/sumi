@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Num, Text } from "../fields.tsx";
 import { fmt, parseNum, qty, tr } from "../tr.ts";
 import { useCommand, useWork } from "../work.ts";
+import { projectAccept, projectText } from "../projfile.ts";
 
 export function BudgetTab() {
   const w = useWork();
@@ -176,7 +177,8 @@ function DesignPanel() {
   const [report, setReport] = useState<string[] | null>(null);
   const load = async (f: File | undefined) => {
     if (!f) return;
-    await w.run("design.load", { name: f.name, text: await f.text() });
+    // also compressed (.designer-projz) or packed (.designer-projx): unpacked here, the server takes the JSON
+    await w.run("design.load", { name: f.name, text: await projectText(await f.arrayBuffer()) });
   };
   const sync = async () => {
     const r = await w.run("design.sync");
@@ -196,7 +198,7 @@ function DesignPanel() {
         </button>
         <label className="button">
           {tr("Load a sumi-designer file...")}
-          <input type="file" accept=".designer-proj,application/json" hidden onChange={(e) => load(e.target.files?.[0])} />
+          <input type="file" accept={projectAccept + ",application/json"} hidden onChange={(e) => load(e.target.files?.[0])} />
         </label>
         {rows?.ok && (
           <>
