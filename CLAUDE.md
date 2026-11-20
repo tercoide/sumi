@@ -8,6 +8,8 @@ same filter tree (parts, storeys, types), same picking. Read-only, as decided fo
 ## Running it
 `npm install` once, then `npm start` (checks the types, builds, serves on http://localhost:8072), or `npm run dev`
 (live reload while changing the code). Designs: `data/*.designer-proj` (gitignored: the user's files) or `SUMI_DESIGNS`.
+Also `.designer-projz` (gzip) and `.designer-projx` (tar.gz package): `src/projfile.ts` unpacks them in the browser
+(also for Publish, which sends the JSON); its twin is sumi-contract-web's `client/src/projfile.ts`.
 
 ## What it does (2026-11-19)
 - Laid out as the app (the user's request): tools on top (design, 3D / Plan + storey, Fit Top Front Side, + Note,

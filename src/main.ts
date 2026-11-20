@@ -4,6 +4,7 @@
 
 import "./style.css";
 import { readDesign, type Design, type Vec } from "./design";
+import { projectAccept, projectText } from "./projfile";
 import { Viewer, type Pin, type Preset } from "./viewer";
 import { Plan } from "./plan";
 import { CheckTree, type Node } from "./tree";
@@ -77,7 +78,7 @@ async function start() {
   const names: string[] = await (await fetch("/api/designs")).json();
   for (const n of names) fileSelect.add(new Option(n, n));
   if (names.length) open(names[0]);
-  else stats.textContent = "No .designer-proj files in the data folder.";
+  else stats.textContent = "No .designer-proj (or .designer-projz, .designer-projx) files in the data folder.";
 }
 
 /** In the CDE: the project's versions, newest first; a new one can be published (until sumi-designer does it) */
@@ -98,13 +99,13 @@ async function startCde(pick = "") {
   fileSelect.replaceChildren(...[...versions].reverse().map((v) =>
     new Option(`v${v.version} · ${v.date.slice(0, 10)}${v.comment ? " · " + v.comment : ""}`, String(v.version))));
   const publish = h("label", { class: "tool", title: "Publish a new version of the design (a .designer-proj from sumi-designer)" }, "Publish…");
-  const input = h("input", { type: "file", accept: ".designer-proj", hidden: true }) as HTMLInputElement;
+  const input = h("input", { type: "file", accept: projectAccept, hidden: true }) as HTMLInputElement;
   publish.append(input);
   input.addEventListener("change", async () => {
     const f = input.files?.[0];
     if (!f) return;
     const comment = prompt("What changed in this version?", "") ?? "";
-    const x = await fetch(`/api/projects/${cde}/designs?name=${encodeURIComponent(f.name)}&comment=${encodeURIComponent(comment)}`, { method: "POST", body: await f.text() });
+    const x = await fetch(`/api/projects/${cde}/designs?name=${encodeURIComponent(f.name)}&comment=${encodeURIComponent(comment)}`, { method: "POST", body: await projectText(await f.arrayBuffer()) });
     const res = await x.json();
     if (!x.ok) stats.textContent = res.error || "Not published.";
     else startCde(String(res.version));
@@ -120,7 +121,7 @@ async function startCde(pick = "") {
 
 async function open(name: string) {
   try {
-    const file = await (await fetch(designUrl(name))).json();
+    const file = JSON.parse(await projectText(await (await fetch(designUrl(name))).arrayBuffer()));
     design = readDesign(name, file);
   } catch (err) {
     stats.textContent = `${name}: ${(err as Error).message}`;

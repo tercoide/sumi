@@ -1,7 +1,8 @@
 // The server side of the test: Vite serves the page, and this plugin adds two addresses that hand out the
 // designs as they are (the browser does all the work):
-//   /api/designs          the list of .designer-proj files in data/ (or SUMI_DESIGNS)
-//   /api/designs/<name>   one file's text
+//   /api/designs          the list of .designer-proj files in data/ (or SUMI_DESIGNS), also compressed (.designer-projz)
+//                         or packed (.designer-projx); the browser unpacks them (src/projfile.ts)
+//   /api/designs/<name>   one file, as it is
 //   /api/notes/<name>          GET: the design's review notes (BCF topics, src/notes.ts)
 //   /api/notes/<name>/<guid>   PUT: adds or replaces one note
 // Notes are kept in <folder>/notes/<name>.json.
@@ -15,6 +16,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 const folder = resolve(process.env.SUMI_DESIGNS || "data");
 
 const notesFile = (name: string) => join(folder, "notes", name + ".json");
+
+/** The design files in the folder, by name without the extension (a plain one wins over its compressed twin) */
+function designFiles(): Map<string, string> {
+  const files = readdirSync(folder).filter((f) => /\.designer-proj[zx]?$/.test(f)).sort().reverse();
+  return new Map(files.map((f) => [f.replace(/\.designer-proj[zx]?$/, ""), f] as [string, string]));
+}
 
 function readNotes(name: string): any[] {
   const f = notesFile(name);
@@ -62,25 +69,25 @@ function notes(req: IncomingMessage, res: ServerResponse, url: string, names: st
 function designs(req: IncomingMessage, res: ServerResponse, next: () => void) {
   const url = decodeURIComponent((req.url || "").split("?")[0]);
   if (url.startsWith("/api/notes/")) {
-    const names = readdirSync(folder).filter((f) => f.endsWith(".designer-proj")).map((f) => f.replace(/\.designer-proj$/, ""));
-    return notes(req, res, url, names);
+    return notes(req, res, url, [...designFiles().keys()]);
   }
   if (!url.startsWith("/api/designs")) return next();
-  const files = readdirSync(folder).filter((f) => f.endsWith(".designer-proj")).sort();
+  const files = designFiles();
   if (url === "/api/designs") {
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(files.map((f) => f.replace(/\.designer-proj$/, ""))));
+    res.end(JSON.stringify([...files.keys()].sort()));
     return;
   }
   const name = url.slice("/api/designs/".length);
   // only a name from the list: nothing else on the disk can be asked for
-  if (!files.includes(name + ".designer-proj")) {
+  const file = files.get(name);
+  if (!file) {
     res.statusCode = 404;
     res.end("No such design");
     return;
   }
-  res.setHeader("Content-Type", "application/json");
-  res.end(readFileSync(join(folder, name + ".designer-proj")));
+  res.setHeader("Content-Type", file.endsWith(".designer-proj") ? "application/json" : "application/octet-stream");
+  res.end(readFileSync(join(folder, file)));
 }
 
 const designsPlugin: Plugin = {
