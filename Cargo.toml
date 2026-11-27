@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = ["crates/e3d-core", "crates/e3d-solver", "crates/e3d-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+authors = ["Ing Martin P Cristia"]

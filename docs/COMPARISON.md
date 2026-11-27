@@ -1,0 +1,120 @@
+# Comparing Gambas and Rust estru3D
+
+Both programs stay in use and are compared on the same files.
+
+## Two modes
+
+* **Fixed (default).** Rust does what estru3D is meant to do. Known Gambas
+  bugs are corrected (list: `e3d fixes`, and the R/F ids below), so the
+  comparison shows *where Gambas has to be fixed*. Gambas is fixed only after
+  that comparison.
+* **`--gambas-compat`.** Rust reproduces the Gambas program bugs included. Use
+  it to check that every difference seen in fixed mode comes from a listed
+  fix and not from a porting error: compat results must match Gambas to
+  ~1e-14.
+
+Workflow for a file: compare fixed vs Gambas (expect differences), compat vs
+Gambas (expect none). Once Gambas is fixed, fixed vs Gambas must match.
+
+## Workflow
+
+```sh
+# Rust
+cd rust
+cargo run -q -p e3d-cli -- dump "../Examples/test-APP93.ce5" > /tmp/rust-model.txt
+cargo run -q -p e3d-cli -- calc "../Examples/test-APP93.ce5" > /tmp/rust-results.txt
+
+# Gambas (needs the hook below and a compilable project)
+gbc3 -a /home/martin/estru3d
+gbx3 /home/martin/estru3d -- --dump "Examples/test-APP93.ce5" /tmp/gambas-model.txt /tmp/gambas-results.txt
+
+python3 rust/tools/compare.py /tmp/gambas-model.txt /tmp/rust-model.txt
+python3 rust/tools/compare.py /tmp/gambas-results.txt /tmp/rust-results.txt --rtol 1e-12
+```
+
+Gambas hook in `e3d.main()`, after `config.Load()` and before `fmain.Show`
+(not applied yet):
+
+```vb
+If Application.Args.Count >= 4 And If Application.Args[1] = "--dump" Then
+    Comparar.Batch(Application.Args[2], Application.Args[3], IIf(Application.Args.Count >= 5, Application.Args[4], ""))
+    Quit
+Endif
+```
+
+`e3d calc` options: `--state n`, `--solver band|gauss`, `--gambas-compat`,
+`--no-sections`. `e3d fixes` lists the corrected behaviours.
+
+## Dump format (shared)
+
+Tab separated, one record per line, nodes then bars in collection order.
+
+| Record | Fields |
+|---|---|
+| `NODE`  | handle, x, y, z |
+| `SUPP`  | node, rx, ry, rz, rmx, rmy, rmz |
+| `NLOAD` | node, state, fx, fy, fz, mx, my, mz |
+| `BAR`   | handle, ni, nf, releases, material, section, area, Ip, Iy, Iz |
+| `BLOAD` | bar, state, type, px, py, pz, a, b, c |
+
+Results, for every load state 1..20 that has loads:
+
+| Record | Fields |
+|---|---|
+| `DISP` | state, node, dx, dy, dz, rx, ry, rz |
+| `REAC` | state, node, fx, fy, fz, mx, my, mz (nodes with supports) |
+| `ENDF` | state, bar, start n qy qz t my mz, end n qy qz t my mz (local axes, `EsfExtBar`) |
+| `SECT` | state, bar, solicitation 1..6 (N Qy Qz T My Mz), 26 values (`EsfSec`) |
+
+Gambas prints 15 significant digits (`CStr`), Rust prints full precision, so
+text comparison is good to ~1e-14; bit-for-bit checks would need a binary
+dump.
+
+## Known Gambas behaviours
+
+Reader items marked **R1/R2** and solver items **F1–F4** are corrected in
+fixed mode and reproduced with `--gambas-compat`. The rest are reproduced in
+both modes (design decisions or not yet confirmed as bugs).
+
+| # | Behaviour | Where | Rust |
+|---|---|---|---|
+| 1 | Loader chosen by **extension**: `.ce5` → `cargar5` even for v6 files (fields shift by one → wrong geometry). From the Open dialog `archivo` is empty, so `cargar6` is always used and v5 files are rejected. | `FMain.abrirProyecto` | dispatches on magic line; `Comparar.Batch` does the same |
+| 2 | `cargar5` raises a runtime error on `nLoad` (`nudou[...]`), `Beam` (Add without key), `Slab` (`losasAdd` missing), `Wall` (`AddStruct` on a Collection). | `e3d.cargar5` | loads them, emits a warning |
+| 3 | Duplicate keys in a Collection replace the element in place. Material library collapses to 5 entries: Unitario (slot 4), Acero_ADN420, Hormigon_H21, Hard_Wood, `<unnamed>` (slot 20). | gb runtime, `mats_load2` | reproduced |
+| 4 | Material lookup: name → handle → first. v6 slabs: name → first. Spaces in names become `_`. | `cargar5/6` | reproduced |
+| 5 | Section lookup by name among sections read *so far*, else first. In v5 files every bar gets the first section ("unitaria"). | `GetSeccionByName` | **R1** fixed: resolved after reading, by name, then key ("1", "2"...), then first |
+| 5b | Old v6 files (e.g. `calculo1.ce5`) have a handle column in `Shape` lines; Gambas reads the name as "0" and the area as empty. | `cargar6` | **R2** fixed: column skipped when the `lShapes` header says "handle" |
+| 6 | `,` is replaced by `.` in every field, text included. Missing fields read as `"0"`. | `Utils.GetParam` | reproduced |
+| 7 | Bar loads are `Single` (f32). | `ClsCargaBarra` | stored f64; `BarLoad::as_gambas_single()` for exact comparison |
+| 8 | Material E/G are scaled with unit factors computed in `PonerEnCero` **before** the file is read, i.e. with the previous project's units (metr/kilo in a fresh session). A file in tons gets E in kilo/m2: results off by 1000. Opening the same file twice in one session can give different results. | `PonerEnCero`, `mats_load2` | **F1** fixed: file's units; compat: metr/kilo (fresh session) |
+| 10 | A new `Model` already holds section "unitaria" (A = I = W = 1); it is the "first section" every unmatched bar falls back to. | `Model._New` | reproduced |
+| 9 | `factorANG` is never reset (0 in a new struct); "grad" uses 180/3.141567. | `calcular_factores` | starts at 1; flagged |
+
+## Solver (phase 2)
+
+`e3d-solver` is a literal port of `clc.module` and the Gambas solver in
+`matrix8.module` (`solucionarXgaussBanda2`, `solucionarXgauss`). `libmatrix8`
+(C) is no longer used by estru3D and is not ported. Same operation order,
+same 12x12 work matrices, `x^n` by multiplication for -4..4 (as gbx does),
+bar loads and combinations rounded to `Single`.
+
+Gambas behaviours to keep in mind when reading results (F = fixed in the
+default mode, reproduced with `--gambas-compat`):
+
+| # | Behaviour | Where |
+|---|---|---|
+| S1 **F2** | Bandwidth = (max(nf − ni) + 1) × gr counting only **positive** differences. A bar whose start node has a higher index than its end node may fall outside the band and its terms are silently dropped. `e3d calc` warns ("terms fell outside the band"). `error_nimayor` exists but is never checked. | `maxdifnod`, `addBanda` |
+| S2 | Supports by penalty: diagonal × 1e200, so supported displacements come out ~1e-200 instead of 0. Prescribed displacements and springs of `ClsApoyo` are not stored in the file (always 0). | `CondicionesBorde` |
+| S3 **F3** | Point load, bar hinged at one end (restriccion 1 or 2): end shear uses `VecCarBarAux[2]` instead of `[1]` (and `[3]`, always 0, for z). | `GenVecAccBar`, poresppun |
+| S4 **F4** | Uniform load, restriccion 2: both end shears are 5/8 qL (one should be 3/8). | `GenVecAccBar`, poresprep |
+| S5 | Space frame releases are tested with `And`: restriccion 3 behaves as 1 (the `= 3` branch is unreachable); 4, 5, 6 give a zero stiffness matrix. Loads use `=` tests, so 4+ give no equivalent loads. Hinged bars lose their torsional stiffness. | `GenMatPorEsp` |
+| S6 | Load types 23..26 (global partial/temperature/triangular) produce equivalent nodal loads but no section forces. | `EsfenBar` |
+| S7 | Plane frame/truss use the top-left of the 3D rotation; bars pointing to −X get a mirrored local frame (det = −1). Plane trusses keep 3D leftovers in the rotation matrix if z ≠ 0. | `GenMatRot` |
+| S8 | Section forces: moments are linear between the end values plus the simply supported moment of each load; shears are constant plus the load term. | `calcularesfuerzos` |
+| S9 | Structure type <= 0 becomes 1 (plane truss); > 4 is rejected. | `chequeoestructura`, `SetGL` |
+
+### Added in Rust (both modes)
+
+| Id | Check | Why |
+|---|---|---|
+| A1 | Before solving, any node dof with zero stiffness stops the calculation with the node, the dof and the bars at that node (with their releases), e.g. `node 2 has no stiffness for rz. Bars at this node: bar 1 (end node, restriccion 2: hinged here), bar 2 (start node, restriccion 1: hinged here)`. | A zero diagonal always ends in a zero pivot (Gambas: division by zero, no hint). Gambas declares `error_rotulas` but never checks it. |
