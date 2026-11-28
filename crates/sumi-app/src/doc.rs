@@ -19,6 +19,8 @@ pub struct Doc {
     /// One per drawn entity of the main Model; `by_entity[i]` is the item of entity i.
     pub items: Vec<Item>,
     pub by_entity: Vec<Option<usize>>,
+    /// Items by id without the storey of a repeated floor's copy (`id~k` -> id).
+    pub by_base_id: std::collections::HashMap<String, Vec<usize>>,
     /// Sorted by elevation (the index `Item::level` uses).
     pub levels: Vec<Level>,
     /// The plans: one per floor, bottom up, by the floor's first level (index in `levels`).
@@ -102,6 +104,7 @@ impl Doc {
             model,
             items: vec![],
             by_entity: vec![],
+            by_base_id: Default::default(),
             levels,
             plans,
             dirty: false,
@@ -131,6 +134,7 @@ impl Doc {
         for (k, it) in self.items.iter().enumerate() {
             self.by_entity[it.entity] = Some(k);
         }
+        self.index_ids();
     }
 
     /// Rebuilds the items of some entities (changed in place or appended).
@@ -154,6 +158,38 @@ impl Doc {
                 (None, None) => {}
             }
         }
+        self.index_ids();
+    }
+
+    fn index_ids(&mut self) {
+        self.by_base_id.clear();
+        for (k, it) in self.items.iter().enumerate() {
+            let base = it.id.split('~').next().unwrap_or("").to_string();
+            self.by_base_id.entry(base).or_default().push(k);
+        }
+    }
+
+    /// Each room's name and the middle of what it holds on a storey (`Rooms.Center`, `OnLevel`), with its copies
+    /// on repeated floors.
+    pub fn room_labels(&self, level: usize) -> Vec<(String, DVec3)> {
+        let mut out = Vec::new();
+        for r in &self.project.rooms {
+            let mut lo = DVec3::splat(f64::MAX);
+            let mut hi = DVec3::splat(f64::MIN);
+            for m in &r.members {
+                for &k in self.by_base_id.get(m.as_str()).into_iter().flatten() {
+                    let it = &self.items[k];
+                    if it.level == Some(level) {
+                        lo = lo.min(it.lo);
+                        hi = hi.max(it.hi);
+                    }
+                }
+            }
+            if lo.x <= hi.x {
+                out.push((r.name.clone(), (lo + hi) / 2.0));
+            }
+        }
+        out
     }
 
     pub fn bounds(&self, which: impl Fn(&Item) -> bool) -> Option<(DVec3, DVec3)> {

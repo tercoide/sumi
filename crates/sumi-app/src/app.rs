@@ -1059,7 +1059,19 @@ impl App {
     fn overlay(&self, ui: &egui::Ui) {
         let painter = ui.painter().with_clip_rect(self.rect);
         let stroke = egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 170, 40));
-        if let View::Plan(_) = self.view {
+        if let (View::Plan(l), Some(d)) = (self.view, &self.doc) {
+            // the rooms' names, a fixed size on screen
+            for (name, c) in d.room_labels(l) {
+                if let Some(p) = self.to_screen(c) {
+                    painter.text(
+                        p,
+                        egui::Align2::CENTER_CENTER,
+                        name,
+                        egui::FontId::proportional(12.0),
+                        egui::Color32::from_rgb(235, 235, 210),
+                    );
+                }
+            }
             if let Some(o) = self.to_screen(DVec3::ZERO) {
                 let s = egui::Stroke::new(1.0, egui::Color32::from_rgb(200, 60, 60));
                 painter.line_segment([o - egui::vec2(8.0, 0.0), o + egui::vec2(8.0, 0.0)], s);
