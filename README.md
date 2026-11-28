@@ -1,7 +1,6 @@
 # sumi
 Suite de CAD/BIM
 
-
 The sumi suite in Rust, starting with **sumi-designer** (the Gambas program in `../sumi-designer`, whose
 `.hidden/plans/rust-port.md` has the plan and the progress). Linux, Windows and macOS.
 
