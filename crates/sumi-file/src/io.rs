@@ -103,6 +103,7 @@ pub fn load_bytes(bytes: &[u8]) -> Result<(Project, LoadInfo)> {
     let version = data.get("version").and_then(Value::as_i64).unwrap_or(1);
     upgrade::upgrade(&mut data, version);
     let mut project: Project = serde_json::from_value(Value::Object(data))?;
+    upgrade::upgrade_classes(&mut project, version);
     project.version = version;
     Ok((project, LoadInfo { version, kind }))
 }
@@ -201,17 +202,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// The version a save writes. The steps of `Upgrade` that need the classes (10's axes, 33's heights, 46's
-/// parts...) are still Gambas', run when it sees an older version; so an older file keeps its version and
-/// Gambas converts it when it opens it (the JSON-level steps done here are harmless to repeat). From 46 on
-/// nothing is left to convert by version (48 is told by `"data"`), so it is written as the current one.
-/// A newer file keeps its own.
+/// The version a save writes: the current one, since every step of `Upgrade` is done on load (see
+/// [`upgrade`](crate::upgrade)); what is left to Gambas' classes doesn't go by version (the `_deextrude` mark,
+/// the parts from the layers, `"data"`). A newer file keeps its own.
 pub fn written_version(loaded: i64) -> i64 {
-    if (46..=FILE_VERSION).contains(&loaded) {
-        FILE_VERSION
-    } else {
-        loaded
-    }
+    loaded.max(FILE_VERSION)
 }
 
 /// The JSON as `SavePlain` lays it out: one top-level key per line and each entity on its own line,

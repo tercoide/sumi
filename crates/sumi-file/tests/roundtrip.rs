@@ -90,6 +90,15 @@ fn file_value(bytes: &[u8]) -> Value {
     assert!(info.version >= 1);
     let mut v: Map<String, Value> = serde_json::from_slice(bytes).unwrap();
     sumi_file::upgrade::upgrade(&mut v, info.version);
+    if info.version < 33 {
+        // the steps on the classes (old columns' axes, level heights) change what they change
+        let mut q: sumi_file::Project = serde_json::from_value(Value::Object(v)).unwrap();
+        sumi_file::upgrade::upgrade_classes(&mut q, info.version);
+        v = match serde_json::to_value(&q).unwrap() {
+            Value::Object(m) => m,
+            _ => unreachable!(),
+        };
+    }
     if io::written_version(info.version) == sumi_file::FILE_VERSION {
         // a save at the current version writes the elements' arrays as "data", as Gambas does
         for key in ["Models", "Assets"] {
@@ -167,7 +176,7 @@ fn small_project_round_trip() {
     assert_eq!(info.version, 46);
     assert!(!info.is_newer());
     assert_eq!(io::written_version(46), sumi_file::FILE_VERSION);
-    assert_eq!(io::written_version(13), 13); // Gambas still has steps to do on it
+    assert_eq!(io::written_version(13), sumi_file::FILE_VERSION); // every step done on load
     assert_eq!(io::written_version(60), 60);
     let m = p.model().unwrap();
     assert_eq!(m.entities.len(), 3);
@@ -261,8 +270,27 @@ fn old_versions_upgrade() {
 
     let v7 = r#"{"version": 7, "Models": [{"entities": [{"entity": "COLUMN", "pts": [0,0,0,0,3,0]}, {"entity": "MESH", "extrusion": [0,0,-1]}]}]}"#;
     let (p, _) = load_bytes(v7.as_bytes()).unwrap();
-    assert_eq!(p.models[0].entities[0].extra["_oldaxes"], true);
+    // 10: the column in Estru3D's axes (StructMember.UpgradeAxes), its mark gone
+    let c = &p.models[0].entities[0];
+    assert!(!c.extra.contains_key("_oldaxes"));
+    let Some(sumi_file::ElementData::Member(d)) = c.element() else { panic!() };
+    assert!((d.rotation + 90.0).abs() < 1e-9 && d.flip == 1, "{d:?}");
+    // 8: the mark stays for Gambas' DeExtrude
     assert_eq!(p.models[0].entities[1].extra["_deextrude"], true);
+
+    // 33: heights go down, the foundation level goes and its nodes lose it
+    let v30 = r#"{"version": 30,
+      "levels": [{"Name": "F", "Elevation": -1.5, "Height": 0}, {"Name": "L0", "Elevation": 0, "Height": 3},
+                 {"Name": "L1", "Elevation": 3, "Height": 3}, {"Name": "T", "Elevation": 6, "Height": 0}],
+      "floors": [{"Name": "F", "Kind": "foundation", "Levels": ["F"]}, {"Name": "L0", "Kind": "floor", "Levels": ["L0"]},
+                 {"Name": "L1", "Kind": "floor", "Levels": ["L1"]}, {"Name": "T", "Kind": "top", "Levels": ["T"]}],
+      "Models": [{"entities": [{"entity": "NODE", "id": "1", "pts": [0,-1.5,0], "sparam": ["F", ""], "iparam": [1,1,1,1,1,1]}]}]}"#;
+    let (p, _) = load_bytes(v30.as_bytes()).unwrap();
+    let h: Vec<(&str, f64)> = p.levels.iter().map(|l| (l.name.as_str(), l.height)).collect();
+    assert_eq!(h, [("L0", 1.5), ("L1", 3.0), ("T", 3.0)]);
+    assert_eq!(p.floors.iter().map(|f| f.kind.as_str()).collect::<Vec<_>>(), ["floor", "floor", "floor"]);
+    let Some(sumi_file::ElementData::Node(n)) = p.models[0].entities[0].element() else { panic!() };
+    assert_eq!(n.level, "");
 }
 
 #[test]

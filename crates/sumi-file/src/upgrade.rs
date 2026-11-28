@@ -3,12 +3,16 @@
 //! Done here: 3 (Model entities out of their block), 8 (plane marks), 10 (old column axes mark),
 //! 14 (render materials -> textures), 15 (material names; the library fill-in is the caller's, see
 //! [`upgrade_materials`]), 18 (scene ground off), and the old `"p"` points.
-//! Not here, since they need the classes: 10's `StructMember.UpgradeAxes`, 8's `DeExtrude`, 33's
-//! `Floors.UpgradeHeights`, 46's `designer.LoadParts` from the layers, and 48's per-class `FromParams`.
+//! On the typed project after it ([`upgrade_classes`]): 10's `StructMember.UpgradeAxes` and 33's
+//! `Floors.UpgradeHeights`. Left to the classes when the file is read: 8's `DeExtrude` (the `_deextrude` mark stays
+//! in the entity and Gambas applies it at any version), 46's parts (read from the layers, `designer.LoadParts`,
+//! as `parts::Visibility` does) and 48's `FromParams` (`Entity::element`, written as `"data"` on save).
 
 use serde_json::{json, Map, Value};
 
+use crate::data::ElementData;
 use crate::entity::upgrade_points;
+use crate::model::Project;
 
 pub fn upgrade(data: &mut Map<String, Value>, version: i64) {
     // 3: the Model's entities leave its block
@@ -182,4 +186,146 @@ fn entities_mut(c: &mut Map<String, Value>) -> impl Iterator<Item = &mut Map<Str
         .into_iter()
         .flatten()
         .filter_map(Value::as_object_mut)
+}
+
+/// The steps of `Upgrade` that Gambas runs on the loaded classes, here on the typed project, so a file of any
+/// older version is written as the current one:
+/// * 10 (`StructMember.UpgradeAxes`): a COLUMN marked `_oldaxes` gets its rotation in Estru3D's axes, and its
+///   section flipped unless the shape is symmetric;
+/// * 33 (`Floors.UpgradeHeights`, `ClearLostLevels`): a level's height goes down to the level below, the
+///   foundation levels go (the lowest level reaching the deepest of them) and their nodes are left without level.
+pub fn upgrade_classes(p: &mut Project, version: i64) {
+    if version < 10 {
+        let shapes: std::collections::HashMap<String, String> =
+            p.sections.iter().map(|s| (s.name.clone(), s.shape.clone())).collect();
+        for m in &mut p.models {
+            for e in &mut m.entities {
+                if e.extra.remove("_oldaxes").is_none() || e.entity != "COLUMN" {
+                    continue;
+                }
+                let pts: Vec<[f64; 3]> = e.points().collect();
+                let Some(ElementData::Member(mut d)) = e.element() else { continue };
+                if pts.len() < 2 {
+                    continue;
+                }
+                let Some((rotation, keep_flip)) = old_axes(pts[0], pts[1], d.rotation, shapes.get(&d.section)) else {
+                    continue;
+                };
+                d.rotation = rotation;
+                if !keep_flip {
+                    d.flip = if d.flip != 0 { 0 } else { 1 };
+                }
+                e.set_element(&ElementData::Member(d));
+            }
+        }
+    }
+    if version < 33 {
+        upgrade_heights(p);
+    }
+}
+
+/// The new rotation, and whether the flip stays (`UpgradeAxes`): the old x of the section with no rotation was
+/// u = Y × axis (X on a vertical member) turned toward axis × u, and the section was seen from the other side.
+fn old_axes(a: [f64; 3], b: [f64; 3], rotation: f64, shape: Option<&String>) -> Option<(f64, bool)> {
+    let sub = |p: [f64; 3], q: [f64; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+    let cross = |p: [f64; 3], q: [f64; 3]| {
+        [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]
+    };
+    let dot = |p: [f64; 3], q: [f64; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+    let unit = |p: [f64; 3]| {
+        let l = dot(p, p).sqrt();
+        (l > 0.0).then(|| [p[0] / l, p[1] / l, p[2] / l])
+    };
+    let w = unit(sub(b, a))?;
+    let u0 = if w[1].abs() > 0.999999 {
+        [1.0, 0.0, 0.0]
+    } else {
+        unit(cross([0.0, 1.0, 0.0], w))?
+    };
+    let wu = cross(w, u0);
+    let (s, c) = rotation.to_radians().sin_cos();
+    let sx = [
+        -(u0[0] * c + wu[0] * s),
+        -(u0[1] * c + wu[1] * s),
+        -(u0[2] * c + wu[2] * s),
+    ];
+    // RotationOf: measured as in MemberAxes (PlainAxes)
+    let d = (w[0] * w[0] + w[2] * w[2]).sqrt();
+    let (y0, z0) = if d < 1e-9 {
+        ([if w[1] > 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0], [0.0, 0.0, 1.0])
+    } else {
+        let z0 = [-w[2] / d, 0.0, w[0] / d];
+        (cross(z0, w), z0)
+    };
+    let rot = (-dot(sx, y0)).atan2(dot(sx, z0)).to_degrees();
+    let symmetric = shape.is_some_and(|s| ["rect", "circle", "I", "T", "RHS", "CHS"].contains(&s.as_str()));
+    Some((rot, symmetric))
+}
+
+fn upgrade_heights(p: &mut Project) {
+    let mut deepest = f64::INFINITY;
+    let mut gone: Vec<String> = Vec::new();
+    for f in &mut p.floors {
+        if f.kind == "foundation" {
+            for l in &p.levels {
+                if f.levels.contains(&l.name) {
+                    deepest = deepest.min(l.elevation);
+                    gone.push(l.name.clone());
+                }
+            }
+            f.levels.clear();
+        } else if f.kind == "top" {
+            f.kind = "floor".into();
+        }
+    }
+    p.levels.retain(|l| !gone.contains(&l.name));
+    let mut order: Vec<usize> = (0..p.levels.len()).collect();
+    order.sort_by(|&i, &j| p.levels[i].elevation.total_cmp(&p.levels[j].elevation));
+    for k in (1..order.len()).rev() {
+        p.levels[order[k]].height = p.levels[order[k]].elevation - p.levels[order[k - 1]].elevation;
+    }
+    if let Some(&low) = order.first() {
+        let l = &mut p.levels[low];
+        l.height = if deepest < l.elevation - 0.001 {
+            l.elevation - deepest
+        } else {
+            1.0
+        };
+    }
+    // floors left without levels go (Floors.Reconcile)
+    p.floors.retain(|f| !f.levels.is_empty());
+    // ClearLostLevels
+    let names: Vec<String> = p.levels.iter().map(|l| l.name.clone()).collect();
+    for m in &mut p.models {
+        if m.is_auxiliar {
+            continue;
+        }
+        for e in &mut m.entities {
+            if e.entity != "NODE" {
+                continue;
+            }
+            if let Some(ElementData::Node(mut d)) = e.element() {
+                if !d.level.is_empty() && !names.contains(&d.level) {
+                    d.level.clear();
+                    e.set_element(&ElementData::Node(d));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod class_tests {
+    use super::*;
+
+    #[test]
+    fn old_column_axes() {
+        // a vertical column with the old rotation 0: its section x was -u = -X; in Estru3D axes (y = -X, z = +Z)
+        // the section's x is z turned by r (z cos r - y sin r), so -X is r = -90
+        let (r, keep) = old_axes([0.0; 3], [0.0, 3.0, 0.0], 0.0, Some(&"L".to_string())).unwrap();
+        assert!((r + 90.0).abs() < 1e-9, "{r}");
+        assert!(!keep);
+        let (_, keep) = old_axes([0.0; 3], [0.0, 3.0, 0.0], 0.0, Some(&"rect".to_string())).unwrap();
+        assert!(keep);
+    }
 }
