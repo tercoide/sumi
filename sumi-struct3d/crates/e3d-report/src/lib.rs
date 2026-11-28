@@ -492,7 +492,7 @@ mod tests {
 
     fn example(name: &str) -> (Model, MaterialLibrary) {
         let lib = MaterialLibrary::builtin();
-        let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Examples").join(name);
+        let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Examples").join(name);
         (ce5::read_file(&p, &lib).unwrap().model, lib)
     }
 

@@ -1,11 +1,11 @@
-//! Loads every sample file shipped with the Gambas program and checks that
+//! Loads every sample file shipped with the Gambas program (copied to `Examples/`) and checks that
 //! write -> read reproduces the same model.
 
 use e3d_core::{ce5, MaterialLibrary};
 use std::path::PathBuf;
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn sample_files() -> Vec<PathBuf> {

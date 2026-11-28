@@ -1,0 +1,45 @@
+Estructural-6.0
+Desc	
+Nodes	2
+Bars	1
+Slabs	0
+Walls	0
+Groups	0
+Sectors	0
+Shapes	1
+nLoads	0
+bLoads	0
+pLoads	0
+tLoads	0
+Beams	0
+Type	4
+lSlabs	name	numero	piso	Sector	p1	p2	p3	p4	 d	 material	g	p	alivianado
+lWalls	name	numero	piso	p1	p2	p3	p4	 d	 material
+lBeams	name	p1	p2	p3	p4
+Units	metr	kilo	rads
+nState01	Peso propio
+nState02	Permanente
+nState03	Accidental
+nState04	State4
+nState05	State5
+nState06	State6
+nState07	State7
+nState08	State8
+nState09	State9
+nState10	State10
+mState01	0	0	0	0	0	0	0	0	0	0
+mState02	0	0	0	0	0	0	0	0	0	0
+mState03	0	0	0	0	0	0	0	0	0	0
+mState04	0	0	0	0	0	0	0	0	0	0
+mState05	0	0	0	0	0	0	0	0	0	0
+mState06	0	0	0	0	0	0	0	0	0	0
+mState07	0	0	0	0	0	0	0	0	0	0
+mState08	0	0	0	0	0	0	0	0	0	0
+mState09	0	0	0	0	0	0	0	0	0	0
+mState10	0	0	0	0	0	0	0	0	0	0
+lShapes	Name	Type	Area	Ipolar	Iy	Iz	Wp	Wy	Wz	a	b	c	d	e	f
+Shape	unitaria		1	1	1	1	1	1	1	0	0	0	0	0	0
+lNodes	X	Y	Z	Group	Sector
+Node	1	0	0	0
+Node	2	0	5	0
+lBars	Ni	Nf	Mat	Shape	Restr	Group	Sector	Tipo	Inv	Eje	PosX	PosY

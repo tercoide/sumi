@@ -405,7 +405,7 @@ mod tests {
     use e3d_core::{ce5, MaterialLibrary};
 
     fn example(name: &str) -> Model {
-        let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Examples").join(name);
+        let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Examples").join(name);
         ce5::read_file(&p, &MaterialLibrary::builtin()).unwrap().model
     }
 

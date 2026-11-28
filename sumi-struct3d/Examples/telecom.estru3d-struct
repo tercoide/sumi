@@ -1,0 +1,80 @@
+Estructural-6.0
+Desc	0
+Nodes	2
+Bars	1
+Slabs	0
+Walls	0
+Groups	0
+Sectors	0
+Shapes	3
+nLoads	0
+bLoads	0
+pLoads	0
+tLoads	0
+Beams	0
+Type	3
+lSlabs	name	numero	piso	Sector	p1	p2	p3	p4	 d	 material	g	p	alivianado
+lWalls	name	numero	piso	p1	p2	p3	p4	 d	 material
+lBeams	name	p1	p2	p3	p4
+Units	cent	kilo	rads
+nState01	Peso propio
+nState02	Permanente
+nState03	Accidental
+nState04	Estado4
+nState05	Estado5
+nState06	Estado6
+nState07	Estado7
+nState08	Estado8
+nState09	Estado9
+nState10	Estado10
+mState01	0	0	0	0	0	0	0	0	0	0
+mState02	0	0	0	0	0	0	0	0	0	0
+mState03	0	0	0	0	0	0	0	0	0	0
+mState04	0	0	0	0	0	0	0	0	0	0
+mState05	0	0	0	0	0	0	0	0	0	0
+mState06	0	0	0	0	0	0	0	0	0	0
+mState07	0	0	0	0	0	0	0	0	0	0
+mState08	0	0	0	0	0	0	0	0	0	0
+mState09	0	0	0	0	0	0	0	0	0	0
+mState10	0	0	0	0	0	0	0	0	0	0
+lNodes	handle	 X 	 Y 	 Z 	 Group 	Sector
+Node	1	0	0	0
+Node	2	6.16	0	0
+lBars	handle	Ni	Nf	Mat	Shape	Restr	Group	Sector	Tipo	Inv	Eje	PosX	PosY
+Bar	1	1	2	1	2	0	0	0	0	0	0	0	0
+lRestr	Node	rX	rY	rZ	rmX	rmY	rmZ
+Restr	1	1	1	1	0	0	0
+Restr	2	1	1	1	0	0	0
+lnLoads	Node	Fx	Fy	Fz	Mx	My	Mz	State
+lbLoads	Bar	Type	Px	Py	Pz	a	b	c	State
+bLoad	1	2	0	-874.130004882813	0	0	0	0	2
+tLoadRep	0
+tStep	0
+tLoads	tLoad	tDistance
+tPathBars	tBar
+lShapes	handle	Name	Type	Area	Ipolar	 Iy 	 Iz 	 Wp 	 Wy 	 Wz 	 a 	 b 	 c 	 d 	 e 	 f 
+Shape	0	Unitaria		1	1	1	1	1	1	1	0	0	0	0	0	0
+Shape	1	ip22	P-Perfil IPN	0.00396	2.01E-7	1.62E-6	3.06E-5	0	0	0	0.22	0.098	0.0081	0	0	0
+Shape	2	ipn22	P-Perfil IPN	39.6	20.1	162	3060	0	0	0	22	9.8	0.81	0	0	0
+lMaterials	handle	Name	Type	Area	Ipolar	Iy	Iz	Wp	Wy	Wz	 a 	 b 	 c 	 d 	 e 	 f 
+Material	0	Unit	0	0	1	1	1
+Material	1	Acero ADN420	1	1	0	0	0
+Material	2	Hormigon H21	2	2	0	0	0
+Material	3	Hard Wood	3	3	0	0	0
+Material	4	Unitario	4	4	0	0	0
+Material	5	<unnamed>	5	5	0	0	0
+Material	6	<unnamed>	6	6	0	0	0
+Material	7	<unnamed>	7	7	0	0	0
+Material	8	<unnamed>	8	8	0	0	0
+Material	9	<unnamed>	9	9	0	0	0
+Material	10	<unnamed>	10	10	0	0	0
+Material	11	<unnamed>	11	11	0	0	0
+Material	12	<unnamed>	12	12	0	0	0
+Material	13	<unnamed>	13	13	0	0	0
+Material	14	<unnamed>	14	14	0	0	0
+Material	15	<unnamed>	15	15	0	0	0
+Material	16	<unnamed>	16	16	0	0	0
+Material	17	<unnamed>	17	17	0	0	0
+Material	18	<unnamed>	18	18	0	0	0
+Material	19	<unnamed>	19	19	0	0	0
+Material	20	<unnamed>	20	20	0	0	0

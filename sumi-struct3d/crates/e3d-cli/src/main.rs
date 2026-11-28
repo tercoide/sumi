@@ -10,7 +10,7 @@
 //!                                     solid model of the structure
 //!
 //! Options:
-//!   --materials <lib>        materiales.estru3d-lib (default: copy in Librerias/)
+//!   --materials <lib>        materiales.estru3d-lib (default: built-in copy of data/)
 //!   --state <n>              calc: only this load state (default: every loaded state 1..20)
 //!   --solver band|gauss      calc: "4-Banda" (default) or "1-Gauss"
 //!   --gambas-compat          reproduce the Gambas program, bugs included (reader and

@@ -74,9 +74,9 @@ impl MaterialLibrary {
         Ok(Self::parse(&std::fs::read_to_string(path)?))
     }
 
-    /// Library shipped in `Librerias/` (embedded copy, used when no file is given).
+    /// Library shipped in `data/` (a copy of estru3D's `Librerias/`) (embedded copy, used when no file is given).
     pub fn builtin() -> MaterialLibrary {
-        Self::parse(include_str!("../../../../Librerias/materiales.estru3d-lib"))
+        Self::parse(include_str!("../../../data/materiales.estru3d-lib"))
     }
 
     /// Gambas `material.Exist(name)`: the collection is keyed by name.

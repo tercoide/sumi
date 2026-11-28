@@ -19,17 +19,16 @@ Gambas (expect none). Once Gambas is fixed, fixed vs Gambas must match.
 ## Workflow
 
 ```sh
-# Rust
-cd rust
-cargo run -q -p e3d-cli -- dump "../Examples/test-APP93.ce5" > /tmp/rust-model.txt
-cargo run -q -p e3d-cli -- calc "../Examples/test-APP93.ce5" > /tmp/rust-results.txt
+# Rust (in ~/sumi/sumi-struct3d; Examples/ is a copy of the Gambas tree's samples)
+cargo run -q -p e3d-cli -- dump "Examples/test-APP93.ce5" > /tmp/rust-model.txt
+cargo run -q -p e3d-cli -- calc "Examples/test-APP93.ce5" > /tmp/rust-results.txt
 
 # Gambas (needs the hook below and a compilable project)
 gbc3 -a /home/martin/estru3d
 gbx3 /home/martin/estru3d -- --dump "Examples/test-APP93.ce5" /tmp/gambas-model.txt /tmp/gambas-results.txt
 
-python3 rust/tools/compare.py /tmp/gambas-model.txt /tmp/rust-model.txt
-python3 rust/tools/compare.py /tmp/gambas-results.txt /tmp/rust-results.txt --rtol 1e-12
+python3 ~/sumi/sumi-struct3d/tools/compare.py /tmp/gambas-model.txt /tmp/rust-model.txt
+python3 ~/sumi/sumi-struct3d/tools/compare.py /tmp/gambas-results.txt /tmp/rust-results.txt --rtol 1e-12
 ```
 
 Gambas hook in `e3d.main()`, after `config.Load()` and before `fmain.Show`

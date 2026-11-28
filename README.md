@@ -11,6 +11,7 @@ The sumi suite in Rust, starting with **sumi-designer** (the Gambas program in `
 | `sumi-i18n` | Spanish by default, English (`SUMI_LANG=en`) |
 | `sumi-app` | `sumi-designer`, the window (egui + wgpu) |
 | `sumi-cli` | `sumi info <project>`, `sumi convert <in> <out>` |
+| `sumi-struct3d/` | Structures: the Rust port of estru3D (its own cargo workspace; see its README) |
 
 ```sh
 cargo run --release -p sumi-app -- ~/hotel/016-hbh-ros-canerias.designer-proj
