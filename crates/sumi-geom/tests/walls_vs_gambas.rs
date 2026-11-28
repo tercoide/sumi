@@ -32,7 +32,7 @@ fn wall_limits_match_gambas() {
         let (p, _) = sumi_file::load(&f).unwrap();
         let m = p.model().unwrap();
         let ctx = Ctx::with_entities(&p, &m.entities);
-        let (mut n, mut bad) = (0, Vec::new());
+        let (mut n, mut lifted, mut bad) = (0, 0, Vec::new());
         for e in &m.entities {
             let Some(ElementData::Wall(d)) = e.element() else { continue };
             // only walls Gambas analysed (with a saved signature)
@@ -72,6 +72,16 @@ fn wall_limits_match_gambas() {
                 bad.push(format!("{}: pieces {mine:?} / {theirs:?}", e.id));
                 continue;
             }
+            // the lift, after the openings in the signature
+            let their_lift: f64 = d.sign.split('/').nth(1).and_then(|x| x.parse().ok()).unwrap_or(0.0);
+            let my_lift = walls::lift(&ctx, &d, &a);
+            if (my_lift - their_lift).abs() > 1e-5 {
+                bad.push(format!("{}: lift {my_lift} / {their_lift}", e.id));
+                continue;
+            }
+            if my_lift > 0.0 {
+                lifted += 1;
+            }
             if under != set(&d.under) || over != set(&d.over) || !ends_ok {
                 bad.push(format!(
                     "{}: under {:?}/{:?} over {:?}/{:?} start {:?}/{:?} end {:?}/{:?}",
@@ -79,7 +89,7 @@ fn wall_limits_match_gambas() {
                 ));
             }
         }
-        eprintln!("{}: {n} walls, {} differ", f.display(), bad.len());
+        eprintln!("{}: {n} walls ({lifted} on a subfloor), {} differ", f.display(), bad.len());
         for b in bad.iter().take(10) {
             eprintln!("  {b}");
         }

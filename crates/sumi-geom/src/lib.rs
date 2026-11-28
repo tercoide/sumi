@@ -5,6 +5,7 @@
 
 pub mod builder;
 pub mod elements;
+pub mod floors;
 pub mod holes;
 pub mod walls;
 
@@ -49,6 +50,12 @@ pub struct Ctx<'a> {
     pub supports: walls::Supports,
     /// What cuts the slabs (empty: slabs whole).
     pub holes: holes::Holes,
+    /// Coat name -> its kind (screed, membrane...)
+    pub coat_kinds: HashMap<String, String>,
+    /// Floor type -> (top finish, bottom finish)
+    pub floor_types: HashMap<String, (String, String)>,
+    /// What cuts the floors on slabs (empty: floors whole).
+    pub floor_rects: floors::FloorRects,
 }
 
 impl<'a> Ctx<'a> {
@@ -58,7 +65,15 @@ impl<'a> Ctx<'a> {
         let materials: HashMap<&str, &Material> =
             p.materials.iter().map(|m| (m.name.as_str(), m)).collect();
         let mut coats = HashMap::new();
+        let mut coat_kinds = HashMap::new();
+        let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let floor_types = p
+            .floor_types
+            .iter()
+            .map(|f| (text(f, "Name"), (text(f, "FinishTop"), text(f, "FinishBottom"))))
+            .collect();
         for c in &p.coats {
+            coat_kinds.insert(text(c, "Name"), text(c, "Kind"));
             let name = c
                 .get("Name")
                 .and_then(Value::as_str)
@@ -95,6 +110,9 @@ impl<'a> Ctx<'a> {
             openings,
             supports: walls::Supports::default(),
             holes: holes::Holes::default(),
+            coat_kinds,
+            floor_types,
+            floor_rects: floors::FloorRects::default(),
         }
     }
 
@@ -103,6 +121,7 @@ impl<'a> Ctx<'a> {
         let mut c = Ctx::new(p);
         c.supports = walls::Supports::new(&c, entities);
         c.holes = holes::Holes::new(entities);
+        c.floor_rects = floors::FloorRects::new(&c, entities);
         c
     }
 

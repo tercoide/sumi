@@ -41,6 +41,8 @@ pub struct Supports {
     /// mm of height -> places in `list` (beams and slabs at one height, walls by their base)
     at_height: HashMap<i64, Vec<usize>>,
     columns: Vec<usize>,
+    /// Slab id -> its floor type
+    slab_floors: HashMap<String, String>,
 }
 
 impl Supports {
@@ -57,7 +59,12 @@ impl Supports {
             let kind = match e.element() {
                 Some(ElementData::Member(d)) if e.entity == "COLUMN" => column(ctx, &pts, &d),
                 Some(ElementData::Member(d)) => beam(ctx, &pts, &d),
-                Some(ElementData::Slab(d)) => slab(&pts, &d),
+                Some(ElementData::Slab(d)) => {
+                    if !d.floor_type.is_empty() {
+                        s.slab_floors.insert(e.id.clone(), d.floor_type.clone());
+                    }
+                    slab(&pts, &d)
+                }
                 Some(ElementData::Wall(d)) if pts.len() >= 2 => Some(Kind::Wall {
                     a: pts[0],
                     b: pts[1],
@@ -92,6 +99,10 @@ impl Supports {
             }
         }
         v
+    }
+
+    pub fn slab_floor_type(&self, id: &str) -> Option<&str> {
+        self.slab_floors.get(id).map(String::as_str)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -456,6 +467,22 @@ pub fn analyze(ctx: &Ctx, id: &str, a: DVec3, b: DVec3, d: &WallData) -> Analysi
         }
     }
     out
+}
+
+/// Where a wall starts above its base (`FloorLayers.WallLift`): a wall that isn't masonry stands on the subfloor
+/// of the slabs under it.
+pub fn lift(ctx: &Ctx, d: &WallData, a: &Analysis) -> f64 {
+    let Some(t) = ctx.wall_types.iter().find(|t| t.name == d.type_name) else {
+        return 0.0;
+    };
+    if t.kind == "bricks" {
+        return 0.0;
+    }
+    a.under
+        .iter()
+        .filter_map(|id| ctx.supports.slab_floor_type(id))
+        .map(|f| crate::floors::subfloor_of(ctx, f))
+        .fold(0.0, f64::max)
 }
 
 /// The face of a wall as a grid (`WallGrid`): cuts along (`s`) and up (`y`), and which cells are wall.

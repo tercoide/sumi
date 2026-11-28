@@ -285,26 +285,28 @@ fn slab(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &SlabData) {
         return;
     }
     let quad = &pts[..4];
-    let mut n = crate::builder::newell(quad).normalize_or_zero();
-    if n.y < 0.0 {
+    // cadSlab.Normal: up (or toward +Z on a vertical one)
+    let mut n = (quad[2] - quad[0]).cross(quad[3] - quad[1]).normalize_or_zero();
+    if n == DVec3::ZERO {
+        return;
+    }
+    if n.y < -1e-9 || (n.y.abs() <= 1e-9 && n.z < 0.0) {
         n = -n;
     }
-    let t = if d.thickness > 0.0 { d.thickness } else { 0.12 };
+    let t = if d.thickness > 0.0 { d.thickness } else { 0.001 };
+    // hanging: the top face at the nodes; else centred on them
+    let off = if d.hang != 0 { -t } else { -t / 2.0 };
     let colour = ctx.material_colour(&d.material);
     let holes = ctx.holes.of_slab(quad);
     if !holes.is_empty() {
-        let y1 = quad[0].y + if d.hang != 0 { 0.0 } else { t };
+        let y0 = quad[0].y + off;
         let outer: Vec<DVec2> = quad.iter().map(|p| DVec2::new(p.x, p.z)).collect();
-        g.plate(&outer, &holes, y1 - t, y1, colour, EDGE);
-        return;
-    }
-    // hang: the top face at the nodes
-    let base: Vec<DVec3> = if d.hang != 0 {
-        quad.iter().map(|p| *p - n * t).collect()
+        g.plate(&outer, &holes, y0, y0 + t, colour, EDGE);
     } else {
-        quad.to_vec()
-    };
-    g.prism(&base, n * t, colour, Some(EDGE));
+        let base: Vec<DVec3> = quad.iter().map(|p| *p + n * off).collect();
+        g.prism(&base, n * t, colour, Some(EDGE));
+    }
+    crate::floors::add(ctx, g, quad, n, d, off + t, off);
 }
 
 fn node(g: &mut Geo, pts: &[DVec3], d: &NodeData) {
@@ -439,7 +441,8 @@ fn wall(ctx: &Ctx, g: &mut Geo, id: &str, pts: &[DVec3], d: &WallData) {
     }
     let u = flat / len;
     let n = DVec3::new(-u.z, 0.0, u.x);
-    let pieces = crate::walls::analyze(ctx, id, a, b, d).pieces;
+    let analysis = crate::walls::analyze(ctx, id, a, b, d);
+    let pieces = analysis.pieces.clone();
     if pieces.is_empty() {
         return;
     }
@@ -447,7 +450,9 @@ fn wall(ctx: &Ctx, g: &mut Geo, id: &str, pts: &[DVec3], d: &WallData) {
         .into_iter()
         .map(|(from, w, sill, h)| (from, from + w, sill, sill + h))
         .collect();
-    let grid = crate::walls::Grid::build(&pieces, &holes, 0.0);
+    // a wall that isn't masonry stands on the subfloor of the slabs under it (FloorLayers.WallLift)
+    let lift = crate::walls::lift(ctx, d, &analysis);
+    let grid = crate::walls::Grid::build(&pieces, &holes, lift);
     let (layers, b_side, core_t) = wall_layers(ctx, d);
     let total: f64 = layers.iter().map(|l| l.0).sum();
     let start_n = -core_t / 2.0 - b_side;

@@ -3,7 +3,7 @@
 //! here yet.
 
 use glam::{DVec2, DVec3};
-use sumi_file::data::StairData;
+use sumi_file::data::{LiftData, StairData};
 use sumi_file::{ElementData, Entity};
 
 use crate::walls::TOL;
@@ -39,21 +39,7 @@ impl Holes {
                     }
                 }
                 Some(ElementData::Lift(d)) if pts.len() >= 2 => {
-                    let (ux, uz) = (d.rotation.to_radians().sin(), d.rotation.to_radians().cos());
-                    let (ax, az) = (-uz, ux);
-                    let (w, dp) = (d.width / 2.0, d.depth / 2.0);
-                    let c = DVec2::new(pts[0].x, pts[0].z);
-                    let (u, a) = (DVec2::new(ux, uz), DVec2::new(ax, az));
-                    h.lifts.push((
-                        pts[0].y,
-                        pts[1].y - d.overhead,
-                        vec![
-                            c - a * w - u * dp,
-                            c + a * w - u * dp,
-                            c + a * w + u * dp,
-                            c - a * w + u * dp,
-                        ],
-                    ));
+                    h.lifts.push((pts[0].y, pts[1].y - d.overhead, lift_shaft(pts[0], &d, 0.0)));
                 }
                 _ => {}
             }
@@ -107,6 +93,15 @@ impl Holes {
     }
 }
 
+/// The inside of a lift's shaft, or grown by g each side (`Lifts.Shaft`).
+pub fn lift_shaft(p: DVec3, d: &LiftData, g: f64) -> Vec<DVec2> {
+    let (ux, uz) = (d.rotation.to_radians().sin(), d.rotation.to_radians().cos());
+    let (u, a) = (DVec2::new(ux, uz), DVec2::new(-uz, ux));
+    let (w, dp) = (d.width / 2.0 + g, d.depth / 2.0 + g);
+    let c = DVec2::new(p.x, p.z);
+    vec![c - a * w - u * dp, c + a * w - u * dp, c + a * w + u * dp, c - a * w + u * dp]
+}
+
 /// Inside or on the edge of a convex quad, either winding (`Electrical.InSlab`, with a little give for the edges).
 fn in_quad(q: &[DVec2], p: DVec2) -> bool {
     let (mut pos, mut neg) = (0, 0);
@@ -125,7 +120,7 @@ fn in_quad(q: &[DVec2], p: DVec2) -> bool {
 }
 
 /// `Plumbing.RectCorners`
-fn rect_corners(cx: f64, cz: f64, w: f64, t: f64, rot: f64) -> Vec<DVec2> {
+pub fn rect_corners(cx: f64, cz: f64, w: f64, t: f64, rot: f64) -> Vec<DVec2> {
     let (s, c) = rot.to_radians().sin_cos();
     let (u, n) = (DVec2::new(c, -s), DVec2::new(s, c));
     let (w, t) = (w / 2.0, t / 2.0);
@@ -233,5 +228,73 @@ fn stair_outline(p: DVec3, d: &StairData) -> Vec<DVec2> {
             }
             f
         }
+    }
+}
+
+/// What a stair stands on in plan, piece by piece (`Stairs.Footprint` from `Pieces`): each flight's quad, each
+/// landing, a spiral's wedges.
+pub fn stair_footprint(p: DVec3, d: &StairData) -> Vec<Vec<DVec2>> {
+    let w = d.width;
+    let n = stair_count(d);
+    let t = BLONDEL - 2.0 * d.height / n as f64;
+    let n1 = if two_flights(d) { (n / 2).max(1) } else { n };
+    let n2 = n - n1;
+    let (ux, uz) = (d.rotation.to_radians().sin(), d.rotation.to_radians().cos());
+    let sign = if d.turn.eq_ignore_ascii_case("left") { -1.0 } else { 1.0 };
+    let (u, r) = (DVec2::new(ux, uz), DVec2::new(-uz * sign, ux * sign));
+    let o = DVec2::new(p.x, p.z);
+    let l = if stair_shape(d) == "L" || d.landing <= 0.0 { w } else { d.landing };
+    let run1 = (n1 as f64 - 1.0) * t;
+    // Quad(s, u, r, c0, c1, s0, s1)
+    let quad = |s: DVec2, u: DVec2, r: DVec2, c0: f64, c1: f64, s0: f64, s1: f64| {
+        vec![s + r * c0 + u * s0, s + r * c1 + u * s0, s + r * c1 + u * s1, s + r * c0 + u * s1]
+    };
+    // FlightQuad: across its width, along its n - 1 treads; its own right is (-dz, dx)
+    let flight = |s: DVec2, dir: DVec2, k: usize| {
+        let rr = DVec2::new(-dir.y, dir.x);
+        quad(s, dir, rr, -w / 2.0, w / 2.0, 0.0, (k as f64 - 1.0) * t)
+    };
+    let s1 = o + u * run1;
+    match stair_shape(d) {
+        "spiral" => {
+            let fin = d.radius;
+            let c = o + r * (fin + w / 2.0);
+            let rr = fin + w / 2.0;
+            let total = if rr > 0.0 { (n as f64 - 1.0) * t / rr } else { 0.0 };
+            if n < 2 || total <= 0.0 {
+                return vec![];
+            }
+            let around = |rad: f64, a: f64| c + (-r * a.cos() + u * a.sin()) * rad;
+            let fa = total / (n as f64 - 1.0);
+            (1..n)
+                .map(|k| {
+                    let (a0, a1) = ((k - 1) as f64 * fa, k as f64 * fa);
+                    let m = (((a1 - a0) / ARC_STEP).ceil() as usize).max(1);
+                    let mut f: Vec<DVec2> = (0..=m).map(|i| around(fin + w, a0 + (a1 - a0) * i as f64 / m as f64)).collect();
+                    if fin > 1e-6 {
+                        f.extend((0..=m).rev().map(|i| around(fin, a0 + (a1 - a0) * i as f64 / m as f64)));
+                    } else {
+                        f.push(c);
+                    }
+                    f
+                })
+                .collect()
+        }
+        "straight" if n2 > 0 => vec![
+            flight(o, u, n1),
+            quad(s1, u, r, -w / 2.0, w / 2.0, 0.0, l),
+            flight(s1 + u * l, u, n2),
+        ],
+        "straight" => vec![flight(o, u, n1)],
+        "L" => vec![
+            flight(o, u, n1),
+            quad(s1, u, r, -w / 2.0, w / 2.0, 0.0, w),
+            flight(s1 + u * (w / 2.0) + r * (w / 2.0), r, n2),
+        ],
+        _ => vec![
+            flight(o, u, n1),
+            quad(s1, u, r, -w / 2.0, 1.5 * w + d.gap, 0.0, l),
+            flight(s1 + r * (w + d.gap), -u, n2),
+        ],
     }
 }

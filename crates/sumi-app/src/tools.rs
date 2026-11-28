@@ -490,7 +490,7 @@ mod tests {
 
     fn base() -> Option<Doc> {
         let p = crate::app::config_dir()?.join("base/base.designer-proj");
-        p.exists().then(|| Doc::open(&p).unwrap())
+        p.exists().then(|| Doc::open(&p, None).unwrap())
     }
 
     #[test]
@@ -589,7 +589,7 @@ mod tests {
             std::process::id()
         ));
         sumi_file::save(&out, &d.project).unwrap();
-        let back = Doc::open(&out).unwrap();
+        let back = Doc::open(&out, None).unwrap();
         assert_eq!(back.entities().len(), d.entities().len());
         if let Ok(keep) = std::env::var("SUMI_KEEP_TEST_FILE") {
             std::fs::copy(&out, keep).unwrap();
