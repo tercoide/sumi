@@ -59,10 +59,10 @@ impl App {
                 ]
             }
             "Sections" => vec![("The sections of the columns and beams.", sections_table(d))],
-            "Materials" => vec![
-                ("Materials", materials_table(d)),
-                ("Coats: the layers applied on faces.", coats_table(d)),
-            ],
+            "Materials" => {
+                self.materials_tab(ui);
+                return true;
+            }
             _ => return false,
         };
         let n = tables.len();
@@ -452,37 +452,7 @@ fn sections_table(d: &crate::doc::Doc) -> Table {
     }
 }
 
-fn materials_table(d: &crate::doc::Doc) -> Table {
-    Table {
-        headers: vec!["Name", "Category", "Density", "Texture", "E", "Strength"],
-        rows: d
-            .project
-            .materials
-            .iter()
-            .map(|m| {
-                let density = m.density;
-                (
-                    None,
-                    vec![m.name.clone(), t(&m.category).to_string(), blank(density), m.texture.clone(), blank(m.e), blank(m.strength)],
-                )
-            })
-            .collect(),
-    }
-}
 
-fn coats_table(d: &crate::doc::Doc) -> Table {
-    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let f = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
-    Table {
-        headers: vec!["Name", "Kind", "Material", "Thickness", "Texture"],
-        rows: d
-            .project
-            .coats
-            .iter()
-            .map(|c| (None, vec![s(c, "Name"), t(&s(c, "Kind")).to_string(), s(c, "Material"), format!("{:.3}", f(c, "Thickness")), s(c, "Texture")]))
-            .collect(),
-    }
-}
 
 /// A kind's title (`Electrical.KindTitle`, `Plumbing.KindTitle`, `LowCurrent.KindTitle`, `Hvac.KindTitle`).
 pub fn kind_title(kind: &str, system: &str) -> &'static str {

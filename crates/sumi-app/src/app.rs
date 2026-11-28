@@ -50,6 +50,10 @@ pub struct App {
     side_tab: usize,
     /// The wall editor, while open
     wall_edit: Option<wall_edit::WallEdit>,
+    /// The Materials tab: what is chosen, the library (read once), the texture thumbnails
+    mat_sel: Option<materials::MatSel>,
+    library: Option<materials::Library>,
+    thumbs: materials::Thumbs,
     /// A selection window being drawn: where its first click was (screen).
     window: Option<egui::Pos2>,
     hover: Option<usize>,
@@ -88,6 +92,8 @@ mod shell;
 mod tabs;
 #[path = "wall_edit.rs"]
 mod wall_edit;
+#[path = "materials.rs"]
+mod materials;
 pub use shell::ORANGE;
 
 impl App {
@@ -110,6 +116,9 @@ impl App {
             main_tab: 0,
             side_tab: 2,
             wall_edit: None,
+            mat_sel: None,
+            library: None,
+            thumbs: Default::default(),
             window: None,
             hover: None,
             hover_dirty: true,
