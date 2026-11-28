@@ -5,6 +5,7 @@
 
 pub mod builder;
 pub mod elements;
+pub mod walls;
 
 use std::collections::HashMap;
 
@@ -43,6 +44,8 @@ pub struct Ctx<'a> {
     pub coats: HashMap<String, (f64, [f32; 4])>,
     /// Opening type -> (width, height, sill)
     pub openings: HashMap<String, (f64, f64, f64)>,
+    /// What limits the walls (empty: walls rise whole to the level above).
+    pub supports: walls::Supports,
 }
 
 impl<'a> Ctx<'a> {
@@ -87,7 +90,15 @@ impl<'a> Ctx<'a> {
             finishes: p.finishes.iter().map(|f| (f.name.as_str(), f)).collect(),
             coats,
             openings,
+            supports: walls::Supports::default(),
         }
+    }
+
+    /// With the Model's beams, slabs, columns and walls, so walls get their steps and cuts.
+    pub fn with_entities(p: &'a Project, entities: &[Entity]) -> Self {
+        let mut c = Ctx::new(p);
+        c.supports = walls::Supports::new(&c, entities);
+        c
     }
 
     /// The level whose elevation is y (within 5 mm).
@@ -165,7 +176,7 @@ pub fn build_entity(ctx: &Ctx, i: usize, e: &Entity) -> Option<Item> {
 
 /// The geometry of every entity of a Model.
 pub fn build_model(p: &Project, entities: &[Entity]) -> Vec<Item> {
-    let ctx = Ctx::new(p);
+    let ctx = Ctx::with_entities(p, entities);
     entities
         .iter()
         .enumerate()

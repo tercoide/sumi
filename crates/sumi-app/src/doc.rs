@@ -123,8 +123,8 @@ impl Doc {
     }
 
     pub fn rebuild_all(&mut self) {
-        let ctx = Ctx::new(&self.project);
         let ents = &self.project.models[self.model].entities;
+        let ctx = Ctx::with_entities(&self.project, ents);
         self.items = ents
             .iter()
             .enumerate()
@@ -138,11 +138,28 @@ impl Doc {
     }
 
     /// Rebuilds the items of some entities (changed in place or appended).
+    /// Walls are rebuilt too when a beam, slab, column or wall changed: their steps and cuts follow them.
     pub fn rebuild_some(&mut self, which: &[usize]) {
-        let ctx = Ctx::new(&self.project);
         let ents = &self.project.models[self.model].entities;
+        let ctx = Ctx::with_entities(&self.project, ents);
         self.by_entity.resize(ents.len(), None);
-        for &i in which {
+        let structural = |g: &str| matches!(g, "BEAM" | "SLAB" | "COLUMN" | "WALL");
+        let touched_structure = which.iter().any(|&i| {
+            ents.get(i).is_none_or(|e| structural(&e.entity))
+                || self.by_entity.get(i).copied().flatten().is_some_and(|k| structural(&self.items[k].gender))
+        });
+        let mut which = which.to_vec();
+        if touched_structure {
+            which.extend(
+                ents.iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.entity == "WALL")
+                    .map(|(i, _)| i),
+            );
+            which.sort_unstable();
+            which.dedup();
+        }
+        for i in which {
             let Some(e) = ents.get(i) else { continue };
             let item = sumi_geom::build_entity(&ctx, i, e);
             match (self.by_entity[i], item) {

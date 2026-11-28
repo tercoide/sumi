@@ -33,7 +33,7 @@ pub fn build(ctx: &Ctx, e: &Entity) -> Geo {
     match e.element() {
         Some(ElementData::Member(d)) => member(ctx, &mut g, e, &pts, &d),
         Some(ElementData::Slab(d)) => slab(ctx, &mut g, &pts, &d),
-        Some(ElementData::Wall(d)) => wall(ctx, &mut g, &pts, &d),
+        Some(ElementData::Wall(d)) => wall(ctx, &mut g, &e.id, &pts, &d),
         Some(ElementData::Node(d)) => node(&mut g, &pts, &d),
         Some(ElementData::Footing(d)) => footing(ctx, &mut g, &pts, &d),
         Some(ElementData::ShearWall(d)) => shear_wall(ctx, &mut g, &pts, &d),
@@ -419,7 +419,7 @@ fn wall_openings(ctx: &Ctx, s: &str) -> Vec<(f64, f64, f64, f64)> {
         .collect()
 }
 
-fn wall(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &WallData) {
+fn wall(ctx: &Ctx, g: &mut Geo, id: &str, pts: &[DVec3], d: &WallData) {
     if pts.len() < 2 {
         return;
     }
@@ -431,96 +431,105 @@ fn wall(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &WallData) {
     }
     let u = flat / len;
     let n = DVec3::new(-u.z, 0.0, u.x);
-    let base = a.y;
-    let height = if d.height > 0.0 {
-        d.height
-    } else if let Some(l) = ctx.next_level_above(base) {
-        l.elevation - base
-    } else {
-        ctx.level_at(base)
-            .map(|i| ctx.levels[i].height)
-            .filter(|h| *h > 0.5)
-            .unwrap_or(3.0)
-    };
-    let openings = wall_openings(ctx, &d.openings);
+    let pieces = crate::walls::analyze(ctx, id, a, b, d).pieces;
+    if pieces.is_empty() {
+        return;
+    }
+    let holes: Vec<(f64, f64, f64, f64)> = wall_openings(ctx, &d.openings)
+        .into_iter()
+        .map(|(from, w, sill, h)| (from, from + w, sill, sill + h))
+        .collect();
+    let grid = crate::walls::Grid::build(&pieces, &holes, 0.0);
     let (layers, b_side, core_t) = wall_layers(ctx, d);
     let total: f64 = layers.iter().map(|l| l.0).sum();
     let start_n = -core_t / 2.0 - b_side;
-    // pieces of the face: cuts along at the openings' sides
-    let mut cuts = vec![0.0, len];
-    for o in &openings {
-        cuts.push(o.0.clamp(0.0, len));
-        cuts.push((o.0 + o.1).clamp(0.0, len));
-    }
-    cuts.sort_by(f64::total_cmp);
-    cuts.dedup_by(|x, y| (*x - *y).abs() < 1e-6);
-    let mut pieces: Vec<(f64, f64, f64, f64)> = Vec::new();
-    for w in cuts.windows(2) {
-        let (s0, s1) = (w[0], w[1]);
-        let mid = (s0 + s1) / 2.0;
-        let mut spans = vec![(0.0, height)];
-        for o in openings.iter().filter(|o| o.0 < mid && mid < o.0 + o.1) {
-            let (h0, h1) = (o.2, o.2 + o.3);
-            spans = spans
-                .into_iter()
-                .flat_map(|(y0, y1)| {
-                    let mut v = vec![];
-                    if h0 > y0 {
-                        v.push((y0, h0.min(y1)));
-                    }
-                    if h1 < y1 {
-                        v.push((h1.max(y0), y1));
-                    }
-                    v
-                })
-                .filter(|(y0, y1)| y1 - y0 > 1e-6)
-                .collect();
-        }
-        for (y0, y1) in spans {
-            pieces.push((s0, s1, y0, y1));
-        }
-    }
-    let at = |s: f64, off: f64, y: f64| DVec3::new(a.x, base, a.z) + u * s + n * off + DVec3::Y * y;
+    let at = |s: f64, y: f64, off: f64| a + u * s + n * off + DVec3::Y * y;
     let mut off = start_n;
     for (t, colour) in &layers {
-        for &(s0, s1, y0, y1) in &pieces {
-            g.boxed(
-                at(s0, off, y0),
-                u * (s1 - s0),
-                n * *t,
-                DVec3::Y * (y1 - y0),
-                *colour,
-                None,
-            );
-        }
+        wall_layer(g, &grid, &at, off, off + t, *colour);
         off += t;
     }
-    // edges: the wall's outline on both faces and the openings
-    let (nb, na) = (start_n, start_n + total);
-    for o in [nb, na] {
-        g.polyline(
-            &[
-                at(0.0, o, 0.0),
-                at(len, o, 0.0),
-                at(len, o, height),
-                at(0.0, o, height),
-            ],
-            true,
-            EDGE,
-        );
-        for op in &openings {
-            let (s0, s1) = (op.0.max(0.0), (op.0 + op.1).min(len));
-            let (y0, y1) = (op.2, (op.2 + op.3).min(height));
-            g.polyline(
-                &[at(s0, o, y0), at(s1, o, y0), at(s1, o, y1), at(s0, o, y1)],
-                true,
-                EDGE,
-            );
+    wall_edges(g, &grid, &at, start_n, start_n + total);
+}
+
+/// One layer from `lo` to `hi` across (`cadWall.AddLayer`): each solid cell's two faces, and its sides where the
+/// wall doesn't go on.
+fn wall_layer(
+    g: &mut Geo,
+    grid: &crate::walls::Grid,
+    at: &dyn Fn(f64, f64, f64) -> DVec3,
+    lo: f64,
+    hi: f64,
+    c: [f32; 4],
+) {
+    let solid = |i: usize, j: usize, di: isize, dj: isize| grid.is_solid(i as isize + di, j as isize + dj);
+    for j in 0..grid.ny() {
+        let (y0, y1) = (grid.y[j], grid.y[j + 1]);
+        for i in 0..grid.ns() {
+            if !solid(i, j, 0, 0) {
+                continue;
+            }
+            let (s0, s1) = (grid.s[i], grid.s[i + 1]);
+            g.quad(at(s0, y0, hi), at(s1, y0, hi), at(s1, y1, hi), at(s0, y1, hi), c);
+            g.quad(at(s1, y0, lo), at(s0, y0, lo), at(s0, y1, lo), at(s1, y1, lo), c);
+            if !solid(i, j, -1, 0) {
+                g.quad(at(s0, y0, lo), at(s0, y0, hi), at(s0, y1, hi), at(s0, y1, lo), c);
+            }
+            if !solid(i, j, 1, 0) {
+                g.quad(at(s1, y0, lo), at(s1, y1, lo), at(s1, y1, hi), at(s1, y0, hi), c);
+            }
+            if !solid(i, j, 0, -1) {
+                g.quad(at(s0, y0, lo), at(s1, y0, lo), at(s1, y0, hi), at(s0, y0, hi), c);
+            }
+            if !solid(i, j, 0, 1) {
+                g.quad(at(s0, y1, lo), at(s0, y1, hi), at(s1, y1, hi), at(s1, y1, lo), c);
+            }
         }
     }
-    for s in [0.0, len] {
-        for y in [0.0, height] {
-            g.line(at(s, nb, y), at(s, na, y), EDGE);
+}
+
+/// The wall's outline on both faces and across at its corners (once for the whole thickness).
+fn wall_edges(
+    g: &mut Geo,
+    grid: &crate::walls::Grid,
+    at: &dyn Fn(f64, f64, f64) -> DVec3,
+    lo: f64,
+    hi: f64,
+) {
+    let sol = |i: usize, j: usize, di: isize, dj: isize| grid.is_solid(i as isize + di, j as isize + dj);
+    for j in 0..grid.ny() {
+        let (y0, y1) = (grid.y[j], grid.y[j + 1]);
+        for i in 0..grid.ns() {
+            if !sol(i, j, 0, 0) {
+                continue;
+            }
+            let (s0, s1) = (grid.s[i], grid.s[i + 1]);
+            for f in [lo, hi] {
+                if !sol(i, j, -1, 0) {
+                    g.line(at(s0, y0, f), at(s0, y1, f), EDGE);
+                }
+                if !sol(i, j, 1, 0) {
+                    g.line(at(s1, y0, f), at(s1, y1, f), EDGE);
+                }
+                if !sol(i, j, 0, -1) {
+                    g.line(at(s0, y0, f), at(s1, y0, f), EDGE);
+                }
+                if !sol(i, j, 0, 1) {
+                    g.line(at(s0, y1, f), at(s1, y1, f), EDGE);
+                }
+            }
+        }
+    }
+    for j in 0..=grid.ny() {
+        for i in 0..=grid.ns() {
+            let q = |di: isize, dj: isize| grid.is_solid(i as isize + di, j as isize + dj);
+            let n = [q(-1, -1), q(0, -1), q(-1, 0), q(0, 0)]
+                .iter()
+                .filter(|b| **b)
+                .count();
+            if n == 1 || n == 3 || (n == 2 && q(-1, -1) == q(0, 0)) {
+                g.line(at(grid.s[i], grid.y[j], lo), at(grid.s[i], grid.y[j], hi), EDGE);
+            }
         }
     }
 }
