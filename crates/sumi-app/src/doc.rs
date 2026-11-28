@@ -28,15 +28,37 @@ pub struct Doc {
     pub dirty: bool,
     /// The file's version (for the newer-file warning).
     pub version: i64,
+    /// A package's working folder, where it was opened with its files (`ProjectPack.WorkFolder`).
+    pub work_dir: Option<PathBuf>,
 }
 
 impl Doc {
-    pub fn open(path: &Path) -> sumi_file::Result<Doc> {
-        let (project, info) = sumi_file::load(path)?;
+    /// Opens a project; a package is unpacked into `work_root/<name>` first (as Gambas does), so its maps and
+    /// mesh files are there to be found and packed again.
+    pub fn open(path: &Path, work_root: Option<&Path>) -> sumi_file::Result<Doc> {
+        let mut work_dir = None;
+        let (project, info) = match (sumi_file::Kind::of(path), work_root) {
+            (sumi_file::Kind::Pack, Some(root)) => {
+                let stem = path.file_stem().unwrap_or_default();
+                let dir = root.join(stem);
+                let inner = sumi_file::io::unpack(path, &dir)?;
+                work_dir = Some(dir);
+                sumi_file::load(&inner)?
+            }
+            _ => sumi_file::load(path)?,
+        };
         let mut d = Doc::from_project(project);
         d.path = Some(path.to_path_buf());
         d.version = info.version;
+        d.work_dir = work_dir;
         Ok(d)
+    }
+
+    /// Where the files the design names are looked for first.
+    pub fn project_dir(&self) -> Option<PathBuf> {
+        self.work_dir
+            .clone()
+            .or_else(|| self.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)))
     }
 
     pub fn new_empty() -> Doc {
@@ -109,6 +131,7 @@ impl Doc {
             plans,
             dirty: false,
             version: sumi_file::FILE_VERSION,
+            work_dir: None,
         };
         d.rebuild_all();
         d

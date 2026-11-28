@@ -1,6 +1,7 @@
 //! `sumi info <project>`: what a project holds.
 //! `sumi convert <in> <out>`: reads any project file and writes it by the out file's extension
-//! (.designer-proj, .designer-projz; a .designer-projx gets only the project for now).
+//! (.designer-proj, .designer-projz, or a .designer-projx with the texture maps and mesh files it uses, found next to
+//! the input and in the libraries of `SUMI_CONFIG` or ~/.config/sumi-designer/config.json).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -71,7 +72,19 @@ fn info(path: &Path) -> sumi_file::Result<()> {
 
 fn convert(a: &Path, b: &Path) -> sumi_file::Result<()> {
     let (p, _) = sumi_file::load(a)?;
-    sumi_file::save(b, &p)?;
+    if sumi_file::Kind::of(b) == sumi_file::Kind::Pack {
+        let config = std::env::var_os("SUMI_CONFIG")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config/sumi-designer/config.json"))
+            })
+            .unwrap_or_default();
+        let places = sumi_file::pack::Places::from_config(&config);
+        let files: Vec<_> = sumi_file::pack::files(&p, a.parent(), &places).into_iter().collect();
+        sumi_file::io::save_pack(b, &p, &files)?;
+    } else {
+        sumi_file::save(b, &p)?;
+    }
     println!("{} -> {}", a.display(), b.display());
     Ok(())
 }

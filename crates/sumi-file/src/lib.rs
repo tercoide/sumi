@@ -8,6 +8,7 @@
 pub mod data;
 pub mod entity;
 pub mod io;
+pub mod pack;
 pub mod model;
 mod serde_util;
 pub mod upgrade;

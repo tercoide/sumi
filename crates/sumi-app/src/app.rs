@@ -118,7 +118,8 @@ impl App {
 
     pub fn open(&mut self, path: &Path) {
         let t0 = std::time::Instant::now();
-        match Doc::open(path) {
+        let work = config_dir().map(|c| c.join("work"));
+        match Doc::open(path, work.as_deref()) {
             Ok(d) => {
                 if d.version > sumi_file::FILE_VERSION {
                     self.message = Some(tf(
@@ -170,13 +171,20 @@ impl App {
             },
         };
         self.vis.store(d);
-        // a package needs the files it carries: written as a plain project next to it for now
-        let path = if sumi_file::Kind::of(&path) == sumi_file::Kind::Pack {
-            path.with_extension(sumi_file::FILE_EXTENSION)
+        let result = if sumi_file::Kind::of(&path) == sumi_file::Kind::Pack {
+            // with the texture maps and mesh files it uses (ProjectPack.Files)
+            let places = config_dir()
+                .map(|c| sumi_file::pack::Places::from_config(&c.join("config.json")))
+                .unwrap_or_default();
+            let files: Vec<(String, PathBuf)> =
+                sumi_file::pack::files(&d.project, d.project_dir().as_deref(), &places)
+                    .into_iter()
+                    .collect();
+            sumi_file::io::save_pack(&path, &d.project, &files)
         } else {
-            path
+            sumi_file::save(&path, &d.project)
         };
-        match sumi_file::save(&path, &d.project) {
+        match result {
             Ok(()) => {
                 d.path = Some(path.clone());
                 d.dirty = false;
