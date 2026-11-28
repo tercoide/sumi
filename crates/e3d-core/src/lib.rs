@@ -5,6 +5,7 @@
 //! files and their outputs compared (see `docs/COMPARISON.md`).
 
 pub mod ce5;
+pub mod edit;
 pub mod materials;
 pub mod model;
 pub mod units;

@@ -45,6 +45,30 @@ Endif
 `e3d calc` options: `--state n`, `--solver band|gauss`, `--gambas-compat`,
 `--no-sections`. `e3d fixes` lists the corrected behaviours.
 
+### Script
+
+`tools/compare-gambas.sh <gambas project> [--rust-flags "..."] [files]` runs
+both programs on each file (Gambas on a virtual screen via `xvfb-run`) and
+prints the model and results comparison. Keep the Gambas project under
+`$HOME`: projects under `/tmp` fail to start ("Circular reference" on FMain).
+
+### Reference programs
+
+| Program | Reads | Compare with Rust flags |
+|---|---|---|
+| 2025 Gambas (this repo) | v6 files (`cargar5` crashes on v5 nodal loads) | `--gambas-compat` |
+| 2024 Gambas (`~/Documents/estru3d`, commit a7b98d8) | v5 files, correctly: bar sections by key, no "unitaria" | `--compat-solver` (its solver has the same F1–F4 behaviour) |
+
+Results so far (27 Nov 2026):
+
+* 2025 Gambas vs `--gambas-compat`, v6 files (Puente sobre autopista, test,
+  test 2025 b): model 0 differences, results within 2.3e-13.
+* 2024 Gambas vs `--compat-solver`, all v5 examples (including the 1331-node
+  benchmark, 26 745 result lines): model 0 differences, results within
+  2.5e-13, except test-Apunte1 node 2 reactions Fx/Mz, which are ~1e-8/1e-7
+  round-off on values that are zero. This also confirms R1: the 2024 reader
+  resolves bar sections the way fixed mode does.
+
 ## Dump format (shared)
 
 Tab separated, one record per line, nodes then bars in collection order.
@@ -112,6 +136,12 @@ default mode, reproduced with `--gambas-compat`):
 | S7 | Plane frame/truss use the top-left of the 3D rotation; bars pointing to −X get a mirrored local frame (det = −1). Plane trusses keep 3D leftovers in the rotation matrix if z ≠ 0. | `GenMatRot` |
 | S8 | Section forces: moments are linear between the end values plus the simply supported moment of each load; shears are constant plus the load term. | `calcularesfuerzos` |
 | S9 | Structure type <= 0 becomes 1 (plane truss); > 4 is rejected. | `chequeoestructura`, `SetGL` |
+| S10 **F5** | Deflected shape, global uniform load (type 22): z deflection uses the point-load formula. | `generar_elastica` |
+| S11 **F6** | `ElasticaTriangInv`: `84 / 4320 * x` misses `l³` (not dimensionally consistent). Fixed: 7/360 l³ x. | `ElasticaTriangInv` |
+| S12 **F7** | `VerificarResultados` zeroes \|d\| < 1e-100 but returns at the first node that moves, so only the nodes before it are cleaned. Fixed: every node. | `VerificarResultados` |
+| S13 **F8** | Drawing the deflected shape: `Local3D` multiplies by the global→local matrix instead of its transpose; inclined and vertical bars are drawn mirrored about their chord. | `grf.Local3D` |
+| S14 | `generar_elastica` stores x = a·l/(n+1) but evaluates at a·l/n (x is not used for drawing). | `generar_elastica` |
+| S15 | `clc.IniciarCalculosEnvolventes` and `IniciarCalculosCompletos` are called (formEnvolventes, FMain) but defined nowhere: those menus fail at runtime. Not ported. `GenElaBar`/`GenElaGlo` are dead code. | `clc.module` |
 
 ### Added in Rust (both modes)
 

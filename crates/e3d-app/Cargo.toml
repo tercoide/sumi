@@ -1,0 +1,21 @@
+[package]
+name = "e3d-app"
+description = "estru3D desktop application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "estru3d"
+path = "src/main.rs"
+
+[dependencies]
+e3d-core = { path = "../e3d-core" }
+e3d-solver = { path = "../e3d-solver" }
+eframe = "0.37"
+rfd = "0.18"
+egui_extras = "0.37"
+e3d-report = { path = "../e3d-report" }
+e3d-mesh = { path = "../e3d-mesh" }
+e3d-i18n = { path = "../e3d-i18n" }

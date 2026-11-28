@@ -1,0 +1,10 @@
+[package]
+name = "e3d-mesh"
+description = "estru3D solid model of the structure: STL, OBJ and GLB export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+e3d-core = { path = "../e3d-core" }

@@ -1,0 +1,741 @@
+//! estru3D desktop application: open, edit, calculate, view, save.
+//!
+//!   estru3d [file.ce5] [--diagram N|Qy|Qz|T|My|Mz] [--gambas-compat]
+
+mod doc;
+mod editors;
+mod modeler;
+mod scene;
+mod view;
+
+use doc::Doc;
+use e3d_i18n::{t as tr, tf};
+use e3d_core::{ce5, MaterialLibrary, Model};
+use e3d_solver::{Options, Prepared, StateResult};
+use editors::{release_label, Editors};
+use eframe::egui::{self, Color32, Key, KeyboardShortcut, Modifiers, RichText};
+use modeler::{Modeler, Tool};
+use scene::{Hit, Overlay, Picked, Scene, SOLIC};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// Models up to this many equations are recalculated after every edit.
+const AUTO_CALC_LIMIT: usize = 3000;
+
+fn main() -> eframe::Result {
+    e3d_i18n::init_from_env();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let compat = match args.iter().position(|a| a == "--gambas-compat") {
+        Some(i) => {
+            args.remove(i);
+            true
+        }
+        None => false,
+    };
+    let diagram = match args.iter().position(|a| a == "--diagram") {
+        Some(i) if i + 1 < args.len() => {
+            let d = args[i + 1].clone();
+            args.drain(i..i + 2);
+            SOLIC.iter().position(|s| s.eq_ignore_ascii_case(&d))
+        }
+        _ => None,
+    };
+    let view = match args.iter().position(|a| a == "--view") {
+        Some(i) if i + 1 < args.len() => {
+            let v = args[i + 1].clone();
+            args.drain(i..i + 2);
+            Some(v)
+        }
+        _ => None,
+    };
+    let file = args.first().map(PathBuf::from);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([1300.0, 900.0]).with_title("estru3D"),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "estru3D",
+        options,
+        Box::new(move |_cc| {
+            let mut app = App { compat, ..App::default() };
+            app.scene.diagram = diagram;
+            if let Some(v) = view.as_deref() {
+                use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+                let (yaw, pitch) = match v {
+                    "top" => (0.0, FRAC_PI_2),
+                    "side" => (-FRAC_PI_2, 0.0),
+                    "iso" => (-FRAC_PI_4, 0.6),
+                    _ => (0.0, 0.0),
+                };
+                app.scene.set_view(yaw, pitch);
+            }
+            match file {
+                Some(f) => app.open(f),
+                None => app.run(Pending::New),
+            }
+            Ok(Box::new(app))
+        }),
+    )
+}
+
+/// Opens a file with the system's default application.
+fn open_in_browser(path: &std::path::Path) {
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("cmd").args(["/C", tr("start"), ""]).arg(path).spawn();
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(path).spawn();
+    if let Err(e) = r {
+        eprintln!("could not open {}: {e}", path.display());
+    }
+}
+
+/// Something to do once unsaved changes are dealt with.
+#[derive(Clone)]
+enum Pending {
+    New,
+    Open(Option<PathBuf>),
+    Quit,
+}
+
+struct App {
+    lib: MaterialLibrary,
+    doc: Option<Doc>,
+    prep: Option<Result<Prepared, String>>,
+    results: BTreeMap<i32, Result<StateResult, String>>,
+    state: i32,
+    compat: bool,
+    auto_calc: bool,
+    scene: Scene,
+    editors: Editors,
+    picked: Option<Picked>,
+    message: String,
+    pending: Option<Pending>,
+    allow_close: bool,
+    modeler: Modeler,
+    hover: Option<Hit>,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        App {
+            lib: MaterialLibrary::builtin(),
+            doc: None,
+            prep: None,
+            results: BTreeMap::new(),
+            state: 1,
+            compat: false,
+            auto_calc: true,
+            scene: Scene::default(),
+            editors: Editors::default(),
+            picked: None,
+            message: tr("Open a .ce5 file or start a new one (File menu)").into(),
+            pending: None,
+            allow_close: false,
+            modeler: Modeler::default(),
+            hover: None,
+        }
+    }
+}
+
+impl App {
+    fn mode(&self) -> ce5::ReadMode {
+        if self.compat {
+            ce5::ReadMode::GambasCompat
+        } else {
+            ce5::ReadMode::Fixed
+        }
+    }
+
+    fn opts(&self) -> Options {
+        if self.compat {
+            Options::gambas()
+        } else {
+            Options::default()
+        }
+    }
+
+    fn dirty(&self) -> bool {
+        self.doc.as_ref().is_some_and(|d| d.dirty)
+    }
+
+    /// Runs `p` now, or asks about unsaved changes first.
+    fn request(&mut self, p: Pending) {
+        if self.dirty() {
+            self.pending = Some(p);
+        } else {
+            self.run(p);
+        }
+    }
+
+    fn run(&mut self, p: Pending) {
+        match p {
+            Pending::New => self.set_doc(Doc::new(Model { structure_type: 3, ..Model::default() }), tr("New structure (plane frame)").into()),
+            Pending::Open(path) => {
+                let path = path.or_else(|| rfd::FileDialog::new().add_filter("estru3D", &["ce5", "estru3d", "estru3d-struct"]).pick_file());
+                if let Some(p) = path {
+                    self.open(p);
+                }
+            }
+            Pending::Quit => self.allow_close = true,
+        }
+    }
+
+    fn open(&mut self, path: PathBuf) {
+        match Doc::open(&path, &self.lib, self.mode()) {
+            Ok(d) => {
+                let msg = tf("{0} — {1} nodes, {2} bars, {3} read warnings", &[&path.display(), &d.model.nodes.len(), &d.model.bars.len(), &d.warnings.len()]);
+                self.set_doc(d, msg);
+            }
+            Err(e) => self.message = format!("{}: {e}", path.display()),
+        }
+    }
+
+    fn set_doc(&mut self, d: Doc, msg: String) {
+        self.doc = Some(d);
+        self.picked = None;
+        self.results.clear();
+        self.prep = None;
+        self.scene.fit_pending = true;
+        self.message = msg;
+        self.calculate();
+    }
+
+    /// Returns false if cancelled or failed.
+    fn save(&mut self, save_as: bool) -> bool {
+        let Some(d) = &mut self.doc else { return false };
+        let path = match (&d.path, save_as) {
+            (Some(p), false) => Some(p.clone()),
+            _ => {
+                let mut dlg = rfd::FileDialog::new().add_filter("estru3D", &["ce5"]);
+                if let Some(p) = &d.path {
+                    if let Some(dir) = p.parent() {
+                        dlg = dlg.set_directory(dir);
+                    }
+                    if let Some(n) = p.file_name() {
+                        dlg = dlg.set_file_name(n.to_string_lossy());
+                    }
+                }
+                dlg.save_file()
+            }
+        };
+        let Some(path) = path else { return false };
+        match d.save_to(&path) {
+            Ok(()) => {
+                self.message = tf("Saved {0}", &[&path.display()]);
+                true
+            }
+            Err(e) => {
+                self.message = tf("Could not save {0}: {1}", &[&path.display(), &e]);
+                false
+            }
+        }
+    }
+
+    fn calculate(&mut self) {
+        self.results.clear();
+        let opts = self.opts();
+        let Some(d) = &mut self.doc else { return };
+        d.needs_calc = false;
+        let prep = e3d_solver::prepare(&d.model, &self.lib, &opts).map_err(|e| e.to_string());
+        if let Ok(p) = &prep {
+            let states = p.loaded_states();
+            for (s, r) in states.iter().zip(e3d_solver::solve_all(p, &states, &opts)) {
+                self.results.insert(*s, r.map_err(|e| e.to_string()));
+            }
+        }
+        self.prep = Some(prep);
+    }
+
+    /// Writes the HTML report next to the file (or in the temp folder) and
+    /// opens it, or exports every table as CSV into a chosen folder.
+    fn report(&mut self, csv: bool) {
+        if self.doc.as_ref().is_some_and(|d| d.needs_calc) {
+            self.calculate();
+        }
+        let (Some(d), Some(Ok(prep))) = (&self.doc, &self.prep) else {
+            self.message = tr("Nothing to report: the structure could not be calculated.").into();
+            return;
+        };
+        let results: Vec<&StateResult> = self.results.values().filter_map(|r| r.as_ref().ok()).collect();
+        let mode = if self.compat { tr("Gambas-compatible (bugs included)") } else { tr("fixed (known Gambas bugs corrected)") };
+        let inp = e3d_report::Input { model: &d.model, lib: &self.lib, prep, results, file: d.path.as_ref().map(|p| p.display().to_string()), mode: mode.into() };
+        if csv {
+            let Some(dir) = rfd::FileDialog::new().pick_folder() else { return };
+            let files = e3d_report::csv(&inp);
+            let n = files.len();
+            for (name, content) in files {
+                if let Err(e) = std::fs::write(dir.join(&name), content) {
+                    self.message = tf("Could not write {0}: {1}", &[&dir.join(name).display(), &e]);
+                    return;
+                }
+            }
+            self.message = tf("{0} CSV tables written to {1}", &[&n, &dir.display()]);
+        } else {
+            let path = match &d.path {
+                Some(p) => p.with_extension("report.html"),
+                None => std::env::temp_dir().join("estru3d-report.html"),
+            };
+            match std::fs::write(&path, e3d_report::html(&inp)) {
+                Ok(()) => {
+                    self.message = tf("Report written to {0}", &[&path.display()]);
+                    open_in_browser(&path);
+                }
+                Err(e) => self.message = tf("Could not write {0}: {1}", &[&path.display(), &e]),
+            }
+        }
+    }
+
+    /// Solid model of the structure for other programs.
+    fn export_model(&mut self) {
+        let Some(d) = &self.doc else { return };
+        let mut dlg = rfd::FileDialog::new().add_filter("glTF binary", &["glb"]).add_filter("STL", &["stl"]).add_filter("OBJ", &["obj"]);
+        if let Some(p) = &d.path {
+            if let Some(dir) = p.parent() {
+                dlg = dlg.set_directory(dir);
+            }
+            if let Some(stem) = p.file_stem() {
+                dlg = dlg.set_file_name(format!("{}.glb", stem.to_string_lossy()));
+            }
+        }
+        let Some(path) = dlg.save_file() else { return };
+        let mesh = e3d_mesh::build(&d.model);
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("glb").to_lowercase();
+        let r = match ext.as_str() {
+            "stl" => std::fs::write(&path, e3d_mesh::stl(&mesh)),
+            "obj" => {
+                let mtl = path.with_extension("mtl");
+                let (o, m) = e3d_mesh::obj(&mesh, &mtl.file_name().unwrap_or_default().to_string_lossy());
+                std::fs::write(&path, o).and_then(|_| std::fs::write(&mtl, m))
+            }
+            _ => std::fs::write(&path, e3d_mesh::glb(&mesh)),
+        };
+        self.message = match r {
+            Ok(()) => tf("Exported {0} ({1} elements, {2} triangles)", &[&path.display(), &mesh.groups.len(), &mesh.triangle_count()]),
+            Err(e) => tf("Could not write {0}: {1}", &[&path.display(), &e]),
+        };
+    }
+
+    fn equations(&self) -> usize {
+        self.doc
+            .as_ref()
+            .map(|d| d.model.nodes.len() * e3d_solver::StructureType::from_gambas(d.model.structure_type).map(|t| t.gr()).unwrap_or(6))
+            .unwrap_or(0)
+    }
+
+    fn undo(&mut self) {
+        if let Some(d) = &mut self.doc {
+            d.undo();
+            self.picked = None;
+        }
+    }
+
+    fn redo(&mut self) {
+        if let Some(d) = &mut self.doc {
+            d.redo();
+            self.picked = None;
+        }
+    }
+
+    fn delete_picked(&mut self) {
+        let (Some(d), Some(p)) = (&mut self.doc, self.picked) else { return };
+        match p {
+            Picked::Node(i) if i < d.model.nodes.len() => {
+                let h = d.model.nodes[i].handle.clone();
+                let bars = d.model.remove_node(i);
+                self.message = tf("Node {0} deleted", &[&h]) + &if bars.is_empty() { String::new() } else { tf(" with bars {0}", &[&bars.join(", ")]) };
+            }
+            Picked::Bar(i) if i < d.model.bars.len() => {
+                self.message = tf("Bar {0} deleted", &[&d.model.bars[i].handle]);
+                d.model.remove_bar(i);
+            }
+            _ => return,
+        }
+        d.edited();
+        self.picked = None;
+    }
+
+    fn shortcuts(&mut self, ui: &mut egui::Ui) {
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        let pressed = |ui: &mut egui::Ui, m: Modifiers, k: Key| ui.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
+        if pressed(ui, Modifiers::COMMAND, Key::N) {
+            self.request(Pending::New);
+        }
+        if pressed(ui, Modifiers::COMMAND, Key::O) {
+            self.request(Pending::Open(None));
+        }
+        if pressed(ui, Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
+            self.save(true);
+        }
+        if pressed(ui, Modifiers::COMMAND, Key::S) {
+            self.save(false);
+        }
+        if pressed(ui, Modifiers::NONE, Key::Escape) {
+            self.modeler.cancel();
+        }
+        if !typing {
+            if pressed(ui, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(ui, Modifiers::COMMAND, Key::Y) {
+                self.redo();
+            }
+            if pressed(ui, Modifiers::COMMAND, Key::Z) {
+                self.undo();
+            }
+            if pressed(ui, Modifiers::NONE, Key::Delete) {
+                self.delete_picked();
+            }
+        }
+    }
+
+    fn menu(&mut self, ui: &mut egui::Ui) {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button(tr("File"), |ui| {
+                if ui.add(egui::Button::new(tr("New")).shortcut_text("Ctrl+N")).clicked() {
+                    self.request(Pending::New);
+                }
+                if ui.add(egui::Button::new(tr("Open…")).shortcut_text("Ctrl+O")).clicked() {
+                    self.request(Pending::Open(None));
+                }
+                let has = self.doc.is_some();
+                if ui.add_enabled(has, egui::Button::new(tr("Save")).shortcut_text("Ctrl+S")).clicked() {
+                    self.save(false);
+                }
+                if ui.add_enabled(has, egui::Button::new(tr("Save as…")).shortcut_text("Ctrl+Shift+S")).clicked() {
+                    self.save(true);
+                }
+                ui.separator();
+                if ui.add_enabled(has, egui::Button::new(tr("Report (opens in browser)"))).clicked() {
+                    self.report(false);
+                }
+                if ui.add_enabled(has, egui::Button::new(tr("Export tables as CSV…"))).clicked() {
+                    self.report(true);
+                }
+                if ui.add_enabled(has, egui::Button::new(tr("Export 3D model (STL / OBJ / GLB)…"))).clicked() {
+                    self.export_model();
+                }
+                ui.separator();
+                if ui.button(tr("Quit")).clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            ui.menu_button(tr("Edit"), |ui| {
+                let (u, r) = self.doc.as_ref().map(|d| (d.can_undo(), d.can_redo())).unwrap_or_default();
+                if ui.add_enabled(u, egui::Button::new(tr("Undo")).shortcut_text("Ctrl+Z")).clicked() {
+                    self.undo();
+                }
+                if ui.add_enabled(r, egui::Button::new(tr("Redo")).shortcut_text("Ctrl+Y")).clicked() {
+                    self.redo();
+                }
+                ui.separator();
+                if ui.add_enabled(self.picked.is_some(), egui::Button::new(tr("Delete selected")).shortcut_text("Del")).clicked() {
+                    self.delete_picked();
+                }
+            });
+            ui.menu_button(tr("Language"), |ui| {
+                let mut lang = e3d_i18n::get();
+                if ui.radio_value(&mut lang, e3d_i18n::Lang::Es, "Español").changed() || ui.radio_value(&mut lang, e3d_i18n::Lang::En, "English").changed() {
+                    e3d_i18n::set(lang);
+                }
+            });
+            ui.menu_button(tr("Calculate"), |ui| {
+                if ui.add_enabled(self.doc.is_some(), egui::Button::new(tr("Calculate now"))).clicked() {
+                    self.calculate();
+                }
+                ui.checkbox(&mut self.auto_calc, tf("After every edit (up to {0} equations)", &[&AUTO_CALC_LIMIT]));
+                if ui.checkbox(&mut self.compat, tr("Gambas-compatible (bugs included)")).changed() {
+                    match self.doc.as_ref().and_then(|d| d.path.clone()).filter(|_| !self.dirty()) {
+                        Some(p) => self.open(p), // the reader differs too
+                        None => self.calculate(),
+                    }
+                }
+            });
+        });
+    }
+
+    fn side_panel(&mut self, ui: &mut egui::Ui) {
+        if self.doc.is_none() {
+            ui.label(tr("No structure open."));
+            return;
+        }
+        self.modeler.ui(ui, &self.lib);
+        ui.separator();
+        let Some(d) = &self.doc else { return };
+        let m = &d.model;
+        if !d.warnings.is_empty() {
+            egui::CollapsingHeader::new(tf("Read warnings ({0})", &[&d.warnings.len()])).show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
+                    for w in d.warnings.iter().take(200) {
+                        ui.label(RichText::new(w.to_string()).small());
+                    }
+                });
+            });
+        }
+        let needs_calc = d.needs_calc;
+        let no_bars = m.bars.is_empty();
+        let levels = scene::floor_levels(m);
+        let names = m.state_names.clone();
+        if needs_calc && !no_bars {
+            ui.horizontal(|ui| {
+                ui.colored_label(Color32::YELLOW, tr("Results are out of date."));
+                if ui.button(tr("Calculate")).clicked() {
+                    self.calculate();
+                }
+            });
+        }
+        if let Some(Err(e)) = &self.prep {
+            if no_bars {
+                ui.label(RichText::new(tr("Draw bars to calculate.")).weak());
+            } else {
+                ui.colored_label(Color32::LIGHT_RED, e);
+            }
+        }
+        let label = |s: i32| if (1..=10).contains(&s) { format!("{s} {}", names[(s - 1) as usize]) } else { format!("{s} {}", tf("combination {0}", &[&(s - 10)])) };
+        egui::ComboBox::from_label(tr("Load state")).selected_text(label(self.state)).show_ui(ui, |ui| {
+            for s in 1..=20 {
+                let mark = if self.results.contains_key(&s) { "" } else { tr("  (no loads)") };
+                ui.selectable_value(&mut self.state, s, format!("{}{mark}", label(s)));
+            }
+        });
+        if let Some(Err(e)) = self.results.get(&self.state) {
+            ui.colored_label(Color32::LIGHT_RED, e);
+        }
+        ui.separator();
+
+        let sc = &mut self.scene;
+        ui.label(RichText::new(tr("Display")).strong());
+        ui.checkbox(&mut sc.show_nodes, tr("Nodes"));
+        ui.checkbox(&mut sc.show_numbers, tr("Numbers"));
+        ui.checkbox(&mut sc.show_supports, tr("Supports"));
+        ui.checkbox(&mut sc.show_loads, tr("Loads"));
+        ui.checkbox(&mut sc.show_reactions, tr("Reactions"));
+        ui.checkbox(&mut sc.show_values, tr("Values in the drawing"));
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut sc.show_deformed, tr("Deformed"));
+            ui.add(egui::Slider::new(&mut sc.deform_mult, 0.1..=10.0).logarithmic(true).text("×"));
+        });
+        ui.horizontal(|ui| {
+            ui.label(tr("Diagram"));
+            egui::ComboBox::from_id_salt("diagram").selected_text(sc.diagram.map(|d| SOLIC[d]).unwrap_or(tr("none"))).show_ui(ui, |ui| {
+                ui.selectable_value(&mut sc.diagram, None, tr("none"));
+                for (i, s) in SOLIC.iter().enumerate() {
+                    ui.selectable_value(&mut sc.diagram, Some(i), *s);
+                }
+            });
+        });
+        ui.add(egui::Slider::new(&mut sc.diagram_mult, 0.1..=10.0).logarithmic(true).text(tr("diagram ×")));
+        ui.horizontal_wrapped(|ui| {
+            use std::f32::consts::FRAC_PI_2;
+            if ui.button(tr("Top")).clicked() {
+                sc.set_view(0.0, FRAC_PI_2);
+            }
+            if ui.button(tr("Front")).clicked() {
+                sc.set_view(0.0, 0.0);
+            }
+            if ui.button(tr("Side")).clicked() {
+                sc.set_view(-FRAC_PI_2, 0.0);
+            }
+            if ui.button(tr("Iso")).clicked() {
+                sc.set_view(-std::f32::consts::FRAC_PI_4, 0.6);
+            }
+            if ui.button(tr("Fit view")).clicked() {
+                sc.refit_now();
+            }
+        });
+        ui.checkbox(&mut sc.slab_map, tr("Slabs as a colour map"));
+        ui.separator();
+        ui.label(RichText::new(tr("Filter")).strong());
+        ui.horizontal(|ui| {
+            ui.label(tr("Floor"));
+            let cur = sc.filter.floor.map(|y| format!("y = {y:.2}")).unwrap_or_else(|| tr("all floors").to_string());
+            egui::ComboBox::from_id_salt("floor").selected_text(cur).show_ui(ui, |ui| {
+                ui.selectable_value(&mut sc.filter.floor, None, tr("all floors"));
+                for (k, y) in levels.iter().enumerate() {
+                    ui.selectable_value(&mut sc.filter.floor, Some(*y), format!("{} {}: y = {y:.2}", tr("Floor"), k));
+                }
+            });
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut sc.filter.columns, tr("Columns"));
+            ui.checkbox(&mut sc.filter.beams, tr("Beams"));
+            ui.checkbox(&mut sc.filter.slabs, tr("Slabs"));
+            ui.checkbox(&mut sc.filter.walls, tr("Walls"));
+            ui.checkbox(&mut sc.filter.other, tr("Other"));
+        });
+        ui.separator();
+        self.picked_info(ui);
+    }
+
+    fn picked_info(&self, ui: &mut egui::Ui) {
+        let (Some(d), Some(pk)) = (&self.doc, self.picked) else {
+            ui.label(RichText::new(tr("Click a node or a bar to select it.")).weak());
+            return;
+        };
+        let m = &d.model;
+        let r = if d.needs_calc { None } else { self.results.get(&self.state).and_then(|r| r.as_ref().ok()) };
+        let fmt = |v: f64| format!("{v:.6e}");
+        match pk {
+            Picked::Node(i) if i < m.nodes.len() => {
+                let n = &m.nodes[i];
+                ui.label(RichText::new(tf("Node {0}", &[&n.handle])).strong());
+                ui.label(format!("({}, {}, {})", n.x, n.y, n.z));
+                if let Some(r) = r.filter(|r| r.displacements.len() == m.nodes.len()) {
+                    egui::Grid::new("disp").striped(true).show(ui, |ui| {
+                        for (k, name) in ["dx", "dy", "dz", "rx", "ry", "rz"].iter().enumerate() {
+                            ui.label(*name);
+                            ui.label(fmt(r.displacements[i][k]));
+                            ui.end_row();
+                        }
+                    });
+                    if let Some((_, re)) = r.reactions.iter().find(|(a, _)| *a == i) {
+                        ui.label(RichText::new(tr("Reaction")).strong());
+                        egui::Grid::new("reac").striped(true).show(ui, |ui| {
+                            for (k, name) in ["Fx", "Fy", "Fz", "Mx", "My", "Mz"].iter().enumerate() {
+                                ui.label(*name);
+                                ui.label(fmt(re[k]));
+                                ui.end_row();
+                            }
+                        });
+                    }
+                }
+            }
+            Picked::Bar(i) if i < m.bars.len() => {
+                let b = &m.bars[i];
+                ui.label(RichText::new(tf("Bar {0}  ({1} → {2})", &[&b.handle, &b.ni, &b.nf])).strong());
+                let sec = m.section(b.section).map(|s| s.name.as_str()).unwrap_or("-");
+                ui.label(format!("{} · {}", b.material, sec));
+                ui.label(release_label(b.releases));
+                if let Some(r) = r.filter(|r| r.end_forces.len() == m.bars.len()) {
+                    let ef = r.end_forces[i];
+                    egui::Grid::new("endf").striped(true).show(ui, |ui| {
+                        ui.label("");
+                        ui.label(tr("start"));
+                        ui.label(tr("end"));
+                        ui.end_row();
+                        for (k, name) in SOLIC.iter().enumerate() {
+                            ui.label(*name);
+                            ui.label(fmt(ef.ni[k]));
+                            ui.label(fmt(ef.nf[k]));
+                            ui.end_row();
+                        }
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn unsaved_dialog(&mut self, ui: &mut egui::Ui) {
+        if self.pending.is_none() {
+            return;
+        }
+        let mut choice = None;
+        egui::Modal::new(egui::Id::unique("unsaved")).show(ui.ctx(), |ui| {
+            ui.heading(tr("Unsaved changes"));
+            ui.label(tr("Save the changes to the current structure?"));
+            ui.horizontal(|ui| {
+                if ui.button(tr("Save")).clicked() {
+                    choice = Some(0);
+                }
+                if ui.button(tr("Discard")).clicked() {
+                    choice = Some(1);
+                }
+                if ui.button(tr("Cancel")).clicked() {
+                    choice = Some(2);
+                }
+            });
+        });
+        match choice {
+            Some(0) => {
+                if self.save(false) {
+                    if let Some(p) = self.pending.take() {
+                        self.run(p);
+                    }
+                }
+            }
+            Some(1) => {
+                if let Some(d) = &mut self.doc {
+                    d.dirty = false;
+                }
+                if let Some(p) = self.pending.take() {
+                    self.run(p);
+                }
+            }
+            Some(2) => self.pending = None,
+            _ => {}
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // closing the window with unsaved changes
+        if ui.input(|i| i.viewport().close_requested()) && self.dirty() && !self.allow_close {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.pending = Some(Pending::Quit);
+        }
+        if self.allow_close {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        let dropped: Vec<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        if let Some(p) = dropped.into_iter().next() {
+            self.request(Pending::Open(Some(p)));
+        }
+        self.shortcuts(ui);
+
+        let title = self.doc.as_ref().map(|d| d.title()).unwrap_or_else(|| "estru3D".into());
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
+
+        egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
+        egui::Panel::bottom("status").show(ui, |ui| {
+            ui.label(RichText::new(&self.message).small());
+        });
+        if let Some(d) = &mut self.doc {
+            let (lib, state) = (&self.lib, self.state);
+            let editors = &mut self.editors;
+            let picked = &mut self.picked;
+            egui::Panel::bottom("editors").resizable(true).default_size(280.0).show(ui, |ui| {
+                let out = editors.ui(ui, &mut d.model, lib, state, picked);
+                if out.changed {
+                    d.edited();
+                }
+            });
+        }
+        egui::Panel::left("side").resizable(true).default_size(290.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| self.side_panel(ui));
+        });
+        let input = egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                let d = self.doc.as_ref()?;
+                let results = match (&self.prep, self.results.get(&self.state)) {
+                    (Some(Ok(p)), Some(Ok(r))) if !d.needs_calc => Some((p, r)),
+                    _ => None,
+                };
+                let overlay: Overlay = self.modeler.overlay(&d.model, self.hover.as_ref());
+                Some(self.scene.ui(ui, &d.model, results, self.state, self.picked, &overlay))
+            })
+            .inner;
+        if let Some(input) = input {
+            self.hover = input.hover;
+            if input.secondary_click {
+                self.modeler.cancel();
+            }
+            if let (Some(hit), Some(d)) = (input.click, self.doc.as_mut()) {
+                if self.modeler.tool == Tool::Select {
+                    self.picked = hit.node.map(Picked::Node).or(hit.bar.map(Picked::Bar));
+                } else if let Some(msg) = self.modeler.click(&mut d.model, &hit, self.state) {
+                    self.message = msg;
+                    self.picked = None;
+                    d.edited();
+                }
+            }
+        }
+        self.unsaved_dialog(ui);
+
+        // recalculate after edits, once the mouse is released
+        let idle = ui.input(|i| !i.pointer.any_down());
+        if self.auto_calc && idle && self.doc.as_ref().is_some_and(|d| d.needs_calc) && self.equations() <= AUTO_CALC_LIMIT {
+            self.calculate();
+        }
+    }
+}

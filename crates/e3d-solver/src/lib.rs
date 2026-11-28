@@ -22,13 +22,14 @@
 //!
 //! Function names keep the Gambas names in their doc comments.
 
+pub mod elastic;
 pub mod gpow;
 
 use e3d_core::units::UnitFactors;
 use e3d_core::{MaterialLibrary, Model, NodeLoad, Support, Units, NUM_STATES};
 use gpow::*;
 
-type M12 = [[f64; 12]; 12];
+pub(crate) type M12 = [[f64; 12]; 12];
 type V12 = [f64; 12];
 
 const Z12: M12 = [[0.0; 12]; 12];
@@ -84,6 +85,10 @@ pub const FIXES: &[(&str, &str)] = &[
     ("F2", "bandwidth from |nf - ni| (Gambas: only positive differences; terms outside the band were dropped)"),
     ("F3", "point load, bar hinged at one end: end shear = P - start shear (Gambas used VecCarBarAux[2]/[3])"),
     ("F4", "uniform load, restriccion 2: end shear 3/8 qL (Gambas: 5/8 qL at both ends)"),
+    ("F5", "deflected shape, global uniform load (type 22): z deflection with the uniform-load formula (Gambas: point-load formula)"),
+    ("F6", "deflected shape, triangular loads: 7/360 l³ x term (Gambas: 84/4320 x, missing l³)"),
+    ("F7", "displacements below 1e-100 (penalty residue at supports) reported as 0 for every node (Gambas: VerificarResultados stops at the first node that moves)"),
+    ("F8", "deflected shape drawn with the local->global transpose (Gambas Local3D: mirrored on inclined and vertical bars)"),
 ];
 
 #[derive(Debug, Clone)]
@@ -97,18 +102,21 @@ pub struct Options {
     pub material_factors: Option<UnitFactors>,
     /// `setting.PasoCalcularEsfuerzos`: intervals per bar for section forces.
     pub section_steps: usize,
+    /// Renumber the nodes (reverse Cuthill–McKee) to narrow the band. Not
+    /// in Gambas mode (the node order is part of what it reproduces).
+    pub renumber: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { solver: SolverKind::Band, compat: false, material_factors: None, section_steps: 25 }
+        Options { solver: SolverKind::Band, compat: false, material_factors: None, section_steps: 25, renumber: true }
     }
 }
 
 impl Options {
     /// Gambas-compatible options.
     pub fn gambas() -> Self {
-        Options { compat: true, ..Options::default() }
+        Options { compat: true, renumber: false, ..Options::default() }
     }
 
     fn factors(&self, model: &Model) -> UnitFactors {
@@ -131,6 +139,8 @@ pub enum SolveError {
     /// connected bar is hinged (no stiffness for that dof, the 1e200 penalty
     /// of a support does not help: 0 * 1e200 = 0). See `error_rotulas`.
     ZeroPivot { row: usize },
+    /// An error shared by several load states (see [`solve_all`]).
+    Shared(String),
     /// [`SolveError::ZeroPivot`] located on a node.
     ZeroPivotAt { node: String, dof: usize, row: usize },
     /// Bad setup found before solving: a node displacement with zero
@@ -145,6 +155,7 @@ impl std::fmt::Display for SolveError {
             SolveError::UnsupportedType(t) => write!(f, "unsupported structure type {t}"),
             SolveError::Check(e) => write!(f, "structure check failed: {}", e.join("; ")),
             SolveError::ZeroPivot { row } => write!(f, "zero pivot at equation {row}"),
+            SolveError::Shared(m) => write!(f, "{m}"),
             SolveError::Mechanism { node, dof, bars } => {
                 let list: Vec<String> = bars
                     .iter()
@@ -209,6 +220,9 @@ pub struct Load {
 #[derive(Debug, Clone)]
 pub struct PNode {
     pub handle: String,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
     pub support: Option<Support>,
     pub loads: Vec<NodeLoad>,
 }
@@ -368,7 +382,7 @@ pub fn prepare(model: &Model, lib: &MaterialLibrary, opts: &Options) -> Result<P
                 }
             }
         }
-        nodes.push(PNode { handle: n.handle.clone(), support: n.support, loads });
+        nodes.push(PNode { handle: n.handle.clone(), x: n.x, y: n.y, z: n.z, support: n.support, loads });
     }
 
     let mut bars = Vec::with_capacity(model.bars.len());
@@ -637,7 +651,7 @@ fn gen_mat_bar(b: &PBar, kind: StructureType, gr: usize) -> M12 {
 }
 
 /// `clc.GenMatRot` -> (`matrot`, `matrotT`)
-fn gen_mat_rot(b: &PBar, kind: StructureType, gr: usize) -> (M12, M12) {
+pub(crate) fn gen_mat_rot(b: &PBar, kind: StructureType, gr: usize) -> (M12, M12) {
     let (l, lxx, lyy, lzz) = (b.l, b.lx, b.ly, b.lz);
     let c = lxx / l;
     let s = lyy / l;
@@ -680,7 +694,7 @@ fn gen_mat_rot(b: &PBar, kind: StructureType, gr: usize) -> (M12, M12) {
 }
 
 /// `clc.qLocal`: global load components to local (`v2 = matrot · v1`).
-fn q_local(rot: &M12, gr: usize, gx: f64, gy: f64, gz: f64) -> (f64, f64, f64) {
+pub(crate) fn q_local(rot: &M12, gr: usize, gx: f64, gy: f64, gz: f64) -> (f64, f64, f64) {
     let mut v1 = [0.0; 12];
     v1[0] = gx;
     v1[1] = gy;
@@ -1027,6 +1041,7 @@ fn gen_vec_acc_bar(b: &PBar, carga: &Load, kind: StructureType, gr: usize, rot: 
 // global matrix storage (matrix8.deBanda / aBanda / addBanda)
 // ---------------------------------------------------------------------------
 
+#[derive(Clone)]
 enum Storage {
     /// solver = 4: row i holds columns i..i+ab-1 (upper band only)
     Band { ab: usize, data: Vec<f64> },
@@ -1082,7 +1097,10 @@ impl Storage {
     }
 }
 
-/// `matrix8.solucionarXgaussBanda2`
+/// `matrix8.solucionarXgaussBanda2` as originally ported (matrix and
+/// right-hand side together); kept as reference for the tests.
+#[cfg(test)]
+#[allow(dead_code)]
 fn solve_band(k: &mut Storage, x: &mut [f64], ti: &mut [f64], orden: usize) -> Result<(), SolveError> {
     let ab = match k {
         Storage::Band { ab, .. } => *ab as i64,
@@ -1282,19 +1300,181 @@ fn esf_en_bar(b: &PBar, c: &Load, rot: &M12, gr: usize, x: f64, solic: usize) ->
 // main calculation for one load state
 // ---------------------------------------------------------------------------
 
-/// `IniciarCalculos` for `flags.Estado = state` (calculation part only):
-/// `calcular` + `GenDezplazamientos` + `EsfuerzosBarras` + `CalcularReacciones`.
-pub fn solve(p: &Prepared, state: i32, opts: &Options) -> Result<StateResult, SolveError> {
+/// Reverse Cuthill–McKee ordering of the nodes (bars as graph edges):
+/// returns `pos[node] = position` in the equation system. Keeps connected
+/// nodes close together, which narrows the band.
+pub fn rcm_order(p: &Prepared) -> Vec<usize> {
+    let n = p.nodes.len();
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for b in &p.bars {
+        if b.ni != b.nf {
+            adj[b.ni].push(b.nf);
+            adj[b.nf].push(b.ni);
+        }
+    }
+    for a in &mut adj {
+        a.sort_unstable();
+        a.dedup();
+    }
+    let bfs_far = |start: usize, seen_global: &[bool]| -> (usize, usize) {
+        // farthest node and its level
+        let mut level = vec![usize::MAX; n];
+        let mut q = std::collections::VecDeque::new();
+        level[start] = 0;
+        q.push_back(start);
+        let mut last = start;
+        while let Some(v) = q.pop_front() {
+            last = v;
+            for &w in &adj[v] {
+                if level[w] == usize::MAX && !seen_global[w] {
+                    level[w] = level[v] + 1;
+                    q.push_back(w);
+                }
+            }
+        }
+        (last, level[last])
+    };
+    let mut seen = vec![false; n];
+    let mut order = Vec::with_capacity(n);
+    loop {
+        // start of the next component: lowest degree unseen node, then a
+        // pseudo-peripheral node (two BFS sweeps)
+        let Some(s0) = (0..n).filter(|&v| !seen[v]).min_by_key(|&v| adj[v].len()) else { break };
+        let (s1, _) = bfs_far(s0, &seen);
+        let (start, _) = bfs_far(s1, &seen);
+        let mut q = std::collections::VecDeque::new();
+        seen[start] = true;
+        q.push_back(start);
+        while let Some(v) = q.pop_front() {
+            order.push(v);
+            let mut next: Vec<usize> = adj[v].iter().copied().filter(|&w| !seen[w]).collect();
+            next.sort_by_key(|&w| adj[w].len());
+            for w in next {
+                seen[w] = true;
+                q.push_back(w);
+            }
+        }
+    }
+    order.reverse();
+    let mut pos = vec![0; n];
+    for (k, &v) in order.iter().enumerate() {
+        pos[v] = k;
+    }
+    pos
+}
+
+/// Assembled stiffness matrix with boundary conditions, factorized (band) or
+/// ready to be eliminated (full Gauss). Reused for every load state.
+pub struct Factored {
+    storage: Storage,
+    /// node -> position in the equation system
+    pos: Vec<usize>,
+    /// equations with a support (their right-hand side is set to 0)
+    supported: Vec<usize>,
+    pub bandwidth: usize,
+    pub dropped_terms: usize,
+    pub equations: usize,
+}
+
+/// Band elimination on the stored upper band (`solucionarXgaussBanda2`,
+/// matrix part). `exact`: the same operations as Gambas (bit-identical);
+/// otherwise the factor bbb/aaa is computed once per row pair.
+fn factor_band(data: &mut [f64], ab: usize, n: usize, exact: bool) -> Result<(), usize> {
+    if n == 0 {
+        return Ok(());
+    }
+    for i in 0..n - 1 {
+        let aaa = data[i * ab];
+        let t1 = if (i as i64) <= n as i64 - ab as i64 + 1 { i + ab - 1 } else { n };
+        let t1 = t1.min(n - 1); // column n is never stored (always 0)
+        for j in (i + 1)..=t1 {
+            let bbb = data[i * ab + (j - i)];
+            if bbb == 0.0 {
+                continue;
+            }
+            if aaa == 0.0 {
+                return Err(i);
+            }
+            let (head, tail) = data.split_at_mut(j * ab);
+            let row_i = &head[i * ab..];
+            let row_j = &mut tail[..ab];
+            if exact {
+                for l in j..=t1 {
+                    let d = row_i[l - i];
+                    if d != 0.0 {
+                        row_j[l - j] -= d * bbb / aaa;
+                    }
+                }
+            } else {
+                let f = bbb / aaa;
+                for l in j..=t1 {
+                    row_j[l - j] -= row_i[l - i] * f;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Right-hand side reduction and back substitution with a factorized band.
+fn subst_band(data: &[f64], ab: usize, n: usize, ti: &mut [f64], x: &mut [f64]) -> Result<(), usize> {
+    if n == 0 {
+        return Ok(());
+    }
+    for i in 0..n - 1 {
+        let aaa = data[i * ab];
+        let t1 = if (i as i64) <= n as i64 - ab as i64 + 1 { i + ab - 1 } else { n };
+        let t1 = t1.min(n - 1);
+        for j in (i + 1)..=t1 {
+            let bbb = data[i * ab + (j - i)];
+            if bbb != 0.0 {
+                ti[j] -= bbb / aaa * ti[i];
+            }
+        }
+    }
+    let last = n - 1;
+    if data[last * ab] == 0.0 {
+        return Err(last);
+    }
+    x[last] = ti[last] / data[last * ab];
+    for i in (0..last).rev() {
+        let mut p1 = 0.0;
+        let jmax = (i + ab - 1).min(n - 1);
+        for j in ((i + 1)..=jmax).rev() {
+            p1 += x[j] * data[i * ab + (j - i)];
+        }
+        let dii = data[i * ab];
+        if dii == 0.0 {
+            return Err(i);
+        }
+        x[i] = (ti[i] - p1) / dii;
+    }
+    Ok(())
+}
+
+/// Assembly (`GenMatRigEst`), mechanism check, boundary conditions on the
+/// matrix and factorization: everything that does not depend on the load
+/// state.
+pub fn factorize(p: &Prepared, opts: &Options) -> Result<Factored, SolveError> {
     let (kind, gr) = (p.kind, p.gr);
     let nn = p.nodes.len();
     let orden = nn * gr;
+    // node renumbering: identity in Gambas mode
+    let pos: Vec<usize> = if p.compat || !opts.renumber { (0..nn).collect() } else { rcm_order(p) };
+    let mut node_at = vec![0; nn];
+    for (a, &q) in pos.iter().enumerate() {
+        node_at[q] = a;
+    }
 
     // matrix8.anchobanda = (maxdifnod + 1) * gr
     // Gambas counts only positive differences (compat); F2 uses |nf - ni|.
     let maxdif = p
         .bars
         .iter()
-        .map(|b| if p.compat { b.nf as i64 - b.ni as i64 } else { (b.nf as i64 - b.ni as i64).abs() })
+        .map(|b| {
+            let d = pos[b.nf] as i64 - pos[b.ni] as i64;
+            if p.compat { d } else { d.abs() }
+        })
         .fold(0, i64::max) as usize;
     let ab = (maxdif + 1) * gr;
     let mut k = match opts.solver {
@@ -1309,7 +1489,7 @@ pub fn solve(p: &Prepared, state: i32, opts: &Options) -> Result<StateResult, So
         let (rot, rot_t) = gen_mat_rot(b, kind, gr);
         let mataux = matriz_x_matriz(&rot_t, &kl, gr * 2);
         let kg = matriz_x_matriz(&mataux, &rot, gr * 2);
-        let (ni, nf) = (b.ni, b.nf);
+        let (ni, nf) = (pos[b.ni], pos[b.nf]);
         for f in 0..gr {
             for d in 0..gr {
                 for (r, c, v) in [
@@ -1330,7 +1510,7 @@ pub fn solve(p: &Prepared, state: i32, opts: &Options) -> Result<StateResult, So
     // report it here with the bars that cause it.
     for d in 0..orden {
         if k.de(d, d) == 0.0 {
-            let a = d / gr;
+            let a = node_at[d / gr];
             let bars = p
                 .bars
                 .iter()
@@ -1341,52 +1521,11 @@ pub fn solve(p: &Prepared, state: i32, opts: &Options) -> Result<StateResult, So
         }
     }
 
-    // GenVecTerInd
-    let mut ti = vec![0.0; orden];
-    for (a, n) in p.nodes.iter().enumerate() {
-        for c in n.loads.iter().filter(|c| c.state == state) {
-            let o = a * gr;
-            match kind {
-                StructureType::PlaneTruss => {
-                    ti[o] += c.fx;
-                    ti[o + 1] += c.fy;
-                }
-                StructureType::PlaneFrame => {
-                    ti[o] += c.fx;
-                    ti[o + 1] += c.fy;
-                    ti[o + 2] += c.mz;
-                }
-                StructureType::SpaceTruss => {
-                    ti[o] += c.fx;
-                    ti[o + 1] += c.fy;
-                    ti[o + 2] += c.fz;
-                }
-                StructureType::SpaceFrame => {
-                    ti[o] += c.fx;
-                    ti[o + 1] += c.fy;
-                    ti[o + 2] += c.fz;
-                    ti[o + 3] += c.mx;
-                    ti[o + 4] += c.my;
-                    ti[o + 5] += c.mz;
-                }
-            }
-        }
-    }
-    for b in &p.bars {
-        for c in b.loads.iter().filter(|c| c.state == state) {
-            let (rot, rot_t) = gen_mat_rot(b, kind, gr);
-            let vcb = gen_vec_acc_bar(b, c, kind, gr, &rot, p.compat);
-            let aux = vector_x_matriz(&vcb, &rot_t, gr * 2);
-            for g in 0..gr {
-                ti[b.ni * gr + g] += aux[g];
-                ti[b.nf * gr + g] += aux[g + gr];
-            }
-        }
-    }
-
-    // CondicionesBorde (penalty). Prescribed displacements and springs of
-    // ClsApoyo (mx.., ex..) are not stored in the file: always 0.
+    // CondicionesBorde (penalty), matrix part. Prescribed displacements and
+    // springs of ClsApoyo (mx.., ex..) are not stored in the file: always 0,
+    // so the right-hand side of a supported equation is 0.
     let mucho = pw(10.0, 200.0);
+    let mut supported = Vec::new();
     for (a, n) in p.nodes.iter().enumerate() {
         let Some(s) = n.support else { continue };
         let fixed: Vec<bool> = match kind {
@@ -1397,26 +1536,125 @@ pub fn solve(p: &Prepared, state: i32, opts: &Options) -> Result<StateResult, So
         };
         for (g, &fx) in fixed.iter().enumerate() {
             if fx {
-                let d = a * gr + g;
-                let prescribed = 0.0;
-                ti[d] = prescribed * mucho * k.de(d, d);
+                let d = pos[a] * gr + g;
+                supported.push(d);
                 let v = k.de(d, d) * mucho;
                 k.a(d, d, v);
             }
         }
     }
 
+    if let Storage::Band { ab, data } = &mut k {
+        if let Err(row) = factor_band(data, *ab, orden, p.compat) {
+            return Err(SolveError::ZeroPivotAt { node: p.nodes[node_at[row / gr]].handle.clone(), dof: row % gr, row });
+        }
+    }
+    Ok(Factored { storage: k, pos, supported, bandwidth: ab, dropped_terms: dropped, equations: orden })
+}
+
+/// `IniciarCalculos` for `flags.Estado = state` (calculation part only):
+/// `calcular` + `GenDezplazamientos` + `EsfuerzosBarras` + `CalcularReacciones`.
+/// Factorizes and solves; use [`factorize`] + [`solve_factored`] (or
+/// [`solve_all`]) to reuse the factorization for several load states.
+pub fn solve(p: &Prepared, state: i32, opts: &Options) -> Result<StateResult, SolveError> {
+    let f = factorize(p, opts)?;
+    solve_factored(p, &f, state, opts)
+}
+
+/// Every given load state with a single factorization.
+pub fn solve_all(p: &Prepared, states: &[i32], opts: &Options) -> Vec<Result<StateResult, SolveError>> {
+    match factorize(p, opts) {
+        Ok(f) => states.iter().map(|&s| solve_factored(p, &f, s, opts)).collect(),
+        Err(e) => {
+            let msg = e.to_string();
+            states.iter().map(|_| Err(SolveError::Shared(msg.clone()))).collect()
+        }
+    }
+}
+
+/// One load state with an existing factorization.
+pub fn solve_factored(p: &Prepared, f: &Factored, state: i32, opts: &Options) -> Result<StateResult, SolveError> {
+    let _ = opts;
+    let (kind, gr) = (p.kind, p.gr);
+    let nn = p.nodes.len();
+    let orden = f.equations;
+    let (ab, dropped) = (f.bandwidth, f.dropped_terms);
+
+    // GenVecTerInd (in original node order; permuted below)
+    let mut t0 = vec![0.0; orden];
+    for (a, n) in p.nodes.iter().enumerate() {
+        for c in n.loads.iter().filter(|c| c.state == state) {
+            let o = a * gr;
+            match kind {
+                StructureType::PlaneTruss => {
+                    t0[o] += c.fx;
+                    t0[o + 1] += c.fy;
+                }
+                StructureType::PlaneFrame => {
+                    t0[o] += c.fx;
+                    t0[o + 1] += c.fy;
+                    t0[o + 2] += c.mz;
+                }
+                StructureType::SpaceTruss => {
+                    t0[o] += c.fx;
+                    t0[o + 1] += c.fy;
+                    t0[o + 2] += c.fz;
+                }
+                StructureType::SpaceFrame => {
+                    t0[o] += c.fx;
+                    t0[o + 1] += c.fy;
+                    t0[o + 2] += c.fz;
+                    t0[o + 3] += c.mx;
+                    t0[o + 4] += c.my;
+                    t0[o + 5] += c.mz;
+                }
+            }
+        }
+    }
+    for b in &p.bars {
+        for c in b.loads.iter().filter(|c| c.state == state) {
+            let (rot, rot_t) = gen_mat_rot(b, kind, gr);
+            let vcb = gen_vec_acc_bar(b, c, kind, gr, &rot, p.compat);
+            let aux = vector_x_matriz(&vcb, &rot_t, gr * 2);
+            for g in 0..gr {
+                t0[b.ni * gr + g] += aux[g];
+                t0[b.nf * gr + g] += aux[g + gr];
+            }
+        }
+    }
+    let mut ti = vec![0.0; orden];
+    for a in 0..nn {
+        for g in 0..gr {
+            ti[f.pos[a] * gr + g] = t0[a * gr + g];
+        }
+    }
+    // CondicionesBorde, right-hand side: prescribed * mucho * K_dd = 0
+    for &d in &f.supported {
+        ti[d] = 0.0;
+    }
+
     // solve
-    let mut x = vec![0.0; orden];
+    let mut xp = vec![0.0; orden];
     if orden > 0 {
-        let res = match opts.solver {
-            SolverKind::Band => solve_band(&mut k, &mut x, &mut ti, orden),
-            SolverKind::Gauss => solve_gauss(&mut k, &mut x, &mut ti, orden),
+        let res = match &f.storage {
+            Storage::Band { ab, data } => subst_band(data, *ab, orden, &mut ti, &mut xp).map_err(|row| SolveError::ZeroPivot { row }),
+            Storage::Full { .. } => {
+                let mut k = f.storage.clone();
+                solve_gauss(&mut k, &mut xp, &mut ti, orden)
+            }
         };
         if let Err(SolveError::ZeroPivot { row }) = res {
-            return Err(SolveError::ZeroPivotAt { node: p.nodes[row / gr].handle.clone(), dof: row % gr, row });
+            let a = f.pos.iter().position(|&q| q == row / gr).unwrap_or(0);
+            return Err(SolveError::ZeroPivotAt { node: p.nodes[a].handle.clone(), dof: row % gr, row });
         }
         res?;
+    }
+    // back to the original node order
+    let mut x = vec![0.0; orden];
+    for a in 0..nn {
+        for g in 0..gr {
+            x[a * gr + g] = xp[f.pos[a] * gr + g];
+        }
     }
 
     // GenDezplazamientos
@@ -1440,6 +1678,20 @@ pub fn solve(p: &Prepared, state: i32, opts: &Options) -> Result<StateResult, So
             d
         })
         .collect();
+
+    // VerificarResultados: |d| < 1e-100 -> 0. In Gambas the loop returns at the
+    // first node that moves, so only the nodes before it are cleaned (and the
+    // comparison dump does not call it). F7: clean every node.
+    let mut displacements = displacements;
+    if !p.compat {
+        for d in displacements.iter_mut() {
+            for v in d.iter_mut() {
+                if v.abs() < 1e-100 {
+                    *v = 0.0;
+                }
+            }
+        }
+    }
 
     // EsfuerzosBarras: Esf local = MatRigLoc · (MatRot · VecDezBar) - VecCarBar
     let mut end_forces = Vec::with_capacity(p.bars.len());
@@ -1579,6 +1831,75 @@ pub fn solve(p: &Prepared, state: i32, opts: &Options) -> Result<StateResult, So
     }
 
     Ok(StateResult { state, bandwidth: ab, dropped_terms: dropped, displacements, end_forces, sections, reactions })
+}
+
+/// Section force `solic` (0..6: N, Qy, Qz, T, My, Mz) of a bar at distance
+/// `x` from its start node: the formula of `clc.calcularesfuerzos` evaluated
+/// at any point (the stored `sections` use `section_steps` points only).
+pub fn section_force_at(p: &Prepared, r: &StateResult, bar: usize, solic: usize, x: f64) -> f64 {
+    let (rot, _) = gen_mat_rot(&p.bars[bar], p.kind, p.gr);
+    section_force_rot(p, r, bar, solic, x, &rot)
+}
+
+fn section_force_rot(p: &Prepared, r: &StateResult, bar: usize, solic: usize, x: f64, rot: &M12) -> f64 {
+    let b = &p.bars[bar];
+    let ef = &r.end_forces[bar];
+    let base = match solic {
+        4 | 5 => ef.ni[solic] + (ef.nf[solic] - ef.ni[solic]) * x / b.l,
+        _ => ef.ni[solic],
+    };
+    b.loads.iter().filter(|c| c.state == r.state).fold(base, |acc, c| acc + esf_en_bar(b, c, rot, p.gr, x, solic + 1))
+}
+
+/// Largest positive and largest negative value of a section force along a
+/// bar, sampled finely: `(x, value)` for each, `None` if there is none.
+pub fn section_extremes(p: &Prepared, r: &StateResult, bar: usize, solic: usize, samples: usize) -> (Option<(f64, f64)>, Option<(f64, f64)>) {
+    let l = p.bars[bar].l;
+    let (rot, _) = gen_mat_rot(&p.bars[bar], p.kind, p.gr);
+    let (mut pos, mut neg): (Option<(f64, f64)>, Option<(f64, f64)>) = (None, None);
+    for k in 0..=samples {
+        let x = l * k as f64 / samples as f64;
+        let v = section_force_rot(p, r, bar, solic, x, &rot);
+        if v > 0.0 && pos.is_none_or(|(_, m)| v > m) {
+            pos = Some((x, v));
+        }
+        if v < 0.0 && neg.is_none_or(|(_, m)| v < m) {
+            neg = Some((x, v));
+        }
+    }
+    (pos, neg)
+}
+
+/// Resultant of the applied loads of a state (global force components):
+/// nodal forces plus the resultant of every bar load (point: P, uniform:
+/// p L, partial: p b, triangular: p L / 2, temperature: none). Used to
+/// check equilibrium against the reactions.
+pub fn applied_resultant(p: &Prepared, state: i32) -> [f64; 3] {
+    let mut f = [0.0; 3];
+    for n in &p.nodes {
+        for c in n.loads.iter().filter(|c| c.state == state) {
+            f[0] += c.fx;
+            f[1] += c.fy;
+            f[2] += c.fz;
+        }
+    }
+    for b in &p.bars {
+        let lm = elastic::local_matrix([p.nodes[b.ni].x, p.nodes[b.ni].y, p.nodes[b.ni].z], [p.nodes[b.nf].x, p.nodes[b.nf].y, p.nodes[b.nf].z]);
+        for c in b.loads.iter().filter(|c| c.state == state) {
+            let k = match c.kind % 20 {
+                1 => 1.0,
+                2 => b.l,
+                3 => c.b,
+                5 | 6 => b.l / 2.0,
+                _ => 0.0,
+            };
+            let g = if c.kind > 20 { [c.px, c.py, c.pz] } else { [0, 1, 2].map(|q| lm[0][q] * c.px + lm[1][q] * c.py + lm[2][q] * c.pz) };
+            for q in 0..3 {
+                f[q] += g[q] * k;
+            }
+        }
+    }
+    f
 }
 
 #[cfg(test)]

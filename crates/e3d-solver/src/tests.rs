@@ -259,3 +259,86 @@ fn mechanism_names_node_and_bars() {
     let msg = err.to_string();
     assert!(msg.contains("bar 1 (end node, restriccion 2: hinged here)"), "{msg}");
 }
+
+#[test]
+fn elastic_simply_supported_uniform_load_midspan() {
+    // one bar L = 4, q = 1 down, E = I = 1: midspan 5 q L^4 / 384 EI
+    let mut n1 = node("1", 0.0, 0.0, 0.0);
+    n1.support = Some(Support { rx: 1, ry: 1, ..Default::default() });
+    let mut n2 = node("2", 4.0, 0.0, 0.0);
+    n2.support = Some(Support { ry: 1, ..Default::default() });
+    let mut b = bar("1", "1", "2");
+    b.loads.push(BarLoad { kind: 2, py: -1.0, state: 1, ..Default::default() });
+    let m = model(3, vec![n1, n2], vec![b]);
+    let lib = MaterialLibrary::builtin();
+    let p = prepare(&m, &lib, &unit_opts()).unwrap();
+    let r = solve(&p, 1, &unit_opts()).unwrap();
+    let v = elastic::elastic_curve(&p, &r, 0, 20);
+    assert_eq!(v.len(), 21);
+    assert!(close(v[10][1], -5.0 * 256.0 / 384.0), "{:?}", v[10]);
+    assert!(close(v[10][0], 2.0));
+    assert_eq!(v[0], [0.0, 0.0, 0.0]);
+    // supports: penalty residue cleaned (F7)
+    assert_eq!(r.displacements[0][1], 0.0);
+}
+
+/// Cantilever L = 2, E = I = 1, unit tip load along `dir` (global), bar along
+/// `axis`. Exact: w(s) = P s² (3L - s) / 6EI; at s = 1: 5/6.
+fn cantilever_mid(axis: [f64; 3], load: [f64; 3], opts: Options) -> [f64; 3] {
+    let mut n1 = node("1", 0.0, 0.0, 0.0);
+    n1.support = Some(fixed());
+    let mut n2 = node("2", 2.0 * axis[0], 2.0 * axis[1], 2.0 * axis[2]);
+    n2.loads.push(NodeLoad { fx: load[0], fy: load[1], fz: load[2], state: 1, ..Default::default() });
+    let m = model(4, vec![n1, n2], vec![bar("1", "1", "2")]);
+    let lib = MaterialLibrary::builtin();
+    let p = prepare(&m, &lib, &opts).unwrap();
+    let r = solve(&p, 1, &opts).unwrap();
+    let poly = elastic::deflected_polyline(&p, &r, 0, 20, 1.0);
+    // tip of the polyline is the displaced end node
+    let tip = poly[20];
+    assert!(close(tip[0], 2.0 * axis[0] + r.displacements[1][0]));
+    poly[10]
+}
+
+#[test]
+fn elastic_horizontal_cantilever() {
+    let mid = cantilever_mid([1.0, 0.0, 0.0], [0.0, -1.0, 0.0], unit_opts());
+    assert!(close(mid[1], -5.0 / 6.0), "{mid:?}");
+    let mid = cantilever_mid([1.0, 0.0, 0.0], [0.0, 0.0, -1.0], unit_opts());
+    assert!(close(mid[2], -5.0 / 6.0), "{mid:?}");
+}
+
+#[test]
+fn elastic_vertical_cantilever_f8() {
+    // column along +Y, horizontal tip load +X
+    let mid = cantilever_mid([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], unit_opts());
+    assert!(close(mid[0], 5.0 / 6.0), "fixed: {mid:?}");
+    // Gambas mirrors the local deflection about the chord: 4/3 + 1/2
+    let compat = Options { compat: true, ..unit_opts() };
+    let mid = cantilever_mid([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], compat);
+    assert!(close(mid[0], 4.0 / 3.0 + 0.5), "compat: {mid:?}");
+}
+
+#[test]
+fn exact_span_maximum() {
+    // simply supported, L = 4, q = 1 down: M max = q L² / 8 = 2 at midspan
+    let mut n1 = node("1", 0.0, 0.0, 0.0);
+    n1.support = Some(Support { rx: 1, ry: 1, ..Default::default() });
+    let mut n2 = node("2", 4.0, 0.0, 0.0);
+    n2.support = Some(Support { ry: 1, ..Default::default() });
+    let mut b = bar("1", "1", "2");
+    b.loads.push(BarLoad { kind: 2, py: -1.0, state: 1, ..Default::default() });
+    let m = model(3, vec![n1, n2], vec![b]);
+    let lib = MaterialLibrary::builtin();
+    let p = prepare(&m, &lib, &unit_opts()).unwrap();
+    let r = solve(&p, 1, &unit_opts()).unwrap();
+    // the stored 25 sections miss midspan
+    let stored = r.sections[0][5].iter().fold(0.0f64, |a, v| a.max(v.abs()));
+    assert!(stored < 2.0 - 1e-3);
+    // matches the stored values at the stored points
+    assert!(close(section_force_at(&p, &r, 0, 5, 4.0 * 7.0 / 25.0), r.sections[0][5][7]));
+    let (pos, neg) = section_extremes(&p, &r, 0, 5, 400);
+    let (x, v) = pos.or(neg).unwrap();
+    assert!(close(v.abs(), 2.0), "{v}");
+    assert!(close(x, 2.0));
+}

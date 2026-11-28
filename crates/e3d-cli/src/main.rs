@@ -4,6 +4,10 @@
 //!   e3d roundtrip <file> <out>        read and save again (v6), like Gambas "Save"
 //!   e3d dump      <file>              interpreted model (diff against Gambas Comparar.DumpModel)
 //!   e3d calc      <file>              results (diff against Gambas Comparar.DumpResults)
+//!   e3d report    <file> [-o out.html] [--csv dir]
+//!                                     HTML report (model + results of every loaded state)
+//!   e3d export    <file> -o out.stl|out.obj|out.glb
+//!                                     solid model of the structure
 //!
 //! Options:
 //!   --materials <lib>        materiales.estru3d-lib (default: copy in Librerias/)
@@ -11,6 +15,10 @@
 //!   --solver band|gauss      calc: "4-Banda" (default) or "1-Gauss"
 //!   --gambas-compat          reproduce the Gambas program, bugs included (reader and
 //!                            solver). Default: fixed behaviour, see `e3d fixes`
+//!   --compat-solver          calc: Gambas solver (bugs included) with the fixed reader,
+//!                            e.g. to compare v5 files with the 2024 program, whose
+//!                            reader worked but whose solver has the same bugs
+//!   --no-renumber            calc: keep the file's node order (no Cuthill–McKee)
 //!   --no-sections            calc: omit SECT records
 //!
 //!   e3d fixes                list the Gambas bugs corrected in the default mode
@@ -22,8 +30,8 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: e3d <info|roundtrip|dump|calc> <file> [out]\n  \
-         [--materials <lib>] [--state <n>] [--solver band|gauss] [--gambas-compat] [--no-sections]\n       e3d fixes"
+        "usage: e3d <info|roundtrip|dump|calc|report|export> <file> [out]\n  \
+         [--materials <lib>] [--state <n>] [--solver band|gauss] [--gambas-compat] [--compat-solver] [--no-sections]\n       e3d fixes"
     );
     ExitCode::from(2)
 }
@@ -58,7 +66,12 @@ fn main() -> ExitCode {
         return usage();
     };
     let no_sections = take_flag(&mut args, "--no-sections");
+    let (Ok(report_out), Ok(csv_dir)) = (take_opt(&mut args, "-o"), take_opt(&mut args, "--csv")) else {
+        return usage();
+    };
     let compat = take_flag(&mut args, "--gambas-compat");
+    let compat_solver = compat || take_flag(&mut args, "--compat-solver");
+    let no_renumber = take_flag(&mut args, "--no-renumber");
     if args.first().map(String::as_str) == Some("fixes") {
         println!("Gambas behaviours corrected unless --gambas-compat is given:");
         println!("  R1  reader: bar sections resolved after the whole file (name, key, first); every v5 bar got \"unitaria\"");
@@ -121,14 +134,84 @@ fn main() -> ExitCode {
             }
         }
         "dump" => print!("{}", dump(&loaded.model, &lib)),
+        "export" => {
+            let Some(out) = report_out.clone() else {
+                eprintln!("export needs -o <file.stl|file.obj|file.glb>");
+                return ExitCode::from(2);
+            };
+            let mesh = e3d_mesh::build(&loaded.model);
+            let path = PathBuf::from(&out);
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+            let r = match ext.as_str() {
+                "stl" => std::fs::write(&path, e3d_mesh::stl(&mesh)),
+                "glb" => std::fs::write(&path, e3d_mesh::glb(&mesh)),
+                "obj" => {
+                    let mtl = path.with_extension("mtl");
+                    let name = mtl.file_name().unwrap().to_string_lossy().into_owned();
+                    let (o, m) = e3d_mesh::obj(&mesh, &name);
+                    std::fs::write(&path, o).and_then(|_| std::fs::write(&mtl, m))
+                }
+                _ => {
+                    eprintln!("unknown format '{ext}': use .stl, .obj or .glb");
+                    return ExitCode::from(2);
+                }
+            };
+            if let Err(e) = r {
+                eprintln!("{out}: {e}");
+                return ExitCode::FAILURE;
+            }
+            eprintln!("{out}: {} elements, {} triangles", mesh.groups.len(), mesh.triangle_count());
+        }
+        "report" => {
+            let opts = if compat_solver { Options::gambas() } else { Options::default() };
+            let prep = match e3d_solver::prepare(&loaded.model, &lib, &opts) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("{file}: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let states = match &state {
+                Some(s) => vec![s.parse::<i32>().unwrap_or(1)],
+                None => prep.loaded_states(),
+            };
+            let mut results = Vec::new();
+            for (s, res) in states.iter().zip(e3d_solver::solve_all(&prep, &states, &opts)) {
+                match res {
+                    Ok(r) => results.push(r),
+                    Err(e) => eprintln!("{file}: state {s}: {e}"),
+                }
+            }
+            let mode = if compat { "Gambas-compatible (bugs included)" } else if compat_solver { "fixed reader, Gambas solver" } else { "fixed (known Gambas bugs corrected, see `e3d fixes`)" };
+            let inp = e3d_report::Input { model: &loaded.model, lib: &lib, prep: &prep, results: results.iter().collect(), file: Some(file.clone()), mode: mode.into() };
+            let out = report_out.clone().unwrap_or_else(|| format!("{}.html", file.trim_end_matches(".ce5")));
+            if let Err(e) = std::fs::write(&out, e3d_report::html(&inp)) {
+                eprintln!("{out}: {e}");
+                return ExitCode::FAILURE;
+            }
+            eprintln!("report written to {out}");
+            if let Some(dir) = &csv_dir {
+                let _ = std::fs::create_dir_all(dir);
+                for (name, content) in e3d_report::csv(&inp) {
+                    if let Err(e) = std::fs::write(PathBuf::from(dir).join(&name), content) {
+                        eprintln!("{dir}/{name}: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                eprintln!("CSV tables written to {dir}/");
+            }
+        }
         "calc" => {
-            let mut opts = if compat { Options::gambas() } else { Options::default() };
+            let mut opts = if compat_solver { Options::gambas() } else { Options::default() };
+            if no_renumber {
+                opts.renumber = false;
+            }
             match solver.as_deref() {
                 None | Some("band") => {}
                 Some("gauss") => opts.solver = SolverKind::Gauss,
                 _ => return usage(),
             }
-            if compat && loaded.model.units != e3d_core::Units::default() {
+            if compat_solver && loaded.model.units != e3d_core::Units::default() {
                 eprintln!(
                     "note: file units are {}/{}; as a freshly started Gambas, E/G are scaled for metr/kilo",
                     loaded.model.units.length, loaded.model.units.force
@@ -152,8 +235,11 @@ fn main() -> ExitCode {
                 None => prep.loaded_states(),
             };
             let mut out = String::new();
-            for s in states {
-                match e3d_solver::solve(&prep, s, &opts) {
+            let t0 = std::time::Instant::now();
+            let all = e3d_solver::solve_all(&prep, &states, &opts);
+            eprintln!("solved {} load states in {:.2} s", states.len(), t0.elapsed().as_secs_f64());
+            for (s, res) in states.iter().copied().zip(all) {
+                match res {
                     Ok(r) => {
                         if r.dropped_terms > 0 {
                             eprintln!(
@@ -214,7 +300,8 @@ fn dump(m: &Model, lib: &MaterialLibrary) -> String {
                 sec.map(|s| f(s.iz)).unwrap_or_default(),
             ],
         );
-        for c in b.loads.iter().filter(|c| c.state <= 10) {
+        // values as Gambas holds them (Single)
+        for c in b.loads.iter().filter(|c| c.state <= 10).map(|c| c.as_gambas_single()) {
             push(&mut o, vec!["BLOAD".into(), b.handle.clone(), c.state.to_string(), c.kind.to_string(), f(c.px), f(c.py), f(c.pz), f(c.a), f(c.b), f(c.c)]);
         }
     }

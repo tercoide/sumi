@@ -264,8 +264,9 @@ pub fn read_with(text: &str, lib: &MaterialLibrary, mode: ReadMode) -> Result<Lo
                 let (handle, o) = if v5 { ((m.bars.len() + 1).to_string(), 1) } else { (f.text(2), 2) };
                 let mat_text = f.text(o + 3);
                 let mat = lib.resolve(&mat_text);
-                if mat.name != mat_text {
-                    warn(&mut w, format!("bar {handle}: material '{mat_text}' -> '{}'", mat.name));
+                // by handle ("3" in v5 files) is normal; warn only on the fallback
+                if mat.name != mat_text && mat.handle != mat_text {
+                    warn(&mut w, format!("bar {handle}: material '{mat_text}' not found, using '{}'", mat.name));
                 }
                 let sec_text = f.text(o + 4);
                 let section = if !compat {
@@ -392,6 +393,24 @@ pub fn read_with(text: &str, lib: &MaterialLibrary, mode: ReadMode) -> Result<Lo
                 }
                 // v6: name, numero, handle, piso, ... ; v5: no handle
                 let (handle, o) = if v5 { ((m.slabs.len() + 1).to_string(), 0) } else { (f.text(4), 1) };
+                // older v5 files: "Slab name numero piso n1 n2 n3 n4 d" (no
+                // sector, header "lSlabs name p1 p2 p3 p4"). Fixed mode only.
+                if v5 && !compat && f.parts.len() <= 9 {
+                    let mat = lib.resolve("0");
+                    let slab = Slab {
+                        name: f.text(2),
+                        number: f.int(3, &mut w),
+                        handle: handle.clone(),
+                        floor: f.int(4, &mut w),
+                        sector: 0,
+                        nodes: [f.text(5), f.text(6), f.text(7), f.text(8)],
+                        d: f.float(9, &mut w),
+                        material: mat.name.clone(),
+                        ..Default::default()
+                    };
+                    upsert(&mut m.slabs, &mut slab_ix, handle, slab);
+                    continue;
+                }
                 let mat_text = f.text(o + 11);
                 let mat = if v5 { lib.resolve(&mat_text) } else { lib.by_name_or_first(&mat_text) };
                 let slab = Slab {
