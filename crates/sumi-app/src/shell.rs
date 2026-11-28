@@ -362,7 +362,7 @@ impl App {
             let b = icon_button(ui, path, TOOL_ICON, "View mode", model, false);
             // a text menu, as fModels.ShadingMenu
             egui::Popup::menu(&b).show(|ui| {
-                for m in [Some(Mode::Wireframe), None, Some(Mode::XRay), Some(Mode::Shaded), None, Some(Mode::Textured)] {
+                for m in [Some(Mode::Wireframe), Some(Mode::Hidden), Some(Mode::XRay), Some(Mode::Shaded), None, Some(Mode::Textured)] {
                     match m {
                         Some(m) => {
                             if ui.add(egui::Button::new(t(mode_icon(m).1)).selected(self.mode == m).frame(false)).clicked() {
@@ -616,6 +616,7 @@ fn fmt(v: f64) -> String {
 fn mode_icon(m: Mode) -> (&'static str, &'static str) {
     match m {
         Mode::Wireframe => ("cad/view-wireframe.svg", "Wireframe: only the edges"),
+        Mode::Hidden => ("cad/view-hidden.svg", "Hidden lines: the edges you see, the faces in the background colour"),
         Mode::XRay => ("cad/view-xray.svg", "X-ray: see-through faces, to see what is inside"),
         Mode::Shaded => ("cad/view-colours.svg", "Colours: solid faces in their colours, lit by the sun"),
         Mode::Textured => ("cad/view-textures.svg", "Textures: the materials' textures"),

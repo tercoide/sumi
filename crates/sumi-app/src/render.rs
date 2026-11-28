@@ -19,6 +19,8 @@ pub enum Mode {
     /// Each surface with its texture (projected from the three axes, as Gambas' default mode), else its colour
     Textured,
     Shaded,
+    /// Edges, the faces in the background colour hiding what is behind them
+    Hidden,
     Wireframe,
     XRay,
 }
@@ -59,6 +61,19 @@ impl Uniforms {
     /// Draws the textured faces with their textures.
     pub fn with_textures(mut self, on: bool) -> Self {
         self.light[3] = if on { 1.0 } else { 0.0 };
+        self
+    }
+
+    /// Edges in light colours on the dark view (wireframe), or that and the faces in the background colour
+    /// (`background`: hidden lines).
+    pub fn with_lines(mut self, background: Option<[f32; 3]>) -> Self {
+        match background {
+            Some(b) => {
+                self.light[3] = 2.0;
+                self.tint = [b[0], b[1], b[2], 0.0];
+            }
+            None => self.light[3] = 3.0,
+        }
         self
     }
 

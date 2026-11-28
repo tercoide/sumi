@@ -75,6 +75,10 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
     if (i.w.y < u.clip.x || i.w.y > u.clip.y) {
         discard;
     }
+    // hidden lines: the faces in the background colour (in the tint)
+    if (u.light.w > 1.5 && u.light.w < 2.5) {
+        return vec4<f32>(u.tint.rgb, 1.0);
+    }
     // colours are sRGB: light in linear and write sRGB back
     var c = pow(i.c.rgb, vec3<f32>(2.2));
     if (u.light.w > 0.5 && i.t > 0u) {
@@ -96,5 +100,10 @@ fn fs_line(i: VO) -> @location(0) vec4<f32> {
     if (i.w.y < u.clip.x || i.w.y > u.clip.y) {
         discard;
     }
-    return vec4<f32>(mix(i.c.rgb, u.tint.rgb, u.tint.a), 1.0);
+    var c = i.c.rgb;
+    // on the dark view without faces, dark edges become light (Gambas' wireframe and hidden lines)
+    if (u.light.w > 1.5 && dot(c, vec3<f32>(0.3, 0.59, 0.11)) < 0.35 && max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)) < 0.15) {
+        c = vec3<f32>(0.88, 0.88, 0.88);
+    }
+    return vec4<f32>(mix(c, u.tint.rgb, u.tint.a), 1.0);
 }

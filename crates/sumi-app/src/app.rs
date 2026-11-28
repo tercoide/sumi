@@ -280,6 +280,7 @@ impl App {
         self.mode = match m {
             "wireframe" => Mode::Wireframe,
             "xray" => Mode::XRay,
+            "hidden" => Mode::Hidden,
             "shaded" | "colours" => Mode::Shaded,
             _ => Mode::Textured,
         };
@@ -1052,8 +1053,14 @@ impl App {
             let mode = if plan { Mode::Shaded } else { self.mode };
             let alpha = if mode == Mode::XRay { 0.22 } else { 1.0 };
             let tx = mode == Mode::Textured;
+            let scene_u = Uniforms::new(vp, light, c, plan, [0.0; 4], alpha).with_textures(tx);
+            let scene_u = match mode {
+                Mode::Hidden => scene_u.with_lines(Some(BACKGROUND)),
+                Mode::Wireframe => scene_u.with_lines(None),
+                _ => scene_u,
+            };
             let u = [
-                Uniforms::new(vp, light, c, plan, [0.0; 4], alpha).with_textures(tx),
+                scene_u,
                 Uniforms::new(vp, light, c, plan, SELECT_TINT, 1.0).with_textures(tx),
                 Uniforms::new(vp, light, c, plan, HOVER_TINT, 1.0).with_textures(tx),
             ];
