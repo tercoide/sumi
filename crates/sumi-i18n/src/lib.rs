@@ -91,6 +91,8 @@ static ES: &[(&str, &str)] = &[
     ("Show edges", "Mostrar aristas"),
     ("Hover inspector", "Inspector al pasar"),
     ("Shaded", "Sombreado"),
+    ("Textures", "Texturas"),
+    ("Colours", "Colores"),
     ("Wireframe", "Alambre"),
     ("X-ray", "Rayos X"),
     ("Recent", "Recientes"),

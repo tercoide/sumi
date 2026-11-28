@@ -30,6 +30,10 @@ pub struct Doc {
     pub version: i64,
     /// A package's working folder, where it was opened with its files (`ProjectPack.WorkFolder`).
     pub work_dir: Option<PathBuf>,
+    /// The textures it can draw: the design's, then the libraries' it doesn't have (`Materials.TextureNamed`);
+    /// texture id k is `looks[k - 1]`.
+    pub looks: Vec<sumi_file::pack::TextureLook>,
+    pub texture_ids: std::collections::HashMap<String, u32>,
 }
 
 impl Doc {
@@ -132,6 +136,8 @@ impl Doc {
             dirty: false,
             version: sumi_file::FILE_VERSION,
             work_dir: None,
+            looks: Vec::new(),
+            texture_ids: Default::default(),
         };
         d.rebuild_all();
         d
@@ -145,9 +151,40 @@ impl Doc {
         &mut self.project.models[self.model].entities
     }
 
+    /// Finds the textures it can draw and builds its geometry again with them.
+    pub fn set_textures(&mut self, places: &sumi_file::pack::Places) {
+        let dir = self.project_dir();
+        self.looks.clear();
+        self.texture_ids.clear();
+        let add = |look: sumi_file::pack::TextureLook, ids: &mut std::collections::HashMap<String, u32>, looks: &mut Vec<_>| {
+            if look.name.is_empty() || ids.contains_key(&look.name) {
+                return;
+            }
+            looks.push(look.clone());
+            ids.insert(look.name, looks.len() as u32);
+        };
+        for t in &self.project.textures {
+            let l = sumi_file::pack::texture_look(t, None, dir.as_deref(), places);
+            add(l, &mut self.texture_ids, &mut self.looks);
+        }
+        for (t, folder) in sumi_file::pack::library_textures(places) {
+            let l = sumi_file::pack::texture_look(&t, Some(&folder), dir.as_deref(), places);
+            add(l, &mut self.texture_ids, &mut self.looks);
+        }
+        self.looks.truncate(crate::render::MAX_TEXTURES);
+        self.texture_ids.retain(|_, k| (*k as usize) <= crate::render::MAX_TEXTURES);
+        self.rebuild_all();
+    }
+
+
+    /// The texture ids its geometry uses.
+    pub fn used_textures(&self) -> std::collections::BTreeSet<u32> {
+        self.items.iter().flat_map(|i| i.geo.tris.iter().map(|v| v.tex)).filter(|t| *t > 0).collect()
+    }
+
     pub fn rebuild_all(&mut self) {
+        let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
         let ents = &self.project.models[self.model].entities;
-        let ctx = Ctx::with_entities(&self.project, ents);
         self.items = ents
             .iter()
             .enumerate()
@@ -163,8 +200,8 @@ impl Doc {
     /// Rebuilds the items of some entities (changed in place or appended).
     /// Walls are rebuilt too when a beam, slab, column or wall changed: their steps and cuts follow them.
     pub fn rebuild_some(&mut self, which: &[usize]) {
+        let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
         let ents = &self.project.models[self.model].entities;
-        let ctx = Ctx::with_entities(&self.project, ents);
         self.by_entity.resize(ents.len(), None);
         let structural = |g: &str| matches!(g, "BEAM" | "SLAB" | "COLUMN" | "WALL");
         let touched_structure = which.iter().any(|&i| {
@@ -289,4 +326,11 @@ impl Doc {
             .map(|l| l.elevation + 1.0)
             .unwrap_or(1.0)
     }
+}
+
+/// The geometry's context: the Model's tables and elements, and the texture ids.
+fn make_ctx<'a>(p: &'a Project, model: usize, ids: &std::collections::HashMap<String, u32>) -> Ctx<'a> {
+    let mut c = Ctx::with_entities(p, &p.models[model].entities);
+    c.texture_ids = ids.clone();
+    c
 }

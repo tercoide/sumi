@@ -29,7 +29,10 @@ pub fn is_reference(gender: &str) -> bool {
 
 pub fn build(ctx: &Ctx, e: &Entity) -> Geo {
     let pts: Vec<DVec3> = e.points().map(DVec3::from).collect();
-    let mut g = Geo::default();
+    let mut g = Geo {
+        tex: ctx.entity_tex(e),
+        ..Default::default()
+    };
     match e.element() {
         Some(ElementData::Member(d)) => member(ctx, &mut g, e, &pts, &d),
         Some(ElementData::Slab(d)) => slab(ctx, &mut g, &pts, &d),
@@ -373,28 +376,30 @@ fn strip_footing(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &StripFootingData) {
 
 /// What a wall is made of across, from side B (-n) to side A (+n): (thickness, colour) per layer, and the
 /// thickness of side B's layers (the core is centred on the line).
-fn wall_layers(ctx: &Ctx, d: &WallData) -> (Vec<(f64, [f32; 4])>, f64, f64) {
+type Layer = (f64, [f32; 4], u32);
+
+fn wall_layers(ctx: &Ctx, d: &WallData) -> (Vec<Layer>, f64, f64) {
     let Some(t) = ctx.wall_types.iter().find(|t| t.name == d.type_name) else {
-        return (vec![(0.15, [0.8, 0.5, 0.4, 1.0])], 0.0, 0.15);
+        return (vec![(0.15, [0.8, 0.5, 0.4, 1.0], 0)], 0.0, 0.15);
     };
-    let side = |finish: &str| -> Vec<(f64, [f32; 4])> {
+    let side = |finish: &str| -> Vec<Layer> {
         ctx.finishes
             .get(finish)
             .map(|f| {
                 f.layers
                     .iter()
-                    .filter_map(|c| ctx.coats.get(c).copied())
-                    .filter(|(th, _)| *th > 0.0)
+                    .filter_map(|c| ctx.coats.get(c).map(|&(th, col)| (th, col, ctx.coat_tex(c))))
+                    .filter(|(th, _, _)| *th > 0.0)
                     .collect()
             })
             .unwrap_or_default()
     };
     // side B's layers go from the core outward: reversed, they run from the far face in
-    let b: Vec<(f64, [f32; 4])> = side(&t.finish_b).into_iter().rev().collect();
+    let b: Vec<Layer> = side(&t.finish_b).into_iter().rev().collect();
     let b_side: f64 = b.iter().map(|l| l.0).sum();
     let core = t.thickness.max(0.01);
     let mut out = b;
-    out.push((core, core_colour(ctx, &t.material, &t.kind)));
+    out.push((core, core_colour(ctx, &t.material, &t.kind), ctx.material_tex(&t.material)));
     out.extend(side(&t.finish_a));
     (out, b_side, core)
 }
@@ -459,7 +464,8 @@ fn wall(ctx: &Ctx, g: &mut Geo, id: &str, pts: &[DVec3], d: &WallData) {
     let start_n = -core_t / 2.0 - b_side;
     let at = |s: f64, y: f64, off: f64| a + u * s + n * off + DVec3::Y * y;
     let mut off = start_n;
-    for (t, colour) in &layers {
+    for (t, colour, tex) in &layers {
+        g.tex = *tex;
         wall_layer(g, &grid, &at, off, off + t, *colour);
         off += t;
     }

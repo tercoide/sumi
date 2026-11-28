@@ -11,7 +11,7 @@ use sumi_i18n::{t, tf};
 use crate::camera::{self, Orbit, Plan};
 use crate::doc::Doc;
 use crate::parts::{self, Visibility};
-use crate::render::{GpuVertex, Mode, Renderer, Uniforms};
+use crate::render::{GpuVertex, Mode, Renderer, TexImage, TexParams, Uniforms};
 use crate::tools::{self, History, Tool};
 
 const BACKGROUND: [f32; 3] = [0.11, 0.12, 0.14];
@@ -70,6 +70,10 @@ pub struct App {
     edit: Option<(usize, Vec<(String, char, String)>)>,
     mode: Mode,
     settings: Settings,
+    /// Decoded colour maps, by file (None: unreadable)
+    tex_cache: HashMap<PathBuf, Option<image::RgbaImage>>,
+    /// The texture ids whose maps are on the GPU
+    tex_uploaded: std::collections::BTreeSet<u32>,
 }
 
 impl App {
@@ -109,8 +113,10 @@ impl App {
             shown_count: 0,
             needs_fit: false,
             edit: None,
-            mode: Mode::Shaded,
+            mode: Mode::Textured,
             settings: Settings::load(),
+            tex_cache: HashMap::new(),
+            tex_uploaded: Default::default(),
         }
     }
 
@@ -140,7 +146,9 @@ impl App {
         }
     }
 
-    fn set_doc(&mut self, d: Doc) {
+    fn set_doc(&mut self, mut d: Doc) {
+        d.set_textures(&library_places());
+        self.tex_uploaded.clear();
         self.vis = Visibility::from_doc(&d);
         self.doc = Some(d);
         self.history.clear();
@@ -245,8 +253,59 @@ impl App {
         self.mode = match m {
             "wireframe" => Mode::Wireframe,
             "xray" => Mode::XRay,
-            _ => Mode::Shaded,
+            "shaded" | "colours" => Mode::Shaded,
+            _ => Mode::Textured,
         };
+    }
+
+    /// Uploads the maps of the textures in use when new ones appear (decoded once each, several at a time).
+    fn upload_textures(&mut self, rs: &egui_wgpu::RenderState) {
+        let Some(d) = &self.doc else { return };
+        let used = d.used_textures();
+        if used.is_subset(&self.tex_uploaded) && !self.tex_uploaded.is_empty() || (used.is_empty() && self.tex_uploaded.is_empty() && d.looks.is_empty()) {
+            return;
+        }
+        let want: Vec<PathBuf> = used
+            .iter()
+            .filter_map(|k| d.looks.get(*k as usize - 1)?.base_color.clone())
+            .filter(|p| !self.tex_cache.contains_key(p))
+            .collect();
+        let decoded: Vec<(PathBuf, Option<image::RgbaImage>)> = std::thread::scope(|s| {
+            let hs: Vec<_> = want
+                .iter()
+                .map(|p| s.spawn(move || (p.clone(), image::open(p).ok().map(|i| i.to_rgba8()))))
+                .collect();
+            hs.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        self.tex_cache.extend(decoded);
+        let images: Vec<TexImage> = d
+            .looks
+            .iter()
+            .enumerate()
+            .map(|(i, l)| TexImage {
+                rgba: used
+                    .contains(&(i as u32 + 1))
+                    .then(|| l.base_color.as_ref().and_then(|p| self.tex_cache.get(p).cloned().flatten()))
+                    .flatten(),
+                params: TexParams {
+                    place: [
+                        (1.0 / l.tile) as f32,
+                        l.rotation.to_radians() as f32,
+                        l.offset[0] as f32,
+                        l.offset[1] as f32,
+                    ],
+                    factor: l.factor,
+                },
+            })
+            .collect();
+        if let Some(r) = &mut self.renderer {
+            r.set_textures(&rs.device, &rs.queue, &images);
+        }
+        self.tex_uploaded = used;
+        if self.tex_uploaded.is_empty() {
+            // nothing textured: don't try again every frame
+            self.tex_uploaded.insert(0);
+        }
     }
 
     pub fn standard_view(&mut self, which: &str) {
@@ -733,7 +792,8 @@ impl App {
                 }
                 ui.separator();
                 for (m, name) in [
-                    (Mode::Shaded, "Shaded"),
+                    (Mode::Textured, "Textures"),
+                    (Mode::Shaded, "Colours"),
                     (Mode::Wireframe, "Wireframe"),
                     (Mode::XRay, "X-ray"),
                 ] {
@@ -1107,6 +1167,7 @@ impl App {
 
         // draw
         if let Some(rs) = frame.wgpu_render_state() {
+            self.upload_textures(rs);
             self.upload(rs);
             let clip = self.clip();
             let light = {
@@ -1117,10 +1178,11 @@ impl App {
             let c = (clip.0 as f32, clip.1 as f32);
             let mode = if plan { Mode::Shaded } else { self.mode };
             let alpha = if mode == Mode::XRay { 0.22 } else { 1.0 };
+            let tx = mode == Mode::Textured;
             let u = [
-                Uniforms::new(vp, light, c, plan, [0.0; 4], alpha),
-                Uniforms::new(vp, light, c, plan, SELECT_TINT, 1.0),
-                Uniforms::new(vp, light, c, plan, HOVER_TINT, 1.0),
+                Uniforms::new(vp, light, c, plan, [0.0; 4], alpha).with_textures(tx),
+                Uniforms::new(vp, light, c, plan, SELECT_TINT, 1.0).with_textures(tx),
+                Uniforms::new(vp, light, c, plan, HOVER_TINT, 1.0).with_textures(tx),
             ];
             if let Some(r) = &mut self.renderer {
                 r.draw(rs, mode, size, BACKGROUND, u);
@@ -1612,6 +1674,13 @@ impl Settings {
 }
 
 /// sumi-designer's settings folder on each system (`main` in Gambas: `~/.config/sumi-designer`).
+/// The texture and asset libraries of the settings (Gambas' `config.json`, shared with it).
+fn library_places() -> sumi_file::pack::Places {
+    config_dir()
+        .map(|c| sumi_file::pack::Places::from_config(&c.join("config.json")))
+        .unwrap_or_default()
+}
+
 pub fn config_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))

@@ -265,3 +265,87 @@ mod tests {
         assert_eq!(v, ["cc.png", "color.png", "normal.png"]);
     }
 }
+
+/// What drawing a texture needs (`Texture`, the triplanar placement in `extras.sumi`), its maps found as
+/// `Texture.Resolve` finds them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextureLook {
+    pub name: String,
+    pub base_color: Option<PathBuf>,
+    pub normal: Option<PathBuf>,
+    /// Linear RGBA
+    pub factor: [f32; 4],
+    /// Meters per repeat
+    pub tile: f64,
+    /// Degrees
+    pub rotation: f64,
+    pub offset: [f64; 2],
+}
+
+/// A texture's look: `own` is its library folder (none for a design's), looked in first.
+pub fn texture_look(t: &Value, own: Option<&Path>, project_dir: Option<&Path>, places: &Places) -> TextureLook {
+    let name = t.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+    let folder = own
+        .and_then(|p| p.file_name())
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| folder_name(&name));
+    let mut where_: Vec<PathBuf> = own.map(Path::to_path_buf).into_iter().collect();
+    if let Some(d) = project_dir {
+        where_.push(d.to_path_buf());
+        where_.push(d.join("textures").join(&folder));
+        where_.push(d.join("materials").join(&folder));
+    }
+    where_.extend(places.textures.iter().map(|l| l.join(&folder)));
+    let file = |v: Option<&Value>| {
+        v.and_then(|m| m.get("file"))
+            .and_then(Value::as_str)
+            .filter(|f| !f.is_empty())
+            .and_then(|f| resolve(f, &where_))
+    };
+    let pbr = t.get("pbrMetallicRoughness");
+    let num = |v: Option<&Value>, d: f64| v.and_then(Value::as_f64).unwrap_or(d);
+    let factor = pbr
+        .and_then(|p| p.get("baseColorFactor"))
+        .and_then(Value::as_array)
+        .map(|a| {
+            let c = |i: usize| a.get(i).and_then(Value::as_f64).unwrap_or(1.0) as f32;
+            [c(0), c(1), c(2), c(3)]
+        })
+        .unwrap_or([1.0; 4]);
+    let sumi = t.get("extras").and_then(|e| e.get("sumi"));
+    let offset = sumi
+        .and_then(|s| s.get("tileOffset"))
+        .and_then(Value::as_array)
+        .map(|a| [num(a.first(), 0.0), num(a.get(1), 0.0)])
+        .unwrap_or([0.0; 2]);
+    TextureLook {
+        name,
+        base_color: file(pbr.and_then(|p| p.get("baseColorTexture"))),
+        normal: file(t.get("normalTexture")),
+        factor,
+        tile: num(sumi.and_then(|s| s.get("tileSize")), 1.0).max(1e-3),
+        rotation: num(sumi.and_then(|s| s.get("tileRotation")), 0.0),
+        offset,
+    }
+}
+
+/// The textures of the libraries (`Texture.Library`): each folder with a `texture.json` (or the old
+/// `material.json`), and the folder.
+pub fn library_textures(places: &Places) -> Vec<(Value, PathBuf)> {
+    let mut out = Vec::new();
+    for lib in &places.textures {
+        let Ok(rd) = fs::read_dir(lib) else { continue };
+        let mut dirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        dirs.sort();
+        for d in dirs {
+            let j = ["texture.json", "material.json"]
+                .iter()
+                .find_map(|f| fs::read_to_string(d.join(f)).ok())
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+            if let Some(j) = j {
+                out.push((j, d));
+            }
+        }
+    }
+    out
+}

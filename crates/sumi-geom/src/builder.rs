@@ -8,6 +8,8 @@ pub struct Vertex {
     pub pos: [f32; 3],
     pub normal: [f32; 3],
     pub color: [f32; 4],
+    /// Its texture (`Ctx::texture_ids`), 0 = none: drawn in its colour.
+    pub tex: u32,
 }
 
 /// One element's geometry: triangles (three vertices each) and segments (two each), in world meters, Y up.
@@ -15,6 +17,8 @@ pub struct Vertex {
 pub struct Geo {
     pub tris: Vec<Vertex>,
     pub lines: Vec<Vertex>,
+    /// The texture the triangles added now get.
+    pub tex: u32,
 }
 
 impl Geo {
@@ -47,6 +51,7 @@ impl Geo {
                 pos: to_f(p),
                 normal: to_f(n),
                 color,
+                tex: self.tex,
             });
         }
     }
@@ -62,6 +67,7 @@ impl Geo {
                 pos: to_f(p),
                 normal: [0.0; 3],
                 color,
+                tex: 0,
             });
         }
     }

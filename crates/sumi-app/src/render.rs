@@ -16,18 +16,21 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// How the 3D view draws faces (`fModels.ViewModes`; plans always shaded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
+    /// Each surface with its texture (projected from the three axes, as Gambas' default mode), else its colour
+    Textured,
     Shaded,
     Wireframe,
     XRay,
 }
 
-/// The vertex on the GPU: 20 bytes.
+/// The vertex on the GPU: 24 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct GpuVertex {
     pos: [f32; 3],
     n: [i8; 4],
     c: [u8; 4],
+    t: u32,
 }
 
 impl From<&Vertex> for GpuVertex {
@@ -38,6 +41,7 @@ impl From<&Vertex> for GpuVertex {
             pos: v.pos,
             n: [q(v.normal[0]), q(v.normal[1]), q(v.normal[2]), 0],
             c: [b(v.color[0]), b(v.color[1]), b(v.color[2]), b(v.color[3])],
+            t: v.tex,
         }
     }
 }
@@ -52,6 +56,12 @@ pub struct Uniforms {
 }
 
 impl Uniforms {
+    /// Draws the textured faces with their textures.
+    pub fn with_textures(mut self, on: bool) -> Self {
+        self.light[3] = if on { 1.0 } else { 0.0 };
+        self
+    }
+
     pub fn new(
         vp: Mat4,
         light: [f32; 3],
@@ -63,10 +73,32 @@ impl Uniforms {
         Uniforms {
             vp: vp.to_cols_array_2d(),
             light: [light[0], light[1], light[2], 0.0],
+            // textures: set by `with_textures`
             clip: [clip.0, clip.1, if unlit { 1.0 } else { 0.0 }, alpha],
             tint,
         }
     }
+}
+
+/// How many textures the view holds at once.
+pub const MAX_TEXTURES: usize = 128;
+/// Each texture's size on the GPU (resized to it), with its mipmaps.
+const TEX_SIZE: u32 = 512;
+
+/// One texture's placement and colour factor, as the shader reads it.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+pub struct TexParams {
+    /// 1 / tile size, rotation (radians), offset u, v
+    pub place: [f32; 4],
+    /// Linear RGBA
+    pub factor: [f32; 4],
+}
+
+/// A texture ready to upload: its colour map (sRGB, any size; none = the factor alone) and its params.
+pub struct TexImage {
+    pub rgba: Option<image::RgbaImage>,
+    pub params: TexParams,
 }
 
 /// A set of triangles and lines on the GPU.
@@ -109,6 +141,10 @@ pub struct Renderer {
     line: wgpu::RenderPipeline,
     uniforms: [wgpu::Buffer; 3],
     groups: [wgpu::BindGroup; 3],
+    tex_layout: wgpu::BindGroupLayout,
+    tex_group: wgpu::BindGroup,
+    sampler: wgpu::Sampler,
+    tex_params: wgpu::Buffer,
     target: Option<Target>,
     pub texture: Option<egui::TextureId>,
     pub scene: Mesh,
@@ -135,12 +171,44 @@ impl Renderer {
                 count: None,
             }],
         });
+        let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("textures"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sumi"),
-            bind_group_layouts: &[Some(&bgl)],
+            bind_group_layouts: &[Some(&bgl), Some(&tex_layout)],
             immediate_size: 0,
         });
-        let attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm8x4];
+        let attrs =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm8x4, 3 => Uint32];
         let vbl = Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<GpuVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -219,18 +287,126 @@ impl Renderer {
             group(&uniforms[1]),
             group(&uniforms[2]),
         ];
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("textures"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
+        let tex_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("texture params"),
+            size: (MAX_TEXTURES * std::mem::size_of::<TexParams>()) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let tex_group = Self::texture_group(device, &tex_layout, &sampler, &tex_params, None, &[]);
         Renderer {
             tri,
             xray,
             line,
             uniforms,
             groups,
+            tex_layout,
+            tex_group,
+            sampler,
+            tex_params,
             target: None,
             texture: None,
             scene: Mesh::default(),
             selected: Mesh::default(),
             hovered: Mesh::default(),
         }
+    }
+
+    /// Uploads the textures: texture id k (1..) is `images[k - 1]`.
+    pub fn set_textures(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, images: &[TexImage]) {
+        let images = &images[..images.len().min(MAX_TEXTURES)];
+        let mut params = vec![TexParams::default(); MAX_TEXTURES];
+        for (p, i) in params.iter_mut().zip(images) {
+            *p = i.params;
+        }
+        queue.write_buffer(&self.tex_params, 0, bytemuck::cast_slice(&params));
+        self.tex_group = Self::texture_group(
+            device,
+            &self.tex_layout,
+            &self.sampler,
+            &self.tex_params,
+            Some(queue),
+            images,
+        );
+    }
+
+    /// The texture array (one layer per image, a white one where there is none) and its bind group.
+    fn texture_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        params: &wgpu::Buffer,
+        queue: Option<&wgpu::Queue>,
+        images: &[TexImage],
+    ) -> wgpu::BindGroup {
+        let layers = images.len().max(1) as u32;
+        let mips = TEX_SIZE.ilog2() + 1;
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("textures"),
+            size: wgpu::Extent3d {
+                width: TEX_SIZE,
+                height: TEX_SIZE,
+                depth_or_array_layers: layers,
+            },
+            mip_level_count: mips,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        if let Some(queue) = queue {
+            for (layer, img) in images.iter().enumerate() {
+                let mut level = match &img.rgba {
+                    Some(i) => image::imageops::resize(i, TEX_SIZE, TEX_SIZE, image::imageops::FilterType::Triangle),
+                    None => image::RgbaImage::from_pixel(TEX_SIZE, TEX_SIZE, image::Rgba([255; 4])),
+                };
+                for mip in 0..mips {
+                    let size = level.width();
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &tex,
+                            mip_level: mip,
+                            origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        level.as_raw(),
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(4 * size),
+                            rows_per_image: Some(size),
+                        },
+                        wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+                    );
+                    if size > 1 {
+                        level = image::imageops::resize(&level, size / 2, size / 2, image::imageops::FilterType::Triangle);
+                    }
+                }
+            }
+        }
+        let view = tex.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("textures"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: params.as_entire_binding() },
+            ],
+        })
     }
 
     fn ensure_target(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2]) {
@@ -334,13 +510,14 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            pass.set_bind_group(1, &self.tex_group, &[]);
             for (k, m) in [&self.scene, &self.selected, &self.hovered]
                 .into_iter()
                 .enumerate()
             {
                 pass.set_bind_group(0, &self.groups[k], &[]);
                 // the scene's faces as the mode says; the selection and hover always solid
-                let faces = if k == 0 { mode } else { Mode::Shaded };
+                let faces = if k == 0 || mode == Mode::Textured { mode } else { Mode::Shaded };
                 if let (Some(b), true) = (&m.tris, faces != Mode::Wireframe) {
                     pass.set_pipeline(if faces == Mode::XRay {
                         &self.xray

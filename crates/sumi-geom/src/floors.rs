@@ -170,6 +170,7 @@ pub fn add(ctx: &Ctx, g: &mut Geo, quad: &[DVec3], n: DVec3, d: &SlabData, top: 
         if t <= 0.0 {
             continue;
         }
+        g.tex = ctx.coat_tex(name);
         solid(g, &q, if i < nsub { &bricks } else { &every }, h, h + t, colour, &at);
         h += t;
     }
@@ -179,6 +180,7 @@ pub fn add(ctx: &Ctx, g: &mut Geo, quad: &[DVec3], n: DVec3, d: &SlabData, top: 
         if t <= 0.0 {
             continue;
         }
+        g.tex = ctx.coat_tex(&name);
         solid(g, &q, &voids, h - t, h, colour, &at);
         h -= t;
     }

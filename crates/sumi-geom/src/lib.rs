@@ -56,6 +56,10 @@ pub struct Ctx<'a> {
     pub floor_types: HashMap<String, (String, String)>,
     /// What cuts the floors on slabs (empty: floors whole).
     pub floor_rects: floors::FloorRects,
+    /// Texture name -> its id in the renderer (1..); empty: nothing textured. The design's and the libraries'.
+    pub texture_ids: HashMap<String, u32>,
+    /// Coat name -> (its texture, its material)
+    pub coat_looks: HashMap<String, (String, String)>,
 }
 
 impl<'a> Ctx<'a> {
@@ -72,8 +76,10 @@ impl<'a> Ctx<'a> {
             .iter()
             .map(|f| (text(f, "Name"), (text(f, "FinishTop"), text(f, "FinishBottom"))))
             .collect();
+        let mut coat_looks = HashMap::new();
         for c in &p.coats {
             coat_kinds.insert(text(c, "Name"), text(c, "Kind"));
+            coat_looks.insert(text(c, "Name"), (text(c, "Texture"), text(c, "Material")));
             let name = c
                 .get("Name")
                 .and_then(Value::as_str)
@@ -113,6 +119,8 @@ impl<'a> Ctx<'a> {
             coat_kinds,
             floor_types,
             floor_rects: floors::FloorRects::default(),
+            texture_ids: HashMap::new(),
+            coat_looks,
         }
     }
 
@@ -157,6 +165,63 @@ impl<'a> Ctx<'a> {
                 best
             }
         }
+    }
+
+    /// A material's texture (`Materials.MaterialTexture`): the one it names, else its category's usual one.
+    pub fn material_tex(&self, name: &str) -> u32 {
+        let Some(m) = self.materials.get(name) else {
+            return 0;
+        };
+        if !m.texture.is_empty() {
+            return self.texture_ids.get(&m.texture).copied().unwrap_or(0);
+        }
+        let usual = match m.category.as_str() {
+            "concrete" => "Concrete",
+            "masonry" => "Brick",
+            "wood" => "Wood",
+            "metal" => "Steel",
+            "plaster" => "Plaster",
+            "glass" => "Glass",
+            "stone" => "Granite",
+            "soil" => "Soil",
+            _ => return 0,
+        };
+        self.texture_ids.get(usual).copied().unwrap_or(0)
+    }
+
+    /// A coat's texture (`Materials.CoatTexture`): its own, else its material's.
+    pub fn coat_tex(&self, name: &str) -> u32 {
+        let Some((t, m)) = self.coat_looks.get(name) else {
+            return 0;
+        };
+        if !t.is_empty() {
+            return self.texture_ids.get(t).copied().unwrap_or(0);
+        }
+        self.material_tex(m)
+    }
+
+    /// An entity's texture (`Materials.TextureOf`): its own, else its material's (a wall's core, a member's
+    /// section's).
+    pub fn entity_tex(&self, e: &Entity) -> u32 {
+        if self.texture_ids.is_empty() {
+            return 0;
+        }
+        if let Some(t) = e.extra.get("texture").and_then(Value::as_str).filter(|t| !t.is_empty()) {
+            return self.texture_ids.get(t).copied().unwrap_or(0);
+        }
+        use sumi_file::ElementData as D;
+        let material = match e.element() {
+            Some(D::Wall(d)) => self.wall_types.iter().find(|t| t.name == d.type_name).map(|t| t.material.clone()),
+            Some(D::Member(d)) => self.sections.get(d.section.as_str()).map(|s| s.material.clone()),
+            Some(D::Slab(d)) => Some(d.material),
+            Some(D::Footing(d)) => Some(d.material),
+            Some(D::ShearWall(d)) => Some(d.material),
+            Some(D::StripFooting(d)) => Some(d.material),
+            Some(D::Stair(d)) => Some(d.material),
+            Some(D::Lift(d)) => Some(d.material),
+            _ => e.props.as_ref().and_then(|p| p.get("material")).and_then(Value::as_str).map(String::from),
+        };
+        material.map(|m| self.material_tex(&m)).unwrap_or(0)
     }
 
     pub fn material_colour(&self, name: &str) -> [f32; 4] {
