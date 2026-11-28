@@ -24,6 +24,9 @@ const ORDER: [&str; 9] = [
 pub struct Visibility {
     pub off_layers: HashSet<String>,
     pub off_storeys: HashSet<usize>,
+    /// Locked: drawn and snapped to, never selected (`Layer.Locked`, `PlanView.LockedLevels`)
+    pub locked_layers: HashSet<String>,
+    pub locked_storeys: HashSet<usize>,
     pub filter: String,
     /// Groups opened in the panel.
     pub open: HashSet<String>,
@@ -39,10 +42,19 @@ impl Visibility {
                     v.off_storeys.insert(i);
                 }
             }
+            v.locked_layers.extend(p.locked.iter().cloned());
+            for name in &p.storeys_locked {
+                if let Some(i) = d.levels.iter().position(|l| &l.name == name) {
+                    v.locked_storeys.insert(i);
+                }
+            }
         }
         for l in &d.project.layers {
             if !l.visible || l.frozen {
                 v.off_layers.insert(l.name.clone());
+            }
+            if l.locked {
+                v.locked_layers.insert(l.name.clone());
             }
         }
         v.open.insert("Structure".into());
@@ -51,6 +63,11 @@ impl Visibility {
 
     pub fn layer_shown(&self, layer: &str) -> bool {
         !self.off_layers.contains(layer)
+    }
+
+    /// Whether an element on that layer and storey can be picked (`ScreenSelect.Locked`).
+    pub fn pickable(&self, layer: &str, storey: Option<usize>) -> bool {
+        !self.locked_layers.contains(layer) && !storey.is_some_and(|l| self.locked_storeys.contains(&l))
     }
 
     /// Writes the state back into the project's `"parts"` (as `designer.PartsJson`).
@@ -71,6 +88,18 @@ impl Visibility {
             .collect();
         so.sort();
         parts.storeys_off = so;
+        let mut lk: Vec<String> = self.locked_layers.iter().filter(|l| l.contains('/')).cloned().collect();
+        lk.sort();
+        parts.locked = lk;
+        let mut sl: Vec<String> = self.locked_storeys.iter().filter_map(|&i| d.levels.get(i).map(|l| l.name.clone())).collect();
+        sl.sort();
+        parts.storeys_locked = sl;
+        // the ordinary layers keep theirs in the layer table
+        for l in d.project.layers.iter_mut() {
+            if !l.name.contains('/') {
+                l.locked = self.locked_layers.contains(&l.name);
+            }
+        }
         d.project.parts = Some(parts);
     }
 }
@@ -181,11 +210,12 @@ enum Check {
 struct RowDone {
     arrow: bool,
     check: bool,
+    lock: bool,
 }
 
 /// One row as `fParts.AddRow` makes it: indent (parts) or arrow (groups), checkbox, icon (a folder for groups),
 /// the name (groups bold) and the padlock on the right.
-fn row(ui: &mut egui::Ui, open: Option<bool>, check: Check, icon: Option<&str>, text: &str) -> RowDone {
+fn row(ui: &mut egui::Ui, open: Option<bool>, check: Check, icon: Option<&str>, text: &str, locked: Check) -> RowDone {
     let mut done = RowDone::default();
     let fg = ui.visuals().text_color();
     ui.horizontal(|ui| {
@@ -247,8 +277,15 @@ fn row(ui: &mut egui::Ui, open: Option<bool>, check: Check, icon: Option<&str>, 
         done.arrow |= open.is_some() && l.double_clicked();
         done.check |= open.is_none() && l.clicked();
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add(egui::Image::new(crate::icons::icon("png/locked_off.png")).fit_to_exact_size(egui::vec2(12.0, 12.0)).tint(egui::Color32::from_white_alpha(120)))
+            let (img, tint) = match locked {
+                Check::On => ("png/locked_on.png", egui::Color32::WHITE),
+                Check::Some => ("png/locked_on.png", egui::Color32::from_white_alpha(140)),
+                Check::Off => ("png/locked_off.png", egui::Color32::from_white_alpha(110)),
+            };
+            let r = ui
+                .add(egui::Image::new(crate::icons::icon(img)).fit_to_exact_size(egui::vec2(12.0, 12.0)).tint(tint).sense(egui::Sense::click()))
                 .on_hover_text(t("Lock: it is seen and snapped to, but not selected, so tools work on the rest"));
+            done.lock |= r.clicked();
         });
     });
     done
@@ -281,9 +318,21 @@ pub fn panel(ui: &mut egui::Ui, d: &Doc, v: &mut Visibility) -> bool {
             if !storeys.is_empty() {
                 let open = v.open.contains("#storeys") || !filter.is_empty();
                 let on = storeys.iter().filter(|i| !v.off_storeys.contains(i)).count();
-                let r = row(ui, Some(open), state(on, storeys.len()), None, t("Storeys"));
+                let lk = storeys.iter().filter(|i| v.locked_storeys.contains(i)).count();
+                let r = row(ui, Some(open), state(on, storeys.len()), None, t("Storeys"), state(lk, storeys.len()));
                 if r.arrow {
                     toggle(&mut v.open, "#storeys");
+                }
+                if r.lock {
+                    let all = lk == storeys.len();
+                    for &i in &storeys {
+                        if all {
+                            v.locked_storeys.remove(&i);
+                        } else {
+                            v.locked_storeys.insert(i);
+                        }
+                    }
+                    changed = true;
                 }
                 if r.check {
                     let all_on = on == storeys.len();
@@ -299,7 +348,16 @@ pub fn panel(ui: &mut egui::Ui, d: &Doc, v: &mut Visibility) -> bool {
                 if open {
                     for &i in &storeys {
                         let on = !v.off_storeys.contains(&i);
-                        let r = row(ui, None, if on { Check::On } else { Check::Off }, Some("cad/bim-slab4p.svg"), &d.levels[i].name);
+                        let lk = if v.locked_storeys.contains(&i) { Check::On } else { Check::Off };
+                        let r = row(ui, None, if on { Check::On } else { Check::Off }, Some("cad/bim-slab4p.svg"), &d.levels[i].name, lk);
+                        if r.lock {
+                            if lk == Check::On {
+                                v.locked_storeys.remove(&i);
+                            } else {
+                                v.locked_storeys.insert(i);
+                            }
+                            changed = true;
+                        }
                         if r.check {
                             if on {
                                 v.off_storeys.insert(i);
@@ -324,9 +382,21 @@ pub fn panel(ui: &mut egui::Ui, d: &Doc, v: &mut Visibility) -> bool {
                 let open = v.open.contains(&key) || !filter.is_empty();
                 let on = shown.iter().filter(|(l, _)| v.layer_shown(l)).count();
                 // the discipline's checkbox switches all its parts
-                let r = row(ui, Some(open), state(on, shown.len()), None, &title);
+                let lk = shown.iter().filter(|(l, _)| v.locked_layers.contains(l)).count();
+                let r = row(ui, Some(open), state(on, shown.len()), None, &title, state(lk, shown.len()));
                 if r.arrow {
                     toggle(&mut v.open, &key);
+                }
+                if r.lock {
+                    let all = lk == shown.len();
+                    for (l, _) in &shown {
+                        if all {
+                            v.locked_layers.remove(l);
+                        } else {
+                            v.locked_layers.insert(l.clone());
+                        }
+                    }
+                    changed = true;
                 }
                 if r.check {
                     let all_on = on == shown.len();
@@ -343,7 +413,16 @@ pub fn panel(ui: &mut egui::Ui, d: &Doc, v: &mut Visibility) -> bool {
                     for (l, label) in shown {
                         let on = v.layer_shown(l);
                         let text = if group.is_empty() { label.clone() } else { t(label).to_string() };
-                        let r = row(ui, None, if on { Check::On } else { Check::Off }, Some(icon_of(l)), &text);
+                        let lk = if v.locked_layers.contains(l) { Check::On } else { Check::Off };
+                        let r = row(ui, None, if on { Check::On } else { Check::Off }, Some(icon_of(l)), &text, lk);
+                        if r.lock {
+                            if lk == Check::On {
+                                v.locked_layers.remove(l);
+                            } else {
+                                v.locked_layers.insert(l.clone());
+                            }
+                            changed = true;
+                        }
                         if r.check {
                             if on {
                                 v.off_layers.insert(l.clone());

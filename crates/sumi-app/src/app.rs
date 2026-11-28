@@ -504,7 +504,7 @@ impl App {
         let clip = self.clip();
         let clip = Some((clip.0, clip.1));
         let mut best: Option<(f64, usize)> = None;
-        for it in d.items.iter().filter(|i| self.shown(i)) {
+        for it in d.items.iter().filter(|i| self.shown(i) && self.vis.pickable(&i.layer, i.level)) {
             if let Some(s) = sumi_geom::ray_hit(it, o, dir, clip) {
                 // in a plan, the top of what is cut is a tie: smaller things (columns, boxes) first
                 let s = if matches!(self.view, View::Plan(_)) {
@@ -531,7 +531,7 @@ impl App {
         if (b - a).x.abs() + (b - a).y.abs() > 10.0 {
             let (ylo, yhi) = self.clip();
             let plan = matches!(self.view, View::Plan(_));
-            for it in d.items.iter().filter(|i| self.shown(i)) {
+            for it in d.items.iter().filter(|i| self.shown(i) && self.vis.pickable(&i.layer, i.level)) {
                 let pts: Vec<DVec3> = it
                     .geo
                     .tris

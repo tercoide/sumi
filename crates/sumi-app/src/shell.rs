@@ -466,6 +466,22 @@ impl App {
                     if let Some(d) = &self.doc {
                         if crate::parts::panel(ui, d, &mut self.vis) {
                             self.scene_dirty = true;
+                            // locking drops it from the selection (designer.ToggleLock)
+                            let keep: Vec<usize> = self
+                                .selection
+                                .iter()
+                                .copied()
+                                .filter(|&e| {
+                                    d.by_entity.get(e).copied().flatten().is_none_or(|k| self.vis.pickable(&d.items[k].layer, d.items[k].level))
+                                })
+                                .collect();
+                            if keep.len() != self.selection.len() {
+                                self.selection = keep;
+                                self.selection_dirty = true;
+                            }
+                            if let Some(d) = &mut self.doc {
+                                self.vis.store(d);
+                            }
                         }
                     }
                 }
