@@ -132,10 +132,13 @@ static ES: &[(&str, &str)] = &[
     ("Projects", "Proyectos"),
     ("All files", "Todos los archivos"),
     (
-        "Left drag: orbit · right or middle drag: pan · wheel: zoom · click: select (Shift adds)",
-        "Arrastrar con el izquierdo: girar · con el derecho o el del medio: desplazar · rueda: acercar · clic: seleccionar (Mayús agrega)",
+        "Left drag: orbit · right or middle drag: pan · wheel: zoom · click: select (Shift adds) · click on empty space: window",
+        "Arrastrar con el izquierdo: girar · con el derecho o el del medio: desplazar · rueda: acercar · clic: seleccionar (Mayús agrega) · clic en el vacío: ventana",
     ),
-    ("Drag: pan · wheel: zoom · click: select (Shift adds)", "Arrastrar: desplazar · rueda: acercar · clic: seleccionar (Mayús agrega)"),
+    (
+        "Drag: pan · wheel: zoom · click: select (Shift adds) · click on empty space: window",
+        "Arrastrar: desplazar · rueda: acercar · clic: seleccionar (Mayús agrega) · clic en el vacío: ventana",
+    ),
     // tools
     ("Tools", "Herramientas"),
     ("Select", "Seleccionar"),

@@ -44,6 +44,8 @@ pub struct App {
     scene_dirty: bool,
     selection: Vec<usize>,
     selection_dirty: bool,
+    /// A selection window being drawn: where its first click was (screen).
+    window: Option<egui::Pos2>,
     hover: Option<usize>,
     hover_dirty: bool,
     vp: DMat4,
@@ -86,6 +88,7 @@ impl App {
             scene_dirty: true,
             selection: vec![],
             selection_dirty: true,
+            window: None,
             hover: None,
             hover_dirty: true,
             vp: DMat4::IDENTITY,
@@ -418,6 +421,80 @@ impl App {
             }
         }
         best.map(|b| b.1)
+    }
+
+    /// Ends a selection window from `a` to `b` (screen): left to right takes what is wholly inside, right to left
+    /// what it touches; Shift removes from the selection, Ctrl adds, else it replaces it. Too small a window only
+    /// clears (as in Gambas).
+    fn finish_window(&mut self, a: egui::Pos2, b: egui::Pos2, shift: bool, ctrl: bool) {
+        let Some(d) = self.doc.as_ref() else { return };
+        let crossing = b.x < a.x;
+        let r = egui::Rect::from_two_pos(a, b);
+        let mut found = Vec::new();
+        if (b - a).x.abs() + (b - a).y.abs() > 10.0 {
+            let (ylo, yhi) = self.clip();
+            let plan = matches!(self.view, View::Plan(_));
+            for it in d.items.iter().filter(|i| self.shown(i)) {
+                let pts: Vec<DVec3> = it
+                    .geo
+                    .tris
+                    .iter()
+                    .chain(&it.geo.lines)
+                    .map(|v| sumi_geom::builder::to_d(v.pos))
+                    .filter(|p| !plan || (p.y >= ylo - 1e-6 && p.y <= yhi + 1e-6))
+                    .collect();
+                if pts.is_empty() {
+                    continue;
+                }
+                let scr: Vec<Option<egui::Pos2>> = pts.iter().map(|p| self.to_screen(*p)).collect();
+                let hit = if crossing {
+                    scr.iter().flatten().any(|p| r.contains(*p))
+                        || self.crosses(it, r)
+                } else {
+                    scr.iter().all(|p| p.is_some_and(|p| r.contains(p)))
+                };
+                if hit {
+                    found.push(it.entity);
+                }
+            }
+        }
+        if shift {
+            self.selection.retain(|e| !found.contains(e));
+        } else if ctrl {
+            for e in found {
+                if !self.selection.contains(&e) {
+                    self.selection.push(e);
+                }
+            }
+        } else {
+            self.selection = found;
+        }
+        self.selection_dirty = true;
+    }
+
+    /// Whether an item's edges or faces cross a screen rectangle with none of its points inside it.
+    fn crosses(&self, it: &sumi_geom::Item, r: egui::Rect) -> bool {
+        let seg = |a: egui::Pos2, b: egui::Pos2| -> bool {
+            let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()];
+            (0..4).any(|i| segments_cross(a, b, corners[i], corners[(i + 1) % 4]))
+        };
+        let sp = |v: &sumi_geom::Vertex| self.to_screen(sumi_geom::builder::to_d(v.pos));
+        for l in it.geo.lines.chunks_exact(2) {
+            if let (Some(a), Some(b)) = (sp(&l[0]), sp(&l[1])) {
+                if seg(a, b) {
+                    return true;
+                }
+            }
+        }
+        for t in it.geo.tris.chunks_exact(3) {
+            let (Some(a), Some(b), Some(c)) = (sp(&t[0]), sp(&t[1]), sp(&t[2])) else {
+                continue;
+            };
+            if seg(a, b) || seg(b, c) || seg(c, a) || in_triangle(r.center(), a, b, c) {
+                return true;
+            }
+        }
+        false
     }
 
     /// The point of the plan's level under the cursor, snapped.
@@ -978,6 +1055,15 @@ impl App {
                     && self.tool_points.is_empty()
                     && self.selection.is_empty())
             {
+                let ctrl = ui.input(|i| i.modifiers.command);
+                if let Some(start) = self.window.take() {
+                    // the second click ends the window (cadSelection: left to right inside, right to left crossing)
+                    if let Some(end) = pointer {
+                        self.finish_window(start, end, shift, ctrl);
+                    }
+                } else if self.hover.is_none() && self.tool == Tool::Select {
+                    self.window = pointer;
+                } else {
                 match (self.hover, shift) {
                     (Some(e), true) => {
                         if let Some(k) = self.selection.iter().position(|&s| s == e) {
@@ -986,9 +1072,15 @@ impl App {
                             self.selection.push(e);
                         }
                     }
+                    (Some(e), false) if ctrl => {
+                        if !self.selection.contains(&e) {
+                            self.selection.push(e);
+                        }
+                    }
                     (Some(e), false) => self.selection = vec![e],
                     (None, false) => self.selection.clear(),
                     (None, true) => {}
+                }
                 }
                 self.selection_dirty = true;
             } else if let Some(p) = self.cursor.or_else(|| {
@@ -1078,6 +1170,17 @@ impl App {
                 painter.line_segment([o - egui::vec2(0.0, 8.0), o + egui::vec2(0.0, 8.0)], s);
             }
         }
+        if let (Some(a), Some(b)) = (self.window, ui.input(|i| i.pointer.hover_pos())) {
+            let crossing = b.x < a.x;
+            let col = if crossing {
+                egui::Color32::from_rgb(230, 80, 70)
+            } else {
+                egui::Color32::from_rgb(90, 200, 110)
+            };
+            let r = egui::Rect::from_two_pos(a, b);
+            painter.rect_filled(r, 0.0, col.gamma_multiply(0.12));
+            painter.rect_stroke(r, 0.0, egui::Stroke::new(1.0, col), egui::StrokeKind::Inside);
+        }
         let Some(c) = self.cursor else { return };
         if self.tool == Tool::Select {
             return;
@@ -1107,6 +1210,9 @@ impl App {
     }
 
     fn inspector_box(&self, ui: &egui::Ui, e: usize, pos: egui::Pos2) {
+        if self.window.is_some() {
+            return;
+        }
         let Some(d) = &self.doc else { return };
         let Some(ent) = d.entities().get(e) else {
             return;
@@ -1165,9 +1271,9 @@ impl eframe::App for App {
                 ui.label(&self.status);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.small(t(if matches!(self.view, View::Plan(_)) {
-                        "Drag: pan · wheel: zoom · click: select (Shift adds)"
+                        "Drag: pan · wheel: zoom · click: select (Shift adds) · click on empty space: window"
                     } else {
-                        "Left drag: orbit · right or middle drag: pan · wheel: zoom · click: select (Shift adds)"
+                        "Left drag: orbit · right or middle drag: pan · wheel: zoom · click: select (Shift adds) · click on empty space: window"
                     }));
                 });
             });
@@ -1218,7 +1324,9 @@ impl App {
             )
         });
         if esc {
-            if !self.tool_points.is_empty() {
+            if self.window.is_some() {
+                self.window = None;
+            } else if !self.tool_points.is_empty() {
                 self.tool_points.clear();
             } else if self.tool != Tool::Select {
                 self.tool = Tool::Select;
@@ -1555,3 +1663,18 @@ fn save_dialog(current: Option<&Path>) -> Option<PathBuf> {
 
 #[allow(dead_code)]
 fn _wgpu_used(_: wgpu::TextureFormat) {}
+
+fn segments_cross(a: egui::Pos2, b: egui::Pos2, c: egui::Pos2, d: egui::Pos2) -> bool {
+    let o = |p: egui::Pos2, q: egui::Pos2, r: egui::Pos2| (q - p).x * (r - p).y - (q - p).y * (r - p).x;
+    let (d1, d2) = (o(c, d, a), o(c, d, b));
+    let (d3, d4) = (o(a, b, c), o(a, b, d));
+    (d1 > 0.0) != (d2 > 0.0) && (d3 > 0.0) != (d4 > 0.0)
+}
+
+fn in_triangle(p: egui::Pos2, a: egui::Pos2, b: egui::Pos2, c: egui::Pos2) -> bool {
+    let o = |p: egui::Pos2, q: egui::Pos2, r: egui::Pos2| (q - p).x * (r - p).y - (q - p).y * (r - p).x;
+    let (d1, d2, d3) = (o(a, b, p), o(b, c, p), o(c, a, p));
+    let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(neg && pos)
+}
