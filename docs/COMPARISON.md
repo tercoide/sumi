@@ -148,3 +148,26 @@ default mode, reproduced with `--gambas-compat`):
 | Id | Check | Why |
 |---|---|---|
 | A1 | Before solving, any node dof with zero stiffness stops the calculation with the node, the dof and the bars at that node (with their releases), e.g. `node 2 has no stiffness for rz. Bars at this node: bar 1 (end node, restriccion 2: hinged here), bar 2 (start node, restriccion 1: hinged here)`. | A zero diagonal always ends in a zero pivot (Gambas: division by zero, no hint). Gambas declares `error_rotulas` but never checks it. |
+
+## Load generation (GenerarPesoPropio, GenerarSobrecargas)
+
+`e3d loads <file> [-o out.ce5] [--gambas-compat]` generates self-weight
+(state 1) and slab loads g / p (states 2 / 3), clearing those states first as
+Gambas `BorrarEstado` does, and prints totals against g x area.
+
+| id | Gambas | fixed |
+|----|--------|-------|
+| G1 | slab bar width = 0.5 x its own length | each grid cell (bounded face of the planar graph) gives area/sides to each straight side; edge beams take the edge share; T-junctions between grids of different spacing handled |
+| G2 | slab bars found by `grupo` = slab handle; old files (grupo 1) get nothing, and `GenerarPesoPropio` stops on a Null slab | geometric membership when no bar matches the handle |
+| G3 | reader: v5 slab lines without a Sector column are misread (corners shifted) | layout taken from the `lSlabs` header; missing `alivianado` = 1 |
+
+Totals measured (Gambas formula vs exact g x area): `2 losas` / `10 losas`
+(edge beams) -5 %; a slab whose border bars are slab bars +(n+1)/n (+12.5 % for
+8 x 8 cells). Fixed mode matches g x area to round-off on every project in
+`Estru3D proyects` that has slab loads (2 losas, 10 losas, UNNE, Kevin 4 - 1 PISO,
+test-crear elemento plano 5x3).
+
+Lightening (`alivianado`) is the average factor over the whole slab (the
+author's practice): the total weight to beams and columns is right; a real
+slab is solid at the perimeter and lighter in the middle. Missing or
+meaningless values (<= 0, > 1) count as solid in fixed mode.

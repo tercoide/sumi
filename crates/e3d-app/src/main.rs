@@ -10,8 +10,9 @@ mod view;
 
 use doc::Doc;
 use e3d_i18n::{t as tr, tf};
+use e3d_core::loads::{GenReport, STATE_DEAD, STATE_LIVE, STATE_SELF_WEIGHT};
 use e3d_core::{ce5, MaterialLibrary, Model};
-use e3d_solver::{Options, Prepared, StateResult};
+use e3d_solver::{Options, Prepared, SolverKind, StateResult};
 use editors::{release_label, Editors};
 use eframe::egui::{self, Color32, Key, KeyboardShortcut, Modifiers, RichText};
 use modeler::{Modeler, Tool};
@@ -73,15 +74,33 @@ fn main() -> eframe::Result {
                 Some(f) => app.open(f),
                 None => app.run(Pending::New),
             }
+            // testing hook: open a load generation dialog at start
+            app.gen_ask = match std::env::var("ESTRU3D_TEST_GEN").as_deref() {
+                Ok("self") => Some(GenKind::SelfWeight),
+                Ok("slab") => Some(GenKind::SlabLoads),
+                _ => None,
+            };
             Ok(Box::new(app))
         }),
     )
 }
 
+/// Full Gauss stores n x n: 5000 equations = 200 MB.
+const GAUSS_LIMIT: usize = 5000;
+
+fn solver_label(k: SolverKind) -> &'static str {
+    match k {
+        SolverKind::Band => tr("band (Gambas)"),
+        SolverKind::Gauss => tr("full Gauss (small models)"),
+        SolverKind::SparseLdl => tr("sparse LDLᵀ (fast)"),
+        SolverKind::Pcg => tr("conjugate gradients (iterative)"),
+    }
+}
+
 /// Opens a file with the system's default application.
 fn open_in_browser(path: &std::path::Path) {
     #[cfg(target_os = "windows")]
-    let r = std::process::Command::new("cmd").args(["/C", tr("start"), ""]).arg(path).spawn();
+    let r = std::process::Command::new("cmd").args(["/C", "start", ""]).arg(path).spawn();
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg(path).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -115,6 +134,16 @@ struct App {
     allow_close: bool,
     modeler: Modeler,
     hover: Option<Hit>,
+    /// load generation asked (confirmation dialog) / done (summary)
+    gen_ask: Option<GenKind>,
+    gen_done: Option<Vec<GenReport>>,
+    solver: SolverKind,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum GenKind {
+    SelfWeight,
+    SlabLoads,
 }
 
 impl Default for App {
@@ -133,6 +162,9 @@ impl Default for App {
             message: tr("Open a .ce5 file or start a new one (File menu)").into(),
             pending: None,
             allow_close: false,
+            gen_ask: None,
+            gen_done: None,
+            solver: SolverKind::Band,
             modeler: Modeler::default(),
             hover: None,
         }
@@ -152,7 +184,7 @@ impl App {
         if self.compat {
             Options::gambas()
         } else {
-            Options::default()
+            Options { solver: self.solver, ..Options::default() }
         }
     }
 
@@ -236,13 +268,23 @@ impl App {
     fn calculate(&mut self) {
         self.results.clear();
         let opts = self.opts();
+        let n = self.equations();
+        if opts.solver == SolverKind::Gauss && n > GAUSS_LIMIT {
+            self.message = tf("Full Gauss needs {0} MB for {1} equations: choose another solver", &[&((n * n) as f64 * 8e-6).round(), &n]);
+            self.prep = None;
+            return;
+        }
         let Some(d) = &mut self.doc else { return };
         d.needs_calc = false;
+        let t0 = std::time::Instant::now();
         let prep = e3d_solver::prepare(&d.model, &self.lib, &opts).map_err(|e| e.to_string());
         if let Ok(p) = &prep {
             let states = p.loaded_states();
             for (s, r) in states.iter().zip(e3d_solver::solve_all(p, &states, &opts)) {
                 self.results.insert(*s, r.map_err(|e| e.to_string()));
+            }
+            if self.results.values().all(|r| r.is_ok()) {
+                self.message = tf("Calculated in {0} s ({1})", &[&format!("{:.2}", t0.elapsed().as_secs_f64()), &solver_label(opts.solver)]);
             }
         }
         self.prep = Some(prep);
@@ -437,11 +479,32 @@ impl App {
                     e3d_i18n::set(lang);
                 }
             });
+            ui.menu_button(tr("Loads"), |ui| {
+                let has = self.doc.is_some();
+                if ui.add_enabled(has, egui::Button::new(tf("Generate self-weight (state {0})…", &[&STATE_SELF_WEIGHT]))).clicked() {
+                    self.gen_ask = Some(GenKind::SelfWeight);
+                }
+                if ui.add_enabled(has, egui::Button::new(tf("Generate slab loads g, p (states {0}, {1})…", &[&STATE_DEAD, &STATE_LIVE]))).clicked() {
+                    self.gen_ask = Some(GenKind::SlabLoads);
+                }
+            });
             ui.menu_button(tr("Calculate"), |ui| {
                 if ui.add_enabled(self.doc.is_some(), egui::Button::new(tr("Calculate now"))).clicked() {
                     self.calculate();
                 }
                 ui.checkbox(&mut self.auto_calc, tf("After every edit (up to {0} equations)", &[&AUTO_CALC_LIMIT]));
+                ui.separator();
+                ui.label(tr("Solver"));
+                ui.add_enabled_ui(!self.compat, |ui| {
+                    let before = self.solver;
+                    for k in SolverKind::ALL {
+                        ui.radio_value(&mut self.solver, k, solver_label(k));
+                    }
+                    if self.solver != before && self.doc.is_some() {
+                        self.calculate();
+                    }
+                });
+                ui.separator();
                 if ui.checkbox(&mut self.compat, tr("Gambas-compatible (bugs included)")).changed() {
                     match self.doc.as_ref().and_then(|d| d.path.clone()).filter(|_| !self.dirty()) {
                         Some(p) => self.open(p), // the reader differs too
@@ -624,6 +687,103 @@ impl App {
         }
     }
 
+    /// GenerarPesoPropio / GenerarSobrecargas: confirm (they clear the
+    /// target states), run, then show what was generated.
+    fn load_generation_dialogs(&mut self, ui: &mut egui::Ui) {
+        if let (Some(kind), Some(d)) = (self.gen_ask, self.doc.as_ref()) {
+            let states: Vec<i32> = match kind {
+                GenKind::SelfWeight => vec![STATE_SELF_WEIGHT],
+                GenKind::SlabLoads => vec![STATE_DEAD, STATE_LIVE],
+            };
+            let mut choice = None;
+            egui::Modal::new(egui::Id::unique("gen_ask")).show(ui.ctx(), |ui| {
+                ui.set_max_width(460.0);
+                ui.heading(match kind {
+                    GenKind::SelfWeight => tr("Generate self-weight"),
+                    GenKind::SlabLoads => tr("Generate slab loads"),
+                });
+                ui.label(match kind {
+                    GenKind::SelfWeight => tr("Self-weight: section area × material density on every bar (× lightening on slab bars), as a global uniform load."),
+                    GenKind::SlabLoads => tr("Slab loads: dead load g and live load p of each slab onto its grid bars, by tributary area, so that each slab carries exactly g × area and p × area."),
+                });
+                if kind == GenKind::SlabLoads && self.compat {
+                    ui.label(RichText::new(tr("Gambas-compatible: every slab bar gets 0.5 × its length as width (Gambas GenerarSobrecargas).")).color(Color32::from_rgb(200, 120, 0)));
+                }
+                ui.add_space(6.0);
+                for &s in &states {
+                    let name = d.model.state_names.get((s - 1) as usize).cloned().unwrap_or_default();
+                    let n = d.model.loads_in_state(s);
+                    if n > 0 {
+                        ui.label(RichText::new(tf("State {0} ({1}) has {2} loads: they will be deleted and replaced.", &[&s, &name, &n])).strong());
+                    } else {
+                        ui.label(tf("State {0} ({1}) is empty.", &[&s, &name]));
+                    }
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Generate")).clicked() {
+                        choice = Some(true);
+                    }
+                    if ui.button(tr("Cancel")).clicked() {
+                        choice = Some(false);
+                    }
+                });
+            });
+            match choice {
+                Some(true) => {
+                    self.gen_ask = None;
+                    let compat = self.compat;
+                    let lib = &self.lib;
+                    let d = self.doc.as_mut().unwrap();
+                    let reps = match kind {
+                        GenKind::SelfWeight => {
+                            let f = e3d_core::units::UnitFactors::from_units(&d.model.units);
+                            vec![d.model.generate_self_weight(lib, &f, STATE_SELF_WEIGHT, compat)]
+                        }
+                        GenKind::SlabLoads => d.model.generate_slab_loads(STATE_DEAD, STATE_LIVE, compat).to_vec(),
+                    };
+                    d.edited();
+                    self.message = tr("Loads generated: undo with Ctrl+Z").into();
+                    self.gen_done = Some(reps);
+                }
+                Some(false) => self.gen_ask = None,
+                None => {}
+            }
+        }
+        if let Some(reps) = &self.gen_done {
+            let force = self.doc.as_ref().map(|d| d.model.units.force.clone()).unwrap_or_default();
+            let mut close = false;
+            egui::Modal::new(egui::Id::unique("gen_done")).show(ui.ctx(), |ui| {
+                ui.set_max_width(560.0);
+                ui.heading(tr("Generated loads"));
+                for r in reps {
+                    let what = match r.state {
+                        STATE_SELF_WEIGHT if reps.len() == 1 => tr("self-weight"),
+                        STATE_DEAD => tr("slab dead load g"),
+                        _ => tr("slab live load p"),
+                    };
+                    ui.label(tf("State {0}, {1}: {2} loads removed, {3} added, total {4} {5}", &[&r.state, &what, &r.removed, &r.added, &format!("{:.3}", r.total), &force]));
+                    if let Some(e) = r.expected.filter(|e| *e != 0.0) {
+                        ui.label(tf("g × area = {0} ({1}%)", &[&format!("{e:.3}"), &format!("{:+.3}", 100.0 * (r.total - e) / e)]));
+                    }
+                    for w in r.warnings.iter().take(12) {
+                        ui.label(RichText::new(format!("⚠ {w}")).color(Color32::from_rgb(200, 120, 0)));
+                    }
+                    if r.warnings.len() > 12 {
+                        ui.label(format!("… +{}", r.warnings.len() - 12));
+                    }
+                    ui.separator();
+                }
+                if ui.button(tr("Close")).clicked() {
+                    close = true;
+                }
+            });
+            if close {
+                self.gen_done = None;
+            }
+        }
+    }
+
     fn unsaved_dialog(&mut self, ui: &mut egui::Ui) {
         if self.pending.is_none() {
             return;
@@ -731,6 +891,7 @@ impl eframe::App for App {
             }
         }
         self.unsaved_dialog(ui);
+        self.load_generation_dialogs(ui);
 
         // recalculate after edits, once the mouse is released
         let idle = ui.input(|i| !i.pointer.any_down());

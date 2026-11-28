@@ -6,6 +6,7 @@
 
 pub mod ce5;
 pub mod edit;
+pub mod loads;
 pub mod materials;
 pub mod model;
 pub mod units;

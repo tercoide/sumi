@@ -68,11 +68,11 @@ fn plane_frame_simply_supported_uniform_load() {
     }
     let m = model(3, vec![n1, n2, n3], vec![b1, b2]);
     let lib = MaterialLibrary::builtin();
-    for solver in [SolverKind::Band, SolverKind::Gauss] {
+    for solver in SolverKind::ALL {
         let opts = Options { solver, ..unit_opts() };
         let p = prepare(&m, &lib, &opts).unwrap();
         let r = solve(&p, 1, &opts).unwrap();
-        assert!(close(r.displacements[1][1], -5.0 * 256.0 / 384.0), "{solver:?} {:?}", r.displacements[1]);
+        assert!((r.displacements[1][1] + 5.0 * 256.0 / 384.0).abs() < 1e-8, "{solver:?} {:?}", r.displacements[1]);
         assert!(close(r.reactions[0].1[1], 2.0));
         assert!(close(r.reactions[1].1[1], 2.0));
         // moment at midspan = end of bar 1

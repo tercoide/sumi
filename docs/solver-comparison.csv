@@ -1,0 +1,25 @@
+project,nodes,bars,equations,states,solver,factor_s,solve_s,total_s,memory_MB,max_rel_diff_displacements,max_rel_diff_bar_forces,max_rel_diff_reactions,equilibrium_residual,cg_iterations,note
+2 losas.ce5,886,1688,5316,"1, 2, 3",sparse LDL (min. degree),0.027,0.053,0.08,1.6,,,,1.4e-11,,reference
+2 losas.ce5,886,1688,5316,"1, 2, 3",band (Cuthill-McKee),0.061,0.062,0.123,11.5,4.3e-10,6.2e-12,5.6e-12,4.7e-11,,
+2 losas.ce5,886,1688,5316,"1, 2, 3","band (file order, as Gambas)",0.477,0.086,0.563,113.5,2.2e-10,9.6e-12,3.3e-12,3.8e-11,,
+2 losas.ce5,886,1688,5316,"1, 2, 3",PCG (block Jacobi),0.002,0.119,0.121,0.2,4.6e-11,2.3e-12,8.6e-13,1.1e-10,526,
+test-3 pisos.ce5,697,1302,4182,"1, 3, 11, 12",sparse LDL (min. degree),0.009,0.031,0.04,1.0,,,,4.6e-11,,reference
+test-3 pisos.ce5,697,1302,4182,"1, 3, 11, 12",band (Cuthill-McKee),0.024,0.035,0.059,7.2,1.5e-07,5.5e-11,5.2e-11,1.2e-10,,
+test-3 pisos.ce5,697,1302,4182,"1, 3, 11, 12","band (file order, as Gambas)",0.142,0.057,0.199,47.2,3.8e-07,7.2e-11,7.4e-11,1.2e-10,,
+test-3 pisos.ce5,697,1302,4182,"1, 3, 11, 12",PCG (block Jacobi),0.002,0.219,0.221,0.2,1.1e-07,6.5e-11,6.1e-11,3.4e-10,1332,
+test-3 pisos.ce5,697,1302,4182,"1, 3, 11, 12",full Gauss,0.017,1.404,1.421,139.9,3.9e-07,6.4e-11,6.5e-11,1.1e-10,,
+test-10 pisos.ce5,2314,4340,13884,"1, 2, 11",sparse LDL (min. degree),0.03,0.069,0.099,3.2,,,,1.1e-10,,reference
+test-10 pisos.ce5,2314,4340,13884,"1, 2, 11",band (Cuthill-McKee),0.646,0.116,0.762,75.3,3.4e-05,6.7e-09,6.7e-09,5.8e-10,,
+test-10 pisos.ce5,2314,4340,13884,"1, 2, 11","band (file order, as Gambas)",0.569,0.143,0.712,156.6,2.9e-06,6e-10,6e-10,3.3e-10,,
+test-10 pisos.ce5,2314,4340,13884,"1, 2, 11",PCG (block Jacobi),0.006,1.844,1.85,0.5,1.2e-06,3.2e-10,3.2e-10,1.5e-09,5616,
+10 losas.ce5,4414,8440,26484,"1, 2, 3",sparse LDL (min. degree),0.086,0.179,0.265,7.4,,,,2.6e-11,,reference
+10 losas.ce5,4414,8440,26484,"1, 2, 3",band (Cuthill-McKee),2.998,0.317,3.315,237.7,8.9e-09,9.8e-11,9.8e-11,1.9e-10,,
+10 losas.ce5,4414,8440,26484,"1, 2, 3","band (file order, as Gambas)",2.053,0.459,2.512,565.7,2e-08,1.3e-11,1.3e-11,9.5e-11,,
+10 losas.ce5,4414,8440,26484,"1, 2, 3",PCG (block Jacobi),0.014,2.399,2.413,1.0,8.4e-10,3.5e-12,2.4e-12,5.1e-10,2566,
+test-10 x 10 1 piso 100x100 grid.ce5,10205,20208,61230,1,sparse LDL (min. degree),1.478,0.153,1.631,43.4,,,,3.6e-09,,reference
+test-10 x 10 1 piso 100x100 grid.ce5,10205,20208,61230,1,band (Cuthill-McKee),2.333,0.21,2.543,302.7,2.7e-08,1.6e-08,1.2e-08,1.7e-08,,
+test-10 x 10 1 piso 100x100 grid.ce5,10205,20208,61230,1,PCG (block Jacobi),0.036,45.88,45.916,2.4,1.1e-09,9.6e-09,5.6e-10,2.5e-07,32148,
+Costa1/Py 940 -V2.ce5,4190,7659,25140,"1, 2, 3, 4, 11, 12",sparse LDL (min. degree),0.123,0.447,0.57,9.4,,,,1.4e-06,,reference
+Costa1/Py 940 -V2.ce5,4190,7659,25140,"1, 2, 3, 4, 11, 12",band (Cuthill-McKee),3.434,0.876,4.31,422.4,8.9e-06,3e-06,2.9e-06,7.6e-06,,
+Costa1/Py 940 -V2.ce5,4190,7659,25140,"1, 2, 3, 4, 11, 12","band (file order, as Gambas)",45.633,2.002,47.635,1944.0,8.1e-08,1.9e-07,1.6e-08,1.6e-06,,
+Costa1/Py 940 -V2.ce5,4190,7659,25140,"1, 2, 3, 4, 11, 12",PCG (block Jacobi),0.014,396.996,397.01,1.0,1.3e-07,3e-05,3.9e-08,0.0002,223951,

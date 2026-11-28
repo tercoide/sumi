@@ -794,6 +794,9 @@ dependencies = [
 [[package]]
 name = "e3d-core"
 version = "0.1.0"
+dependencies = [
+ "e3d-i18n",
+]
 
 [[package]]
 name = "e3d-i18n"

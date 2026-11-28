@@ -30,8 +30,8 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: e3d <info|roundtrip|dump|calc|report|export> <file> [out]\n  \
-         [--materials <lib>] [--state <n>] [--solver band|gauss] [--gambas-compat] [--compat-solver] [--no-sections]\n       e3d fixes"
+        "usage: e3d <info|roundtrip|dump|loads|calc|solvers|report|export> <file> [out]\n  \
+         [--materials <lib>] [--state <n>] [--solver band|gauss|sparse|pcg] [--original] [--max-gauss n] [--gambas-compat] [--compat-solver] [--no-sections]\n       e3d fixes"
     );
     ExitCode::from(2)
 }
@@ -72,6 +72,8 @@ fn main() -> ExitCode {
     let compat = take_flag(&mut args, "--gambas-compat");
     let compat_solver = compat || take_flag(&mut args, "--compat-solver");
     let no_renumber = take_flag(&mut args, "--no-renumber");
+    let with_original = take_flag(&mut args, "--original");
+    let Ok(max_gauss) = take_opt(&mut args, "--max-gauss") else { return usage() };
     if args.first().map(String::as_str) == Some("fixes") {
         println!("Gambas behaviours corrected unless --gambas-compat is given:");
         println!("  R1  reader: bar sections resolved after the whole file (name, key, first); every v5 bar got \"unitaria\"");
@@ -118,6 +120,10 @@ fn main() -> ExitCode {
             println!("node loads:  {}", m.count_node_loads());
             println!("bar loads:   {}", m.count_bar_loads());
             println!("slabs/walls/beams/columns: {}/{}/{}/{}", m.slabs.len(), m.walls.len(), m.beams.len(), m.columns.len());
+            for (i, s) in m.slabs.iter().enumerate().take(30) {
+                let area = m.slab_area(s).map_or("?".to_string(), |a| format!("{a:.3}"));
+                println!("  slab #{} '{}' corners {:?} d {} g {} p {} lightening {} area {area}", i + 1, s.name, s.nodes, s.d, s.g, s.p, s.lightening);
+            }
             println!("warnings:    {}", loaded.warnings.len());
             for w in loaded.warnings.iter().take(20) {
                 println!("  {w}");
@@ -134,6 +140,30 @@ fn main() -> ExitCode {
             }
         }
         "dump" => print!("{}", dump(&loaded.model, &lib)),
+        "loads" => {
+            // e3d loads <file> [-o out.ce5]: GenerarPesoPropio(1) + GenerarSobrecargas (2, 3)
+            let mut m = loaded.model.clone();
+            let f = e3d_core::units::UnitFactors::from_units(&m.units);
+            let sw = m.generate_self_weight(&lib, &f, e3d_core::loads::STATE_SELF_WEIGHT, compat);
+            let [d, l] = m.generate_slab_loads(e3d_core::loads::STATE_DEAD, e3d_core::loads::STATE_LIVE, compat);
+            let force = &m.units.force;
+            for (what, r) in [("self-weight", &sw), ("slab dead load g", &d), ("slab live load p", &l)] {
+                print!("state {} {what:<17} removed {:>6}  added {:>6}  total {:>14.3} {force}", r.state, r.removed, r.added, r.total);
+                match r.expected {
+                    Some(e) if e != 0.0 => println!("  (g x area {:.3}, {:+.3}%)", e, 100.0 * (r.total - e) / e),
+                    _ => println!(),
+                }
+                for w in &r.warnings {
+                    println!("    ! {w}");
+                }
+            }
+            if let Some(out) = &report_out {
+                if let Err(e) = ce5::write_file(&PathBuf::from(out), &m) {
+                    eprintln!("{out}: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         "export" => {
             let Some(out) = report_out.clone() else {
                 eprintln!("export needs -o <file.stl|file.obj|file.glb>");
@@ -206,10 +236,10 @@ fn main() -> ExitCode {
             if no_renumber {
                 opts.renumber = false;
             }
-            match solver.as_deref() {
-                None | Some("band") => {}
-                Some("gauss") => opts.solver = SolverKind::Gauss,
-                _ => return usage(),
+            match solver.as_deref().map(SolverKind::parse) {
+                None => {}
+                Some(Some(k)) => opts.solver = k,
+                Some(None) => return usage(),
             }
             if compat_solver && loaded.model.units != e3d_core::Units::default() {
                 eprintln!(
@@ -257,8 +287,118 @@ fn main() -> ExitCode {
             }
             print!("{out}");
         }
+        "solvers" => {
+            let max_gauss: usize = max_gauss.as_deref().and_then(|v| v.parse().ok()).unwrap_or(5000);
+            return compare_solvers(&loaded.model, &lib, state.as_deref(), max_gauss, with_original, file);
+        }
         _ => return usage(),
     }
+    ExitCode::SUCCESS
+}
+
+/// `e3d solvers`: the same model through every solver; times, memory and
+/// differences against the sparse LDLᵀ solution.
+fn compare_solvers(m: &Model, lib: &MaterialLibrary, state: Option<&str>, max_gauss: usize, with_original: bool, file: &str) -> ExitCode {
+    use std::time::Instant;
+    let base = Options::default();
+    let prep = match e3d_solver::prepare(m, lib, &base) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{file}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let states = match state.map(str::parse::<i32>) {
+        Some(Ok(s)) => vec![s],
+        Some(Err(_)) => return usage(),
+        None => prep.loaded_states(),
+    };
+    let n = prep.nodes.len() * prep.gr;
+    println!("{file}");
+    println!("{} nodes, {} bars, {n} equations, load states {:?}", prep.nodes.len(), prep.bars.len(), states);
+    let mut runs: Vec<(String, Options)> = vec![
+        ("sparse LDL (min. degree)".into(), Options { solver: SolverKind::SparseLdl, ..base.clone() }),
+        ("band (Cuthill-McKee)".into(), base.clone()),
+    ];
+    if with_original {
+        runs.push(("band (file order, as Gambas)".into(), Options { renumber: false, ..base.clone() }));
+    }
+    runs.push(("PCG (block Jacobi)".into(), Options { solver: SolverKind::Pcg, ..base.clone() }));
+    if n <= max_gauss {
+        runs.push(("full Gauss".into(), Options { solver: SolverKind::Gauss, renumber: false, ..base.clone() }));
+    }
+    println!(
+        "{:<30} {:>9} {:>9} {:>10} {:>11} {:>11} {:>11} {:>9}  notes",
+        "solver", "factor s", "solve s", "memory MB", "max Δd rel", "max ΔN,Q,M", "reactions", "residual"
+    );
+    let mut reference: Option<Vec<e3d_solver::StateResult>> = None;
+    for (name, opts) in runs {
+        let t0 = Instant::now();
+        let f = match e3d_solver::factorize(&prep, &opts) {
+            Ok(f) => f,
+            Err(e) => {
+                println!("{name:<30} failed: {e}");
+                continue;
+            }
+        };
+        let tf = t0.elapsed().as_secs_f64();
+        let t1 = Instant::now();
+        let res: Result<Vec<_>, _> = states.iter().map(|&s| e3d_solver::solve_factored(&prep, &f, s, &opts)).collect();
+        let ts = t1.elapsed().as_secs_f64();
+        let res = match res {
+            Ok(r) => r,
+            Err(e) => {
+                println!("{name:<30} failed: {e}");
+                continue;
+            }
+        };
+        let mb = f.stored_terms as f64 * 8.0 / 1e6;
+        let resid = e3d_solver::residuals(&prep, &res).map_or("?".into(), |v| format!("{:.1e}", v.iter().fold(0.0f64, |a, b| a.max(*b))));
+        let mut notes = String::new();
+        if f.dropped_terms > 0 {
+            notes += &format!("{} terms outside the band dropped; ", f.dropped_terms);
+        }
+        if let Some(worst) = res.iter().filter_map(|r| r.cg).max_by_key(|c| c.iterations) {
+            notes += &format!("{} iterations, residual {:.1e}{}", worst.iterations, worst.residual, if worst.converged { "" } else { " NOT CONVERGED" });
+        }
+        let (dd, df, dr) = match &reference {
+            None => {
+                notes += "reference";
+                ("-".to_string(), "-".to_string(), "-".to_string())
+            }
+            Some(r0) => {
+                let (mut dd, mut df, mut dr) = (0.0f64, 0.0f64, 0.0f64);
+                for (a, b) in r0.iter().zip(&res) {
+                    let scale = |v: &mut dyn Iterator<Item = f64>| v.fold(0.0f64, |m, x| m.max(x.abs())).max(1e-300);
+                    // displacements and rotations separately scaled
+                    for k in 0..6 {
+                        let s = scale(&mut a.displacements.iter().map(|d| d[k]));
+                        for (x, y) in a.displacements.iter().zip(&b.displacements) {
+                            dd = dd.max((x[k] - y[k]).abs() / s);
+                        }
+                    }
+                    let fa: Vec<f64> = a.end_forces.iter().flat_map(|e| e.ni.iter().chain(e.nf.iter()).copied()).collect();
+                    let fb: Vec<f64> = b.end_forces.iter().flat_map(|e| e.ni.iter().chain(e.nf.iter()).copied()).collect();
+                    let s = scale(&mut fa.iter().copied());
+                    df = df.max(fa.iter().zip(&fb).map(|(x, y)| (x - y).abs()).fold(0.0, f64::max) / s);
+                    let ra: Vec<f64> = a.reactions.iter().flat_map(|r| r.1).collect();
+                    let rb: Vec<f64> = b.reactions.iter().flat_map(|r| r.1).collect();
+                    let s = scale(&mut ra.iter().copied());
+                    dr = dr.max(ra.iter().zip(&rb).map(|(x, y)| (x - y).abs()).fold(0.0, f64::max) / s);
+                }
+                (format!("{dd:.1e}"), format!("{df:.1e}"), format!("{dr:.1e}"))
+            }
+        };
+        println!("{name:<30} {tf:>9.3} {ts:>9.3} {mb:>10.1} {dd:>11} {df:>11} {dr:>11} {resid:>9}  {notes}");
+        if reference.is_none() {
+            reference = Some(res);
+        }
+    }
+    if n > max_gauss {
+        println!("full Gauss skipped: {n} equations need {:.0} MB (--max-gauss {max_gauss})", (n * n) as f64 * 8.0 / 1e6);
+    }
+    println!("differences relative to the largest value of each kind in the reference; residual = max over states of ‖f − K·x‖/‖f‖ (free equations)");
+    println!("solve s = all load states incl. section forces (full Gauss eliminates again for each state)");
     ExitCode::SUCCESS
 }
 

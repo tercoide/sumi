@@ -201,6 +201,8 @@ pub fn read_with(text: &str, lib: &MaterialLibrary, mode: ReadMode) -> Result<Lo
     let mut node_ix: HashMap<String, usize> = HashMap::new();
     let mut bar_ix: HashMap<String, usize> = HashMap::new();
     let mut slab_ix: HashMap<String, usize> = HashMap::new();
+    // older files have no Sector column in lSlabs
+    let mut slab_sector_col = true;
     let mut wall_ix: HashMap<String, usize> = HashMap::new();
     let mut beam_ix: HashMap<String, usize> = HashMap::new();
     let mut col_ix: HashMap<String, usize> = HashMap::new();
@@ -217,6 +219,7 @@ pub fn read_with(text: &str, lib: &MaterialLibrary, mode: ReadMode) -> Result<Lo
 
         match key.as_str() {
             "nodes" | "bars" | "shapes" | "restrs" | "slabs" => {}
+            "lslabs" => slab_sector_col = entry.to_lowercase().contains("sector"),
             "desc" => m.description = f.text(2),
             "groups" => m.total_groups = f.int(2, &mut w),
             "sectors" => m.total_sectors = f.int(2, &mut w),
@@ -393,10 +396,14 @@ pub fn read_with(text: &str, lib: &MaterialLibrary, mode: ReadMode) -> Result<Lo
                 }
                 // v6: name, numero, handle, piso, ... ; v5: no handle
                 let (handle, o) = if v5 { ((m.slabs.len() + 1).to_string(), 0) } else { (f.text(4), 1) };
-                // older v5 files: "Slab name numero piso n1 n2 n3 n4 d" (no
-                // sector, header "lSlabs name p1 p2 p3 p4"). Fixed mode only.
-                if v5 && !compat && f.parts.len() <= 9 {
-                    let mat = lib.resolve("0");
+                // older v5 files without a Sector column: "Slab name numero
+                // piso n1 n2 n3 n4 d [material g p alivianado]" (header
+                // "lSlabs name p1 p2 p3 p4" or "... piso p1..p4 d material").
+                // Fixed mode only. A missing alivianado means solid (1).
+                if v5 && !compat && (!slab_sector_col || f.parts.len() <= 9) {
+                    let n = f.parts.len();
+                    let mat = lib.resolve(&if n >= 10 { f.text(10) } else { "0".into() });
+                    let opt = |pos: usize, def: f64, w: &mut Vec<Warning>| if n >= pos { f.float(pos, w) } else { def };
                     let slab = Slab {
                         name: f.text(2),
                         number: f.int(3, &mut w),
@@ -406,6 +413,9 @@ pub fn read_with(text: &str, lib: &MaterialLibrary, mode: ReadMode) -> Result<Lo
                         nodes: [f.text(5), f.text(6), f.text(7), f.text(8)],
                         d: f.float(9, &mut w),
                         material: mat.name.clone(),
+                        g: opt(11, 0.0, &mut w),
+                        p: opt(12, 0.0, &mut w),
+                        lightening: opt(13, 1.0, &mut w),
                         ..Default::default()
                     };
                     upsert(&mut m.slabs, &mut slab_ix, handle, slab);

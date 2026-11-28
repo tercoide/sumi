@@ -300,7 +300,8 @@ impl Model {
         let mut i = 0;
         while i < self.bars.len() {
             let b = &self.bars[i];
-            if matches!(b.kind, 3 | 4) {
+            // slab bars too: a neighbour slab on another grid must connect
+            if b.kind == 4 {
                 i += 1;
                 continue;
             }
@@ -387,8 +388,18 @@ impl Model {
         let sec_x = self.rect_section(dz / 2.0, spec.thickness); // bars along x
         let sec_z = self.rect_section(dx / 2.0, spec.thickness); // bars along z
         let mut bars = 0;
-        let mut add = |m: &mut Model, a: &str, b: &str, sec: usize, axis: i16, width: f64, i: usize, j: usize| {
-            if let Ok(h) = m.add_bar(a, b, &spec.material, Some(sec)) {
+        let mut add_piece = |m: &mut Model, a: &str, b: &str, sec: usize, axis: i16, width: f64, i: usize, j: usize| {
+            // an edge shared with a beam or another slab: no second bar,
+            // the existing one takes the load of this side
+            if let Some(x) = m.bars.iter_mut().find(|x| (x.ni == a && x.nf == b) || (x.ni == b && x.nf == a)) {
+                for (q, state) in [(spec.g, spec.g_state), (spec.p, spec.p_state)] {
+                    if q != 0.0 {
+                        x.loads.push(BarLoad { kind: 22, py: -q * width, state, ..Default::default() });
+                    }
+                }
+                return;
+            }
+            if m.add_bar(a, b, &spec.material, Some(sec)).is_ok() {
                 let bar = m.bars.last_mut().unwrap();
                 bar.kind = 3;
                 bar.group = handle.clone();
@@ -400,8 +411,33 @@ impl Model {
                         bar.loads.push(BarLoad { kind: 22, py: -q * width, state, ..Default::default() });
                     }
                 }
-                let _ = h;
                 bars += 1;
+            }
+        };
+        // an edge bar runs through the nodes already on it (a neighbour
+        // slab on another grid): one piece between each pair
+        let mut add = |m: &mut Model, a: &str, b: &str, sec: usize, axis: i16, width: f64, i: usize, j: usize, edge: bool| {
+            let mut chain = vec![(0.0, a.to_string())];
+            if edge {
+                let (Some(pa), Some(pb)) = (m.node(a), m.node(b)) else { return };
+                let (pa, d) = ([pa.x, pa.y, pa.z], [pb.x - pa.x, pb.y - pa.y, pb.z - pa.z]);
+                let l2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                for n in &m.nodes {
+                    let v = [n.x - pa[0], n.y - pa[1], n.z - pa[2]];
+                    let t = (v[0] * d[0] + v[1] * d[1] + v[2] * d[2]) / l2;
+                    if t <= 1e-9 || t >= 1.0 - 1e-9 {
+                        continue;
+                    }
+                    let off = [v[0] - t * d[0], v[1] - t * d[1], v[2] - t * d[2]];
+                    if (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt() <= 0.0005 {
+                        chain.push((t, n.handle.clone()));
+                    }
+                }
+                chain.sort_by(|x, y| x.0.total_cmp(&y.0));
+            }
+            chain.push((1.0, b.to_string()));
+            for w in chain.windows(2) {
+                add_piece(m, &w[0].1, &w[1].1, sec, axis, width, i, j);
             }
         };
         // tributary widths: half the spacing (two directions share the
@@ -410,14 +446,14 @@ impl Model {
             let w = if j == 0 || j == nz { dz / 4.0 } else { dz / 2.0 };
             for i in 0..nx {
                 let (a, b) = (grid[j][i].clone(), grid[j][i + 1].clone());
-                add(self, &a, &b, sec_x, 1, w, i, j);
+                add(self, &a, &b, sec_x, 1, w, i, j, j == 0 || j == nz);
             }
         }
         for i in 0..=nx {
             let w = if i == 0 || i == nx { dx / 4.0 } else { dx / 2.0 };
             for j in 0..nz {
                 let (a, b) = (grid[j][i].clone(), grid[j + 1][i].clone());
-                add(self, &a, &b, sec_z, 2, w, i, j);
+                add(self, &a, &b, sec_z, 2, w, i, j, i == 0 || i == nx);
             }
         }
         let area = {
@@ -564,7 +600,8 @@ mod slab_tests {
         assert!(r.not_split.is_empty());
         // 4 x 3 cells: (5 x 4) nodes, 16 already existed? no: 4 corners existed
         assert_eq!(r.nodes, 20 - 4);
-        assert_eq!(r.bars, 4 * 4 + 5 * 3);
+        // the 14 edge pieces are the beams
+        assert_eq!(r.bars, 4 * 4 + 5 * 3 - 14);
         // edge beams split at the grid nodes: 4 + 3 + 4 + 3 pieces
         assert_eq!(m.bars.iter().filter(|b| b.kind == 2).count(), 14);
         // totals: g x area and p x area

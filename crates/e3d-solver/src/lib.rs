@@ -24,6 +24,7 @@
 
 pub mod elastic;
 pub mod gpow;
+pub mod sparse;
 
 use e3d_core::units::UnitFactors;
 use e3d_core::{MaterialLibrary, Model, NodeLoad, Support, Units, NUM_STATES};
@@ -76,6 +77,27 @@ pub enum SolverKind {
     Band,
     /// "1-Gauss": full storage, `solucionarXgauss`.
     Gauss,
+    /// Not in Gambas: sparse LDLᵀ with a minimum degree node order.
+    SparseLdl,
+    /// Not in Gambas: conjugate gradients, node-block Jacobi preconditioner.
+    Pcg,
+}
+
+impl SolverKind {
+    pub const ALL: [SolverKind; 4] = [SolverKind::Band, SolverKind::Gauss, SolverKind::SparseLdl, SolverKind::Pcg];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SolverKind::Band => "band",
+            SolverKind::Gauss => "gauss",
+            SolverKind::SparseLdl => "sparse",
+            SolverKind::Pcg => "pcg",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<SolverKind> {
+        SolverKind::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(s))
+    }
 }
 
 /// Gambas bugs corrected in fixed mode (id, description). Keep in sync with
@@ -284,6 +306,8 @@ pub struct StateResult {
     pub sections: Vec<[Vec<f64>; 6]>,
     /// (node index, fx, fy, fz, mx, my, mz) for nodes with supports.
     pub reactions: Vec<(usize, [f64; 6])>,
+    /// Iterative solver only: iterations and residual.
+    pub cg: Option<sparse::CgInfo>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1047,6 +1071,10 @@ enum Storage {
     Band { ab: usize, data: Vec<f64> },
     /// solver = 1: full n x n
     Full { n: usize, data: Vec<f64> },
+    /// sparse assembly (LDLᵀ and CG)
+    Sparse(sparse::SymSparse),
+    Ldl(sparse::Ldl),
+    Cg(sparse::Cg),
 }
 
 impl Storage {
@@ -1061,6 +1089,8 @@ impl Storage {
                 }
             }
             Storage::Full { n, data } => data[i * n + j],
+            Storage::Sparse(a) => a.get(i, j),
+            Storage::Ldl(_) | Storage::Cg(_) => unreachable!("factorized"),
         }
     }
 
@@ -1072,6 +1102,8 @@ impl Storage {
                 }
             }
             Storage::Full { n, data } => data[i * *n + j] = v,
+            Storage::Sparse(a) => a.set(i, j, v),
+            Storage::Ldl(_) | Storage::Cg(_) => unreachable!("factorized"),
         }
     }
 
@@ -1093,6 +1125,11 @@ impl Storage {
                 data[i * *n + j] += v;
                 true
             }
+            Storage::Sparse(a) => {
+                a.add(i, j, v);
+                true
+            }
+            Storage::Ldl(_) | Storage::Cg(_) => unreachable!("factorized"),
         }
     }
 }
@@ -1303,6 +1340,22 @@ fn esf_en_bar(b: &PBar, c: &Load, rot: &M12, gr: usize, x: f64, solic: usize) ->
 /// Reverse Cuthill–McKee ordering of the nodes (bars as graph edges):
 /// returns `pos[node] = position` in the equation system. Keeps connected
 /// nodes close together, which narrows the band.
+/// Node adjacency through the bars.
+fn node_graph(p: &Prepared) -> Vec<Vec<usize>> {
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); p.nodes.len()];
+    for b in &p.bars {
+        if b.ni != b.nf {
+            adj[b.ni].push(b.nf);
+            adj[b.nf].push(b.ni);
+        }
+    }
+    for a in &mut adj {
+        a.sort_unstable();
+        a.dedup();
+    }
+    adj
+}
+
 pub fn rcm_order(p: &Prepared) -> Vec<usize> {
     let n = p.nodes.len();
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -1374,6 +1427,8 @@ pub struct Factored {
     pub bandwidth: usize,
     pub dropped_terms: usize,
     pub equations: usize,
+    /// Stored terms: upper band / full matrix / L factor / matrix (CG).
+    pub stored_terms: usize,
 }
 
 /// Band elimination on the stored upper band (`solucionarXgaussBanda2`,
@@ -1460,7 +1515,13 @@ pub fn factorize(p: &Prepared, opts: &Options) -> Result<Factored, SolveError> {
     let nn = p.nodes.len();
     let orden = nn * gr;
     // node renumbering: identity in Gambas mode
-    let pos: Vec<usize> = if p.compat || !opts.renumber { (0..nn).collect() } else { rcm_order(p) };
+    let pos: Vec<usize> = if p.compat || !opts.renumber {
+        (0..nn).collect()
+    } else if opts.solver == SolverKind::SparseLdl {
+        sparse::min_degree(&node_graph(p))
+    } else {
+        rcm_order(p)
+    };
     let mut node_at = vec![0; nn];
     for (a, &q) in pos.iter().enumerate() {
         node_at[q] = a;
@@ -1480,6 +1541,7 @@ pub fn factorize(p: &Prepared, opts: &Options) -> Result<Factored, SolveError> {
     let mut k = match opts.solver {
         SolverKind::Band => Storage::Band { ab, data: vec![0.0; orden * ab] },
         SolverKind::Gauss => Storage::Full { n: orden, data: vec![0.0; orden * orden] },
+        SolverKind::SparseLdl | SolverKind::Pcg => Storage::Sparse(sparse::SymSparse::new(orden)),
     };
 
     // GenMatRigEst
@@ -1544,12 +1606,23 @@ pub fn factorize(p: &Prepared, opts: &Options) -> Result<Factored, SolveError> {
         }
     }
 
-    if let Storage::Band { ab, data } = &mut k {
-        if let Err(row) = factor_band(data, *ab, orden, p.compat) {
-            return Err(SolveError::ZeroPivotAt { node: p.nodes[node_at[row / gr]].handle.clone(), dof: row % gr, row });
+    let pivot = |row: usize| SolveError::ZeroPivotAt { node: p.nodes[node_at[row / gr]].handle.clone(), dof: row % gr, row };
+    let k = match k {
+        Storage::Band { ab, mut data } => {
+            factor_band(&mut data, ab, orden, p.compat).map_err(pivot)?;
+            Storage::Band { ab, data }
         }
-    }
-    Ok(Factored { storage: k, pos, supported, bandwidth: ab, dropped_terms: dropped, equations: orden })
+        Storage::Sparse(a) if opts.solver == SolverKind::SparseLdl => Storage::Ldl(sparse::Ldl::factor(&a).map_err(pivot)?),
+        Storage::Sparse(a) => Storage::Cg(sparse::Cg::new(a, gr).map_err(pivot)?),
+        other => other,
+    };
+    let stored_terms = match &k {
+        Storage::Band { data, .. } | Storage::Full { data, .. } => data.len(),
+        Storage::Ldl(l) => l.nnz(),
+        Storage::Cg(c) => c.matrix_terms(),
+        Storage::Sparse(a) => a.nnz(),
+    };
+    Ok(Factored { storage: k, pos, supported, bandwidth: ab, dropped_terms: dropped, equations: orden, stored_terms })
 }
 
 /// `IniciarCalculos` for `flags.Estado = state` (calculation part only):
@@ -1572,15 +1645,10 @@ pub fn solve_all(p: &Prepared, states: &[i32], opts: &Options) -> Vec<Result<Sta
     }
 }
 
-/// One load state with an existing factorization.
-pub fn solve_factored(p: &Prepared, f: &Factored, state: i32, opts: &Options) -> Result<StateResult, SolveError> {
-    let _ = opts;
+/// `GenVecTerInd`: load vector of a state, original equation order.
+fn load_vector(p: &Prepared, state: i32) -> Vec<f64> {
     let (kind, gr) = (p.kind, p.gr);
-    let nn = p.nodes.len();
-    let orden = f.equations;
-    let (ab, dropped) = (f.bandwidth, f.dropped_terms);
-
-    // GenVecTerInd (in original node order; permuted below)
+    let orden = p.nodes.len() * gr;
     let mut t0 = vec![0.0; orden];
     for (a, n) in p.nodes.iter().enumerate() {
         for c in n.loads.iter().filter(|c| c.state == state) {
@@ -1622,6 +1690,60 @@ pub fn solve_factored(p: &Prepared, f: &Factored, state: i32, opts: &Options) ->
             }
         }
     }
+    t0
+}
+
+/// Equilibrium check of solutions: ‖f − K·x‖ / ‖f‖ over the free
+/// equations (supported ones hold the reactions), one per result.
+pub fn residuals(p: &Prepared, results: &[StateResult]) -> Result<Vec<f64>, SolveError> {
+    let f = factorize(p, &Options { solver: SolverKind::Pcg, renumber: false, ..Options::default() })?;
+    let Storage::Cg(cg) = &f.storage else { unreachable!() };
+    let gr = p.gr;
+    let n = p.nodes.len() * gr;
+    let free: Vec<bool> = {
+        let mut v = vec![true; n];
+        for &d in &f.supported {
+            v[d] = false;
+        }
+        v
+    };
+    let comps: &[usize] = match p.kind {
+        StructureType::PlaneTruss => &[0, 1],
+        StructureType::PlaneFrame => &[0, 1, 5],
+        StructureType::SpaceTruss => &[0, 1, 2],
+        StructureType::SpaceFrame => &[0, 1, 2, 3, 4, 5],
+    };
+    let mut out = Vec::new();
+    for r in results {
+        let mut x = vec![0.0; n];
+        for (a, d) in r.displacements.iter().enumerate() {
+            for (g, &c) in comps.iter().enumerate() {
+                x[a * gr + g] = d[c];
+            }
+        }
+        let b = load_vector(p, r.state);
+        let mut kx = vec![0.0; n];
+        cg.matrix().mul(&x, &mut kx);
+        let (mut num, mut den) = (0.0, 0.0);
+        for i in (0..n).filter(|&i| free[i]) {
+            num += (b[i] - kx[i]).powi(2);
+            den += b[i] * b[i];
+        }
+        out.push(if den > 0.0 { (num / den).sqrt() } else { num.sqrt() });
+    }
+    Ok(out)
+}
+
+/// One load state with an existing factorization.
+pub fn solve_factored(p: &Prepared, f: &Factored, state: i32, opts: &Options) -> Result<StateResult, SolveError> {
+    let _ = opts;
+    let (kind, gr) = (p.kind, p.gr);
+    let nn = p.nodes.len();
+    let orden = f.equations;
+    let (ab, dropped) = (f.bandwidth, f.dropped_terms);
+
+    // GenVecTerInd (in original node order; permuted below)
+    let t0 = load_vector(p, state);
     let mut ti = vec![0.0; orden];
     for a in 0..nn {
         for g in 0..gr {
@@ -1635,6 +1757,7 @@ pub fn solve_factored(p: &Prepared, f: &Factored, state: i32, opts: &Options) ->
 
     // solve
     let mut xp = vec![0.0; orden];
+    let mut iterations = None;
     if orden > 0 {
         let res = match &f.storage {
             Storage::Band { ab, data } => subst_band(data, *ab, orden, &mut ti, &mut xp).map_err(|row| SolveError::ZeroPivot { row }),
@@ -1642,6 +1765,17 @@ pub fn solve_factored(p: &Prepared, f: &Factored, state: i32, opts: &Options) ->
                 let mut k = f.storage.clone();
                 solve_gauss(&mut k, &mut xp, &mut ti, orden)
             }
+            Storage::Ldl(l) => {
+                xp.copy_from_slice(&ti);
+                l.solve(&mut xp);
+                Ok(())
+            }
+            Storage::Cg(c) => {
+                let info = c.solve(&ti, &mut xp);
+                iterations = Some(info);
+                Ok(())
+            }
+            Storage::Sparse(_) => unreachable!(),
         };
         if let Err(SolveError::ZeroPivot { row }) = res {
             let a = f.pos.iter().position(|&q| q == row / gr).unwrap_or(0);
@@ -1830,7 +1964,7 @@ pub fn solve_factored(p: &Prepared, f: &Factored, state: i32, opts: &Options) ->
         reactions.push((a, r));
     }
 
-    Ok(StateResult { state, bandwidth: ab, dropped_terms: dropped, displacements, end_forces, sections, reactions })
+    Ok(StateResult { state, bandwidth: ab, dropped_terms: dropped, displacements, end_forces, sections, reactions, cg: iterations })
 }
 
 /// Section force `solic` (0..6: N, Qy, Qz, T, My, Mz) of a bar at distance
