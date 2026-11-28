@@ -616,6 +616,10 @@ fn wall_edges(
 fn stair(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &StairData) {
     let Some(&p0) = pts.first() else { return };
     let colour = ctx.material_colour(&d.material);
+    // as Gambas builds it; the simplified one below only without a height
+    if crate::stairs::build(g, p0, d, colour) {
+        return;
+    }
     let height = if d.height > 0.0 { d.height } else { 2.8 };
     let n = if d.count > 0 {
         d.count

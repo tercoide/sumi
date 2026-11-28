@@ -1,0 +1,213 @@
+//! Stairs as Gambas builds them (`Stairs.Pieces`, `FlightProfile`, `cadStair.BuildGeometry`): straight (with a
+//! landing if split), L, U and spiral, concrete waist slabs. Each flight is its profile in its vertical plane
+//! (the steps on top, the waist under them, cut by the floor at the foot or running on under a landing)
+//! extruded across its width; landings and a spiral's wedges are slabs.
+
+use glam::{DVec2, DVec3};
+use sumi_file::data::StairData;
+
+use crate::builder::{darker, Geo};
+
+const BLONDEL: f64 = 0.63;
+const ARC_STEP: f64 = 0.2618;
+
+pub enum Piece {
+    /// The middle of the foot of its first riser, where it climbs to, where it starts, its risers, what it has
+    /// of landing ahead (0: it reaches a level), whether it starts from a landing
+    Flight { o: DVec2, dir: DVec2, y: f64, n: usize, after: f64, on_landing: bool },
+    /// Corners (x, z), its top
+    Landing { quad: Vec<DVec2>, y: f64 },
+    /// A spiral's step: its outline, its top
+    Wedge { poly: Vec<DVec2>, y: f64 },
+}
+
+fn shape(d: &StairData) -> &str {
+    match d.shape.as_str() {
+        "l" | "L" => "L",
+        "u" | "U" => "U",
+        "spiral" => "spiral",
+        _ => "straight",
+    }
+}
+
+/// `Stairs.Pieces`
+pub fn pieces(p: DVec3, d: &StairData) -> Vec<Piece> {
+    let w = d.width;
+    let n = crate::holes::stair_count(d);
+    if d.height <= 0.0 || n < 1 {
+        return vec![];
+    }
+    let r = d.height / n as f64;
+    let t = BLONDEL - 2.0 * r;
+    let two = matches!(shape(d), "L" | "U") || (shape(d) == "straight" && d.split > 0);
+    let n1 = if two { (n / 2).max(1) } else { n };
+    let n2 = n - n1;
+    let (ux, uz) = (d.rotation.to_radians().sin(), d.rotation.to_radians().cos());
+    let sign = if d.turn.eq_ignore_ascii_case("left") { -1.0 } else { 1.0 };
+    let (u, rr) = (DVec2::new(ux, uz), DVec2::new(-uz * sign, ux * sign));
+    let o = DVec2::new(p.x, p.z);
+    let y0 = p.y;
+    let run1 = (n1 as f64 - 1.0) * t;
+    let l = if shape(d) == "L" || d.landing <= 0.0 { w } else { d.landing };
+    let quad = |s: DVec2, c0: f64, c1: f64, s0: f64, s1: f64| vec![s + rr * c0 + u * s0, s + rr * c1 + u * s0, s + rr * c1 + u * s1, s + rr * c0 + u * s1];
+    let flight = |o: DVec2, dir: DVec2, y: f64, n: usize, after: f64, on_landing: bool| Piece::Flight { o, dir, y, n, after, on_landing };
+    let s1 = o + u * run1;
+    let ly = y0 + n1 as f64 * r;
+    match shape(d) {
+        "spiral" => {
+            let fin = d.radius;
+            let c = o + rr * (fin + w / 2.0);
+            let rm = fin + w / 2.0;
+            let total = if rm > 0.0 { (n as f64 - 1.0) * t / rm } else { 0.0 };
+            if n < 2 || total <= 0.0 {
+                return vec![];
+            }
+            let around = |rad: f64, a: f64| c + (-rr * a.cos() + u * a.sin()) * rad;
+            let fa = total / (n as f64 - 1.0);
+            (1..n)
+                .map(|k| {
+                    let (a0, a1) = ((k - 1) as f64 * fa, k as f64 * fa);
+                    let m = (((a1 - a0) / ARC_STEP).ceil() as usize).max(1);
+                    let mut poly: Vec<DVec2> = (0..=m).map(|i| around(fin + w, a0 + (a1 - a0) * i as f64 / m as f64)).collect();
+                    if fin > 1e-6 {
+                        poly.extend((0..=m).rev().map(|i| around(fin, a0 + (a1 - a0) * i as f64 / m as f64)));
+                    } else {
+                        poly.push(c);
+                    }
+                    Piece::Wedge { poly, y: y0 + k as f64 * r }
+                })
+                .collect()
+        }
+        "straight" if n2 > 0 => vec![
+            flight(o, u, y0, n1, l, false),
+            Piece::Landing { quad: quad(s1, -w / 2.0, w / 2.0, 0.0, l), y: ly },
+            flight(s1 + u * l, u, ly, n2, 0.0, true),
+        ],
+        "straight" => vec![flight(o, u, y0, n1, 0.0, false)],
+        "L" => vec![
+            flight(o, u, y0, n1, w, false),
+            Piece::Landing { quad: quad(s1, -w / 2.0, w / 2.0, 0.0, w), y: ly },
+            flight(s1 + u * (w / 2.0) + rr * (w / 2.0), rr, ly, n2, 0.0, true),
+        ],
+        _ => vec![
+            flight(o, u, y0, n1, l, false),
+            Piece::Landing { quad: quad(s1, -w / 2.0, 1.5 * w + d.gap, 0.0, l), y: ly },
+            flight(s1 + rr * (w + d.gap), -u, ly, n2, 0.0, true),
+        ],
+    }
+}
+
+/// `Stairs.FlightProfile`: the outline (s along from the foot, y) and the triangles of its cap.
+fn flight_profile(n: usize, tread: f64, riser: f64, waist: f64, y0: f64, after: f64, on_landing: bool) -> (Vec<DVec2>, Vec<[DVec2; 3]>) {
+    let p = DVec2::new;
+    let m = riser / tread;
+    let off = waist * (1.0 + m * m).sqrt();
+    let run = (n as f64 - 1.0) * tread;
+    let floor = if on_landing { y0 - waist } else { y0 };
+    let mut se = run;
+    let mut yb = 0.0;
+    if after > 0.0 {
+        yb = y0 + n as f64 * riser - waist;
+        se = run.max(((yb - y0 + off) / m).min(run + after));
+    }
+    let mut c: Vec<DVec2> = vec![p(0.0, y0)];
+    let mut tris: Vec<[DVec2; 3]> = Vec::new();
+    for k in 1..n {
+        let (a, b) = ((k - 1) as f64 * tread, k as f64 * tread);
+        c.push(p(a, y0 + k as f64 * riser));
+        c.push(p(b, y0 + k as f64 * riser));
+        tris.push([p(a, y0 + (k - 1) as f64 * riser), p(b, y0 + k as f64 * riser), p(a, y0 + k as f64 * riser)]);
+    }
+    if se > run + 1e-9 {
+        c.push(p(run, yb));
+        c.push(p(se, yb));
+    }
+    let mut cuts = vec![0.0];
+    let sf = (floor - y0 + off) / m;
+    if sf > 1e-9 && sf < se - 1e-9 {
+        cuts.push(sf);
+    }
+    if run > 1e-9 && run < se - 1e-9 {
+        cuts.push(run);
+    }
+    cuts.push(se);
+    cuts.sort_by(f64::total_cmp);
+    let bottom = |s: f64| floor.max(y0 + s * m - off);
+    for &s in cuts.iter().rev() {
+        let q = p(s, bottom(s));
+        if c.last().is_none_or(|l| l.distance(q) > 1e-9) {
+            c.push(q);
+        }
+    }
+    for w in cuts.windows(2) {
+        let (sa, sb) = (w[0], w[1]);
+        if sb - sa < 1e-9 {
+            continue;
+        }
+        let (ba, bb) = (bottom(sa), bottom(sb));
+        let (ta, tb) = if sa >= run - 1e-9 { (yb, yb) } else { (y0 + sa * m, y0 + sb * m) };
+        if ta - ba > 1e-9 {
+            tris.push([p(sa, ba), p(sb, bb), p(sa, ta)]);
+        }
+        if tb - bb > 1e-9 {
+            tris.push([p(sb, bb), p(sb, tb), p(sa, ta)]);
+        }
+    }
+    (clean(c), tris)
+}
+
+/// No repeated or aligned points (closed).
+fn clean(f: Vec<DVec2>) -> Vec<DVec2> {
+    let n = f.len();
+    let g: Vec<DVec2> = (0..n).filter(|&i| f[i].distance(f[(i + n - 1) % n]) >= 1e-9).map(|i| f[i]).collect();
+    let n = g.len();
+    (0..n)
+        .filter(|&i| {
+            let a = g[i] - g[(i + n - 1) % n];
+            let b = g[(i + 1) % n] - g[i];
+            !(a.perp_dot(b).abs() < 1e-12 && a.dot(b) > 0.0)
+        })
+        .map(|i| g[i])
+        .collect()
+}
+
+/// The stair's mesh (`cadStair.BuildGeometry`).
+pub fn build(g: &mut Geo, p: DVec3, d: &StairData, colour: [f32; 4]) -> bool {
+    let n = crate::holes::stair_count(d);
+    if d.height <= 0.0 || n < 1 {
+        return false;
+    }
+    let (w, waist) = (d.width, d.waist);
+    let r = d.height / n as f64;
+    let tread = BLONDEL - 2.0 * r;
+    let edge = darker(colour);
+    for piece in pieces(p, d) {
+        match piece {
+            Piece::Flight { o, dir, y, n, after, on_landing } => {
+                let (c, tris) = flight_profile(n, tread, r, waist, y, after, on_landing);
+                // from one side of its width to the other: o is its middle, (-dz, dx) its right
+                let side = DVec2::new(-dir.y, dir.x);
+                let start = o - side * (w / 2.0);
+                let at = |q: DVec2, across: f64| {
+                    let h = start + dir * q.x + side * across;
+                    DVec3::new(h.x, q.y, h.y)
+                };
+                for t in &tris {
+                    g.tri(at(t[0], 0.0), at(t[2], 0.0), at(t[1], 0.0), colour);
+                    g.tri(at(t[0], w), at(t[1], w), at(t[2], w), colour);
+                }
+                let m = c.len();
+                for i in 0..m {
+                    let (a, b) = (c[i], c[(i + 1) % m]);
+                    g.quad(at(a, 0.0), at(b, 0.0), at(b, w), at(a, w), colour);
+                    g.line(at(a, 0.0), at(b, 0.0), edge);
+                    g.line(at(a, w), at(b, w), edge);
+                    g.line(at(a, 0.0), at(a, w), edge);
+                }
+            }
+            Piece::Landing { quad, y } => g.plate(&quad, &[], y - waist, y, colour, edge),
+            Piece::Wedge { poly, y } => g.plate(&poly, &[], y - r - waist, y, colour, edge),
+        }
+    }
+    true
+}
