@@ -5,6 +5,7 @@
 
 pub mod builder;
 pub mod elements;
+pub mod holes;
 pub mod walls;
 
 use std::collections::HashMap;
@@ -46,6 +47,8 @@ pub struct Ctx<'a> {
     pub openings: HashMap<String, (f64, f64, f64)>,
     /// What limits the walls (empty: walls rise whole to the level above).
     pub supports: walls::Supports,
+    /// What cuts the slabs (empty: slabs whole).
+    pub holes: holes::Holes,
 }
 
 impl<'a> Ctx<'a> {
@@ -91,6 +94,7 @@ impl<'a> Ctx<'a> {
             coats,
             openings,
             supports: walls::Supports::default(),
+            holes: holes::Holes::default(),
         }
     }
 
@@ -98,6 +102,7 @@ impl<'a> Ctx<'a> {
     pub fn with_entities(p: &'a Project, entities: &[Entity]) -> Self {
         let mut c = Ctx::new(p);
         c.supports = walls::Supports::new(&c, entities);
+        c.holes = holes::Holes::new(entities);
         c
     }
 

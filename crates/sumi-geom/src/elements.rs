@@ -290,13 +290,21 @@ fn slab(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &SlabData) {
         n = -n;
     }
     let t = if d.thickness > 0.0 { d.thickness } else { 0.12 };
+    let colour = ctx.material_colour(&d.material);
+    let holes = ctx.holes.of_slab(quad);
+    if !holes.is_empty() {
+        let y1 = quad[0].y + if d.hang != 0 { 0.0 } else { t };
+        let outer: Vec<DVec2> = quad.iter().map(|p| DVec2::new(p.x, p.z)).collect();
+        g.plate(&outer, &holes, y1 - t, y1, colour, EDGE);
+        return;
+    }
     // hang: the top face at the nodes
     let base: Vec<DVec3> = if d.hang != 0 {
         quad.iter().map(|p| *p - n * t).collect()
     } else {
         quad.to_vec()
     };
-    g.prism(&base, n * t, ctx.material_colour(&d.material), Some(EDGE));
+    g.prism(&base, n * t, colour, Some(EDGE));
 }
 
 fn node(g: &mut Geo, pts: &[DVec3], d: &NodeData) {

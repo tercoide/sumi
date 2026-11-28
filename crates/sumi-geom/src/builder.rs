@@ -160,6 +160,27 @@ impl Geo {
         self.polyline(path, false, darker(color));
     }
 
+    /// A level plate from `y0` to `y1` with an outline and holes (x, z), edges on every outline.
+    pub fn plate(&mut self, outer: &[DVec2], holes: &[Vec<DVec2>], y0: f64, y1: f64, color: [f32; 4], edge: [f32; 4]) {
+        let (flat, _) = bridge_holes(outer, holes);
+        let at = |p: DVec2, y: f64| DVec3::new(p.x, y, p.y);
+        for [a, b, c] in ear_clip(&flat) {
+            // (x, z) counter-clockwise looks down from +Y: the top keeps it, the bottom turns it over
+            self.tri(at(flat[a], y1), at(flat[c], y1), at(flat[b], y1), color);
+            self.tri(at(flat[a], y0), at(flat[b], y0), at(flat[c], y0), color);
+        }
+        for ring in std::iter::once(outer).chain(holes.iter().map(|h| h.as_slice())) {
+            let n = ring.len();
+            for i in 0..n {
+                let (a, b) = (ring[i], ring[(i + 1) % n]);
+                self.quad(at(a, y0), at(b, y0), at(b, y1), at(a, y1), color);
+                self.line(at(a, y0), at(b, y0), edge);
+                self.line(at(a, y1), at(b, y1), edge);
+                self.line(at(a, y0), at(a, y1), edge);
+            }
+        }
+    }
+
     pub fn extend(&mut self, other: Geo) {
         self.tris.extend(other.tris);
         self.lines.extend(other.lines);
@@ -234,7 +255,15 @@ pub fn ear_clip(p: &[DVec2]) -> Vec<[usize; 3]> {
             }
             let inside = idx
                 .iter()
-                .any(|&j| j != ia && j != ib && j != ic && in_tri(p[j], a, b, c));
+                .any(|&j| {
+                    j != ia
+                        && j != ib
+                        && j != ic
+                        && p[j] != a
+                        && p[j] != b
+                        && p[j] != c
+                        && in_tri(p[j], a, b, c)
+                });
             if !inside {
                 cut = Some(k);
                 out.push([ia, ib, ic]);
@@ -261,6 +290,80 @@ pub fn ear_clip(p: &[DVec2]) -> Vec<[usize; 3]> {
     out
 }
 
+/// A polygon with holes as one outline (earcut's hole elimination): each hole joined to the outline by a bridge
+/// from its rightmost point. Returns the outline (counter-clockwise, holes clockwise) for [`ear_clip`], and for each
+/// of its points the index of the input point (outline first, then each hole's in order).
+pub fn bridge_holes(outer: &[DVec2], holes: &[Vec<DVec2>]) -> (Vec<DVec2>, Vec<usize>) {
+    let signed = |p: &[DVec2]| -> f64 { (0..p.len()).map(|i| p[i].perp_dot(p[(i + 1) % p.len()])).sum() };
+    let mut poly: Vec<(DVec2, usize)> = outer.iter().copied().zip(0..).collect();
+    if signed(outer) < 0.0 {
+        poly.reverse();
+    }
+    let mut start = outer.len();
+    let mut hs: Vec<Vec<(DVec2, usize)>> = Vec::new();
+    for h in holes {
+        let mut v: Vec<(DVec2, usize)> = h.iter().copied().zip(start..).collect();
+        start += h.len();
+        if h.len() < 3 {
+            continue;
+        }
+        if signed(h) > 0.0 {
+            v.reverse();
+        }
+        hs.push(v);
+    }
+    let max_x = |h: &[(DVec2, usize)]| h.iter().map(|p| p.0.x).fold(f64::MIN, f64::max);
+    hs.sort_by(|a, b| max_x(b).total_cmp(&max_x(a)));
+    for h in hs {
+        let m = (0..h.len()).max_by(|&i, &j| h[i].0.x.total_cmp(&h[j].0.x)).unwrap();
+        let mp = h[m].0;
+        // the nearest edge to the right of M along +x
+        let mut best: Option<(f64, usize)> = None;
+        let n = poly.len();
+        for i in 0..n {
+            let (a, b) = (poly[i].0, poly[(i + 1) % n].0);
+            if (a.y > mp.y) == (b.y > mp.y) {
+                continue;
+            }
+            let x = a.x + (mp.y - a.y) * (b.x - a.x) / (b.y - a.y);
+            if x >= mp.x - 1e-12 && best.is_none_or(|(bx, _)| x < bx) {
+                let k = if a.x > b.x { i } else { (i + 1) % n };
+                best = Some((x, k));
+            }
+        }
+        let Some((ix, mut k)) = best else { continue };
+        // a vertex inside the triangle M, I, P sees M better: the one at the smallest angle from the ray
+        let ip = DVec2::new(ix, mp.y);
+        let pk = poly[k].0;
+        let mut best_angle = f64::MAX;
+        for (j, q) in poly.iter().enumerate() {
+            if j == k || q.0 == pk {
+                continue;
+            }
+            if in_tri(q.0, mp, ip, pk) || in_tri(q.0, mp, pk, ip) {
+                let d = q.0 - mp;
+                if d.x <= 0.0 {
+                    continue;
+                }
+                let ang = (d.y / d.x).abs();
+                if ang < best_angle {
+                    best_angle = ang;
+                    k = j;
+                }
+            }
+        }
+        let mut joined: Vec<(DVec2, usize)> = Vec::with_capacity(poly.len() + h.len() + 2);
+        joined.extend_from_slice(&poly[..=k]);
+        for t in 0..=h.len() {
+            joined.push(h[(m + t) % h.len()]);
+        }
+        joined.push(poly[k]);
+        joined.extend_from_slice(&poly[k + 1..]);
+        poly = joined;
+    }
+    poly.into_iter().unzip()
+}
+
 fn in_tri(p: DVec2, a: DVec2, b: DVec2, c: DVec2) -> bool {
     let d1 = (b - a).perp_dot(p - a);
     let d2 = (c - b).perp_dot(p - b);
@@ -268,4 +371,29 @@ fn in_tri(p: DVec2, a: DVec2, b: DVec2, c: DVec2) -> bool {
     let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
     let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
     !(neg && pos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn square_with_two_holes() {
+        let sq = |x: f64, z: f64, s: f64| {
+            vec![
+                DVec2::new(x, z),
+                DVec2::new(x + s, z),
+                DVec2::new(x + s, z + s),
+                DVec2::new(x, z + s),
+            ]
+        };
+        let outer = sq(0.0, 0.0, 10.0);
+        let holes = vec![sq(2.0, 2.0, 1.0), sq(6.0, 5.0, 2.0)];
+        let (flat, _) = bridge_holes(&outer, &holes);
+        let area: f64 = ear_clip(&flat)
+            .iter()
+            .map(|[a, b, c]| ((flat[*b] - flat[*a]).perp_dot(flat[*c] - flat[*a]) / 2.0).abs())
+            .sum();
+        assert!((area - (100.0 - 1.0 - 4.0)).abs() < 1e-9, "{area}");
+    }
 }

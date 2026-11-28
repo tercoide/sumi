@@ -1,0 +1,237 @@
+//! What cuts a level slab (`Plumbing.SlabHoles`): ducts and shafts crossing its height, the stairs arriving at it
+//! and the lift shafts stopping there, each only when it falls wholly inside the slab. Air ducts' holes are not
+//! here yet.
+
+use glam::{DVec2, DVec3};
+use sumi_file::data::StairData;
+use sumi_file::{ElementData, Entity};
+
+use crate::walls::TOL;
+
+#[derive(Debug, Default)]
+pub struct Holes {
+    /// Ducts: from y to y, four corners (x, z)
+    ducts: Vec<(f64, f64, Vec<DVec2>)>,
+    /// Stairs: the height they arrive at, their outline
+    stairs: Vec<(f64, Vec<DVec2>)>,
+    /// Lifts: the slabs from y to y (the top less the overhead), the shaft's inside
+    lifts: Vec<(f64, f64, Vec<DVec2>)>,
+}
+
+impl Holes {
+    pub fn new(entities: &[Entity]) -> Self {
+        let mut h = Holes::default();
+        for e in entities {
+            if !e.visible {
+                continue;
+            }
+            let pts: Vec<DVec3> = e.points().map(DVec3::from).collect();
+            match e.element() {
+                Some(ElementData::Duct(d)) if pts.len() >= 2 => h.ducts.push((
+                    pts[0].y.min(pts[1].y),
+                    pts[0].y.max(pts[1].y),
+                    rect_corners(pts[0].x, pts[0].z, d.width, d.depth, d.rotation),
+                )),
+                Some(ElementData::Stair(d)) if !pts.is_empty() => {
+                    let f = stair_outline(pts[0], &d);
+                    if f.len() >= 3 {
+                        h.stairs.push((pts[0].y + d.height, f));
+                    }
+                }
+                Some(ElementData::Lift(d)) if pts.len() >= 2 => {
+                    let (ux, uz) = (d.rotation.to_radians().sin(), d.rotation.to_radians().cos());
+                    let (ax, az) = (-uz, ux);
+                    let (w, dp) = (d.width / 2.0, d.depth / 2.0);
+                    let c = DVec2::new(pts[0].x, pts[0].z);
+                    let (u, a) = (DVec2::new(ux, uz), DVec2::new(ax, az));
+                    h.lifts.push((
+                        pts[0].y,
+                        pts[1].y - d.overhead,
+                        vec![
+                            c - a * w - u * dp,
+                            c + a * w - u * dp,
+                            c + a * w + u * dp,
+                            c - a * w + u * dp,
+                        ],
+                    ));
+                }
+                _ => {}
+            }
+        }
+        h
+    }
+
+    /// The holes of a slab with these corners, all at one height; none for an inclined one.
+    pub fn of_slab(&self, quad: &[DVec3]) -> Vec<Vec<DVec2>> {
+        self.of_slab_by_kind(quad).into_iter().flat_map(|(_, f)| f).collect()
+    }
+
+    /// The same as (kind, holes) with kind 0 ducts, 1 stairs, 2 lifts, in that order (`Plumbing.HolesSign`).
+    pub fn of_slab_by_kind(&self, quad: &[DVec3]) -> Vec<(u8, Vec<Vec<DVec2>>)> {
+        let mut by = vec![(0u8, Vec::new()), (1, Vec::new()), (2, Vec::new())];
+        for f in self.holes_in(quad) {
+            by[f.0 as usize].1.push(f.1);
+        }
+        by
+    }
+
+    fn holes_in(&self, quad: &[DVec3]) -> Vec<(u8, Vec<DVec2>)> {
+        let mut out = Vec::new();
+        if quad.len() < 4 || quad.iter().any(|p| (p.y - quad[0].y).abs() > TOL) {
+            return out;
+        }
+        let y = quad[0].y;
+        let q: Vec<DVec2> = quad[..4].iter().map(|p| DVec2::new(p.x, p.z)).collect();
+        for (y0, y1, f) in &self.ducts {
+            if y < y0 - TOL || y > y1 + TOL {
+                continue;
+            }
+            if f.iter().all(|p| in_quad(&q, *p)) {
+                out.push((0, f.clone()));
+            }
+        }
+        for (top, f) in &self.stairs {
+            if (top - y).abs() <= 0.01 && f.iter().all(|p| in_quad(&q, *p)) {
+                out.push((1, f.clone()));
+            }
+        }
+        for (y0, y1, f) in &self.lifts {
+            if y < y0 - 0.01 || y > y1 + 0.01 {
+                continue;
+            }
+            if f.iter().all(|p| in_quad(&q, *p)) {
+                out.push((2, f.clone()));
+            }
+        }
+        out
+    }
+}
+
+/// Inside or on the edge of a convex quad, either winding (`Electrical.InSlab`, with a little give for the edges).
+fn in_quad(q: &[DVec2], p: DVec2) -> bool {
+    let (mut pos, mut neg) = (0, 0);
+    for i in 0..4 {
+        let (a, b) = (q[i], q[(i + 1) % 4]);
+        let l = (b - a).length().max(1e-12);
+        let c = (b - a).perp_dot(p - a) / l;
+        if c > 1e-6 {
+            pos += 1;
+        }
+        if c < -1e-6 {
+            neg += 1;
+        }
+    }
+    pos == 0 || neg == 0
+}
+
+/// `Plumbing.RectCorners`
+fn rect_corners(cx: f64, cz: f64, w: f64, t: f64, rot: f64) -> Vec<DVec2> {
+    let (s, c) = rot.to_radians().sin_cos();
+    let (u, n) = (DVec2::new(c, -s), DVec2::new(s, c));
+    let (w, t) = (w / 2.0, t / 2.0);
+    let o = DVec2::new(cx, cz);
+    vec![o - u * w - n * t, o + u * w - n * t, o + u * w + n * t, o - u * w + n * t]
+}
+
+const BLONDEL: f64 = 0.63;
+const TARGET_RISER: f64 = 0.175;
+const MAX_RISER: f64 = 0.18;
+const ARC_STEP: f64 = 0.2618;
+
+fn stair_shape(d: &StairData) -> &str {
+    match d.shape.as_str() {
+        "l" | "L" => "L",
+        "u" | "U" => "U",
+        "spiral" => "spiral",
+        _ => "straight",
+    }
+}
+
+fn two_flights(d: &StairData) -> bool {
+    match stair_shape(d) {
+        "L" | "U" => true,
+        "straight" => d.split > 0,
+        _ => false,
+    }
+}
+
+/// `Stairs.Count`
+pub fn stair_count(d: &StairData) -> usize {
+    if d.risers > 0 {
+        return d.risers.max(2) as usize;
+    }
+    let h = d.height;
+    if two_flights(d) {
+        let mut n = 2 * ((h / TARGET_RISER / 2.0).round() as i64).max(1);
+        if h / n as f64 > MAX_RISER + 1e-9 {
+            n += 2;
+        }
+        n as usize
+    } else {
+        let mut n = ((h / TARGET_RISER).round() as i64).max(2);
+        if h / n as f64 > MAX_RISER + 1e-9 {
+            n += 1;
+        }
+        n as usize
+    }
+}
+
+/// `Stairs.Outline`: what it takes in plan (x, z).
+fn stair_outline(p: DVec3, d: &StairData) -> Vec<DVec2> {
+    let w = d.width;
+    let n = stair_count(d);
+    let t = BLONDEL - 2.0 * d.height / n as f64;
+    let n1 = if two_flights(d) { (n / 2).max(1) } else { n };
+    let n2 = n - n1;
+    let (ux, uz) = (d.rotation.to_radians().sin(), d.rotation.to_radians().cos());
+    let sign = if d.turn.eq_ignore_ascii_case("left") { -1.0 } else { 1.0 };
+    let (u, r) = (DVec2::new(ux, uz), DVec2::new(-uz * sign, ux * sign));
+    let o = DVec2::new(p.x, p.z);
+    let pt = |c: f64, s: f64| o + r * c + u * s;
+    let quad = |c0: f64, c1: f64, s0: f64, s1: f64| vec![pt(c0, s0), pt(c1, s0), pt(c1, s1), pt(c0, s1)];
+    let l = if stair_shape(d) == "L" || d.landing <= 0.0 {
+        w
+    } else {
+        d.landing
+    };
+    let mut s1 = (n1 as f64 - 1.0) * t;
+    match stair_shape(d) {
+        "straight" => {
+            if n2 > 0 {
+                s1 += l + (n2 as f64 - 1.0) * t;
+            }
+            quad(-w / 2.0, w / 2.0, 0.0, s1)
+        }
+        "U" => quad(-w / 2.0, 1.5 * w + d.gap, 0.0, s1 + l),
+        "L" => vec![
+            pt(-w / 2.0, 0.0),
+            pt(w / 2.0, 0.0),
+            pt(w / 2.0, s1),
+            pt(w / 2.0 + (n2 as f64 - 1.0) * t, s1),
+            pt(w / 2.0 + (n2 as f64 - 1.0) * t, s1 + w),
+            pt(-w / 2.0, s1 + w),
+        ],
+        _ => {
+            // spiral: the sector it sweeps, or the whole circle
+            let fin = d.radius;
+            let c = o + r * (fin + w / 2.0);
+            let rr = fin + w / 2.0;
+            let total = if rr > 0.0 { (n as f64 - 1.0) * t / rr } else { 0.0 };
+            let around = |rad: f64, a: f64| c + (-r * a.cos() + u * a.sin()) * rad;
+            if total >= 2.0 * std::f64::consts::PI - 1e-6 {
+                let k = (2.0 * std::f64::consts::PI / ARC_STEP).ceil() as usize;
+                return (0..k)
+                    .map(|i| around(fin + w, 2.0 * std::f64::consts::PI * i as f64 / k as f64))
+                    .collect();
+            }
+            let k = ((total / ARC_STEP).ceil() as usize).max(1);
+            let mut f: Vec<DVec2> = (0..=k).map(|i| around(fin + w, total * i as f64 / k as f64)).collect();
+            if fin > 1e-6 {
+                f.extend((0..=k).rev().map(|i| around(fin, total * i as f64 / k as f64)));
+            } else {
+                f.push(c);
+            }
+            f
+        }
+    }
+}
