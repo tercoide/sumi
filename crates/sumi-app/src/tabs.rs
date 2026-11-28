@@ -34,10 +34,10 @@ impl App {
         let Some(d) = &self.doc else { return false };
         let tables: Vec<(&str, Table)> = match name {
             "Walls" => vec![("The walls of this building. Double click one to edit it.", self.walls_table())],
-            "Slabs" => vec![
-                ("The slabs of this building. Double click one to see it in the model.", self.slabs_table()),
-                ("Floor types: what goes on top of a slab and under it.", floor_types_table(d)),
-            ],
+            "Slabs" => {
+                self.slabs_tab(ui);
+                return true;
+            }
             "Rooms" => vec![("The rooms: what each one holds.", rooms_table(d))],
             "Electrical" => {
                 let (boxes, conduits) = elec_tables(self, false);
@@ -248,7 +248,11 @@ impl App {
                     s.floor_type.clone(),
                     n2(area),
                     format!("{:.3}", s.thickness),
-                    String::new(),
+                    {
+                        let ft = d.project.floor_types.iter().find(|f| f.get("Name").and_then(|v| v.as_str()) == Some(s.floor_type.as_str()));
+                        let fin = |k: &str| ft.and_then(|f| f.get(k)).and_then(|v| v.as_str()).map(|x| finish_build_up(&d.project, x).0).unwrap_or(0.0);
+                        format!("{:.3}", s.thickness + fin("FinishTop") + fin("FinishBottom"))
+                    },
                     n2(s.g),
                     n2(s.p),
                     s.destination.clone(),
@@ -262,13 +266,6 @@ impl App {
     }
 }
 
-fn floor_types_table(d: &crate::doc::Doc) -> Table {
-    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
-    Table {
-        headers: vec!["Type", "Finish on top", "Finish below"],
-        rows: d.project.floor_types.iter().map(|f| (None, vec![s(f, "Name"), s(f, "FinishTop"), s(f, "FinishBottom")])).collect(),
-    }
-}
 
 fn rooms_table(d: &crate::doc::Doc) -> Table {
     Table {
@@ -717,6 +714,163 @@ mod tests {
             for (x, y) in [(a, w.0), (ix, w.1), (iy, w.2), (j, w.1 + w.2)] {
                 assert!((x - y).abs() <= 1e-9 + 1e-6 * y.abs(), "{}: {x} / {y}", s.name);
             }
+        }
+    }
+}
+
+/// A finish's total thickness and kg/m2 (its coats').
+fn finish_build_up(p: &sumi_file::Project, finish: &str) -> (f64, f64) {
+    let Some(f) = p.finishes.iter().find(|x| x.name == finish) else { return (0.0, 0.0) };
+    let mut out = (0.0, 0.0);
+    for l in &f.layers {
+        if let Some(c) = p.coats.iter().find(|c| c.get("Name").and_then(|v| v.as_str()) == Some(l.as_str())) {
+            let th = c.get("Thickness").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            out.0 += th;
+            let mass = c.get("Mass").and_then(|v| v.as_f64()).filter(|m| *m > 0.0).or_else(|| {
+                let m = c.get("Material").and_then(|v| v.as_str())?;
+                let m = p.materials.iter().find(|x| x.name == m)?;
+                (m.density > 0.0 && th > 0.0).then(|| m.density * th)
+            });
+            out.1 += mass.unwrap_or(0.0);
+        }
+    }
+    out
+}
+
+impl App {
+    /// The Slabs tab (`fSlabs`): the floor and destination new slabs take, the slabs, the floor types and the
+    /// destinations (a cell edits them; Add, Delete refused while used).
+    pub(super) fn slabs_tab(&mut self, ui: &mut egui::Ui) {
+        let Some(d) = &mut self.doc else { return };
+        let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let types: Vec<String> = d.project.floor_types.iter().map(|f| s(f, "Name")).collect();
+        let dests: Vec<String> = d.project.destinations.iter().map(|f| s(f, "Name")).collect();
+        let finishes: Vec<String> = d.project.finishes.iter().map(|f| f.name.clone()).collect();
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            let cur = &mut d.project.current.extra;
+            for (label, key, list, id) in [("New slabs: floor", "floor_type", &types, "nst"), ("destination", "destination", &dests, "nsd")] {
+                ui.label(t(label));
+                let mut v = cur.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                egui::ComboBox::from_id_salt(id).selected_text(v.clone()).width(180.0).show_ui(ui, |ui| {
+                    for n in list {
+                        if ui.selectable_value(&mut v, n.clone(), n).changed() {
+                            changed = true;
+                        }
+                    }
+                });
+                cur.insert(key.into(), serde_json::Value::String(v));
+                ui.add_space(12.0);
+            }
+        });
+        // the slabs
+        ui.label(RichText::new(t("The slabs of this building. Double click one to see it in the model.")).strong());
+        let table = self.slabs_table();
+        let mut show = None;
+        ui.allocate_ui(Vec2::new(ui.available_width(), (ui.available_height() * 0.38).max(120.0)), |ui| {
+            show = self.table(ui, &table);
+        });
+        let Some(d) = &mut self.doc else { return };
+        ui.add_space(6.0);
+        ui.label(RichText::new(t("Floor types: what goes on top of a slab and under it.")).strong());
+        let used_type = |n: &str| d.entities_ro_count(|e| matches!(e.element(), Some(ElementData::Slab(x)) if x.floor_type == n));
+        let used_dest = |n: &str| d.entities_ro_count(|e| matches!(e.element(), Some(ElementData::Slab(x)) if x.destination == n));
+        let type_used: Vec<usize> = types.iter().map(|n| used_type(n)).collect();
+        let dest_used: Vec<usize> = dests.iter().map(|n| used_dest(n)).collect();
+        let p = &mut d.project;
+        let build: Vec<(f64, f64)> = p
+            .floor_types
+            .iter()
+            .map(|f| {
+                let (a, b) = (finish_build_up(p, &s(f, "FinishTop")), finish_build_up(p, &s(f, "FinishBottom")));
+                (a.0 + b.0, a.1 + b.1)
+            })
+            .collect();
+        let mut del_type = None;
+        egui::Grid::new("floor-types").striped(true).num_columns(7).show(ui, |ui| {
+            for h in ["Type", "Finish on top", "Finish below", "Build-up (m)", "kg/m2", "Used", ""] {
+                ui.strong(t(h));
+            }
+            ui.end_row();
+            for (k, f) in p.floor_types.iter_mut().enumerate() {
+                ui.label(s(f, "Name"));
+                for (key, id) in [("FinishTop", "ft"), ("FinishBottom", "fb")] {
+                    let mut v = s(f, key);
+                    egui::ComboBox::from_id_salt((id, k)).selected_text(if v.is_empty() { t("(none)").to_string() } else { v.clone() }).width(200.0).show_ui(ui, |ui| {
+                        changed |= ui.selectable_value(&mut v, String::new(), t("(none)")).changed();
+                        for n in &finishes {
+                            changed |= ui.selectable_value(&mut v, n.clone(), n).changed();
+                        }
+                    });
+                    f[key] = if v.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(v) };
+                }
+                ui.label(format!("{:.3}", build[k].0));
+                ui.label(format!("{:.0}", build[k].1));
+                ui.label(type_used[k].to_string());
+                if ui.add(egui::Button::image(egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0))).frame(false)).on_hover_text(t("Delete")).clicked() {
+                    del_type = Some(k);
+                }
+                ui.end_row();
+            }
+        });
+        if ui.button(t("Add type")).clicked() {
+            let mut i = 1;
+            while types.contains(&format!("{} {i}", t("Floor type"))) {
+                i += 1;
+            }
+            p.floor_types.push(serde_json::json!({"Name": format!("{} {i}", t("Floor type"))}));
+            changed = true;
+        }
+        ui.add_space(6.0);
+        ui.label(RichText::new(t("Destinations: the live load each kind of room carries. Typical values, check them against your code.")).strong());
+        let mut del_dest = None;
+        egui::Grid::new("dests").striped(true).num_columns(4).show(ui, |ui| {
+            for h in ["Destination", "p (kN/m2)", "Used", ""] {
+                ui.strong(t(h));
+            }
+            ui.end_row();
+            for (k, f) in p.destinations.iter_mut().enumerate() {
+                ui.label(t(&s(f, "Name")));
+                let mut v = f.get("P").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                if ui.add(egui::DragValue::new(&mut v).speed(0.1).max_decimals(2).range(0.0..=100.0)).changed() {
+                    f["P"] = serde_json::json!(v);
+                    changed = true;
+                }
+                ui.label(dest_used[k].to_string());
+                if ui.add(egui::Button::image(egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0))).frame(false)).on_hover_text(t("Delete")).clicked() {
+                    del_dest = Some(k);
+                }
+                ui.end_row();
+            }
+        });
+        if ui.button(t("Add")).clicked() {
+            let mut i = 1;
+            while dests.contains(&format!("{} {i}", t("Destination"))) {
+                i += 1;
+            }
+            p.destinations.push(serde_json::json!({"Name": format!("{} {i}", t("Destination")), "P": 2.0}));
+            changed = true;
+        }
+        for (k, used, list) in [(del_type, &type_used, 0), (del_dest, &dest_used, 1)] {
+            let Some(k) = k else { continue };
+            if used[k] > 0 {
+                self.message = Some(sumi_i18n::tf("{0} is used by {1} element(s) or table(s): it can't be deleted", &[&[&types, &dests][list][k], &used[k]]));
+            } else {
+                if list == 0 {
+                    p.floor_types.remove(k);
+                } else {
+                    p.destinations.remove(k);
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            d.dirty = true;
+            d.rebuild_all();
+            self.scene_dirty = true;
+        }
+        if let Some(i) = show {
+            self.show_in_model(i);
         }
     }
 }

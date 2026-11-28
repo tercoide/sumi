@@ -485,6 +485,8 @@ static ES: &[(&str, &str)] = &[
     ("There is already a section {0}", "Ya hay una sección {0}"),
     ("New columns", "Columnas nuevas"),
     ("New beams", "Vigas nuevas"),
+    ("Add type", "Agregar tipo"),
+    ("Destinations: the live load each kind of room carries. Typical values, check them against your code.", "Destinos: la sobrecarga que lleva cada clase de local. Valores típicos, verifíquelos con su reglamento."),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),

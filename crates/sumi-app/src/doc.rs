@@ -147,6 +147,11 @@ impl Doc {
         &self.project.models[self.model].entities
     }
 
+    /// How many entities of the main Model meet a condition.
+    pub fn entities_ro_count(&self, f: impl Fn(&Entity) -> bool) -> usize {
+        self.entities().iter().filter(|e| f(e)).count()
+    }
+
     pub fn entities_mut(&mut self) -> &mut Vec<Entity> {
         &mut self.project.models[self.model].entities
     }

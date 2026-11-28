@@ -259,7 +259,16 @@ pub fn build_entity(ctx: &Ctx, i: usize, e: &Entity) -> Option<Item> {
     let geo = elements::build(ctx, e);
     let (lo, hi) = geo.bounds()?;
     let is_2d = elements::is_reference(&e.entity);
-    let level = ctx.storey_of(if is_2d { "" } else { &e.entity }, lo.y, hi.y);
+    // the storey by the element's own points for what sits at a level (a slab's floor layers rise above it)
+    let (ylo, yhi) = match e.entity.as_str() {
+        "BEAM" | "SLAB" | "COLUMN" | "SHEARWALL" | "NODE" => e
+            .points()
+            .map(|p| p[1])
+            .fold(None, |a: Option<(f64, f64)>, y| Some(a.map_or((y, y), |(l, h)| (l.min(y), h.max(y)))))
+            .unwrap_or((lo.y, hi.y)),
+        _ => (lo.y, hi.y),
+    };
+    let level = ctx.storey_of(if is_2d { "" } else { &e.entity }, ylo, yhi);
     Some(Item {
         entity: i,
         gender: e.entity.clone(),
@@ -408,6 +417,25 @@ mod tests {
             .sum();
         assert!((area - (12.0 - 0.9 * 2.1 - 1.0)).abs() < 1e-5, "{area}");
         assert!((items[0].lo.z + 0.1).abs() < 1e-6 && (items[0].hi.z - 0.1).abs() < 1e-6);
+    }
+
+    /// Each slab and beam on the storey Gambas' plans put it in (by its nodes, not its floor layers).
+    #[test]
+    fn storeys_of_slabs() {
+        let Some(home) = std::env::var_os("HOME") else { return };
+        let path = std::path::Path::new(&home).join(".config/sumi-designer/base/base.designer-proj");
+        if !path.exists() {
+            return;
+        }
+        let (p, _) = sumi_file::load(&path).unwrap();
+        let m = p.model().unwrap();
+        let items = build_model(&p, &m.entities);
+        let ctx = Ctx::new(&p);
+        let name = |id: &str| {
+            let it = items.iter().find(|i| i.id == id).unwrap();
+            ctx.levels[it.level.unwrap()].name.clone()
+        };
+        assert_eq!((name("40A1"), name("40AF"), name("40B8")), ("Level 0".into(), "Level 1".into(), "Roof".into()));
     }
 
     #[test]
