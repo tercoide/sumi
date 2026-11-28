@@ -2769,6 +2769,7 @@ dependencies = [
  "egui-wgpu",
  "glam",
  "rfd",
+ "serde",
  "serde_json",
  "sumi-file",
  "sumi-geom",

@@ -90,6 +90,10 @@ static ES: &[(&str, &str)] = &[
     ("Right", "Derecha"),
     ("Show edges", "Mostrar aristas"),
     ("Hover inspector", "Inspector al pasar"),
+    ("Shaded", "Sombreado"),
+    ("Wireframe", "Alambre"),
+    ("X-ray", "Rayos X"),
+    ("Recent", "Recientes"),
     ("Language", "Idioma"),
     // views
     ("3D", "3D"),
@@ -124,6 +128,7 @@ static ES: &[(&str, &str)] = &[
     ("Don't save", "No guardar"),
     ("Cancel", "Cancelar"),
     ("OK", "Aceptar"),
+    ("Apply", "Aplicar"),
     ("Projects", "Proyectos"),
     ("All files", "Todos los archivos"),
     (

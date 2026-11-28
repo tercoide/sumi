@@ -76,6 +76,8 @@ pub fn number(f: f64) -> Value {
 pub trait EntityData: Default + Clone {
     /// Its fields' names in the file, in the order `"data"` lists them (alphabetical, as Gambas' class symbols).
     fn fields() -> Vec<&'static str>;
+    /// Each field and its kind: 's' text, 'f' number, 'i' whole number; in `fields()` order.
+    fn field_kinds() -> Vec<(&'static str, char)>;
     fn from_params(f: &[f64], i: &[i64], s: &[String]) -> Self;
     fn from_json(c: &Map<String, Value>) -> Self;
     fn to_json(&self) -> Map<String, Value>;
@@ -115,6 +117,12 @@ macro_rules! entity_data {
             fn fields() -> Vec<&'static str> {
                 let mut v = vec![$($key),*];
                 v.sort_unstable_by_key(|k| k.to_lowercase());
+                v
+            }
+
+            fn field_kinds() -> Vec<(&'static str, char)> {
+                let mut v = vec![$(($key, match stringify!($ty) { "String" => 's', "f64" => 'f', _ => 'i' })),*];
+                v.sort_unstable_by_key(|k| k.0.to_lowercase());
                 v
             }
 
@@ -598,6 +606,11 @@ impl ElementData {
     /// `EntityBase.NewData`: the classes that have data (the others keep their arrays).
     pub fn has_data(gender: &str) -> bool {
         dispatch!(gender, |_T, _w| ()).is_some()
+    }
+
+    /// The fields of a class's data and their kinds (see [`EntityData::field_kinds`]).
+    pub fn field_kinds(gender: &str) -> Option<Vec<(&'static str, char)>> {
+        dispatch!(gender, |T, _w| T::field_kinds())
     }
 
     pub fn new(gender: &str) -> Option<Self> {

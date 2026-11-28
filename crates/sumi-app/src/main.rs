@@ -1,6 +1,6 @@
 //! sumi-designer, the Rust port: `sumi-designer [project]`.
 //! Options: `--plan <n>` opens in the n-th plan (bottom up, from 0), `--view top|front|back|left|right|iso`
-//! sets the 3D view, `--en` / `--es` the language (else `SUMI_LANG`, Spanish by default).
+//! sets the 3D view, `--mode shaded|wireframe|xray`, `--en` / `--es` the language (else `SUMI_LANG`, Spanish by default).
 
 mod app;
 mod camera;
@@ -27,6 +27,7 @@ fn main() -> eframe::Result {
     };
     let plan = take("--plan").and_then(|v| v.parse::<usize>().ok());
     let view = take("--view");
+    let mode = take("--mode");
     if take("--en").is_some() {
         sumi_i18n::set(sumi_i18n::Lang::En);
     }
@@ -54,6 +55,9 @@ fn main() -> eframe::Result {
             }
             if let Some(v) = view {
                 app.standard_view(&v);
+            }
+            if let Some(m) = mode {
+                app.set_mode(&m);
             }
             Ok(Box::new(app))
         }),

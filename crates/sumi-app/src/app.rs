@@ -11,7 +11,7 @@ use sumi_i18n::{t, tf};
 use crate::camera::{self, Orbit, Plan};
 use crate::doc::Doc;
 use crate::parts::{self, Visibility};
-use crate::render::{GpuVertex, Renderer, Uniforms};
+use crate::render::{GpuVertex, Mode, Renderer, Uniforms};
 use crate::tools::{self, History, Tool};
 
 const BACKGROUND: [f32; 3] = [0.11, 0.12, 0.14];
@@ -64,6 +64,10 @@ pub struct App {
     shown_count: usize,
     /// Fit the view once its size is known.
     needs_fit: bool,
+    /// The selected element's data being edited: (entity, field -> text).
+    edit: Option<(usize, Vec<(String, char, String)>)>,
+    mode: Mode,
+    settings: Settings,
 }
 
 impl App {
@@ -101,6 +105,9 @@ impl App {
             allow_close: false,
             shown_count: 0,
             needs_fit: false,
+            edit: None,
+            mode: Mode::Shaded,
+            settings: Settings::load(),
         }
     }
 
@@ -144,6 +151,7 @@ impl App {
     }
 
     fn mark_all(&mut self) {
+        self.edit = None;
         self.scene_dirty = true;
         self.selection_dirty = true;
         self.hover_dirty = true;
@@ -169,6 +177,7 @@ impl App {
             Ok(()) => {
                 d.path = Some(path.clone());
                 d.dirty = false;
+                self.settings.add_recent(&path);
                 self.status = tf("Saved {0}", &[&path.display()]);
             }
             Err(e) => self.message = Some(tf("Could not save {0}: {1}", &[&path.display(), &e])),
@@ -219,6 +228,14 @@ impl App {
             }
             self.mark_all();
         }
+    }
+
+    pub fn set_mode(&mut self, m: &str) {
+        self.mode = match m {
+            "wireframe" => Mode::Wireframe,
+            "xray" => Mode::XRay,
+            _ => Mode::Shaded,
+        };
     }
 
     pub fn standard_view(&mut self, which: &str) {
@@ -553,6 +570,16 @@ impl App {
                 if ui.button(t("Open…")).clicked() {
                     self.ask_or(Pending::Open(None));
                 }
+                let recent = self.settings.recent.clone();
+                if !recent.is_empty() {
+                    ui.menu_button(t("Recent"), |ui| {
+                        for r in recent {
+                            if ui.button(r.to_string_lossy()).clicked() {
+                                self.ask_or(Pending::Open(Some(r)));
+                            }
+                        }
+                    });
+                }
                 if let Some(ex) = example_project() {
                     if ui.button(t("Open example project")).clicked() {
                         self.ask_or(Pending::Open(Some(ex)));
@@ -617,6 +644,16 @@ impl App {
                 ] {
                     if ui.button(t(name)).clicked() {
                         self.standard_view(k);
+                    }
+                }
+                ui.separator();
+                for (m, name) in [
+                    (Mode::Shaded, "Shaded"),
+                    (Mode::Wireframe, "Wireframe"),
+                    (Mode::XRay, "X-ray"),
+                ] {
+                    if ui.radio(self.mode == m, t(name)).clicked() {
+                        self.mode = m;
                     }
                 }
                 ui.separator();
@@ -737,8 +774,10 @@ impl App {
                 ui.label(t("Nothing selected"));
             }
             1 => {
-                let e = &d.entities()[self.selection[0]];
-                entity_grid(ui, d, e, 40);
+                let i = self.selection[0];
+                let e = &d.entities()[i];
+                entity_grid(ui, d, e, 0);
+                self.data_editor(ui, i);
             }
             n => {
                 ui.label(tf("{0} selected", &[&n]));
@@ -751,6 +790,99 @@ impl App {
                 }
             }
         }
+    }
+
+    /// The element's own data, edited as text and applied as one Undo step.
+    fn data_editor(&mut self, ui: &mut egui::Ui, i: usize) {
+        let Some(d) = &self.doc else { return };
+        let e = &d.entities()[i];
+        let Some(kinds) = sumi_file::ElementData::field_kinds(&e.entity) else {
+            entity_grid(ui, d, e, 40);
+            return;
+        };
+        if self.edit.as_ref().is_none_or(|(k, _)| *k != i) {
+            let json = e.element().map(|x| x.to_json()).unwrap_or_default();
+            let fields = kinds
+                .iter()
+                .filter(|(k, _)| !HIDDEN_FIELDS.contains(k))
+                .map(|(k, c)| {
+                    (
+                        k.to_string(),
+                        *c,
+                        json.get(*k).map(show_full).unwrap_or_default(),
+                    )
+                })
+                .collect();
+            self.edit = Some((i, fields));
+        }
+        let Some((_, fields)) = &mut self.edit else {
+            return;
+        };
+        ui.separator();
+        let mut apply = false;
+        egui::Grid::new("data-editor")
+            .num_columns(2)
+            .striped(true)
+            .show(ui, |ui| {
+                for (k, kind, v) in fields.iter_mut() {
+                    ui.label(k.as_str());
+                    let ok = *kind == 's' || v.trim().parse::<f64>().is_ok();
+                    let r = ui.add(
+                        egui::TextEdit::singleline(v)
+                            .desired_width(150.0)
+                            .text_color_opt((!ok).then_some(egui::Color32::LIGHT_RED)),
+                    );
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        apply = true;
+                    }
+                    ui.end_row();
+                }
+            });
+        ui.horizontal(|ui| {
+            if ui.button(t("Apply")).clicked() {
+                apply = true;
+            }
+            if ui.button(t("Cancel")).clicked() {
+                self.edit = None;
+            }
+        });
+        if apply {
+            self.apply_edit();
+        }
+    }
+
+    fn apply_edit(&mut self) {
+        let Some((i, fields)) = self.edit.take() else {
+            return;
+        };
+        let Some(d) = &mut self.doc else { return };
+        let Some(old) = d.entities().get(i).cloned() else {
+            return;
+        };
+        let mut map = old.element().map(|x| x.to_json()).unwrap_or_default();
+        for (k, kind, v) in fields {
+            let value = match kind {
+                's' => serde_json::Value::String(v),
+                _ => match v.trim().parse::<f64>() {
+                    Ok(f) => sumi_file::data::number(if kind == 'i' { f.round() } else { f }),
+                    Err(_) => continue,
+                },
+            };
+            map.insert(k, value);
+        }
+        let Some(data) = sumi_file::ElementData::from_json(&old.entity, &map) else {
+            return;
+        };
+        let mut new = old.clone();
+        new.set_element(&data);
+        let step = vec![tools::Change::Set {
+            at: i,
+            old: Box::new(old),
+            new: Box::new(new),
+        }];
+        tools::apply(d, &step);
+        self.history.push(step);
+        self.mark_all();
     }
 
     fn central(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
@@ -883,13 +1015,15 @@ impl App {
             };
             let vp = camera::to_f32(self.vp);
             let c = (clip.0 as f32, clip.1 as f32);
+            let mode = if plan { Mode::Shaded } else { self.mode };
+            let alpha = if mode == Mode::XRay { 0.22 } else { 1.0 };
             let u = [
-                Uniforms::new(vp, light, c, plan, [0.0; 4]),
-                Uniforms::new(vp, light, c, plan, SELECT_TINT),
-                Uniforms::new(vp, light, c, plan, HOVER_TINT),
+                Uniforms::new(vp, light, c, plan, [0.0; 4], alpha),
+                Uniforms::new(vp, light, c, plan, SELECT_TINT, 1.0),
+                Uniforms::new(vp, light, c, plan, HOVER_TINT, 1.0),
             ];
             if let Some(r) = &mut self.renderer {
-                r.draw(rs, size, BACKGROUND, u);
+                r.draw(rs, mode, size, BACKGROUND, u);
                 if let Some(tex) = r.texture {
                     ui.painter().image(
                         tex,
@@ -1254,7 +1388,11 @@ fn entity_grid(ui: &mut egui::Ui, d: &Doc, e: &sumi_file::Entity, max: usize) {
                     v
                 }
             };
-            for (k, v) in fields.into_iter().filter(|(_, v)| !v.is_empty()).take(max) {
+            for (k, v) in fields
+                .into_iter()
+                .filter(|(_, v)| !v.is_empty() && max > 0)
+                .take(max)
+            {
                 ui.label(k);
                 ui.label(v);
                 ui.end_row();
@@ -1267,6 +1405,16 @@ fn entity_grid(ui: &mut egui::Ui, d: &Doc, e: &sumi_file::Entity, max: usize) {
                 }
             }
         });
+}
+
+/// The sync's bookkeeping: not the user's to edit.
+const HIDDEN_FIELDS: [&str; 7] = ["Sign", "Under", "Over", "Start", "EndAt", "Ducts", "Cuts"];
+
+fn show_full(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
 }
 
 fn show(v: &serde_json::Value) -> String {
@@ -1282,6 +1430,56 @@ fn show(v: &serde_json::Value) -> String {
         format!("{}…", s.chars().take(60).collect::<String>())
     } else {
         s
+    }
+}
+
+/// What the program remembers between sessions (`settings.json` in [`config_dir`]; the Gambas program keeps its
+/// own `config.json` there, which this one doesn't touch).
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Settings {
+    #[serde(default)]
+    language: String,
+    #[serde(default)]
+    recent: Vec<PathBuf>,
+}
+
+impl Settings {
+    fn path() -> Option<PathBuf> {
+        config_dir().map(|d| d.join("rust-settings.json"))
+    }
+
+    fn load() -> Settings {
+        let s: Settings = Self::path()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        // the language chosen in the menu, unless SUMI_LANG says otherwise
+        if std::env::var_os("SUMI_LANG").is_none() {
+            match s.language.as_str() {
+                "en" => sumi_i18n::set(sumi_i18n::Lang::En),
+                "es" => sumi_i18n::set(sumi_i18n::Lang::Es),
+                _ => {}
+            }
+        }
+        s
+    }
+
+    fn save(&self) {
+        let Some(p) = Self::path() else { return };
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(b) = serde_json::to_vec_pretty(self) {
+            let _ = std::fs::write(p, b);
+        }
+    }
+
+    fn add_recent(&mut self, path: &Path) {
+        let p = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.recent.retain(|r| r != &p);
+        self.recent.insert(0, p);
+        self.recent.truncate(10);
+        self.save();
     }
 }
 

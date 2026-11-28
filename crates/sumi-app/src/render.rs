@@ -13,6 +13,14 @@ const SAMPLES: u32 = 4;
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
+/// How the 3D view draws faces (`fModels.ViewModes`; plans always shaded).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Shaded,
+    Wireframe,
+    XRay,
+}
+
 /// The vertex on the GPU: 20 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -44,11 +52,18 @@ pub struct Uniforms {
 }
 
 impl Uniforms {
-    pub fn new(vp: Mat4, light: [f32; 3], clip: (f32, f32), unlit: bool, tint: [f32; 4]) -> Self {
+    pub fn new(
+        vp: Mat4,
+        light: [f32; 3],
+        clip: (f32, f32),
+        unlit: bool,
+        tint: [f32; 4],
+        alpha: f32,
+    ) -> Self {
         Uniforms {
             vp: vp.to_cols_array_2d(),
             light: [light[0], light[1], light[2], 0.0],
-            clip: [clip.0, clip.1, if unlit { 1.0 } else { 0.0 }, 1.0],
+            clip: [clip.0, clip.1, if unlit { 1.0 } else { 0.0 }, alpha],
             tint,
         }
     }
@@ -79,10 +94,6 @@ impl Mesh {
         self.n_tris = tris.len() as u32;
         self.n_lines = lines.len() as u32;
     }
-
-    pub fn vertices(&self) -> u32 {
-        self.n_tris + self.n_lines
-    }
 }
 
 struct Target {
@@ -94,6 +105,7 @@ struct Target {
 
 pub struct Renderer {
     tri: wgpu::RenderPipeline,
+    xray: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
     uniforms: [wgpu::Buffer; 3],
     groups: [wgpu::BindGroup; 3],
@@ -134,7 +146,7 @@ impl Renderer {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &attrs,
         });
-        let pipeline = |topology, fs: &str, bias: i32| {
+        let pipeline = |topology, fs: &str, bias: i32, write: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fs),
                 layout: Some(&layout),
@@ -151,7 +163,7 @@ impl Renderer {
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH,
-                    depth_write_enabled: Some(true),
+                    depth_write_enabled: Some(write),
                     depth_compare: Some(wgpu::CompareFunction::LessEqual),
                     stencil: Default::default(),
                     // faces a little behind their edges
@@ -179,8 +191,10 @@ impl Renderer {
                 cache: None,
             })
         };
-        let tri = pipeline(wgpu::PrimitiveTopology::TriangleList, "fs_tri", 2);
-        let line = pipeline(wgpu::PrimitiveTopology::LineList, "fs_line", 0);
+        let tri = pipeline(wgpu::PrimitiveTopology::TriangleList, "fs_tri", 2, true);
+        // X-ray: see-through faces that hide nothing
+        let xray = pipeline(wgpu::PrimitiveTopology::TriangleList, "fs_tri", 2, false);
+        let line = pipeline(wgpu::PrimitiveTopology::LineList, "fs_line", 0, true);
         let mk = || {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("u"),
@@ -207,6 +221,7 @@ impl Renderer {
         ];
         Renderer {
             tri,
+            xray,
             line,
             uniforms,
             groups,
@@ -274,6 +289,7 @@ impl Renderer {
     pub fn draw(
         &mut self,
         rs: &egui_wgpu::RenderState,
+        mode: Mode,
         size: [u32; 2],
         background: [f32; 3],
         u: [Uniforms; 3],
@@ -323,8 +339,14 @@ impl Renderer {
                 .enumerate()
             {
                 pass.set_bind_group(0, &self.groups[k], &[]);
-                if let Some(b) = &m.tris {
-                    pass.set_pipeline(&self.tri);
+                // the scene's faces as the mode says; the selection and hover always solid
+                let faces = if k == 0 { mode } else { Mode::Shaded };
+                if let (Some(b), true) = (&m.tris, faces != Mode::Wireframe) {
+                    pass.set_pipeline(if faces == Mode::XRay {
+                        &self.xray
+                    } else {
+                        &self.tri
+                    });
                     pass.set_vertex_buffer(0, b.slice(..));
                     pass.draw(0..m.n_tris, 0..1);
                 }
