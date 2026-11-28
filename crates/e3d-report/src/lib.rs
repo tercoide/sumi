@@ -28,6 +28,8 @@ pub struct Input<'a> {
     pub file: Option<String>,
     /// Calculation mode shown in the header.
     pub mode: String,
+    /// Beam and slab design tables (e3d-design), shown after the model.
+    pub design: Vec<Table>,
 }
 
 fn units(m: &Model) -> (&'static str, &'static str) {
@@ -338,6 +340,27 @@ pub fn result_tables(inp: &Input, r: &StateResult) -> Vec<Table> {
         rows,
         note: Some(tr("x measured from the start node of the bar.").into()),
     });
+    if !p.plates.is_empty() && r.plates.len() == p.plates.len() {
+        let f = |v: f64| format!("{v:.4}");
+        out.push(Table {
+            id: format!("s{s}_plates"),
+            title: tr("Plates: forces per unit width at the element centre").into(),
+            headers: vec![tr("Plate").into(), tr("Nodes").into(), "mx".into(), "my".into(), "mxy".into(), "qx".into(), "qy".into()],
+            rows: p
+                .plates
+                .iter()
+                .zip(&r.plates)
+                .map(|(q, v)| {
+                    let mut nodes: Vec<&str> = q.nodes.iter().map(|&n| p.nodes[n].handle.as_str()).collect();
+                    nodes.dedup();
+                    let mut row = vec![q.handle.clone(), nodes.join(" ")];
+                    row.extend(v.iter().map(|&x| f(x)));
+                    row
+                })
+                .collect(),
+            note: Some(tf("Local axes of each element: x along its side from its 1st to its 2nd node. Moments ({0}·{1}/{1}) positive with the bottom in tension.", &[&fu, &lu])),
+        });
+    }
     out
 }
 
@@ -403,6 +426,12 @@ th,td{border:1px solid #bbb;padding:2px 6px}th{background:#eee;font-weight:600}t
     for t in model_tables(inp) {
         html_table(&mut o, &t);
     }
+    if !inp.design.is_empty() {
+        let _ = write!(o, "<h2>{}</h2>", tr("Design (CIRSOC 201)"));
+        for t in &inp.design {
+            html_table(&mut o, t);
+        }
+    }
     for r in &inp.results {
         let _ = write!(o, "<h2 class=state>{}</h2>", esc(&tf("Results — load state {0}", &[&state_name(m, r.state)])));
         for t in result_tables(inp, r) {
@@ -413,9 +442,31 @@ th,td{border:1px solid #bbb;padding:2px 6px}th{background:#eee;font-weight:600}t
     o
 }
 
+/// A standalone HTML page with some tables (e.g. a comparison).
+pub fn tables_html(title: &str, file: Option<String>, tables: &[Table]) -> String {
+    let mut o = String::new();
+    o.push_str(
+        "<!doctype html><html><head><meta charset=utf-8><title>estru3D</title><style>\
+body{font-family:system-ui,sans-serif;font-size:12px;margin:24px;color:#111}\
+h1{font-size:20px;margin:0 0 4px}h3{font-size:13px;margin:16px 0 4px}table{border-collapse:collapse;margin:2px 0}\
+th,td{border:1px solid #bbb;padding:2px 6px}th{background:#eee;font-weight:600}td.n{text-align:right;font-variant-numeric:tabular-nums}\
+.note{color:#555;font-size:11px;margin:2px 0}</style></head><body>",
+    );
+    let _ = write!(o, "<h1>{}</h1>", esc(title));
+    if let Some(f) = file {
+        let _ = write!(o, "<p class=note>{}</p>", esc(&f));
+    }
+    for t in tables {
+        html_table(&mut o, t);
+    }
+    o.push_str("</body></html>");
+    o
+}
+
 /// Every table as CSV: (file name, contents). Comma separated, '.' decimal.
 pub fn csv(inp: &Input) -> Vec<(String, String)> {
     let mut tables = model_tables(inp);
+    tables.extend(inp.design.iter().cloned());
     for r in &inp.results {
         tables.extend(result_tables(inp, r));
     }
@@ -451,7 +502,7 @@ mod tests {
         let opts = e3d_solver::Options::default();
         let p = e3d_solver::prepare(&m, &lib, &opts).unwrap();
         let rs: Vec<StateResult> = p.loaded_states().into_iter().map(|s| e3d_solver::solve(&p, s, &opts).unwrap()).collect();
-        let inp = Input { model: &m, lib: &lib, prep: &p, results: rs.iter().collect(), file: Some("x.ce5".into()), mode: "fixed".into() };
+        let inp = Input { model: &m, lib: &lib, prep: &p, results: rs.iter().collect(), file: Some("x.ce5".into()), mode: "fixed".into(), design: Vec::new() };
         e3d_i18n::set(e3d_i18n::Lang::Es);
         let es = html(&inp);
         assert!(es.contains("Desplazamientos") && es.contains("Reacciones") && es.contains("Equilibrio"));

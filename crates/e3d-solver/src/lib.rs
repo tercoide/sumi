@@ -24,6 +24,7 @@
 
 pub mod elastic;
 pub mod gpow;
+pub mod plates;
 pub mod sparse;
 
 use e3d_core::units::UnitFactors;
@@ -124,21 +125,22 @@ pub struct Options {
     pub material_factors: Option<UnitFactors>,
     /// `setting.PasoCalcularEsfuerzos`: intervals per bar for section forces.
     pub section_steps: usize,
-    /// Renumber the nodes (reverse Cuthill–McKee) to narrow the band. Not
-    /// in Gambas mode (the node order is part of what it reproduces).
+    /// Renumber the nodes: minimum degree for the sparse solver, reverse
+    /// Cuthill–McKee (narrower band) for the others. Not in Gambas mode
+    /// (the node order is part of what it reproduces).
     pub renumber: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { solver: SolverKind::Band, compat: false, material_factors: None, section_steps: 25, renumber: true }
+        Options { solver: SolverKind::SparseLdl, compat: false, material_factors: None, section_steps: 25, renumber: true }
     }
 }
 
 impl Options {
     /// Gambas-compatible options.
     pub fn gambas() -> Self {
-        Options { compat: true, renumber: false, ..Options::default() }
+        Options { solver: SolverKind::Band, compat: true, renumber: false, ..Options::default() }
     }
 
     fn factors(&self, model: &Model) -> UnitFactors {
@@ -279,8 +281,26 @@ pub struct Prepared {
     pub gr: usize,
     pub nodes: Vec<PNode>,
     pub bars: Vec<PBar>,
+    /// Not in Gambas: shell elements.
+    pub plates: Vec<PPlate>,
     pub warnings: Vec<String>,
     pub compat: bool,
+}
+
+/// A shell element ready for calculation.
+#[derive(Debug, Clone)]
+pub struct PPlate {
+    pub handle: String,
+    /// 0-based node indices
+    pub nodes: [usize; 4],
+    pub props: plates::ShellProps,
+    pub loads: Vec<e3d_core::PlateLoad>,
+}
+
+impl PPlate {
+    pub fn coords(&self, p: &Prepared) -> [[f64; 3]; 4] {
+        self.nodes.map(|i| [p.nodes[i].x, p.nodes[i].y, p.nodes[i].z])
+    }
 }
 
 /// Bar end forces in local axes (`EsfExtBar`): n, qy, qz, t, my, mz.
@@ -308,6 +328,9 @@ pub struct StateResult {
     pub reactions: Vec<(usize, [f64; 6])>,
     /// Iterative solver only: iterations and residual.
     pub cg: Option<sparse::CgInfo>,
+    /// Per plate: [mx, my, mxy, qx, qy] at its centre, local axes, moments
+    /// positive with the bottom in tension.
+    pub plates: Vec<[f64; 5]>,
 }
 
 // ---------------------------------------------------------------------------
@@ -323,13 +346,13 @@ fn check(model: &Model, kind: StructureType, bars: &[(f64, f64, Option<&e3d_core
     let loose: Vec<&str> = model
         .nodes
         .iter()
-        .filter(|n| !model.bars.iter().any(|b| b.ni == n.handle || b.nf == n.handle))
+        .filter(|n| !model.bars.iter().any(|b| b.ni == n.handle || b.nf == n.handle) && !model.plates.iter().any(|q| q.nodes.contains(&n.handle)))
         .map(|n| n.handle.as_str())
         .collect();
     if !loose.is_empty() {
         errs.push(format!("nodes without bars: {} (error_nudossueltos)", loose.join(", ")));
     }
-    if model.bars.is_empty() {
+    if model.bars.is_empty() && model.plates.is_empty() {
         errs.push("not enough bars (error_barrasinsuficientes)".to_string());
     }
     for (b, &(l, e, sec, g)) in model.bars.iter().zip(bars) {
@@ -471,7 +494,43 @@ pub fn prepare(model: &Model, lib: &MaterialLibrary, opts: &Options) -> Result<P
             loads,
         });
     }
-    Ok(Prepared { kind, gr, nodes, bars, warnings, compat: opts.compat })
+    // shell elements (not in Gambas)
+    let mut pplates = Vec::with_capacity(model.plates.len());
+    if !model.plates.is_empty() && kind != StructureType::SpaceFrame {
+        return Err(SolveError::Check(vec!["plates need a space frame (type 4)".into()]));
+    }
+    for q in &model.plates {
+        let idx: Option<Vec<usize>> = q.nodes.iter().map(|h| node_index(h)).collect();
+        let Some(idx) = idx else {
+            return Err(SolveError::Check(vec![format!("plate {}: a node does not exist", q.handle)]));
+        };
+        let m = lib.resolve(&q.material);
+        let e = m.e * f.factor_eg;
+        // ν from the library's E and G when sensible (its concrete G is not), else 0.2
+        let nu = { let v = m.e / (2.0 * m.g) - 1.0; if (0.0..0.5).contains(&v) { v } else { 0.2 } };
+        if q.thickness <= 0.0 || e <= 0.0 {
+            return Err(SolveError::Check(vec![format!("plate {}: no thickness or no material", q.handle)]));
+        }
+        let xyz = [idx[0], idx[1], idx[2], idx[3]].map(|i| [model.nodes[i].x, model.nodes[i].y, model.nodes[i].z]);
+        let a = plates::area(&xyz);
+        if !(a > 0.0) || !a.is_finite() {
+            return Err(SolveError::Check(vec![format!("plate {}: no area (nodes in a line, or in the wrong order)", q.handle)]));
+        }
+        let mut loads: Vec<e3d_core::PlateLoad> = q.loads.iter().copied().filter(|c| !is_combo(c.state)).collect();
+        let base = loads.clone();
+        for comb in 11..=20 {
+            for st in 1..=NUM_STATES as i32 {
+                let k = combos[(comb - 11) as usize][(st - 1) as usize];
+                if k != 0.0 {
+                    for c in base.iter().filter(|c| c.state == st) {
+                        loads.push(e3d_core::PlateLoad { qx: c.qx * k, qy: c.qy * k, qz: c.qz * k, state: comb });
+                    }
+                }
+            }
+        }
+        pplates.push(PPlate { handle: q.handle.clone(), nodes: [idx[0], idx[1], idx[2], idx[3]], props: plates::ShellProps { e, nu, t: q.thickness }, loads });
+    }
+    Ok(Prepared { kind, gr, nodes, bars, plates: pplates, warnings, compat: opts.compat })
 }
 
 impl Prepared {
@@ -1349,6 +1408,15 @@ fn node_graph(p: &Prepared) -> Vec<Vec<usize>> {
             adj[b.nf].push(b.ni);
         }
     }
+    for q in &p.plates {
+        for &a in &q.nodes {
+            for &b in &q.nodes {
+                if a != b {
+                    adj[a].push(b);
+                }
+            }
+        }
+    }
     for a in &mut adj {
         a.sort_unstable();
         a.dedup();
@@ -1358,17 +1426,7 @@ fn node_graph(p: &Prepared) -> Vec<Vec<usize>> {
 
 pub fn rcm_order(p: &Prepared) -> Vec<usize> {
     let n = p.nodes.len();
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for b in &p.bars {
-        if b.ni != b.nf {
-            adj[b.ni].push(b.nf);
-            adj[b.nf].push(b.ni);
-        }
-    }
-    for a in &mut adj {
-        a.sort_unstable();
-        a.dedup();
-    }
+    let adj = node_graph(p);
     let bfs_far = |start: usize, seen_global: &[bool]| -> (usize, usize) {
         // farthest node and its level
         let mut level = vec![usize::MAX; n];
@@ -1537,6 +1595,10 @@ pub fn factorize(p: &Prepared, opts: &Options) -> Result<Factored, SolveError> {
             if p.compat { d } else { d.abs() }
         })
         .fold(0, i64::max) as usize;
+    let maxdif = p.plates.iter().fold(maxdif, |m, q| {
+        let ps = q.nodes.map(|i| pos[i]);
+        m.max(ps.iter().max().unwrap() - ps.iter().min().unwrap())
+    });
     let ab = (maxdif + 1) * gr;
     let mut k = match opts.solver {
         SolverKind::Band => Storage::Band { ab, data: vec![0.0; orden * ab] },
@@ -1563,6 +1625,23 @@ pub fn factorize(p: &Prepared, opts: &Options) -> Result<Factored, SolveError> {
                     if !k.add(r, c, v) {
                         dropped += 1;
                     }
+                }
+            }
+        }
+    }
+
+    // shell elements (not in Gambas)
+    for q in &p.plates {
+        let kg = plates::stiffness(&q.coords(p), &q.props);
+        for a in 0..24 {
+            for b in 0..24 {
+                let v = kg[a * 24 + b];
+                if v == 0.0 {
+                    continue;
+                }
+                let (r, c) = (pos[q.nodes[a / 6]] * gr + a % 6, pos[q.nodes[b / 6]] * gr + b % 6);
+                if !k.add(r, c, v) {
+                    dropped += 1;
                 }
             }
         }
@@ -1687,6 +1766,14 @@ fn load_vector(p: &Prepared, state: i32) -> Vec<f64> {
             for g in 0..gr {
                 t0[b.ni * gr + g] += aux[g];
                 t0[b.nf * gr + g] += aux[g + gr];
+            }
+        }
+    }
+    for q in &p.plates {
+        for c in q.loads.iter().filter(|c| c.state == state) {
+            let f = plates::area_load(&q.coords(p), [c.qx, c.qy, c.qz]);
+            for a in 0..24 {
+                t0[q.nodes[a / 6] * gr + a % 6] += f[a];
             }
         }
     }
@@ -1889,6 +1976,33 @@ pub fn solve_factored(p: &Prepared, f: &Factored, state: i32, opts: &Options) ->
         sections.push(per);
     }
 
+    // plate element forces on their nodes (global): K_e d − F_eq (not in Gambas)
+    let mut plate_node_force: Vec<[f64; 6]> = vec![[0.0; 6]; if p.plates.is_empty() { 0 } else { nn }];
+    for q in &p.plates {
+        if !q.nodes.iter().any(|&n| p.nodes[n].support.is_some()) {
+            continue;
+        }
+        let xyz = q.coords(p);
+        let kg = plates::stiffness(&xyz, &q.props);
+        let mut d = [0.0; 24];
+        for (i, &n) in q.nodes.iter().enumerate() {
+            d[6 * i..6 * i + 6].copy_from_slice(&displacements[n]);
+        }
+        let mut f = [0.0; 24];
+        for a in 0..24 {
+            f[a] = (0..24).map(|b| kg[a * 24 + b] * d[b]).sum();
+        }
+        for c in q.loads.iter().filter(|c| c.state == state) {
+            let fe = plates::area_load(&xyz, [c.qx, c.qy, c.qz]);
+            for a in 0..24 {
+                f[a] -= fe[a];
+            }
+        }
+        for a in 0..24 {
+            plate_node_force[q.nodes[a / 6]][a % 6] += f[a];
+        }
+    }
+
     // CalcularReacciones
     let mut reactions = Vec::new();
     for (a, n) in p.nodes.iter().enumerate() {
@@ -1919,6 +2033,11 @@ pub fn solve_factored(p: &Prepared, f: &Factored, state: i32, opts: &Options) ->
             let off = if b.nf_handle == n.handle { gr } else { 0 };
             for g in 0..gr {
                 acc[g] += ve[g + off];
+            }
+        }
+        if let Some(pf) = plate_node_force.get(a) {
+            for g in 0..6 {
+                acc[g] += pf[g];
             }
         }
         for c in n.loads.iter().filter(|c| c.state == state) {
@@ -1964,7 +2083,18 @@ pub fn solve_factored(p: &Prepared, f: &Factored, state: i32, opts: &Options) ->
         reactions.push((a, r));
     }
 
-    Ok(StateResult { state, bandwidth: ab, dropped_terms: dropped, displacements, end_forces, sections, reactions, cg: iterations })
+    let plate_forces = p
+        .plates
+        .iter()
+        .map(|q| {
+            let mut d = [0.0; 24];
+            for (i, &n) in q.nodes.iter().enumerate() {
+                d[6 * i..6 * i + 6].copy_from_slice(&displacements[n]);
+            }
+            plates::resultants(&q.coords(p), &q.props, &d)
+        })
+        .collect();
+    Ok(StateResult { state, bandwidth: ab, dropped_terms: dropped, displacements, end_forces, sections, reactions, cg: iterations, plates: plate_forces })
 }
 
 /// Section force `solic` (0..6: N, Qy, Qz, T, My, Mz) of a bar at distance
@@ -2031,6 +2161,14 @@ pub fn applied_resultant(p: &Prepared, state: i32) -> [f64; 3] {
             for q in 0..3 {
                 f[q] += g[q] * k;
             }
+        }
+    }
+    for q in &p.plates {
+        let area = plates::area(&q.coords(p));
+        for c in q.loads.iter().filter(|c| c.state == state) {
+            f[0] += c.qx * area;
+            f[1] += c.qy * area;
+            f[2] += c.qz * area;
         }
     }
     f

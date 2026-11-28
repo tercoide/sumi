@@ -14,4 +14,6 @@ path = "src/main.rs"
 e3d-core = { path = "../e3d-core" }
 e3d-solver = { path = "../e3d-solver" }
 e3d-report = { path = "../e3d-report" }
+e3d-design = { path = "../e3d-design" }
+e3d-i18n = { path = "../e3d-i18n" }
 e3d-mesh = { path = "../e3d-mesh" }

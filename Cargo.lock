@@ -772,6 +772,7 @@ name = "e3d-app"
 version = "0.1.0"
 dependencies = [
  "e3d-core",
+ "e3d-design",
  "e3d-i18n",
  "e3d-mesh",
  "e3d-report",
@@ -786,6 +787,8 @@ name = "e3d-cli"
 version = "0.1.0"
 dependencies = [
  "e3d-core",
+ "e3d-design",
+ "e3d-i18n",
  "e3d-mesh",
  "e3d-report",
  "e3d-solver",
@@ -796,6 +799,16 @@ name = "e3d-core"
 version = "0.1.0"
 dependencies = [
  "e3d-i18n",
+]
+
+[[package]]
+name = "e3d-design"
+version = "0.1.0"
+dependencies = [
+ "e3d-core",
+ "e3d-i18n",
+ "e3d-report",
+ "e3d-solver",
 ]
 
 [[package]]

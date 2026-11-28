@@ -30,8 +30,8 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: e3d <info|roundtrip|dump|loads|calc|solvers|report|export> <file> [out]\n  \
-         [--materials <lib>] [--state <n>] [--solver band|gauss|sparse|pcg] [--original] [--max-gauss n] [--gambas-compat] [--compat-solver] [--no-sections]\n       e3d fixes"
+        "usage: e3d <info|roundtrip|dump|loads|calc|design|fem|solvers|report|export> <file> [out]\n  \
+         [--materials <lib>] [--state <n>] [--solver band|gauss|sparse|pcg] [--original] [--max-gauss n] [--slabs archivo|hambly|mef] [--gambas-compat] [--compat-solver] [--no-sections]\n       e3d fixes"
     );
     ExitCode::from(2)
 }
@@ -59,6 +59,7 @@ fn take_flag(args: &mut Vec<String>, name: &str) -> bool {
 }
 
 fn main() -> ExitCode {
+    e3d_i18n::init_from_env();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let (Ok(mats), Ok(state), Ok(solver)) =
         (take_opt(&mut args, "--materials"), take_opt(&mut args, "--state"), take_opt(&mut args, "--solver"))
@@ -74,6 +75,7 @@ fn main() -> ExitCode {
     let no_renumber = take_flag(&mut args, "--no-renumber");
     let with_original = take_flag(&mut args, "--original");
     let Ok(max_gauss) = take_opt(&mut args, "--max-gauss") else { return usage() };
+    let Ok(slabs) = take_opt(&mut args, "--slabs") else { return usage() };
     if args.first().map(String::as_str) == Some("fixes") {
         println!("Gambas behaviours corrected unless --gambas-compat is given:");
         println!("  R1  reader: bar sections resolved after the whole file (name, key, first); every v5 bar got \"unitaria\"");
@@ -97,13 +99,25 @@ fn main() -> ExitCode {
     };
     let (Some(cmd), Some(file)) = (args.first(), args.get(1)) else { return usage() };
 
-    let loaded = match ce5::read_file_with(&PathBuf::from(file), &lib, mode) {
+    let mut loaded = match ce5::read_file_with(&PathBuf::from(file), &lib, mode) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("{file}: {e}");
             return ExitCode::FAILURE;
         }
     };
+    // slab model for calc / report / design / solvers (the file is not changed)
+    if let Some(s) = &slabs {
+        let Some(kind) = e3d_core::fem::SlabModel::parse(s) else { return usage() };
+        let (m, rep) = loaded.model.with_slab_model(kind);
+        loaded.model = m;
+        if kind == e3d_core::fem::SlabModel::Fem {
+            let (p, t, mv, dr): (usize, usize, usize, usize) = rep.iter().fold((0, 0, 0, 0), |a, r| (a.0 + r.plates, a.1 + r.triangles, a.2 + r.loads_moved, a.3 + r.loads_dropped));
+            eprintln!("slabs as finite elements: {p} plates ({t} triangles), {mv} slab bar loads put on the plates, {dr} not movable (temperature)");
+        } else {
+            eprintln!("slab model: {}", kind.name());
+        }
+    }
 
     match cmd.as_str() {
         "info" => {
@@ -212,8 +226,25 @@ fn main() -> ExitCode {
                     Err(e) => eprintln!("{file}: state {s}: {e}"),
                 }
             }
-            let mode = if compat { "Gambas-compatible (bugs included)" } else if compat_solver { "fixed reader, Gambas solver" } else { "fixed (known Gambas bugs corrected, see `e3d fixes`)" };
-            let inp = e3d_report::Input { model: &loaded.model, lib: &lib, prep: &prep, results: results.iter().collect(), file: Some(file.clone()), mode: mode.into() };
+            let mode = if compat {
+                e3d_i18n::t("Gambas-compatible (bugs included)")
+            } else if compat_solver {
+                e3d_i18n::t("fixed reader, Gambas solver")
+            } else {
+                e3d_i18n::t("fixed (known Gambas bugs corrected)")
+            };
+            let design = if compat_solver {
+                Vec::new()
+            } else {
+                match e3d_design::run(&loaded.model, &lib, &opts, &e3d_design::Settings::default()) {
+                    Ok(d) => e3d_design::tables(&d, &loaded.model),
+                    Err(e) => {
+                        eprintln!("{file}: design: {e}");
+                        Vec::new()
+                    }
+                }
+            };
+            let inp = e3d_report::Input { model: &loaded.model, lib: &lib, prep: &prep, results: results.iter().collect(), file: Some(file.clone()), mode: mode.into(), design };
             let out = report_out.clone().unwrap_or_else(|| format!("{}.html", file.trim_end_matches(".ce5")));
             if let Err(e) = std::fs::write(&out, e3d_report::html(&inp)) {
                 eprintln!("{out}: {e}");
@@ -287,6 +318,48 @@ fn main() -> ExitCode {
             }
             print!("{out}");
         }
+        "design" => {
+            // beam and slab design to CIRSOC 201, as text tables
+            let t0 = std::time::Instant::now();
+            let d = match e3d_design::run(&loaded.model, &lib, &Options::default(), &e3d_design::Settings::default()) {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("{file}: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            eprintln!("{} combinations, {} beam spans, {} slabs in {:.2} s", d.combos.len(), d.beams.len(), d.slabs.len(), t0.elapsed().as_secs_f64());
+            for t in e3d_design::tables(&d, &loaded.model) {
+                println!("\n== {}", t.title);
+                println!("{}", t.headers.join(" | "));
+                for r in &t.rows {
+                    println!("{}", r.join(" | "));
+                }
+                if let Some(n) = &t.note {
+                    println!("({n})");
+                }
+            }
+        }
+        "fem" => {
+            // slabs as grillage against slabs as shell elements
+            let c = match e3d_design::compare::compare(&loaded.model, &lib, &Options::default()) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("{file}: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            for t in e3d_design::compare::tables(&c) {
+                println!("\n== {}", t.title);
+                println!("{}", t.headers.join(" | "));
+                for r in &t.rows {
+                    println!("{}", r.join(" | "));
+                }
+                if let Some(n) = &t.note {
+                    println!("({n})");
+                }
+            }
+        }
         "solvers" => {
             let max_gauss: usize = max_gauss.as_deref().and_then(|v| v.parse().ok()).unwrap_or(5000);
             return compare_solvers(&loaded.model, &lib, state.as_deref(), max_gauss, with_original, file);
@@ -318,10 +391,10 @@ fn compare_solvers(m: &Model, lib: &MaterialLibrary, state: Option<&str>, max_ga
     println!("{} nodes, {} bars, {n} equations, load states {:?}", prep.nodes.len(), prep.bars.len(), states);
     let mut runs: Vec<(String, Options)> = vec![
         ("sparse LDL (min. degree)".into(), Options { solver: SolverKind::SparseLdl, ..base.clone() }),
-        ("band (Cuthill-McKee)".into(), base.clone()),
+        ("band (Cuthill-McKee)".into(), Options { solver: SolverKind::Band, ..base.clone() }),
     ];
     if with_original {
-        runs.push(("band (file order, as Gambas)".into(), Options { renumber: false, ..base.clone() }));
+        runs.push(("band (file order, as Gambas)".into(), Options { solver: SolverKind::Band, renumber: false, ..base.clone() }));
     }
     runs.push(("PCG (block Jacobi)".into(), Options { solver: SolverKind::Pcg, ..base.clone() }));
     if n <= max_gauss {

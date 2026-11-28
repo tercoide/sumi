@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/e3d-i18n", "crates/e3d-core", "crates/e3d-solver", "crates/e3d-report", "crates/e3d-mesh", "crates/e3d-cli", "crates/e3d-app"]
+members = ["crates/e3d-i18n", "crates/e3d-core", "crates/e3d-solver", "crates/e3d-report",
+    "crates/e3d-design", "crates/e3d-mesh", "crates/e3d-cli", "crates/e3d-app"]
 
 [workspace.package]
 version = "0.1.0"

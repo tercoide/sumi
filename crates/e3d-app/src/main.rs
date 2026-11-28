@@ -11,6 +11,7 @@ mod view;
 use doc::Doc;
 use e3d_i18n::{t as tr, tf};
 use e3d_core::loads::{GenReport, STATE_DEAD, STATE_LIVE, STATE_SELF_WEIGHT};
+use e3d_core::fem::SlabModel;
 use e3d_core::{ce5, MaterialLibrary, Model};
 use e3d_solver::{Options, Prepared, SolverKind, StateResult};
 use editors::{release_label, Editors};
@@ -49,6 +50,14 @@ fn main() -> eframe::Result {
         }
         _ => None,
     };
+    let slabs = match args.iter().position(|a| a == "--slabs") {
+        Some(i) if i + 1 < args.len() => {
+            let v = args[i + 1].clone();
+            args.drain(i..i + 2);
+            SlabModel::parse(&v)
+        }
+        _ => None,
+    };
     let file = args.first().map(PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1300.0, 900.0]).with_title("estru3D"),
@@ -58,7 +67,7 @@ fn main() -> eframe::Result {
         "estru3D",
         options,
         Box::new(move |_cc| {
-            let mut app = App { compat, ..App::default() };
+            let mut app = App { compat, slab_model: slabs.unwrap_or_default(), ..App::default() };
             app.scene.diagram = diagram;
             if let Some(v) = view.as_deref() {
                 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
@@ -83,6 +92,35 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+/// Width of the slab strip each bar carries (2 x its tributary width), per
+/// bar; 0 for bars that are not slab bars.
+fn strip_widths(m: &Model) -> Vec<f64> {
+    let mut w = vec![0.0; m.bars.len()];
+    let members = m.slab_members(false);
+    let ends = m.bar_ends_xyz();
+    for (si, mem) in members.iter().enumerate() {
+        if mem.is_empty() {
+            continue;
+        }
+        let frame = m.bars_in_slab(si, mem, &ends);
+        let tw = m.tributary_widths(&frame, m.slab_normal(si));
+        for (&b, t) in frame.iter().zip(tw) {
+            if m.bars[b].kind == 3 {
+                w[b] = 2.0 * t;
+            }
+        }
+    }
+    w
+}
+
+fn slab_label(k: SlabModel) -> &'static str {
+    match k {
+        SlabModel::File => tr("grillage (as in the file)"),
+        SlabModel::Hambly => tr("grillage (Hambly)"),
+        SlabModel::Fem => tr("finite elements (plates)"),
+    }
 }
 
 /// Full Gauss stores n x n: 5000 equations = 200 MB.
@@ -138,6 +176,11 @@ struct App {
     gen_ask: Option<GenKind>,
     gen_done: Option<Vec<GenReport>>,
     solver: SolverKind,
+    /// How slabs are calculated.
+    slab_model: SlabModel,
+    /// With plates: the calculation model, drawn instead of the project
+    /// (read only; edits go to the project and recalculate).
+    shown: Option<Model>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -164,7 +207,9 @@ impl Default for App {
             allow_close: false,
             gen_ask: None,
             gen_done: None,
-            solver: SolverKind::Band,
+            solver: SolverKind::SparseLdl,
+            slab_model: SlabModel::File,
+            shown: None,
             modeler: Modeler::default(),
             hover: None,
         }
@@ -277,16 +322,21 @@ impl App {
         let Some(d) = &mut self.doc else { return };
         d.needs_calc = false;
         let t0 = std::time::Instant::now();
-        let prep = e3d_solver::prepare(&d.model, &self.lib, &opts).map_err(|e| e.to_string());
+        let kind = if self.compat { SlabModel::File } else { self.slab_model };
+        let (calc, _) = d.model.with_slab_model(kind);
+        let prep = e3d_solver::prepare(&calc, &self.lib, &opts).map_err(|e| e.to_string());
         if let Ok(p) = &prep {
             let states = p.loaded_states();
             for (s, r) in states.iter().zip(e3d_solver::solve_all(p, &states, &opts)) {
                 self.results.insert(*s, r.map_err(|e| e.to_string()));
             }
             if self.results.values().all(|r| r.is_ok()) {
-                self.message = tf("Calculated in {0} s ({1})", &[&format!("{:.2}", t0.elapsed().as_secs_f64()), &solver_label(opts.solver)]);
+                self.message = tf("Calculated in {0} s ({1}, slabs: {2})", &[&format!("{:.2}", t0.elapsed().as_secs_f64()), &solver_label(opts.solver), &slab_label(kind)]);
             }
         }
+        // strip width of each slab bar: the grillage colour map per metre
+        self.scene.strip_width = if calc.plates.is_empty() { strip_widths(&calc) } else { Vec::new() };
+        self.shown = (kind == SlabModel::Fem).then_some(calc);
         self.prep = Some(prep);
     }
 
@@ -296,13 +346,33 @@ impl App {
         if self.doc.as_ref().is_some_and(|d| d.needs_calc) {
             self.calculate();
         }
-        let (Some(d), Some(Ok(prep))) = (&self.doc, &self.prep) else {
+        let (Some(d), Some(Ok(_))) = (&self.doc, &self.prep) else {
             self.message = tr("Nothing to report: the structure could not be calculated.").into();
             return;
         };
-        let results: Vec<&StateResult> = self.results.values().filter_map(|r| r.as_ref().ok()).collect();
+        // the report shows the model as calculated (plates included)
+        let kind = if self.compat { SlabModel::File } else { self.slab_model };
+        let (calc, _) = d.model.with_slab_model(kind);
+        let opts = self.opts();
+        let Ok(prep_c) = e3d_solver::prepare(&calc, &self.lib, &opts) else { return };
+        let states = prep_c.loaded_states();
+        let owned: Vec<StateResult> = e3d_solver::solve_all(&prep_c, &states, &opts).into_iter().filter_map(Result::ok).collect();
+        let results: Vec<&StateResult> = owned.iter().collect();
+        let prep = &prep_c;
         let mode = if self.compat { tr("Gambas-compatible (bugs included)") } else { tr("fixed (known Gambas bugs corrected)") };
-        let inp = e3d_report::Input { model: &d.model, lib: &self.lib, prep, results, file: d.path.as_ref().map(|p| p.display().to_string()), mode: mode.into() };
+        let design = if self.compat {
+            Vec::new()
+        } else {
+            match e3d_design::run(&calc, &self.lib, &self.opts(), &e3d_design::Settings::default()) {
+                Ok(x) => e3d_design::tables(&x, &calc),
+                Err(e) => {
+                    self.message = tf("Design not done: {0}", &[&e]);
+                    Vec::new()
+                }
+            }
+        };
+        let mode = format!("{mode}; {}: {}", tr("slabs"), slab_label(kind));
+        let inp = e3d_report::Input { model: &calc, lib: &self.lib, prep, results, file: d.path.as_ref().map(|p| p.display().to_string()), mode, design };
         if csv {
             let Some(dir) = rfd::FileDialog::new().pick_folder() else { return };
             let files = e3d_report::csv(&inp);
@@ -493,6 +563,20 @@ impl App {
                     self.calculate();
                 }
                 ui.checkbox(&mut self.auto_calc, tf("After every edit (up to {0} equations)", &[&AUTO_CALC_LIMIT]));
+                ui.separator();
+                ui.label(tr("Slab model"));
+                ui.add_enabled_ui(!self.compat, |ui| {
+                    let before = self.slab_model;
+                    for k in SlabModel::ALL {
+                        ui.radio_value(&mut self.slab_model, k, slab_label(k));
+                    }
+                    if self.slab_model != before && self.doc.is_some() {
+                        self.calculate();
+                    }
+                });
+                if ui.add_enabled(self.doc.is_some() && !self.compat, egui::Button::new(tr("Compare slab models (report)…"))).clicked() {
+                    self.compare_slab_models();
+                }
                 ui.separator();
                 ui.label(tr("Solver"));
                 ui.add_enabled_ui(!self.compat, |ui| {
@@ -784,6 +868,28 @@ impl App {
         }
     }
 
+    /// The three slab models side by side, as an HTML report.
+    fn compare_slab_models(&mut self) {
+        let Some(d) = &self.doc else { return };
+        match e3d_design::compare::compare(&d.model, &self.lib, &self.opts()) {
+            Ok(c) => {
+                let html = e3d_report::tables_html(&tr("Slab models compared"), d.path.as_ref().map(|p| p.display().to_string()), &e3d_design::compare::tables(&c));
+                let path = match &d.path {
+                    Some(p) => p.with_extension("losas.html"),
+                    None => std::env::temp_dir().join("estru3d-losas.html"),
+                };
+                match std::fs::write(&path, html) {
+                    Ok(()) => {
+                        open_in_browser(&path);
+                        self.message = tf("Comparison written to {0}", &[&path.display()]);
+                    }
+                    Err(e) => self.message = tf("Could not write {0}: {1}", &[&path.display(), &e]),
+                }
+            }
+            Err(e) => self.message = tf("Comparison not done: {0}", &[&e]),
+        }
+    }
+
     fn unsaved_dialog(&mut self, ui: &mut egui::Ui) {
         if self.pending.is_none() {
             return;
@@ -871,16 +977,22 @@ impl eframe::App for App {
                     (Some(Ok(p)), Some(Ok(r))) if !d.needs_calc => Some((p, r)),
                     _ => None,
                 };
+                // with plates the calculation model is drawn (read only)
+                if let Some(shown) = self.shown.as_ref().filter(|_| !d.needs_calc) {
+                    return Some((self.scene.ui(ui, shown, results, self.state, None, &Overlay::default()), true));
+                }
                 let overlay: Overlay = self.modeler.overlay(&d.model, self.hover.as_ref());
-                Some(self.scene.ui(ui, &d.model, results, self.state, self.picked, &overlay))
+                Some((self.scene.ui(ui, &d.model, results, self.state, self.picked, &overlay), false))
             })
             .inner;
-        if let Some(input) = input {
+        if let Some((input, read_only)) = input {
             self.hover = input.hover;
             if input.secondary_click {
                 self.modeler.cancel();
             }
-            if let (Some(hit), Some(d)) = (input.click, self.doc.as_mut()) {
+            if read_only && input.click.is_some() {
+                self.message = tr("Calculation model with plates: to edit, choose a grillage in Calculate > Slab model (the edit tables work in any case)").into();
+            } else if let (Some(hit), Some(d)) = (input.click, self.doc.as_mut()) {
                 if self.modeler.tool == Tool::Select {
                     self.picked = hit.node.map(Picked::Node).or(hit.bar.map(Picked::Bar));
                 } else if let Some(msg) = self.modeler.click(&mut d.model, &hit, self.state) {

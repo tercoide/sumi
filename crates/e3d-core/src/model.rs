@@ -231,6 +231,29 @@ pub struct Train {
     pub step: f64,
 }
 
+/// Area load on a plate: force per unit area in global axes (gravity is
+/// `qy < 0`), like the global uniform bar load (type 22).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PlateLoad {
+    pub qx: f64,
+    pub qy: f64,
+    pub qz: f64,
+    pub state: i32,
+}
+
+/// 4-node shell element (MITC4), not in Gambas. Nodes in perimeter order;
+/// a repeated last node makes a triangle.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Plate {
+    pub handle: String,
+    pub nodes: [String; 4],
+    pub thickness: f64,
+    pub material: String,
+    /// Handle of the slab it models ("" if none).
+    pub slab: String,
+    pub loads: Vec<PlateLoad>,
+}
+
 /// File format version, from the magic line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatVersion {
@@ -271,6 +294,9 @@ pub struct Model {
     pub beams: Vec<Beam>,
     pub columns: Vec<Column>,
     pub train: Train,
+    /// Not in Gambas: 4-node shell elements (slabs as finite elements).
+    /// Not written to .ce5 yet.
+    pub plates: Vec<Plate>,
 }
 
 /// Name/key of the section every new Gambas `Model` starts with (`Model._New`).
@@ -330,6 +356,7 @@ impl Default for Model {
             beams: Vec::new(),
             columns: Vec::new(),
             train: Train::default(),
+            plates: Vec::new(),
         }
     }
 }

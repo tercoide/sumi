@@ -17,5 +17,6 @@ eframe = "0.37"
 rfd = "0.18"
 egui_extras = "0.37"
 e3d-report = { path = "../e3d-report" }
+e3d-design = { path = "../e3d-design" }
 e3d-mesh = { path = "../e3d-mesh" }
 e3d-i18n = { path = "../e3d-i18n" }

@@ -6,6 +6,8 @@
 
 pub mod ce5;
 pub mod edit;
+pub mod fem;
+pub mod mesh;
 pub mod loads;
 pub mod materials;
 pub mod model;

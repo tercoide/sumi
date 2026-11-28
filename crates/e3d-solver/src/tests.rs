@@ -219,7 +219,7 @@ fn f2_bandwidth_counts_reversed_bars() {
         let p = prepare(&m, &lib, &opts).unwrap();
         solve(&p, 1, &opts).unwrap()
     };
-    let band = run(unit_opts());
+    let band = run(Options { solver: SolverKind::Band, ..unit_opts() });
     let gauss = run(Options { solver: SolverKind::Gauss, ..unit_opts() });
     assert_eq!(band.dropped_terms, 0);
     for (a, b) in band.displacements.iter().zip(&gauss.displacements) {
@@ -227,7 +227,7 @@ fn f2_bandwidth_counts_reversed_bars() {
             assert!(close(a[k], b[k]), "{a:?} vs {b:?}");
         }
     }
-    let compat = run(Options { compat: true, ..unit_opts() });
+    let compat = run(Options { solver: SolverKind::Band, compat: true, ..unit_opts() });
     assert!(compat.dropped_terms > 0, "Gambas drops the terms of bar 4 -> 1");
 }
 
@@ -341,4 +341,110 @@ fn exact_span_maximum() {
     let (x, v) = pos.or(neg).unwrap();
     assert!(close(v.abs(), 2.0), "{v}");
     assert!(close(x, 2.0));
+}
+
+// ---------------------------------------------------------------- plates
+
+/// Square plate a x a in the XZ plane at y = 0, n x n MITC4 elements,
+/// E = 1 ("Unitario", ν = 0.2), uniform load q = 1 downwards.
+fn square_plate(a: f64, t: f64, n: usize, clamped: bool) -> Model {
+    let mut m = Model { structure_type: 4, ..Model::default() };
+    let h = |i: usize, j: usize| format!("{}", i * (n + 1) + j + 1);
+    for i in 0..=n {
+        for j in 0..=n {
+            let (x, z) = (a * j as f64 / n as f64, a * i as f64 / n as f64);
+            let mut nd = node(&h(i, j), x, 0.0, z);
+            let edge = i == 0 || j == 0 || i == n || j == n;
+            if edge {
+                let mut s = Support { ry: 1, ..Default::default() };
+                if clamped {
+                    // the edge does not rotate about itself
+                    if i == 0 || i == n {
+                        s.rmx = 1;
+                    }
+                    if j == 0 || j == n {
+                        s.rmz = 1;
+                    }
+                }
+                nd.support = Some(s);
+            }
+            m.nodes.push(nd);
+        }
+    }
+    // in-plane rigid body: two corners
+    m.nodes[0].support.as_mut().unwrap().rx = 1;
+    m.nodes[0].support.as_mut().unwrap().rz = 1;
+    m.nodes[n].support.as_mut().unwrap().rz = 1;
+    for i in 0..n {
+        for j in 0..n {
+            // counter-clockwise seen from +y: (i,j) -> (i+1,j) -> (i+1,j+1) -> (i,j+1)
+            m.plates.push(e3d_core::Plate {
+                handle: format!("P{i}_{j}"),
+                nodes: [h(i, j), h(i + 1, j), h(i + 1, j + 1), h(i, j + 1)],
+                thickness: t,
+                material: "Unitario".into(),
+                loads: vec![e3d_core::PlateLoad { qy: -1.0, state: 1, ..Default::default() }],
+                ..Default::default()
+            });
+        }
+    }
+    m
+}
+
+#[test]
+fn plate_simply_supported_timoshenko() {
+    // w = 0.00406 q a⁴ / D; m centre (ν = 0.2) = 0.0368 (1 + ν) q a² (Timoshenko & Woinowsky-Krieger, table 8)
+    let (a, t, n) = (4.0, 0.04, 16);
+    let m = square_plate(a, t, n, false);
+    let lib = MaterialLibrary::builtin();
+    let p = prepare(&m, &lib, &unit_opts()).unwrap();
+    let r = solve(&p, 1, &unit_opts()).unwrap();
+    let nu = p.plates[0].props.nu;
+    assert!((nu - 0.2).abs() < 1e-12);
+    let d = t.powi(3) / (12.0 * (1.0 - nu * nu));
+    let centre = (n / 2) * (n + 1) + n / 2;
+    let w = -r.displacements[centre][1];
+    let w_th = 0.00406 * a.powi(4) / d;
+    eprintln!("TIMO ss w {w} {w_th}");
+    assert!((w - w_th).abs() < 0.01 * w_th, "w {w} vs {w_th}");
+    // the four elements around the centre
+    let ids = [(n / 2 - 1) * n + n / 2 - 1, (n / 2 - 1) * n + n / 2, (n / 2) * n + n / 2 - 1, (n / 2) * n + n / 2];
+    let mx = ids.iter().map(|&k| r.plates[k][0]).sum::<f64>() / 4.0;
+    let my = ids.iter().map(|&k| r.plates[k][1]).sum::<f64>() / 4.0;
+    let m_th = 0.0368 * (1.0 + nu) * a * a;
+    eprintln!("TIMO ss m {mx} {my} {m_th}");
+    assert!((mx - m_th).abs() < 0.02 * m_th, "mx {mx} vs {m_th}");
+    assert!((my - m_th).abs() < 0.02 * m_th, "my {my} vs {m_th}");
+    // equilibrium: reactions = q a²
+    let ry: f64 = r.reactions.iter().map(|x| x.1[1]).sum();
+    assert!((ry - a * a).abs() < 1e-6 * a * a, "{ry}");
+}
+
+#[test]
+fn plate_clamped_timoshenko() {
+    // w = 0.00126 q a⁴ / D; m centre = 0.0231/1.3 (1 + ν) q a²; edge middle −0.0513 q a² (table 35)
+    let (a, t, n) = (4.0, 0.04, 16);
+    let m = square_plate(a, t, n, true);
+    let lib = MaterialLibrary::builtin();
+    let p = prepare(&m, &lib, &unit_opts()).unwrap();
+    let r = solve(&p, 1, &unit_opts()).unwrap();
+    let nu = p.plates[0].props.nu;
+    let d = t.powi(3) / (12.0 * (1.0 - nu * nu));
+    let centre = (n / 2) * (n + 1) + n / 2;
+    let w = -r.displacements[centre][1];
+    let w_th = 0.00126 * a.powi(4) / d;
+    eprintln!("TIMO cl w {w} {w_th}");
+    assert!((w - w_th).abs() < 0.02 * w_th, "w {w} vs {w_th}");
+    let ids = [(n / 2 - 1) * n + n / 2 - 1, (n / 2 - 1) * n + n / 2, (n / 2) * n + n / 2 - 1, (n / 2) * n + n / 2];
+    let mx = ids.iter().map(|&k| r.plates[k][0]).sum::<f64>() / 4.0;
+    let m_th = 0.0231 / 1.3 * (1.0 + nu) * a * a;
+    eprintln!("TIMO cl m {mx} {m_th}");
+    assert!((mx - m_th).abs() < 0.03 * m_th, "mx centre {mx} vs {m_th}");
+    // edge x = 0 (j = 0) at mid-height: elements of column j = 0 and 1 around i = n/2, extrapolated to the edge.
+    // The elements' local x runs along z (side 1-2), so bending across the edge x = 0 is the local my.
+    let col = |j: usize| (r.plates[(n / 2 - 1) * n + j][1] + r.plates[(n / 2) * n + j][1]) / 2.0;
+    let edge = 1.5 * col(0) - 0.5 * col(1);
+    let e_th = -0.0513 * a * a;
+    eprintln!("TIMO cl e {edge} {e_th}");
+    assert!((edge - e_th).abs() < 0.05 * e_th.abs(), "edge {edge} vs {e_th}");
 }

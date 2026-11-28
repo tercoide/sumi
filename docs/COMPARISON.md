@@ -171,3 +171,77 @@ Lightening (`alivianado`) is the average factor over the whole slab (the
 author's practice): the total weight to beams and columns is right; a real
 slab is solid at the perimeter and lighter in the middle. Missing or
 meaningless values (<= 0, > 1) count as solid in fixed mode.
+
+## Beam and slab design (not in Gambas)
+
+`e3d design <file>` and the report's "Dimensionado (CIRSOC 201)" section
+(`crates/e3d-design`). Gambas only listed extreme forces of the last state
+(`formDimVigas`, `formDimLosas`); here:
+- design combinations built from the simple states (states 1, 2 = D; 3 and
+  unknown = L; "viento" = W, "sismo" = E): 1.4D, 1.2D+1.6L, 1.2D+1.6L±0.8W,
+  1.2D±1.6W+1.0L, 0.9D±1.6W, 1.2D±1.0E+1.0L, 0.9D±1.0E; service D+L;
+  solved as extra load states (101.., 201..);
+- beams: `lBeams` (or chains of beam bars) cut into spans at columns and
+  supports; M−/M+/M− and V envelopes; As top/bottom, stirrups; immediate
+  elastic deflection, gross section, relative to the span's supports;
+- slabs: grillage bar force / strip width (2 x tributary width) per
+  direction; supports = first and last fifth of the span; As per metre,
+  shear check without stirrups; deflection relative to the corners.
+Checked against the two-span continuous beam (−qL²/8, 9qL²/128, 3/8 and
+5/8 qL, qL⁴/185EI).
+
+## Slabs as finite elements against the grillage (not in Gambas)
+
+`e3d fem <file>`: three models with the same nodes, beams, columns and loads
+(`Model::comparison_loads`: slab self-weight d·ρ·alivianado per area, g, p),
+service D + L:
+1. the grillage of the file (Gambas generator: slab bars b = half the
+   spacing, torsion = polar Ip, slab edges hinged at the beams);
+2. Hambly's grillage on the same grid (I = b t³/12, J = b t³/6, b = strip
+   width, no edge hinges);
+3. MITC4 shell elements on the same nodes (`e3d_solver::plates`; validated
+   against Timoshenko: simply supported and clamped square plates, w and
+   M within 1-5 %).
+Regular grids (2 losas, 10 losas): Hambly ≈ FEM within 0-5 % (slab M+),
+4-7 % (beam M); the file's grillage gives beam M+ +11..15 %, beam M−
++21 % (conservative), slab deflection about twice, and no slab edge
+moments (hinges). Irregular slabs (UNNE, Paraguay) need triangles at grid
+transitions (degenerate MITC4: stiff, poor stresses): their slab moments
+are not reliable until slabs get their own quad mesh.
+
+Every slab model is available on real projects (the file always keeps the
+grillage; the others are built at calculation time):
+- `e3d calc|report|design|solvers <file> --slabs archivo|hambly|mef`
+- app: Calcular → Modelo de losas (archivo / Hambly / elementos finitos),
+  and "Comparar modelos de losa (informe)" for the three side by side.
+In FEM the loads of the slab bars (any state, any type except temperature)
+go to their end nodes by the lever rule, so totals are kept; the report
+lists plate forces (mx, my, mxy, qx, qy) and the colour map shows mX, mZ,
+mXZ, qX, qZ per metre.
+
+Own mesh (`Model::mesh_slabs`, used by `--slabs mef`, the app and `e3d fem`):
+every floor of horizontal slabs along X/Z gets one set of grid lines (slab
+edges, beam/column nodes, grillage lines; hard lines closer than 1/10 of
+the grid spacing are merged and their nodes moved), so neighbouring slabs
+on different grids share edge nodes with quads only; beams are split at the
+mesh nodes; slab-bar loads and loads of removed nodes go to the plate under
+them (bilinear). Regular grids give the grillage's own mesh (same results).
+UNNE: 390 quads, aspect 1.0, nodes moved ≤ 13 mm.
+Slabs not on such a floor (a skewed side, stair flights, vertical shaft
+walls, rotated wings) get their own mesh in their plane
+(`Model::mesh_general`): rows along a pair of parallel sides, columns
+through neighbour mesh nodes, beams and the own grillage (leaning grillage
+lines of a skewed slab clustered into one column), triangles only where a
+row ends on a skewed side; sides already meshed by a neighbour keep its
+nodes (no hanging nodes: checked on every project). Paraguay (Py 940 V2):
+10 769 elements, 170 triangles (was 689), worst aspect 13 (was 142).
+Found on the way, both fixed:
+- tributary-area loads (`e3d loads`, `comparison_loads`) used the
+  parallelogram of three corners as the slab outline, so slabs with a
+  skewed side lost the strip along it (Paraguay: 15 slabs, 12–20 % of their
+  area, 26.7 m² in all); the outline is now the four corners;
+- a slab bar claimed by two overlapping slabs (Kevin 4) moved its loads to
+  the plates once per slab (+26 % of state 1); now once.
+Slab design from plates: Wood–Armer moments (mxy included), bottom over the
+whole slab, top over each half. App: with plates the calculation model is
+drawn (read only) with mX/mZ/mXZ/qX/qZ per metre; grillage maps per metre.

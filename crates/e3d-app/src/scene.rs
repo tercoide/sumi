@@ -64,6 +64,9 @@ pub struct Scene {
     pub filter: Filter,
     /// Slab results as a colour map instead of diagrams on the grid bars.
     pub slab_map: bool,
+    /// Width of the slab strip each bar carries (per bar of the drawn
+    /// model, 0 if none): grillage values in the colour map per metre.
+    pub strip_width: Vec<f64>,
     /// Fit the view keeping the current orientation (after a view button).
     refit: bool,
 }
@@ -119,6 +122,58 @@ fn heat(t: f64) -> Color32 {
 /// Identifies the results a label cache was computed for.
 type LabelKey = (usize, i32, usize, usize);
 
+/// Colour scale of a heat map, at the top right of the view.
+fn legend(v: &View, vmax: f64, title: &str) {
+    let r = v.rect;
+    let (x0, y0, w, h) = (r.right() - 40.0, r.top() + 40.0, 14.0, 160.0);
+    for k in 0..40 {
+        let t = 1.0 - 2.0 * k as f64 / 39.0;
+        let yy = y0 + h * k as f32 / 40.0;
+        v.painter.rect_filled(egui::Rect::from_min_size(egui::pos2(x0, yy), egui::vec2(w, h / 40.0 + 1.0)), 0.0, heat(t).to_opaque());
+    }
+    let font = egui::FontId::proportional(11.0);
+    let col = Color32::from_gray(220);
+    v.painter.text(egui::pos2(x0 - 4.0, y0), egui::Align2::RIGHT_TOP, fmt_val(vmax), font.clone(), col);
+    v.painter.text(egui::pos2(x0 - 4.0, y0 + h / 2.0), egui::Align2::RIGHT_CENTER, "0", font.clone(), col);
+    v.painter.text(egui::pos2(x0 - 4.0, y0 + h), egui::Align2::RIGHT_BOTTOM, fmt_val(-vmax), font.clone(), col);
+    v.painter.text(egui::pos2(x0 + w, y0 - 6.0), egui::Align2::RIGHT_BOTTOM, title, font, col);
+}
+
+/// Plate values in the colour map.
+pub struct PlateView;
+
+impl PlateView {
+    /// Value shown for a diagram: Mz -> moment along global X (mX), My ->
+    /// along Z (mZ), T -> twisting mXZ, Qy -> shear qX, Qz -> qZ; per unit
+    /// width, moments positive with the bottom in tension. `e1`, `e2`: the
+    /// element's local axes.
+    pub fn value(e1: [f64; 3], e2: [f64; 3], f: &[f64; 5], d: usize) -> Option<f64> {
+        let [mx, my, mxy, qx, qy] = *f;
+        // direction cosines of global X and Z in the element's local axes
+        let (cx, sx) = (e1[0], e2[0]);
+        let (cz, sz) = (e1[2], e2[2]);
+        match d {
+            5 => Some(mx * cx * cx + my * sx * sx + 2.0 * mxy * cx * sx),
+            4 => Some(mx * cz * cz + my * sz * sz + 2.0 * mxy * cz * sz),
+            3 => Some(mx * cx * cz + my * sx * sz + mxy * (cx * sz + sx * cz)),
+            1 => Some(qx * cx + qy * sx),
+            2 => Some(qx * cz + qy * sz),
+            _ => None,
+        }
+    }
+
+    pub fn label(d: usize) -> &'static str {
+        match d {
+            5 => "mX",
+            4 => "mZ",
+            3 => "mXZ",
+            1 => "qX",
+            2 => "qZ",
+            _ => "",
+        }
+    }
+}
+
 impl Default for Scene {
     fn default() -> Self {
         Scene {
@@ -137,6 +192,7 @@ impl Default for Scene {
             labels: None,
             filter: Filter::default(),
             slab_map: true,
+            strip_width: Vec::new(),
             refit: false,
         }
     }
@@ -337,6 +393,22 @@ impl Scene {
             }
         }
 
+        // plates (slabs as finite elements): their mesh, unless the colour map covers them
+        if !m.plates.is_empty() && !(map_slabs && results.is_some()) && m.plates.len() <= 20_000 {
+            let idx: HashMap<&str, usize> = m.nodes.iter().enumerate().map(|(i, n)| (n.handle.as_str(), i)).collect();
+            let st = Stroke::new(0.6, Color32::from_rgb(150, 90, 170));
+            for p in &m.plates {
+                let ns: Vec<usize> = p.nodes.iter().filter_map(|h| idx.get(h.as_str()).copied()).collect();
+                if ns.len() != 4 || !self.filter.slabs || self.filter.floor.is_some_and(|y| (m.nodes[ns[0]].y - y).abs() > 1e-3) {
+                    continue;
+                }
+                for k in 0..4 {
+                    if ns[k] != ns[(k + 1) % 4] {
+                        v.line(xyz(ns[k]), xyz(ns[(k + 1) % 4]), st);
+                    }
+                }
+            }
+        }
         if let (true, Some(d), Some((_, r))) = (map_slabs, self.diagram, results) {
             self.slab_heat_map(&v, m, r, d, &bar_ends, &vis_bar, &is_slab_bar);
         }
@@ -503,11 +575,17 @@ impl Scene {
     /// node is the average of the bar ends that meet there.
     #[allow(clippy::too_many_arguments)]
     fn slab_heat_map(&self, v: &View, m: &Model, r: &StateResult, d: usize, bar_ends: &[Option<(usize, usize)>], vis_bar: &[bool], is_slab_bar: &[bool]) {
+        if !m.plates.is_empty() && r.plates.len() == m.plates.len() {
+            self.plate_heat_map(v, m, r, d);
+            return;
+        }
+        let per_m = self.strip_width.len() == m.bars.len();
         let mut sum: HashMap<usize, (f64, u32)> = HashMap::new();
         for (i, e) in bar_ends.iter().enumerate() {
             let (true, true, Some((a, c))) = (is_slab_bar[i], vis_bar[i], e) else { continue };
             let vals = &r.sections[i][d];
-            for (n, val) in [(*a, vals[0]), (*c, vals[vals.len() - 1])] {
+            let w = if per_m && self.strip_width[i] > 0.0 { self.strip_width[i] } else { 1.0 };
+            for (n, val) in [(*a, vals[0] / w), (*c, vals[vals.len() - 1] / w)] {
                 let e = sum.entry(n).or_insert((0.0, 0));
                 e.0 += val;
                 e.1 += 1;
@@ -610,20 +688,75 @@ impl Scene {
                 v.value(xyz(n), &fmt_val(val), heat(val / vmax).to_opaque());
             }
         }
-        // legend
-        let r = v.rect;
-        let (x0, y0, w, h) = (r.right() - 40.0, r.top() + 40.0, 14.0, 160.0);
-        for k in 0..40 {
-            let t = 1.0 - 2.0 * k as f64 / 39.0;
-            let yy = y0 + h * k as f32 / 40.0;
-            v.painter.rect_filled(egui::Rect::from_min_size(egui::pos2(x0, yy), egui::vec2(w, h / 40.0 + 1.0)), 0.0, heat(t).to_opaque());
+        let title = if per_m { format!("{} {} ({})", tr("Slabs"), SOLIC[d], tr("per m")) } else { format!("{} {}", tr("Slabs"), SOLIC[d]) };
+        legend(v, vmax, &title);
+    }
+
+    /// Plates (slabs as finite elements): each element coloured with the
+    /// average of the elements around its nodes.
+    fn plate_heat_map(&self, v: &View, m: &Model, r: &StateResult, d: usize) {
+        let idx: HashMap<&str, usize> = m.nodes.iter().enumerate().map(|(i, n)| (n.handle.as_str(), i)).collect();
+        let xyz = |i: usize| [m.nodes[i].x, m.nodes[i].y, m.nodes[i].z];
+        let f = &self.filter;
+        let mut elems: Vec<([usize; 4], f64)> = Vec::new();
+        for (i, p) in m.plates.iter().enumerate() {
+            let Some(ns) = p.nodes.iter().map(|h| idx.get(h.as_str()).copied()).collect::<Option<Vec<usize>>>() else { continue };
+            let ns = [ns[0], ns[1], ns[2], ns[3]];
+            if !f.slabs || f.floor.is_some_and(|y| (m.nodes[ns[0]].y - y).abs() > 1e-3) {
+                continue;
+            }
+            let (rot, _, _) = e3d_solver::plates::local_frame(&ns.map(xyz));
+            if let Some(val) = PlateView::value(rot[0], rot[1], &r.plates[i], d) {
+                elems.push((ns, val));
+            }
         }
-        let font = egui::FontId::proportional(11.0);
-        let col = Color32::from_gray(220);
-        v.painter.text(egui::pos2(x0 - 4.0, y0), egui::Align2::RIGHT_TOP, fmt_val(vmax), font.clone(), col);
-        v.painter.text(egui::pos2(x0 - 4.0, y0 + h / 2.0), egui::Align2::RIGHT_CENTER, "0", font.clone(), col);
-        v.painter.text(egui::pos2(x0 - 4.0, y0 + h), egui::Align2::RIGHT_BOTTOM, fmt_val(-vmax), font.clone(), col);
-        v.painter.text(egui::pos2(x0 + w / 2.0, y0 - 6.0), egui::Align2::CENTER_BOTTOM, format!("{} {}", tr("Slabs"), SOLIC[d]), font, col);
+        let mut sum: HashMap<usize, (f64, u32)> = HashMap::new();
+        for (ns, val) in &elems {
+            let mut seen = Vec::new();
+            for &n in ns {
+                if !seen.contains(&n) {
+                    seen.push(n);
+                    let e = sum.entry(n).or_insert((0.0, 0));
+                    e.0 += val;
+                    e.1 += 1;
+                }
+            }
+        }
+        let value: HashMap<usize, f64> = sum.into_iter().map(|(n, (s, c))| (n, s / c as f64)).collect();
+        let vmax = value.values().fold(0.0f64, |a, x| a.max(x.abs()));
+        if vmax == 0.0 {
+            return;
+        }
+        let mut mesh = egui::Mesh::default();
+        for (ns, _) in &elems {
+            let base = mesh.vertices.len() as u32;
+            for &n in ns {
+                mesh.colored_vertex(v.p(xyz(n)), heat(value[&n] / vmax));
+            }
+            mesh.add_triangle(base, base + 1, base + 2);
+            mesh.add_triangle(base, base + 2, base + 3);
+        }
+        v.painter.add(egui::Shape::mesh(mesh));
+        // element edges, faint
+        if elems.len() <= 20_000 {
+            let st = Stroke::new(0.5, Color32::from_rgba_unmultiplied(0, 0, 0, 40));
+            for (ns, _) in &elems {
+                for k in 0..4 {
+                    let (a, b) = (ns[k], ns[(k + 1) % 4]);
+                    if a != b {
+                        v.line(xyz(a), xyz(b), st);
+                    }
+                }
+            }
+        }
+        if self.show_values {
+            let best_pos = value.iter().filter(|e| *e.1 > 0.0).max_by(|a, b| a.1.total_cmp(b.1));
+            let best_neg = value.iter().filter(|e| *e.1 < 0.0).min_by(|a, b| a.1.total_cmp(b.1));
+            for (&n, &val) in best_pos.into_iter().chain(best_neg) {
+                v.value(xyz(n), &fmt_val(val), heat(val / vmax).to_opaque());
+            }
+        }
+        legend(v, vmax, &format!("{} {} ({})", tr("Plates"), PlateView::label(d), tr("per m")));
     }
 
     #[allow(clippy::too_many_arguments)]
