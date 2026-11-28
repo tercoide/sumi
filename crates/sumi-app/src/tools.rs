@@ -22,14 +22,6 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] = [
-        Tool::Select,
-        Tool::Wall,
-        Tool::Column,
-        Tool::Beam,
-        Tool::Slab,
-        Tool::Move,
-    ];
 
     pub fn label(self) -> &'static str {
         match self {

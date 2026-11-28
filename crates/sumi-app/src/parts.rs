@@ -101,113 +101,258 @@ fn groups(d: &Doc) -> BTreeMap<usize, (String, Vec<(String, String)>)> {
             e.1.push((l.to_string(), label));
         }
     }
+    // in Gambas' order (designer.PartGroups); the drawn layers by name
     for g in out.values_mut() {
-        g.1.sort_by(|a, b| a.1.cmp(&b.1));
+        let order = PART_ORDER.iter().find(|p| p[0] == g.0).map(|p| &p[1..]).unwrap_or(&[]);
+        g.1.sort_by_key(|(_, label)| (order.iter().position(|o| o == label).unwrap_or(usize::MAX), label.clone()));
     }
     out
 }
 
-/// The panel. True if something was switched.
+/// `designer.PartGroups`: each discipline and its parts, in the panel's order.
+const PART_ORDER: &[&[&str]] = &[
+    &["Structure", "Columns", "Shear walls", "Beams", "Slabs", "Stairs", "Lifts", "Foundation", "Nodes", "Level below"],
+    &["Calculation", "Bars and nodes"],
+    &["Walling", "Floors", "Steel frame", "Bricks", "Panels", "Insulation", "Plaster", "Painting"],
+    &["Plumbing", "Water", "Piping", "Fixtures", "Equipment", "Ducts", "Sewage"],
+    &["Electrical", "Power", "Lighting", "Boxes", "Boards", "Conduits", "Shafts"],
+    &["HVAC", "Outdoor units", "Indoor units", "Air", "Lines", "Ducts"],
+    &["Low currents", "Alarm", "Fire", "CCTV", "Data", "Intercom", "TV", "Audio", "Access", "Automation", "Boxes", "Conduits"],
+    &["Site", "Terrain", "Contours", "Cut and fill", "Pits"],
+];
+
+/// A part's icon (`fParts.IconOf`): its tool's, a wall's for the other walling parts, the layers' for the rest.
+fn icon_of(key: &str) -> &'static str {
+    match key {
+        "Structure/Columns" => "cad/bim-column.svg",
+        "Structure/Beams" => "cad/bim-beam.svg",
+        "Structure/Slabs" | "Walling/Floors" => "cad/bim-slab4p.svg",
+        "Structure/Foundation" => "cad/bim-footing.svg",
+        "Structure/Stairs" => "cad/bim-stair.svg",
+        "Structure/Shear walls" => "cad/bim-shearwall.svg",
+        "Structure/Lifts" => "cad/bim-lift.svg",
+        "Structure/Nodes" => "cad/draw-point.svg",
+        "Structure/Level below" | "Calculation/Bars and nodes" => "cad/snap-node.svg",
+        "Walling/Painting" => "cad/finish-paint.svg",
+        "Plumbing/Fixtures" => "cad/plumb-fixture.svg",
+        "Plumbing/Equipment" => "cad/plumb-tank.svg",
+        "Plumbing/Ducts" => "cad/plumb-duct.svg",
+        "Plumbing/Sewage" => "cad/plumb-sewage.svg",
+        "Plumbing/Water" | "Plumbing/Piping" => "cad/plumb-pipe.svg",
+        "Electrical/Power" => "cad/elec-outlet.svg",
+        "Electrical/Lighting" => "cad/elec-light.svg",
+        "Electrical/Boxes" => "cad/elec-box.svg",
+        "Electrical/Boards" => "cad/elec-board.svg",
+        "Electrical/Conduits" => "cad/elec-conduit.svg",
+        "Electrical/Shafts" => "cad/elec-shaft.svg",
+        "HVAC/Outdoor units" => "cad/hvac-outdoor.svg",
+        "HVAC/Indoor units" => "cad/hvac-indoor.svg",
+        "HVAC/Air" => "cad/hvac-air.svg",
+        "HVAC/Lines" => "cad/hvac-line.svg",
+        "HVAC/Ducts" => "cad/hvac-airduct.svg",
+        "Low currents/Alarm" => "cad/low-alarm.svg",
+        "Low currents/Fire" => "cad/low-fire.svg",
+        "Low currents/CCTV" => "cad/low-cctv.svg",
+        "Low currents/Data" => "cad/low-data.svg",
+        "Low currents/Intercom" => "cad/low-intercom.svg",
+        "Low currents/TV" => "cad/low-tv.svg",
+        "Low currents/Audio" => "cad/low-audio.svg",
+        "Low currents/Access" => "cad/low-access.svg",
+        "Low currents/Automation" => "cad/low-automation.svg",
+        "Low currents/Boxes" => "cad/low-box.svg",
+        "Low currents/Conduits" => "cad/low-conduit.svg",
+        "Site/Terrain" | "Site/Contours" | "Site/Cut and fill" => "cad/site-terrain.svg",
+        "Site/Pits" => "cad/site-pit.svg",
+        k if k.starts_with("Walling/") => "cad/bim-wallcolumn.svg",
+        _ => "cad/set-layers.svg",
+    }
+}
+
+/// What a row's checkbox is: on, off or some (a group with some of its parts on).
+#[derive(Clone, Copy, PartialEq)]
+enum Check {
+    On,
+    Off,
+    Some,
+}
+
+/// What was done on a row.
+#[derive(Default)]
+struct RowDone {
+    arrow: bool,
+    check: bool,
+}
+
+/// One row as `fParts.AddRow` makes it: indent (parts) or arrow (groups), checkbox, icon (a folder for groups),
+/// the name (groups bold) and the padlock on the right.
+fn row(ui: &mut egui::Ui, open: Option<bool>, check: Check, icon: Option<&str>, text: &str) -> RowDone {
+    let mut done = RowDone::default();
+    let fg = ui.visuals().text_color();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(14.0, 18.0), egui::Sense::click());
+        match open {
+            Some(o) => {
+                // the arrow: down when open
+                let c = r.center();
+                let pts = if o {
+                    vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)]
+                } else {
+                    vec![c + egui::vec2(-2.0, -4.0), c + egui::vec2(3.0, 0.0), c + egui::vec2(-2.0, 4.0)]
+                };
+                ui.painter().add(egui::Shape::convex_polygon(pts, fg, egui::Stroke::NONE));
+                done.arrow |= resp.clicked();
+            }
+            None => {
+                ui.add_space(8.0);
+            }
+        }
+        // the checkbox: orange with a white tick (Gambas' theme)
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(16.0, 18.0), egui::Sense::click());
+        let b = egui::Rect::from_center_size(r.center(), egui::vec2(14.0, 14.0));
+        let p = ui.painter();
+        if check == Check::Off {
+            p.rect(b, 2.0, egui::Color32::from_gray(30), egui::Stroke::new(1.0, egui::Color32::from_gray(110)), egui::StrokeKind::Inside);
+        } else {
+            p.rect_filled(b, 2.0, crate::app::ORANGE);
+            let w = egui::Stroke::new(1.8, egui::Color32::WHITE);
+            if check == Check::On {
+                p.line_segment([b.left_center() + egui::vec2(3.0, 0.0), b.center_bottom() + egui::vec2(-1.0, -3.5)], w);
+                p.line_segment([b.center_bottom() + egui::vec2(-1.0, -3.5), b.right_top() + egui::vec2(-3.0, 3.5)], w);
+            } else {
+                p.line_segment([b.left_center() + egui::vec2(3.5, 0.0), b.right_center() + egui::vec2(-3.5, 0.0)], w);
+            }
+        }
+        done.check |= resp.clicked();
+        // the icon: the part's, or a folder
+        match icon {
+            Some(path) => {
+                ui.add(egui::Image::new(crate::icons::icon(path)).fit_to_exact_size(egui::vec2(16.0, 16.0)));
+            }
+            None => {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 18.0), egui::Sense::hover());
+                let c = r.center();
+                let tab = egui::Rect::from_min_max(c + egui::vec2(-7.0, -6.0), c + egui::vec2(-1.0, -3.0));
+                let body = egui::Rect::from_min_max(c + egui::vec2(-7.0, -4.0), c + egui::vec2(7.0, 6.0));
+                ui.painter().rect_filled(tab, 1.0, crate::app::ORANGE);
+                ui.painter().rect_filled(body, 1.5, crate::app::ORANGE);
+            }
+        }
+        let label = if open.is_some() {
+            egui::RichText::new(text).strong()
+        } else {
+            egui::RichText::new(text)
+        };
+        let l = ui.add(egui::Label::new(label).sense(egui::Sense::click()));
+        done.arrow |= open.is_some() && l.double_clicked();
+        done.check |= open.is_none() && l.clicked();
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add(egui::Image::new(crate::icons::icon("png/locked_off.png")).fit_to_exact_size(egui::vec2(12.0, 12.0)).tint(egui::Color32::from_white_alpha(120)))
+                .on_hover_text(t("Lock: it is seen and snapped to, but not selected, so tools work on the rest"));
+        });
+    });
+    done
+}
+
+fn state(on: usize, of: usize) -> Check {
+    if on == 0 {
+        Check::Off
+    } else if on == of {
+        Check::On
+    } else {
+        Check::Some
+    }
+}
+
+/// The panel (`fParts`): a filter, the storeys and each discipline's parts, the drawn layers last. True if
+/// something was switched.
 pub fn panel(ui: &mut egui::Ui, d: &Doc, v: &mut Visibility) -> bool {
     let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.label(t("Filter"));
-        ui.text_edit_singleline(&mut v.filter);
-    });
+    ui.add(egui::TextEdit::singleline(&mut v.filter).hint_text(t("Enter a filter")).desired_width(f32::INFINITY));
     let filter = v.filter.to_lowercase();
+    let matches = |s: &str| filter.is_empty() || s.to_lowercase().contains(&filter);
     egui::ScrollArea::vertical()
+        .id_salt("parts")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
             // the storeys, top down as in a building section
-            let open = v.open.contains("#storeys") || !filter.is_empty();
-            let r = egui::CollapsingHeader::new(egui::RichText::new(t("Storeys")).strong())
-                .open(Some(open))
-                .show(ui, |ui| {
-                    for (i, l) in d.levels.iter().enumerate().rev() {
-                        if !filter.is_empty() && !l.name.to_lowercase().contains(&filter) {
-                            continue;
+            let storeys: Vec<usize> = (0..d.levels.len()).rev().filter(|&i| matches(&d.levels[i].name)).collect();
+            if !storeys.is_empty() {
+                let open = v.open.contains("#storeys") || !filter.is_empty();
+                let on = storeys.iter().filter(|i| !v.off_storeys.contains(i)).count();
+                let r = row(ui, Some(open), state(on, storeys.len()), None, t("Storeys"));
+                if r.arrow {
+                    toggle(&mut v.open, "#storeys");
+                }
+                if r.check {
+                    let all_on = on == storeys.len();
+                    for &i in &storeys {
+                        if all_on {
+                            v.off_storeys.insert(i);
+                        } else {
+                            v.off_storeys.remove(&i);
                         }
-                        let mut on = !v.off_storeys.contains(&i);
-                        if ui
-                            .checkbox(&mut on, format!("{}  ({:.2} m)", l.name, l.elevation))
-                            .changed()
-                        {
+                    }
+                    changed = true;
+                }
+                if open {
+                    for &i in &storeys {
+                        let on = !v.off_storeys.contains(&i);
+                        let r = row(ui, None, if on { Check::On } else { Check::Off }, Some("cad/bim-slab4p.svg"), &d.levels[i].name);
+                        if r.check {
                             if on {
-                                v.off_storeys.remove(&i);
-                            } else {
                                 v.off_storeys.insert(i);
+                            } else {
+                                v.off_storeys.remove(&i);
                             }
                             changed = true;
                         }
                     }
-                });
-            if r.header_response.clicked() {
-                toggle(&mut v.open, "#storeys");
+                }
             }
             for (_, (group, layers)) in groups(d) {
-                let title = if group.is_empty() {
-                    t("Drawn").to_string()
-                } else {
-                    t(&group).to_string()
-                };
+                let title = if group.is_empty() { t("Drawn").to_string() } else { t(&group).to_string() };
                 let shown: Vec<&(String, String)> = layers
                     .iter()
-                    .filter(|(l, label)| {
-                        filter.is_empty()
-                            || t(label).to_lowercase().contains(&filter)
-                            || l.to_lowercase().contains(&filter)
-                            || title.to_lowercase().contains(&filter)
-                    })
+                    .filter(|(l, label)| matches(t(label)) || matches(l) || matches(&title))
                     .collect();
                 if shown.is_empty() {
                     continue;
                 }
-                let on_count = shown.iter().filter(|(l, _)| v.layer_shown(l)).count();
-                ui.horizontal(|ui| {
-                    // the discipline's checkbox switches all its parts
-                    let mut all = on_count == shown.len();
-                    let cb = egui::Checkbox::new(&mut all, "")
-                        .indeterminate(on_count > 0 && on_count < shown.len());
-                    if ui.add(cb).changed() {
-                        for (l, _) in &shown {
-                            if all {
-                                v.off_layers.remove(l);
-                            } else {
-                                v.off_layers.insert(l.clone());
-                            }
-                        }
-                        changed = true;
-                    }
-                    let key = format!("g:{group}");
-                    let open = v.open.contains(&key) || !filter.is_empty();
-                    let arrow = if open { "−" } else { "+" };
-                    if ui
-                        .add(egui::Button::new(format!("{arrow} {title}")).frame(false))
-                        .clicked()
-                    {
-                        toggle(&mut v.open, &key);
-                    }
-                });
                 let key = format!("g:{group}");
-                if v.open.contains(&key) || !filter.is_empty() {
-                    ui.indent(&key, |ui| {
-                        for (l, label) in shown {
-                            let mut on = v.layer_shown(l);
-                            let text = if group.is_empty() {
-                                label.clone()
-                            } else {
-                                t(label).to_string()
-                            };
-                            if ui.checkbox(&mut on, text).changed() {
-                                if on {
-                                    v.off_layers.remove(l);
-                                } else {
-                                    v.off_layers.insert(l.clone());
-                                }
-                                changed = true;
-                            }
+                let open = v.open.contains(&key) || !filter.is_empty();
+                let on = shown.iter().filter(|(l, _)| v.layer_shown(l)).count();
+                // the discipline's checkbox switches all its parts
+                let r = row(ui, Some(open), state(on, shown.len()), None, &title);
+                if r.arrow {
+                    toggle(&mut v.open, &key);
+                }
+                if r.check {
+                    let all_on = on == shown.len();
+                    for (l, _) in &shown {
+                        if all_on {
+                            v.off_layers.insert(l.clone());
+                        } else {
+                            v.off_layers.remove(l);
                         }
-                    });
+                    }
+                    changed = true;
+                }
+                if open {
+                    for (l, label) in shown {
+                        let on = v.layer_shown(l);
+                        let text = if group.is_empty() { label.clone() } else { t(label).to_string() };
+                        let r = row(ui, None, if on { Check::On } else { Check::Off }, Some(icon_of(l)), &text);
+                        if r.check {
+                            if on {
+                                v.off_layers.insert(l.clone());
+                            } else {
+                                v.off_layers.remove(l);
+                            }
+                            changed = true;
+                        }
+                    }
                 }
             }
         });

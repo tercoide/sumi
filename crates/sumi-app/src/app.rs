@@ -10,11 +10,12 @@ use sumi_i18n::{t, tf};
 
 use crate::camera::{self, Orbit, Plan};
 use crate::doc::Doc;
-use crate::parts::{self, Visibility};
+use crate::parts::Visibility;
 use crate::render::{GpuVertex, Mode, Renderer, TexImage, TexParams, Uniforms};
 use crate::tools::{self, History, Tool};
 
-const BACKGROUND: [f32; 3] = [0.11, 0.12, 0.14];
+// Gambas' view: black
+const BACKGROUND: [f32; 3] = [0.0, 0.0, 0.0];
 const SELECT_TINT: [f32; 4] = [1.0, 0.55, 0.1, 0.55];
 const HOVER_TINT: [f32; 4] = [0.45, 0.8, 1.0, 0.35];
 const SNAP_PX: f32 = 10.0;
@@ -44,6 +45,9 @@ pub struct App {
     scene_dirty: bool,
     selection: Vec<usize>,
     selection_dirty: bool,
+    /// The main tab (`fMain.tabMain`: Models, Building...) and the right side's (Props, Layer, Parts)
+    main_tab: usize,
+    side_tab: usize,
     /// A selection window being drawn: where its first click was (screen).
     window: Option<egui::Pos2>,
     hover: Option<usize>,
@@ -76,8 +80,13 @@ pub struct App {
     tex_uploaded: std::collections::BTreeSet<u32>,
 }
 
+#[path = "shell.rs"]
+mod shell;
+pub use shell::ORANGE;
+
 impl App {
     pub fn new(cc: &eframe::CreationContext) -> Self {
+        Self::style(&cc.egui_ctx);
         let renderer = cc
             .wgpu_render_state
             .as_ref()
@@ -92,6 +101,8 @@ impl App {
             scene_dirty: true,
             selection: vec![],
             selection_dirty: true,
+            main_tab: 0,
+            side_tab: 2,
             window: None,
             hover: None,
             hover_dirty: true,
@@ -705,172 +716,11 @@ impl App {
 
     // ------------------------------------------------------------------ UI
 
-    fn menu(&mut self, ui: &mut egui::Ui) {
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button(t("File"), |ui| {
-                if ui.button(t("New")).clicked() {
-                    self.ask_or(Pending::New);
-                }
-                if ui.button(t("Open…")).clicked() {
-                    self.ask_or(Pending::Open(None));
-                }
-                let recent = self.settings.recent.clone();
-                if !recent.is_empty() {
-                    ui.menu_button(t("Recent"), |ui| {
-                        for r in recent {
-                            if ui.button(r.to_string_lossy()).clicked() {
-                                self.ask_or(Pending::Open(Some(r)));
-                            }
-                        }
-                    });
-                }
-                if let Some(ex) = example_project() {
-                    if ui.button(t("Open example project")).clicked() {
-                        self.ask_or(Pending::Open(Some(ex)));
-                    }
-                }
-                ui.separator();
-                let has = self.doc.is_some();
-                if ui.add_enabled(has, egui::Button::new(t("Save"))).clicked() {
-                    self.save(None);
-                }
-                if ui
-                    .add_enabled(has, egui::Button::new(t("Save as…")))
-                    .clicked()
-                {
-                    if let Some(p) = save_dialog(self.doc.as_ref().and_then(|d| d.path.as_deref()))
-                    {
-                        self.save(Some(p));
-                    }
-                }
-                ui.separator();
-                if ui.button(t("Quit")).clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-            ui.menu_button(t("Edit"), |ui| {
-                if ui
-                    .add_enabled(self.history.can_undo(), egui::Button::new(t("Undo")))
-                    .clicked()
-                {
-                    self.undo(false);
-                }
-                if ui
-                    .add_enabled(self.history.can_redo(), egui::Button::new(t("Redo")))
-                    .clicked()
-                {
-                    self.undo(true);
-                }
-                ui.separator();
-                if ui
-                    .add_enabled(!self.selection.is_empty(), egui::Button::new(t("Delete")))
-                    .clicked()
-                {
-                    self.delete_selection();
-                }
-                if ui.button(t("Clear selection")).clicked() {
-                    self.selection.clear();
-                    self.selection_dirty = true;
-                }
-            });
-            ui.menu_button(t("View"), |ui| {
-                if ui.button(t("Fit to window")).clicked() {
-                    self.fit();
-                }
-                ui.separator();
-                for (k, name) in [
-                    ("iso", "Isometric"),
-                    ("top", "Top"),
-                    ("front", "Front"),
-                    ("back", "Back"),
-                    ("left", "Left"),
-                    ("right", "Right"),
-                ] {
-                    if ui.button(t(name)).clicked() {
-                        self.standard_view(k);
-                    }
-                }
-                ui.separator();
-                for (m, name) in [
-                    (Mode::Textured, "Textures"),
-                    (Mode::Shaded, "Colours"),
-                    (Mode::Wireframe, "Wireframe"),
-                    (Mode::XRay, "X-ray"),
-                ] {
-                    if ui.radio(self.mode == m, t(name)).clicked() {
-                        self.mode = m;
-                    }
-                }
-                ui.separator();
-                ui.checkbox(&mut self.inspector, t("Hover inspector"));
-            });
-            ui.menu_button(t("Language"), |ui| {
-                if ui
-                    .radio(sumi_i18n::get() == sumi_i18n::Lang::Es, "Español")
-                    .clicked()
-                {
-                    sumi_i18n::set(sumi_i18n::Lang::Es);
-                }
-                if ui
-                    .radio(sumi_i18n::get() == sumi_i18n::Lang::En, "English")
-                    .clicked()
-                {
-                    sumi_i18n::set(sumi_i18n::Lang::En);
-                }
-            });
-        });
-    }
-
-    fn views_bar(&mut self, ui: &mut egui::Ui) {
-        let Some(d) = &self.doc else { return };
-        let plans = d.plans.clone();
-        egui::ScrollArea::horizontal().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(self.view == View::Model, t("3D"))
-                    .clicked()
-                {
-                    self.set_view(View::Model);
-                }
-                ui.separator();
-                for (name, level) in plans {
-                    if ui
-                        .selectable_label(self.view == View::Plan(level), name)
-                        .clicked()
-                    {
-                        self.set_view(View::Plan(level));
-                    }
-                }
-            });
-        });
-    }
-
-    fn tools_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading(t("Tools"));
-        ui.horizontal_wrapped(|ui| {
-            for tool in Tool::ALL {
-                let enabled = tool == Tool::Select
-                    || tool == Tool::Move
-                    || matches!(self.view, View::Plan(_));
-                if ui
-                    .add_enabled(
-                        enabled,
-                        egui::Button::new(t(tool.label())).selected(self.tool == tool),
-                    )
-                    .clicked()
-                {
-                    self.tool = tool;
-                    self.tool_points.clear();
-                }
-            }
-        });
-        if !matches!(self.view, View::Plan(_)) {
-            ui.small(t("Drawing tools work in the plans: choose a floor."));
+    /// What the current tool takes (the type, section, material...), over the properties.
+    fn tool_options(&mut self, ui: &mut egui::Ui) {
+        if self.tool != Tool::Select {
+            ui.strong(t(self.tool.label()));
         }
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut self.grid_snap, t("Grid snap"));
-            ui.checkbox(&mut self.ortho, t("Ortho"));
-        });
         let Some(d) = &mut self.doc else { return };
         let cur = &mut d.project.current;
         match self.tool {
@@ -1321,53 +1171,23 @@ impl eframe::App for App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
         self.keys(&ctx);
 
-        egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
-        egui::Panel::top("views").show(ui, |ui| self.views_bar(ui));
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if let Some(d) = &self.doc {
-                    ui.label(tf("{0} entities, {1} shown", &[&d.entities().len(), &self.shown_count]));
-                    ui.separator();
-                }
-                let prompt = self.tool.prompt(self.tool_points.len());
-                if !prompt.is_empty() {
-                    ui.label(egui::RichText::new(t(prompt)).color(egui::Color32::from_rgb(255, 190, 80)));
-                    ui.separator();
-                }
-                if let Some(c) = self.cursor {
-                    ui.monospace(format!("x {:.3}  z {:.3}", c.x, c.z));
-                    ui.separator();
-                }
-                ui.label(&self.status);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.small(t(if matches!(self.view, View::Plan(_)) {
-                        "Drag: pan · wheel: zoom · click: select (Shift adds) · click on empty space: window"
-                    } else {
-                        "Left drag: orbit · right or middle drag: pan · wheel: zoom · click: select (Shift adds) · click on empty space: window"
-                    }));
-                });
-            });
-        });
-        if self.doc.is_some() {
-            egui::Panel::left("parts")
-                .resizable(true)
-                .default_size(240.0)
-                .show(ui, |ui| {
-                    ui.heading(t("Parts"));
-                    let d = self.doc.as_ref().unwrap();
-                    if parts::panel(ui, d, &mut self.vis) {
-                        self.scene_dirty = true;
-                    }
-                });
-            egui::Panel::right("props")
-                .resizable(true)
-                .default_size(290.0)
-                .show(ui, |ui| {
-                    self.tools_panel(ui);
-                    ui.separator();
-                    egui::ScrollArea::vertical().show(ui, |ui| self.properties(ui));
-                });
+        egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
+        egui::Panel::top("tabs").show(ui, |ui| self.main_tabs(ui));
+        if self.main_tab != 0 {
+            egui::CentralPanel::default().show(ui, |ui| self.other_tab(ui));
+            self.modals(&ctx);
+            return;
         }
+        egui::Panel::left("tools")
+            .resizable(true)
+            .default_size(262.0)
+            .show(ui, |ui| self.tool_groups(ui));
+        egui::Panel::right("side")
+            .resizable(true)
+            .default_size(340.0)
+            .show(ui, |ui| self.side(ui));
+        egui::Panel::top("viewbar").show(ui, |ui| self.view_bar(ui));
+        egui::Panel::bottom("models").show(ui, |ui| self.models_row(ui));
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.central(ui, frame));

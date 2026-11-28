@@ -1,0 +1,620 @@
+//! The window as Gambas lays it out (`fMain`, `fModels`): the icon toolbar on top, the main tabs (Models,
+//! Building...), and in Models the tool groups on the left, the view with its bar of views, snaps and coordinates
+//! above and the Model and plan buttons below, and on the right the Props / Layer / Parts tabs over the help text.
+
+use egui::{Color32, RichText, Vec2};
+use sumi_i18n::{t, tf};
+
+use super::{example_project, save_dialog, App, Pending, View};
+use crate::icons::icon;
+use crate::render::Mode;
+use crate::tools::Tool;
+
+/// The selected tab's orange (Gambas' TabPanel in the user's theme)
+pub const ORANGE: Color32 = Color32::from_rgb(232, 84, 34);
+const ICON: f32 = 26.0;
+const TOOL_ICON: f32 = 22.0;
+
+/// `fMain.tabMain`'s pages
+pub const MAIN_TABS: [&str; 15] = [
+    "Models",
+    "Building",
+    "Terrain",
+    "Materials",
+    "Sections",
+    "Iron profiles",
+    "Walls",
+    "Slabs",
+    "Rooms",
+    "Electrical",
+    "Low currents",
+    "Plumbing",
+    "HVAC",
+    "Wiring",
+    "Quantities",
+];
+
+/// What a tool button does here (the rest are Gambas tools not ported yet: shown greyed, as Gambas greys what
+/// can't be used).
+#[derive(Clone, Copy, PartialEq)]
+enum Act {
+    Tool(Tool),
+    Delete,
+    Mode(Mode),
+    None,
+}
+
+/// `fModels`' groups: (title, [(icon, tooltip, what it does)])
+fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
+    use Act::*;
+    vec![
+        (
+            "",
+            vec![
+                ("cad/select.svg", "New Selection", Tool(crate::tools::Tool::Select)),
+                ("cad/select-polyline.svg", "Select with polyline", None),
+                ("cad/locks-grid.svg", "Toggle Grid", None),
+            ],
+        ),
+        (
+            "3D",
+            vec![
+                ("cad/view-wireframe.svg", "Show wireframe", Mode(crate::render::Mode::Wireframe)),
+                ("cad/set-colors.svg", "Show color", Mode(crate::render::Mode::Shaded)),
+                ("cad/set-styles.svg", "Show material", None),
+                ("cad/draw-pattern.svg", "Show texture", Mode(crate::render::Mode::Textured)),
+                ("solid.svg", "Parallelelpiped", None),
+                ("drawing.svg", "NURBS surface", None),
+                ("cad/draw-circle.svg", "Sphere", None),
+                ("cad/draw-ellipse.svg", "Torus", None),
+                ("cad/draw-solid.svg", "Mesh", None),
+                ("cad/alter-rotate.svg", "Revolve: turn the selected profiles around an axis", None),
+                ("cad/draw-spline.svg", "Sweep: move the selected profiles along a path", None),
+                ("block.svg", "Push/pull: click a face of a mesh, then the distance", None),
+                ("cad/alter-complex.svg", "NURBS from faces: pick faces of a mesh, then the density", None),
+                ("cad/bim-column.svg", "Column: on the current level, with the current section", Tool(crate::tools::Tool::Column)),
+                ("cad/bim-beam.svg", "Beams: from node to node, or on the current level, one after another", Tool(crate::tools::Tool::Beam)),
+                ("cad/bim-slab4p.svg", "Slab: four corners, on nodes or on the current level (Enter after two: a rectangle)", Tool(crate::tools::Tool::Slab)),
+                ("cad/bim-wallcolumn.svg", "Wall: on beams or slabs. Thickness and layers come from the current type, in the Walls tab", Tool(crate::tools::Tool::Wall)),
+                ("cad/bim-footing.svg", "Footing: under a node, usually a column's base", None),
+                ("cad/bim-shearwall.svg", "Shear wall: a concrete wall of the structure, its start and end in a plan; it goes down to where its storey starts", None),
+                ("cad/bim-stripfooting.svg", "Strip footing: click a shear wall and it goes under its base", None),
+                ("cad/bim-lift.svg", "Lift: the center of its shaft in the plan of its lowest stop, then where its door faces. It builds its concrete core up to the highest level", None),
+                ("cad/bim-stair.svg", "Stair: the foot of its first riser in a plan, then where it climbs to. It goes up to the next level; shape and width from the Building tab", None),
+                ("cad/draw-point.svg", "Structural node", None),
+                ("cad/elec-outlet.svg", "Electrical box: click on a wall (a light outlet also under a slab). Its kind, apartment and height come from the Electrical tab", None),
+                ("cad/plumb-fixture.svg", "Fixture: click by a wall and it goes against it (equipment also away from walls). Its kind, or a whole bathroom, is chosen in the Plumbing tab", None),
+                ("cad/plumb-duct.svg", "Duct: the vertical shaft for the pipes of every storey; it cuts the slabs it crosses", None),
+                ("cad/hvac-airduct.svg", "Air duct: the points of its axis in a plan, Enter to end. It hangs under the slab and cuts the walls and slabs it crosses; what it carries and its size are chosen in the HVAC tab", None),
+                ("cad/plumb-pipe.svg", "Pipe: the fixture or duct where it starts, then where it ends. What it carries is chosen in the Plumbing tab", None),
+                ("cad/elec-conduit.svg", "Conduit: the box where it starts, then the box where it ends; points in between fix its path", None),
+            ],
+        ),
+        (
+            "Entities",
+            vec![
+                ("cad/draw-line.svg", "Line", None),
+                ("cad/draw-ray.svg", "Ray", None),
+                ("cad/draw-circle.svg", "Circle", None),
+                ("cad/draw-arc.svg", "Arc", None),
+                ("cad/draw-arc.svg", "Arc 3 point", None),
+                ("cad/draw-polyline.svg", "Polyline", None),
+                ("cad/draw-ellipse.svg", "Ellipse", None),
+                ("cad/draw-text.svg", "3D text", None),
+                ("cad/draw-spline.svg", "Spline", None),
+                ("cad/draw-rectangle.svg", "Rectangle", None),
+                ("cad/draw-polygon.svg", "Polygon", None),
+                ("cad/draw-point.svg", "Point", None),
+            ],
+        ),
+        (
+            "Dimensions",
+            vec![
+                ("cad/dim-linear.svg", "Linear dimension", None),
+                ("cad/dim-aligned.svg", "Aligned dimension", None),
+                ("cad/dim-ang3pt.svg", "Angle dimension", None),
+                ("cad/dim-diameter.svg", "Diameter dimension", None),
+                ("cad/dim-radius.svg", "Radius dimension", None),
+                ("cad/dim-ordinate.svg", "Ordinate dimension", None),
+                ("cad/dim-arc.svg", "Arc dimension", None),
+                ("cad/dim-linear_h.svg", "Horizontal dimension", None),
+                ("cad/dim-linear_v.svg", "Vertical dimension", None),
+                ("cad/dim-baseline.svg", "Baseline dimension", None),
+                ("cad/dim-continue.svg", "Continue dimension", None),
+            ],
+        ),
+        ("Asset", vec![("cad/set-sheet-add.svg", "New Model", None)]),
+        (
+            "Tools",
+            vec![
+                ("cad/alter-copy.svg", "Copy", None),
+                ("cad/alter-move.svg", "Move", Tool(crate::tools::Tool::Move)),
+                ("cad/alter-delete.svg", "Delete", Delete),
+                ("cad/alter-rotate.svg", "Rotate", None),
+                ("cad/alter-stretch.svg", "Stretch", None),
+                ("cad/alter-scale.svg", "Scale", None),
+                ("cad/alter-array.svg", "Array", None),
+                ("cad/alter-mirror.svg", "Mirror", None),
+                ("cad/finish-paint.svg", "Paint: give faces a finish", None),
+            ],
+        ),
+        (
+            "Measure and view",
+            vec![
+                ("cad/measure-ruler.svg", "Distance measure", None),
+                ("cad/measure-protractor.svg", "Angle measure", None),
+                ("cad/measure-area.svg", "Area measure", None),
+                ("cad/isolate.svg", "Isolate: edit the selection alone, in its own tab", None),
+                ("cad/alter-properties.svg", "Alter properties", None),
+            ],
+        ),
+    ]
+}
+
+/// An icon button: greyed when it can't be used, framed when it is on.
+fn icon_button(ui: &mut egui::Ui, path: &str, size: f32, tip: &str, enabled: bool, on: bool) -> egui::Response {
+    let img = egui::Image::new(icon(path)).fit_to_exact_size(Vec2::splat(size));
+    let img = if enabled { img } else { img.tint(Color32::from_rgba_unmultiplied(170, 170, 170, 120)) };
+    let b = if on {
+        egui::Button::image(img)
+            .fill(Color32::from_rgb(58, 70, 88))
+            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(90, 130, 190)))
+    } else {
+        egui::Button::image(img).frame(false)
+    };
+    let r = ui.add_enabled(enabled, b);
+    let tip = t(tip).to_string();
+    if enabled {
+        r.on_hover_text(tip)
+    } else {
+        r.on_disabled_hover_text(format!("{tip}\n({})", t("not in this version yet")))
+    }
+}
+
+/// A framed group with its title in the frame's top line, as Gambas' Frame.
+fn group(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    egui::Frame::new()
+        .stroke(stroke)
+        .inner_margin(egui::Margin::symmetric(4, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if !title.is_empty() {
+                ui.vertical_centered(|ui| ui.label(t(title)));
+            }
+            add(ui);
+        });
+    ui.add_space(4.0);
+}
+
+impl App {
+    /// The theme: Gambas' dark one, orange for what is chosen.
+    pub(super) fn style(ctx: &egui::Context) {
+        let mut v = egui::Visuals::dark();
+        v.panel_fill = Color32::from_rgb(45, 45, 45);
+        v.window_fill = Color32::from_rgb(45, 45, 45);
+        v.extreme_bg_color = Color32::from_rgb(30, 30, 30);
+        v.selection.bg_fill = ORANGE;
+        v.selection.stroke = egui::Stroke::new(1.0, Color32::WHITE);
+        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(70, 70, 70);
+        ctx.set_visuals(v);
+        egui_extras::install_image_loaders(ctx);
+    }
+
+    /// `fMain`'s toolbar.
+    pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
+        let has = self.doc.is_some();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if icon_button(ui, "actions/document-new.svg", ICON, "New", true, false).clicked() {
+                self.ask_or(Pending::New);
+            }
+            // Open, with the recent files and the example project in its menu (Gambas' MenuButton)
+            let open = icon_button(ui, "actions/document-open.svg", ICON, "Open…", true, false);
+            if open.clicked() {
+                self.ask_or(Pending::Open(None));
+            }
+            open.context_menu(|ui| {
+                for r in self.settings.recent.clone() {
+                    if ui.button(r.to_string_lossy()).clicked() {
+                        self.ask_or(Pending::Open(Some(r)));
+                    }
+                }
+                if let Some(ex) = example_project() {
+                    ui.separator();
+                    if ui.button(t("Open example project")).clicked() {
+                        self.ask_or(Pending::Open(Some(ex)));
+                    }
+                }
+            });
+            if icon_button(ui, "actions/document-save.svg", ICON, "Save", has, false).clicked() {
+                self.save(None);
+            }
+            if icon_button(ui, "actions/document-save-as.svg", ICON, "Save as…", has, false).clicked() {
+                if let Some(p) = save_dialog(self.doc.as_ref().and_then(|d| d.path.as_deref())) {
+                    self.save(Some(p));
+                }
+            }
+            icon_button(ui, "actions/document-export.svg", ICON, "Export", false, false);
+            ui.separator();
+            // Preferences: here the language and the hover inspector
+            let cfg = icon_button(ui, "actions/configure.svg", ICON, "Preferences", true, false);
+            egui::Popup::menu(&cfg).show(|ui| {
+                ui.label(t("Language"));
+                if ui.radio(sumi_i18n::get() == sumi_i18n::Lang::Es, "Español").clicked() {
+                    sumi_i18n::set(sumi_i18n::Lang::Es);
+                    self.settings.language = "es".into();
+                    self.settings.save();
+                }
+                if ui.radio(sumi_i18n::get() == sumi_i18n::Lang::En, "English").clicked() {
+                    sumi_i18n::set(sumi_i18n::Lang::En);
+                    self.settings.language = "en".into();
+                    self.settings.save();
+                }
+                ui.separator();
+                ui.checkbox(&mut self.inspector, t("Hover inspector"));
+            });
+            ui.separator();
+            if icon_button(ui, "actions/zoom-fit-drawing.svg", ICON, "Zoom to view all drawing", has, false).clicked() {
+                self.fit();
+            }
+            ui.separator();
+            if icon_button(ui, "actions/edit-undo.svg", ICON, "Undo", self.history.can_undo(), false).clicked() {
+                self.undo(false);
+            }
+            if icon_button(ui, "actions/edit-redo.svg", ICON, "Redo", self.history.can_redo(), false).clicked() {
+                self.undo(true);
+            }
+            ui.separator();
+            icon_button(ui, "cad/set-levels.svg", ICON, "Layer table", false, false);
+            // the current layer and the dimension style, as Gambas shows them
+            let layer = self.doc.as_ref().map(|d| d.project.current.layer.clone()).unwrap_or_else(|| "0".into());
+            let r = ui.add_enabled(false, egui::Button::new(format!("     {layer}")).min_size(Vec2::new(220.0, 0.0)));
+            ui.painter().circle_filled(r.rect.left_center() + Vec2::new(12.0, 0.0), 5.0, Color32::WHITE);
+            ui.add_enabled(false, egui::Button::new("standard").min_size(Vec2::new(110.0, 0.0)));
+            icon_button(ui, "cad/set-dim.svg", ICON, "Dimension styles", false, false);
+            ui.separator();
+            icon_button(ui, "cad/bim-column.svg", ICON, "Sections", false, false);
+            icon_button(ui, "actions/help-about.svg", ICON, "About this program", false, false);
+            icon_button(ui, "actions/bug-report.svg", ICON, "Report a problem", false, false);
+        });
+    }
+
+    /// The main tabs' row.
+    pub(super) fn main_tabs(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            for (k, name) in MAIN_TABS.iter().enumerate() {
+                let on = self.main_tab == k;
+                let text = RichText::new(t(name)).color(if on { Color32::WHITE } else { ui.visuals().text_color() });
+                let b = egui::Button::new(text)
+                    .fill(if on { ORANGE } else { Color32::TRANSPARENT })
+                    .stroke(egui::Stroke::NONE)
+                    .corner_radius(0.0);
+                if ui.add(b).clicked() {
+                    self.main_tab = k;
+                }
+            }
+        });
+    }
+
+    /// `fModels`' left side: the tool groups.
+    pub(super) fn tool_groups(&mut self, ui: &mut egui::Ui) {
+        let plan = matches!(self.view, View::Plan(_));
+        let has = self.doc.is_some();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for (title, buttons) in groups() {
+                group(ui, title, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
+                        for (path, tip, act) in buttons {
+                            let (enabled, on) = match act {
+                                // drawing in the plans (PlanView.CanEdit); select and move anywhere
+                                Act::Tool(tool) => (
+                                    has && (plan || matches!(tool, Tool::Select | Tool::Move)),
+                                    self.tool == tool,
+                                ),
+                                Act::Delete => (!self.selection.is_empty(), false),
+                                Act::Mode(m) => (has, self.mode == m),
+                                Act::None => (false, false),
+                            };
+                            if icon_button(ui, path, TOOL_ICON, tip, enabled, on).clicked() {
+                                match act {
+                                    Act::Tool(tool) => {
+                                        self.tool = tool;
+                                        self.tool_points.clear();
+                                    }
+                                    Act::Delete => self.delete_selection(),
+                                    Act::Mode(m) => {
+                                        self.mode = m;
+                                        self.scene_dirty = true;
+                                    }
+                                    Act::None => {}
+                                }
+                            }
+                        }
+                    });
+                });
+            }
+        });
+    }
+
+    /// The bar over the view (`fModels.hbTop`): views, the shading mode, snaps, DYN, DXY, ORTHO and the coordinates.
+    pub(super) fn view_bar(&mut self, ui: &mut egui::Ui) {
+        let model = self.view == View::Model && self.doc.is_some();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            icon_button(ui, "cad/set-view-orthographic.svg", TOOL_ICON, "Toggle orthogonal / perspective", false, false);
+            for (k, path, tip) in [
+                ("top", "cad/view-top.svg", "Top view"),
+                ("bottom", "cad/view-bottom.svg", "Bottom view"),
+                ("left", "cad/view-left.svg", "Left view"),
+                ("right", "cad/view-right.svg", "Right view"),
+                ("front", "cad/view-front.svg", "Front view"),
+                ("back", "cad/view-back.svg", "Back view"),
+            ] {
+                // in a plan the views are refused (Gambas: only wireframe)
+                if icon_button(ui, path, TOOL_ICON, tip, model && k != "bottom", false).clicked() {
+                    self.standard_view(k);
+                }
+            }
+            // the shading mode, its menu as fModels.ShadingMenu
+            let (path, _) = mode_icon(self.mode);
+            let b = icon_button(ui, path, TOOL_ICON, "View mode", model, false);
+            // a text menu, as fModels.ShadingMenu
+            egui::Popup::menu(&b).show(|ui| {
+                for m in [Some(Mode::Wireframe), None, Some(Mode::XRay), Some(Mode::Shaded), None, Some(Mode::Textured)] {
+                    match m {
+                        Some(m) => {
+                            if ui.add(egui::Button::new(t(mode_icon(m).1)).selected(self.mode == m).frame(false)).clicked() {
+                                self.mode = m;
+                                self.scene_dirty = true;
+                            }
+                        }
+                        // hidden lines and shadows: not in this version yet
+                        None => {}
+                    }
+                }
+            });
+            ui.separator();
+            for (path, tip, on) in [
+                ("cad/snap-apparent_intersection.svg", "Snap apparent intersection", false),
+                ("cad/snap-center_point.svg", "Snap center", false),
+                ("cad/snap-end_point.svg", "Snap end point", true),
+                ("cad/snap-geometric_center.svg", "Snap apparent center", false),
+                ("cad/snap-insert.svg", "Snap insert point", false),
+                ("cad/snap-intersection.svg", "Snap intersection", false),
+                ("cad/snap-mid_point.svg", "Snap mid point", false),
+                ("cad/snap-nearest.svg", "Snap nearest", false),
+                ("cad/snap-node.svg", "Snap node", false),
+                ("cad/snap-perpendicular.svg", "Snap perpendicular", false),
+                ("cad/snap-quadrant.svg", "Snap quadrant", false),
+                ("cad/snap-tangent.svg", "Snap tangent", false),
+            ] {
+                // the end point snap is what the Rust tools do (ends, corners, nodes)
+                icon_button(ui, path, TOOL_ICON, tip, on, on);
+            }
+            ui.separator();
+            icon_button(ui, "actions/locks-dyn.svg", TOOL_ICON, "Dynamic input", false, false);
+            icon_button(ui, "actions/locks-dxy.svg", TOOL_ICON, "Dynamic XY", false, false);
+            if icon_button(ui, "cad/locks-ortho.svg", TOOL_ICON, "Ortho", true, self.ortho).clicked() {
+                self.ortho = !self.ortho;
+            }
+            if icon_button(ui, "cad/locks-grid.svg", TOOL_ICON, "Grid snap", true, self.grid_snap).clicked() {
+                self.grid_snap = !self.grid_snap;
+            }
+            ui.separator();
+            ui.label(t("Coords:"));
+            let c = self.cursor.unwrap_or_default();
+            for (k, v) in [c.x, c.y, c.z].into_iter().enumerate() {
+                if k > 0 {
+                    ui.label(";");
+                }
+                let mut s = format!("{v:.2}");
+                ui.add_enabled(false, egui::TextEdit::singleline(&mut s).desired_width(56.0));
+            }
+        });
+    }
+
+    /// Under the view (`fModels.hbModels`): the Model's button (3D) and one per floor.
+    pub(super) fn models_row(&mut self, ui: &mut egui::Ui) {
+        let Some(d) = &self.doc else { return };
+        let model = d.project.models.get(d.model).map(|m| m.name.clone()).unwrap_or_else(|| "Model1".into());
+        let plans = d.plans.clone();
+        egui::ScrollArea::horizontal().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui.selectable_label(self.view == View::Model, model).clicked() {
+                    self.set_view(View::Model);
+                }
+                ui.add_enabled(false, egui::Button::new("+").frame(false));
+                ui.label(t("Plans:"));
+                for (name, level) in plans {
+                    if ui.selectable_label(self.view == View::Plan(level), name).clicked() {
+                        self.set_view(View::Plan(level));
+                    }
+                }
+            });
+        });
+    }
+
+    /// The right side: Props, Layer and Parts, and the help text under them (`txtHelp`).
+    pub(super) fn side(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            for (k, name) in ["Props", "Layer", "Parts"].iter().enumerate() {
+                let on = self.side_tab == k;
+                let b = egui::Button::new(RichText::new(t(name)).color(if on { Color32::WHITE } else { ui.visuals().text_color() }))
+                    .fill(if on { ORANGE } else { Color32::TRANSPARENT })
+                    .stroke(egui::Stroke::NONE)
+                    .corner_radius(0.0);
+                if ui.add(b).clicked() {
+                    self.side_tab = k;
+                }
+            }
+        });
+        let help_h = 230.0;
+        let top_h = (ui.available_height() - help_h).max(120.0);
+        ui.allocate_ui(Vec2::new(ui.available_width(), top_h), |ui| {
+            ui.set_min_height(top_h);
+            match self.side_tab {
+                0 => {
+                    egui::ScrollArea::vertical().id_salt("props").show(ui, |ui| {
+                        self.tool_options(ui);
+                        self.properties(ui);
+                    });
+                }
+                1 => self.layers(ui),
+                _ => {
+                    if let Some(d) = &self.doc {
+                        if crate::parts::panel(ui, d, &mut self.vis) {
+                            self.scene_dirty = true;
+                        }
+                    }
+                }
+            }
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().id_salt("help").show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for line in self.help_lines() {
+                ui.label(line);
+            }
+        });
+    }
+
+    /// The layers (the Layer tab): the ordinary ones, with the parts kept in Parts.
+    fn layers(&mut self, ui: &mut egui::Ui) {
+        let Some(d) = &self.doc else { return };
+        egui::ScrollArea::vertical().id_salt("layers").show(ui, |ui| {
+            egui::Grid::new("layers").striped(true).show(ui, |ui| {
+                for l in &d.project.layers {
+                    if l.name.contains('/') {
+                        continue;
+                    }
+                    let c = sumi_geom::builder::rgb(l.colour);
+                    let col = Color32::from_rgb((c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8);
+                    ui.label(RichText::new("■").color(col));
+                    ui.label(&l.name);
+                    ui.label(if l.visible { t("Visible") } else { t("Hidden") });
+                    ui.end_row();
+                }
+            });
+        });
+    }
+
+    /// The help text (Gambas' `txtHelp`): where the view is, what is selected, what the tool asks.
+    fn help_lines(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        let Some(d) = &self.doc else {
+            v.push(t("No project open").to_string());
+            v.push(t("Open a project with File > Open, or the example project.").to_string());
+            return v;
+        };
+        let where_ = match self.view {
+            View::Model => tf("3D view. {0} entities.", &[&d.entities().len()]),
+            View::Plan(l) => tf("Plan {0}. {1} entities shown.", &[&d.levels.get(l).map(|x| x.name.as_str()).unwrap_or(""), &self.shown_count]),
+        };
+        v.push(where_);
+        v.push(match self.selection.len() {
+            0 => t("Nothing selected.").to_string(),
+            n => tf("{0} selected", &[&n]),
+        });
+        v.push(String::new());
+        let prompt = self.tool.prompt(self.tool_points.len());
+        if prompt.is_empty() {
+            v.push(t("Ready.").to_string());
+        } else {
+            v.push(t(prompt).to_string());
+        }
+        if !self.status.is_empty() {
+            v.push(self.status.clone());
+        }
+        v.push(String::new());
+        v.push(t("Click a tool, or type its name and press Enter.").to_string());
+        v.push(String::new());
+        v.push(t("Left click on an entity: select it. Ctrl adds, Shift removes.").to_string());
+        v.push(t("Click on nothing, then click again: a window. To the right it takes what is inside, to the left also what it crosses.").to_string());
+        v.push(t(if matches!(self.view, View::Plan(_)) {
+            "Drag: pan · wheel: zoom"
+        } else {
+            "Left drag: orbit · right or middle drag: pan · wheel: zoom"
+        })
+        .to_string());
+        v
+    }
+
+    /// The tabs not in this version yet, and the Building tab's table of floors (read only for now).
+    pub(super) fn other_tab(&mut self, ui: &mut egui::Ui) {
+        let name = MAIN_TABS[self.main_tab];
+        if name == "Building" {
+            if let Some(d) = &self.doc {
+                ui.label(t("The floors of the building, the highest first. Each one goes from its elevation to the top of its columns, which hold the beams and the slab above. Click a cell to change it."));
+                ui.add_space(6.0);
+                egui::Frame::new().stroke(ui.visuals().widgets.noninteractive.bg_stroke).show(ui, |ui| {
+                    egui::Grid::new("floors").striped(true).min_col_width(130.0).show(ui, |ui| {
+                        for h in ["Floor", "Kind", "Storeys", "Height, down (m)", "Elevation (m)", "Its columns start at (m)"] {
+                            ui.strong(t(h));
+                        }
+                        ui.end_row();
+                        let p = &d.project;
+                        let mut floors: Vec<(String, String, usize, f64, f64)> = Vec::new();
+                        for f in &p.floors {
+                            let lv: Vec<&sumi_file::model::Level> = p.levels.iter().filter(|l| f.levels.contains(&l.name)).collect();
+                            if let Some(first) = lv.iter().min_by(|a, b| a.elevation.total_cmp(&b.elevation)) {
+                                floors.push((f.name.clone(), f.kind.clone(), lv.len(), first.height, first.elevation));
+                            }
+                        }
+                        if floors.is_empty() {
+                            floors = p.levels.iter().map(|l| (l.name.clone(), "floor".into(), 1, l.height, l.elevation)).collect();
+                        }
+                        floors.sort_by(|a, b| b.4.total_cmp(&a.4));
+                        for (name, kind, n, h, e) in floors {
+                            ui.label(name);
+                            ui.label(t(&kind));
+                            ui.label(n.to_string());
+                            ui.label(fmt(h));
+                            ui.label(fmt(e));
+                            ui.label(fmt(e - h));
+                            ui.end_row();
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    for (path, label) in [
+                        ("actions/list-add.svg", "Add floor"),
+                        ("cad/bim-column.svg", "Export to Estru3D"),
+                        ("", "Separate storeys"),
+                        ("cad/alter-delete.svg", "Delete"),
+                    ] {
+                        let b = if path.is_empty() {
+                            egui::Button::new(t(label))
+                        } else {
+                            egui::Button::image_and_text(egui::Image::new(icon(path)).fit_to_exact_size(Vec2::splat(16.0)), t(label))
+                        };
+                        ui.add_enabled(false, b).on_disabled_hover_text(t("not in this version yet"));
+                    }
+                });
+                return;
+            }
+        }
+        ui.add_space(20.0);
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(t(name)).heading());
+            ui.label(t("This tab is not in the Rust version yet: use the Gambas program for it."));
+        });
+    }
+}
+
+fn fmt(v: f64) -> String {
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.into() }
+}
+
+fn mode_icon(m: Mode) -> (&'static str, &'static str) {
+    match m {
+        Mode::Wireframe => ("cad/view-wireframe.svg", "Wireframe: only the edges"),
+        Mode::XRay => ("cad/view-xray.svg", "X-ray: see-through faces, to see what is inside"),
+        Mode::Shaded => ("cad/view-colours.svg", "Colours: solid faces in their colours, lit by the sun"),
+        Mode::Textured => ("cad/view-textures.svg", "Textures: the materials' textures"),
+    }
+}

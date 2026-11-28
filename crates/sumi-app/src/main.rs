@@ -5,6 +5,7 @@
 mod app;
 mod camera;
 mod doc;
+mod icons;
 mod parts;
 mod render;
 mod tools;

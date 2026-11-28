@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- sumi-e: the Paint tool (give faces a finish): a paint roller over a painted face -->
+<svg width="48" height="48" viewBox="0 0 48 48" version="1.1" xmlns="http://www.w3.org/2000/svg">
+  <path d="M 4,44 L 14,30 L 44,30 L 34,44 Z" style="fill:#ffda24;stroke:#333333;stroke-width:1.2" />
+  <rect x="10" y="5" width="26" height="9" rx="2" style="fill:#ffffff;stroke:#333333;stroke-width:1.6" />
+  <path d="M 36,9.5 L 41,9.5 L 41,19 L 24,19 L 24,24" style="fill:none;stroke:#333333;stroke-width:1.6;stroke-linejoin:round" />
+  <rect x="21.5" y="24" width="5" height="12" rx="1" style="fill:#c80000;stroke:#333333;stroke-width:1.2" />
+</svg>
