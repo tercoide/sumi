@@ -483,3 +483,117 @@ pub fn snap_points(d: &Doc, level: usize) -> Vec<DVec3> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base() -> Option<Doc> {
+        let p = crate::app::config_dir()?.join("base/base.designer-proj");
+        p.exists().then(|| Doc::open(&p).unwrap())
+    }
+
+    #[test]
+    fn draw_undo_redo_move_delete() {
+        let Some(mut d) = base() else { return };
+        let mut h = History::default();
+        let n0 = d.entities().len();
+        let level = d.levels.iter().position(|l| l.name == "Level 1").unwrap();
+        let y = d.levels[level].elevation;
+
+        // a column takes the node of the level below and makes the one on top
+        let col = column(&mut d, level, DVec3::new(20.0, 0.0, 20.0));
+        assert_eq!(col.iter().filter(|e| e.entity == "NODE").count(), 2);
+        let idx = append(&mut d, &mut h, col);
+        let c = d.entities()[*idx.last().unwrap()].clone();
+        let pts: Vec<[f64; 3]> = c.points().collect();
+        assert_eq!((pts[0][1], pts[1][1]), (d.levels[level - 1].elevation, y));
+        let Some(ElementData::Member(m)) = c.element() else {
+            panic!()
+        };
+        assert!(!m.node_i.is_empty() && !m.node_j.is_empty() && m.hang == 0);
+
+        // a beam from the column's head shares its node
+        let b = beam(
+            &mut d,
+            level,
+            DVec3::new(20.0, 0.0, 20.0),
+            DVec3::new(25.0, 0.0, 20.0),
+        );
+        assert_eq!(b.iter().filter(|e| e.entity == "NODE").count(), 1);
+        let Some(ElementData::Member(bm)) = b.last().unwrap().element() else {
+            panic!()
+        };
+        assert_eq!(bm.node_i, m.node_j);
+        append(&mut d, &mut h, b);
+
+        // a slab: four corners, four nodes (two shared)
+        let s = slab(
+            &mut d,
+            level,
+            DVec3::new(20.0, 0.0, 20.0),
+            DVec3::new(25.0, 0.0, 24.0),
+            "H21",
+            0.15,
+        );
+        assert_eq!(s.iter().filter(|e| e.entity == "NODE").count(), 2);
+        append(&mut d, &mut h, s);
+
+        let w = wall(
+            &mut d,
+            level,
+            DVec3::new(20.0, 0.0, 20.0),
+            DVec3::new(25.0, 0.0, 20.0),
+        );
+        let wi = append(&mut d, &mut h, w);
+        assert!(d.by_entity[wi[0]].is_some(), "the wall has geometry");
+        let n1 = d.entities().len();
+        assert_eq!(n1, n0 + 3 + 2 + 3 + 1);
+
+        // move the wall 1 m along x
+        translate(&mut d, &mut h, &wi, DVec3::X);
+        assert_eq!(d.entities()[wi[0]].pts[0], 21.0);
+        // undo the move, the wall, the slab
+        assert!(h.undo(&mut d) && h.undo(&mut d) && h.undo(&mut d));
+        assert_eq!(d.entities().len(), n0 + 5);
+        assert!(h.redo(&mut d));
+        assert_eq!(d.entities().len(), n0 + 8);
+
+        // delete the beam and the slab, then undo
+        let del: Vec<usize> = d
+            .entities()
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.entity == "SLAB" || e.entity == "BEAM")
+            .map(|(i, _)| i)
+            .skip(0)
+            .collect();
+        let before = d.entities().len();
+        delete(&mut d, &mut h, del.clone());
+        assert_eq!(d.entities().len(), before - del.len());
+        h.undo(&mut d);
+        assert_eq!(d.entities().len(), before);
+        // ids are unique
+        let mut ids: Vec<&str> = d.entities().iter().map(|e| e.id.as_str()).collect();
+        ids.sort();
+        let len = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), len);
+        // every item points at its entity
+        for (k, it) in d.items.iter().enumerate() {
+            assert_eq!(d.by_entity[it.entity], Some(k));
+        }
+        // and it saves and reads back
+        let out = std::env::temp_dir().join(format!(
+            "sumi-app-test-{}.designer-proj",
+            std::process::id()
+        ));
+        sumi_file::save(&out, &d.project).unwrap();
+        let back = Doc::open(&out).unwrap();
+        assert_eq!(back.entities().len(), d.entities().len());
+        if let Ok(keep) = std::env::var("SUMI_KEEP_TEST_FILE") {
+            std::fs::copy(&out, keep).unwrap();
+        }
+        let _ = std::fs::remove_file(out);
+    }
+}

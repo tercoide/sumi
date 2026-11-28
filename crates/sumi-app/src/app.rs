@@ -245,7 +245,10 @@ impl App {
                 }
             }
             View::Plan(l) => {
-                if let Some((lo, hi)) = d.bounds(|i| i.level == Some(l)) {
+                if let Some((lo, hi)) = d
+                    .bounds(|i| i.level == Some(l) && !i.is_2d)
+                    .or_else(|| d.bounds(|i| i.level == Some(l)))
+                {
                     self.plans.entry(l).or_default().fit(lo, hi, aspect);
                 }
             }
@@ -312,9 +315,25 @@ impl App {
             (tris, lines)
         }
         let item_of = |e: usize| d.by_entity.get(e).copied().flatten().map(|k| &d.items[k]);
+        let plan = matches!(self.view, View::Plan(_));
         let scene = self.scene_dirty.then(|| {
             let shown: Vec<&sumi_geom::Item> = d.items.iter().filter(|i| self.shown(i)).collect();
-            (shown.len(), collect(shown.into_iter()))
+            let (mut tris, mut lines) = (Vec::new(), Vec::new());
+            for it in &shown {
+                // plans: walls by their type's colour, columns opaque, beams and slabs fainter (set3)
+                let colour = if plan { plan_colour(d, it) } else { None };
+                match colour {
+                    Some(c) => tris.extend(
+                        it.geo
+                            .tris
+                            .iter()
+                            .map(|v| GpuVertex::from(&sumi_geom::Vertex { color: c, ..*v })),
+                    ),
+                    None => tris.extend(it.geo.tris.iter().map(GpuVertex::from)),
+                }
+                lines.extend(it.geo.lines.iter().map(GpuVertex::from));
+            }
+            (shown.len(), (tris, lines))
         });
         let sel = self
             .selection_dirty
@@ -1116,6 +1135,48 @@ impl App {
                 });
             });
         }
+    }
+}
+
+/// `Walls.Palette`: the plans' automatic wall colours, one per type in the table's order.
+const PALETTE: [i64; 12] = [
+    0xD75F37, 0x468CDC, 0x5AB46E, 0xB45AC8, 0xE6B432, 0x32B4B4, 0xDC5A8C, 0x8C6E50, 0x6E78A0,
+    0xA0B43C, 0xE6826E, 0x3C6EB4,
+];
+
+/// An element's colour in a plan (`Walls.ColourOf`, `BIMEntityBase.PlanShade`).
+fn plan_colour(d: &Doc, it: &sumi_geom::Item) -> Option<[f32; 4]> {
+    let bg = BACKGROUND;
+    let mix = |c: [f32; 3], k: f32| {
+        Some([
+            c[0] * k + bg[0] * (1.0 - k),
+            c[1] * k + bg[1] * (1.0 - k),
+            c[2] * k + bg[2] * (1.0 - k),
+            1.0,
+        ])
+    };
+    match it.gender.as_str() {
+        "WALL" => {
+            let e = &d.entities()[it.entity];
+            let ty = match e.element() {
+                Some(sumi_file::ElementData::Wall(w)) => w.type_name,
+                _ => String::new(),
+            };
+            let types = &d.project.wall_types;
+            let k = types.iter().position(|t| t.name == ty);
+            let own = k
+                .and_then(|k| types[k].extra.get("Colour"))
+                .and_then(|v| v.as_i64())
+                .filter(|c| *c >= 0);
+            let c = own.unwrap_or(PALETTE[k.unwrap_or(0) % PALETTE.len()]);
+            let c = sumi_geom::builder::rgb(c);
+            Some(c)
+        }
+        "COLUMN" | "SHEARWALL" => Some([0.82, 0.82, 0.84, 1.0]),
+        "BEAM" => mix([0.7, 0.7, 0.72], 0.5),
+        "SLAB" => mix([0.55, 0.56, 0.6], 0.35),
+        "FOOTING" | "STRIPFOOTING" => mix([0.6, 0.6, 0.62], 0.5),
+        _ => None,
     }
 }
 
