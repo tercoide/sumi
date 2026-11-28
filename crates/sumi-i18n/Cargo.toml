@@ -1,0 +1,9 @@
+[package]
+name = "sumi-i18n"
+description = "sumi-designer translations (Spanish by default, English)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]

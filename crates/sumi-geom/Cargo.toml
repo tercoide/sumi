@@ -1,0 +1,13 @@
+[package]
+name = "sumi-geom"
+description = "Meshes of a sumi-designer project's elements, for drawing and picking"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+sumi-file = { path = "../sumi-file" }
+glam.workspace = true
+delaunator.workspace = true
+serde_json.workspace = true

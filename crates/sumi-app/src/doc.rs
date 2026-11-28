@@ -1,0 +1,336 @@
+//! The open design: the project, its geometry and what the views need of its levels and floors.
+
+use std::path::{Path, PathBuf};
+
+use glam::DVec3;
+use sumi_file::{Entity, Project};
+use sumi_geom::{Ctx, Item};
+
+pub struct Level {
+    pub name: String,
+    pub elevation: f64,
+}
+
+pub struct Doc {
+    pub project: Project,
+    pub path: Option<PathBuf>,
+    /// The main Model's index in `project.models`.
+    pub model: usize,
+    /// One per drawn entity of the main Model; `by_entity[i]` is the item of entity i.
+    pub items: Vec<Item>,
+    pub by_entity: Vec<Option<usize>>,
+    /// Items by id without the storey of a repeated floor's copy (`id~k` -> id).
+    pub by_base_id: std::collections::HashMap<String, Vec<usize>>,
+    /// Sorted by elevation (the index `Item::level` uses).
+    pub levels: Vec<Level>,
+    /// The plans: one per floor, bottom up, by the floor's first level (index in `levels`).
+    pub plans: Vec<(String, usize)>,
+    pub dirty: bool,
+    /// The file's version (for the newer-file warning).
+    pub version: i64,
+    /// A package's working folder, where it was opened with its files (`ProjectPack.WorkFolder`).
+    pub work_dir: Option<PathBuf>,
+    /// The textures it can draw: the design's, then the libraries' it doesn't have (`Materials.TextureNamed`);
+    /// texture id k is `looks[k - 1]`.
+    pub looks: Vec<sumi_file::pack::TextureLook>,
+    pub texture_ids: std::collections::HashMap<String, u32>,
+}
+
+impl Doc {
+    /// Opens a project; a package is unpacked into `work_root/<name>` first (as Gambas does), so its maps and
+    /// mesh files are there to be found and packed again.
+    pub fn open(path: &Path, work_root: Option<&Path>) -> sumi_file::Result<Doc> {
+        let mut work_dir = None;
+        let (project, info) = match (sumi_file::Kind::of(path), work_root) {
+            (sumi_file::Kind::Pack, Some(root)) => {
+                let stem = path.file_stem().unwrap_or_default();
+                let dir = root.join(stem);
+                let inner = sumi_file::io::unpack(path, &dir)?;
+                work_dir = Some(dir);
+                sumi_file::load(&inner)?
+            }
+            _ => sumi_file::load(path)?,
+        };
+        let mut d = Doc::from_project(project);
+        d.path = Some(path.to_path_buf());
+        d.version = info.version;
+        d.work_dir = work_dir;
+        Ok(d)
+    }
+
+    /// Where the files the design names are looked for first.
+    pub fn project_dir(&self) -> Option<PathBuf> {
+        self.work_dir
+            .clone()
+            .or_else(|| self.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)))
+    }
+
+    pub fn new_empty() -> Doc {
+        let mut p = Project {
+            format: sumi_file::FILE_FORMAT.into(),
+            version: sumi_file::FILE_VERSION,
+            ..Default::default()
+        };
+        p.levels.push(sumi_file::model::Level {
+            id: "21".into(),
+            name: "Level 0".into(),
+            elevation: 0.0,
+            height: 1.0,
+            extra: Default::default(),
+        });
+        p.models.push(sumi_file::Model {
+            id: "4001".into(),
+            name: "Model1".into(),
+            ..Default::default()
+        });
+        Doc::from_project(p)
+    }
+
+    pub fn from_project(mut project: Project) -> Doc {
+        if project.models.is_empty() {
+            project.models.push(sumi_file::Model {
+                id: "4001".into(),
+                name: "Model1".into(),
+                ..Default::default()
+            });
+        }
+        let model = project
+            .models
+            .iter()
+            .position(|m| !m.is_auxiliar)
+            .unwrap_or(0);
+        let mut levels: Vec<Level> = project
+            .levels
+            .iter()
+            .map(|l| Level {
+                name: l.name.clone(),
+                elevation: l.elevation,
+            })
+            .collect();
+        levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
+        let mut plans: Vec<(String, usize)> = Vec::new();
+        for f in &project.floors {
+            if let Some(first) = f.levels.first() {
+                if let Some(i) = levels.iter().position(|l| &l.name == first) {
+                    plans.push((f.name.clone(), i));
+                }
+            }
+        }
+        if plans.is_empty() {
+            plans = levels
+                .iter()
+                .enumerate()
+                .map(|(i, l)| (l.name.clone(), i))
+                .collect();
+        }
+        plans.sort_by_key(|p| p.1);
+        let mut d = Doc {
+            project,
+            path: None,
+            model,
+            items: vec![],
+            by_entity: vec![],
+            by_base_id: Default::default(),
+            levels,
+            plans,
+            dirty: false,
+            version: sumi_file::FILE_VERSION,
+            work_dir: None,
+            looks: Vec::new(),
+            texture_ids: Default::default(),
+        };
+        d.rebuild_all();
+        d
+    }
+
+    pub fn entities(&self) -> &[Entity] {
+        &self.project.models[self.model].entities
+    }
+
+    pub fn entities_mut(&mut self) -> &mut Vec<Entity> {
+        &mut self.project.models[self.model].entities
+    }
+
+    /// Finds the textures it can draw and builds its geometry again with them.
+    pub fn set_textures(&mut self, places: &sumi_file::pack::Places) {
+        let dir = self.project_dir();
+        self.looks.clear();
+        self.texture_ids.clear();
+        let add = |look: sumi_file::pack::TextureLook, ids: &mut std::collections::HashMap<String, u32>, looks: &mut Vec<_>| {
+            if look.name.is_empty() || ids.contains_key(&look.name) {
+                return;
+            }
+            looks.push(look.clone());
+            ids.insert(look.name, looks.len() as u32);
+        };
+        for t in &self.project.textures {
+            let l = sumi_file::pack::texture_look(t, None, dir.as_deref(), places);
+            add(l, &mut self.texture_ids, &mut self.looks);
+        }
+        for (t, folder) in sumi_file::pack::library_textures(places) {
+            let l = sumi_file::pack::texture_look(&t, Some(&folder), dir.as_deref(), places);
+            add(l, &mut self.texture_ids, &mut self.looks);
+        }
+        self.looks.truncate(crate::render::MAX_TEXTURES);
+        self.texture_ids.retain(|_, k| (*k as usize) <= crate::render::MAX_TEXTURES);
+        self.rebuild_all();
+    }
+
+
+    /// The texture ids its geometry uses.
+    pub fn used_textures(&self) -> std::collections::BTreeSet<u32> {
+        self.items.iter().flat_map(|i| i.geo.tris.iter().map(|v| v.tex)).filter(|t| *t > 0).collect()
+    }
+
+    pub fn rebuild_all(&mut self) {
+        let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
+        let ents = &self.project.models[self.model].entities;
+        self.items = ents
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| sumi_geom::build_entity(&ctx, i, e))
+            .collect();
+        self.by_entity = vec![None; ents.len()];
+        for (k, it) in self.items.iter().enumerate() {
+            self.by_entity[it.entity] = Some(k);
+        }
+        self.index_ids();
+    }
+
+    /// Rebuilds the items of some entities (changed in place or appended).
+    /// Walls are rebuilt too when a beam, slab, column or wall changed: their steps and cuts follow them.
+    pub fn rebuild_some(&mut self, which: &[usize]) {
+        let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
+        let ents = &self.project.models[self.model].entities;
+        self.by_entity.resize(ents.len(), None);
+        let structural = |g: &str| matches!(g, "BEAM" | "SLAB" | "COLUMN" | "WALL");
+        let touched_structure = which.iter().any(|&i| {
+            ents.get(i).is_none_or(|e| structural(&e.entity))
+                || self.by_entity.get(i).copied().flatten().is_some_and(|k| structural(&self.items[k].gender))
+        });
+        let mut which = which.to_vec();
+        if touched_structure {
+            which.extend(
+                ents.iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.entity == "WALL")
+                    .map(|(i, _)| i),
+            );
+            which.sort_unstable();
+            which.dedup();
+        }
+        for i in which {
+            let Some(e) = ents.get(i) else { continue };
+            let item = sumi_geom::build_entity(&ctx, i, e);
+            match (self.by_entity[i], item) {
+                (Some(k), Some(it)) => self.items[k] = it,
+                (None, Some(it)) => {
+                    self.by_entity[i] = Some(self.items.len());
+                    self.items.push(it);
+                }
+                (Some(k), None) => {
+                    // keep the slot, empty: indices of the others stay
+                    self.items[k].geo = Default::default();
+                }
+                (None, None) => {}
+            }
+        }
+        self.index_ids();
+    }
+
+    fn index_ids(&mut self) {
+        self.by_base_id.clear();
+        for (k, it) in self.items.iter().enumerate() {
+            let base = it.id.split('~').next().unwrap_or("").to_string();
+            self.by_base_id.entry(base).or_default().push(k);
+        }
+    }
+
+    /// Each room's name and the middle of what it holds on a storey (`Rooms.Center`, `OnLevel`), with its copies
+    /// on repeated floors.
+    pub fn room_labels(&self, level: usize) -> Vec<(String, DVec3)> {
+        let mut out = Vec::new();
+        for r in &self.project.rooms {
+            let mut lo = DVec3::splat(f64::MAX);
+            let mut hi = DVec3::splat(f64::MIN);
+            for m in &r.members {
+                for &k in self.by_base_id.get(m.as_str()).into_iter().flatten() {
+                    let it = &self.items[k];
+                    if it.level == Some(level) {
+                        lo = lo.min(it.lo);
+                        hi = hi.max(it.hi);
+                    }
+                }
+            }
+            if lo.x <= hi.x {
+                out.push((r.name.clone(), (lo + hi) / 2.0));
+            }
+        }
+        out
+    }
+
+    pub fn bounds(&self, which: impl Fn(&Item) -> bool) -> Option<(DVec3, DVec3)> {
+        let mut it = self.items.iter().filter(|i| which(i));
+        let first = it.next()?;
+        let (mut lo, mut hi) = (first.lo, first.hi);
+        for i in it {
+            lo = lo.min(i.lo);
+            hi = hi.max(i.hi);
+        }
+        Some((lo, hi))
+    }
+
+    pub fn title(&self) -> String {
+        let name = self
+            .path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "—".into());
+        format!(
+            "{}{} — sumi-designer",
+            if self.dirty { "*" } else { "" },
+            name
+        )
+    }
+
+    /// A new handle, as `Design.HandSeed`: one more than every id in the file.
+    pub fn new_id(&mut self) -> String {
+        let seed = self
+            .project
+            .drawing
+            .get("HandSeed")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let max = self
+            .project
+            .models
+            .iter()
+            .flat_map(|m| m.entities.iter())
+            .filter_map(|e| {
+                i64::from_str_radix(e.id.split(['~', ':']).next().unwrap_or(""), 16).ok()
+            })
+            .max()
+            .unwrap_or(0x4000);
+        let id = seed.max(max + 1);
+        self.project
+            .drawing
+            .insert("HandSeed".into(), (id + 1).into());
+        format!("{id:X}")
+    }
+
+    /// The cut of a plan (`cadWall.PlanCut`: 1 m over the level).
+    pub fn plan_cut(&self, level: usize) -> f64 {
+        self.levels
+            .get(level)
+            .map(|l| l.elevation + 1.0)
+            .unwrap_or(1.0)
+    }
+}
+
+/// The geometry's context: the Model's tables and elements, and the texture ids.
+fn make_ctx<'a>(p: &'a Project, model: usize, ids: &std::collections::HashMap<String, u32>) -> Ctx<'a> {
+    let mut c = Ctx::with_entities(p, &p.models[model].entities);
+    c.texture_ids = ids.clone();
+    c
+}
