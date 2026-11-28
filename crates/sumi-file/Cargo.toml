@@ -1,0 +1,14 @@
+[package]
+name = "sumi-file"
+description = "sumi-designer project files: .designer-proj, .designer-projz, .designer-projx, .sumi-proj, .gcd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+flate2.workspace = true
+tar.workspace = true
+thiserror.workspace = true
