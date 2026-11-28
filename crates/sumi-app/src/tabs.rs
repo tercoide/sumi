@@ -33,7 +33,7 @@ impl App {
     pub(super) fn data_tab(&mut self, ui: &mut egui::Ui, name: &str) -> bool {
         let Some(d) = &self.doc else { return false };
         let tables: Vec<(&str, Table)> = match name {
-            "Walls" => vec![("The walls of this building. Double click one to see it in the model.", self.walls_table())],
+            "Walls" => vec![("The walls of this building. Double click one to edit it.", self.walls_table())],
             "Slabs" => vec![
                 ("The slabs of this building. Double click one to see it in the model.", self.slabs_table()),
                 ("Floor types: what goes on top of a slab and under it.", floor_types_table(d)),
@@ -80,7 +80,13 @@ impl App {
             ui.add_space(6.0);
         }
         if let Some(i) = show {
-            self.show_in_model(i);
+            // a wall opens its editor (fWalls), the rest are shown in the model
+            let wall = self.doc.as_ref().and_then(|d| d.entities().get(i)).is_some_and(|e| e.entity == "WALL");
+            if wall {
+                self.edit_wall(i);
+            } else {
+                self.show_in_model(i);
+            }
         }
         true
     }

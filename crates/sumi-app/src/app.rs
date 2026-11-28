@@ -48,6 +48,8 @@ pub struct App {
     /// The main tab (`fMain.tabMain`: Models, Building...) and the right side's (Props, Layer, Parts)
     main_tab: usize,
     side_tab: usize,
+    /// The wall editor, while open
+    wall_edit: Option<wall_edit::WallEdit>,
     /// A selection window being drawn: where its first click was (screen).
     window: Option<egui::Pos2>,
     hover: Option<usize>,
@@ -84,6 +86,8 @@ pub struct App {
 mod shell;
 #[path = "tabs.rs"]
 mod tabs;
+#[path = "wall_edit.rs"]
+mod wall_edit;
 pub use shell::ORANGE;
 
 impl App {
@@ -105,6 +109,7 @@ impl App {
             selection_dirty: true,
             main_tab: 0,
             side_tab: 2,
+            wall_edit: None,
             window: None,
             hover: None,
             hover_dirty: true,
@@ -773,7 +778,12 @@ impl App {
             1 => {
                 let i = self.selection[0];
                 let e = &d.entities()[i];
+                let wall = e.entity == "WALL";
                 entity_grid(ui, d, e, 0);
+                if wall && ui.button(t("Edit wall")).clicked() {
+                    self.edit_wall(i);
+                    return;
+                }
                 self.data_editor(ui, i);
             }
             n => {
@@ -1178,6 +1188,7 @@ impl eframe::App for App {
         if self.main_tab != 0 {
             egui::CentralPanel::default().show(ui, |ui| self.other_tab(ui));
             self.modals(&ctx);
+            self.wall_editor(&ctx);
             return;
         }
         egui::Panel::left("tools")
@@ -1194,6 +1205,7 @@ impl eframe::App for App {
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.central(ui, frame));
         self.modals(&ctx);
+        self.wall_editor(&ctx);
     }
 }
 
