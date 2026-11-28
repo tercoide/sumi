@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/sumi-file", "crates/sumi-cli"]
+members = ["crates/sumi-file", "crates/sumi-cli", "crates/sumi-i18n", "crates/sumi-geom", "crates/sumi-app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,3 +14,6 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 flate2 = "1"
 tar = "0.4"
 thiserror = "2"
+glam = { version = "0.30", features = ["bytemuck"] }
+delaunator = "1"
+bytemuck = { version = "1", features = ["derive"] }

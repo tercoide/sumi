@@ -1,0 +1,943 @@
+//! One builder per entity class.
+
+use glam::{DVec2, DVec3};
+use sumi_file::data::*;
+use sumi_file::{ElementData, Entity};
+
+use crate::builder::{darker, ear_clip, rgb, Geo};
+use crate::Ctx;
+
+const EDGE: [f32; 4] = [0.12, 0.12, 0.12, 1.0];
+
+/// The 2D entities: references for the plans, hidden in 3D (`designer.Is2D`).
+pub fn is_reference(gender: &str) -> bool {
+    matches!(
+        gender,
+        "LINE"
+            | "CIRCLE"
+            | "ARC"
+            | "ELLIPSE"
+            | "SPLINE"
+            | "POLYLINE"
+            | "LWPOLYLINE"
+            | "RECTANGLE"
+            | "POLYGON"
+            | "POINT"
+            | "TEXT"
+    ) || gender.contains("DIMENSION")
+}
+
+pub fn build(ctx: &Ctx, e: &Entity) -> Geo {
+    let pts: Vec<DVec3> = e.points().map(DVec3::from).collect();
+    let mut g = Geo::default();
+    match e.element() {
+        Some(ElementData::Member(d)) => member(ctx, &mut g, e, &pts, &d),
+        Some(ElementData::Slab(d)) => slab(ctx, &mut g, &pts, &d),
+        Some(ElementData::Wall(d)) => wall(ctx, &mut g, &pts, &d),
+        Some(ElementData::Node(d)) => node(&mut g, &pts, &d),
+        Some(ElementData::Footing(d)) => footing(ctx, &mut g, &pts, &d),
+        Some(ElementData::ShearWall(d)) => shear_wall(ctx, &mut g, &pts, &d),
+        Some(ElementData::StripFooting(d)) => strip_footing(ctx, &mut g, &pts, &d),
+        Some(ElementData::Stair(d)) => stair(ctx, &mut g, &pts, &d),
+        Some(ElementData::PlumbFix(d)) => plumb_fix(&mut g, &pts, &d),
+        Some(ElementData::ElecBox(d)) => elec_box(&mut g, &pts, &d),
+        Some(ElementData::Duct(d)) => duct(&mut g, &pts, &d),
+        Some(ElementData::Pipe(d)) => g.tube(
+            &pts,
+            mm(d.diameter, 20.0),
+            mm(d.diameter, 20.0),
+            pipe_colour(&d.system),
+        ),
+        Some(ElementData::Conduit(d)) => {
+            let w = mm(d.diameter, 20.0);
+            g.tube(&pts, w, w, conduit_colour(&d.system))
+        }
+        Some(ElementData::AirDuct(d)) => {
+            let w = if d.width > 0.0 { d.width } else { 0.3 };
+            let h = if d.shape == "round" {
+                w
+            } else if d.height > 0.0 {
+                d.height
+            } else {
+                0.2
+            };
+            g.tube(&pts, w, h, [0.72, 0.78, 0.82, 1.0])
+        }
+        Some(ElementData::Lift(d)) => lift(ctx, &mut g, &pts, &d),
+        Some(ElementData::Terrain(_)) => terrain(&mut g, &pts),
+        None => drawing(&mut g, e, &pts),
+    }
+    g
+}
+
+fn mm(d: f64, default: f64) -> f64 {
+    (if d > 0.0 { d } else { default }) / 1000.0
+}
+
+fn pipe_colour(system: &str) -> [f32; 4] {
+    match system {
+        "hot" => [0.85, 0.2, 0.15, 1.0],
+        "drain" => [0.55, 0.38, 0.22, 1.0],
+        _ => [0.2, 0.4, 0.9, 1.0],
+    }
+}
+
+/// Conduits by system (`LowCurrent.ColorOf` and the HVAC lines).
+pub fn conduit_colour(system: &str) -> [f32; 4] {
+    match system {
+        "power" | "" => [0.95, 0.75, 0.1, 1.0],
+        "refrigerant" => [0.75, 0.45, 0.2, 1.0],
+        "condensate" => [0.5, 0.7, 0.9, 1.0],
+        "heating" => [0.9, 0.3, 0.2, 1.0],
+        "alarm" => [0.85, 0.2, 0.2, 1.0],
+        "fire" => [0.95, 0.35, 0.1, 1.0],
+        "cctv" => [0.5, 0.3, 0.8, 1.0],
+        "data" => [0.2, 0.6, 0.85, 1.0],
+        "tv" => [0.3, 0.7, 0.4, 1.0],
+        _ => [0.55, 0.55, 0.6, 1.0],
+    }
+}
+
+// ------------------------------------------------------------------ structure
+
+/// Estru3D's member axes (`BIMEntityBase.MemberAxes`): x along, y up in the vertical plane, z = x × y, turned by
+/// the rotation around x.
+pub fn member_axes(a: DVec3, b: DVec3, rotation: f64) -> Option<[DVec3; 3]> {
+    let x = (b - a).try_normalize()?;
+    let d = (x.x * x.x + x.z * x.z).sqrt();
+    let (y0, z0) = if d < 1e-9 {
+        (if x.y > 0.0 { DVec3::NEG_X } else { DVec3::X }, DVec3::Z)
+    } else {
+        let z0 = DVec3::new(-x.z / d, 0.0, x.x / d);
+        (z0.cross(x), z0)
+    };
+    let (s, c) = rotation.to_radians().sin_cos();
+    Some([x, y0 * c + z0 * s, z0 * c - y0 * s])
+}
+
+/// The section's outline centred on its centroid (`Section.RawContours`, `Update`): outer contour only.
+pub fn section_outline(ctx: &Ctx, name: &str) -> Vec<DVec2> {
+    let Some(s) = ctx.sections.get(name) else {
+        return rect(0.3, 0.3);
+    };
+    let (b, h, tw, tf) = (s.b, s.h, s.tw, s.tf);
+    let (b2, h2, w2) = (b / 2.0, h / 2.0, tw / 2.0);
+    let raw: Vec<DVec2> = match s.shape.as_str() {
+        "circle" | "CHS" => circle(b2.max(0.01)),
+        "I" => pairs(&[
+            -b2,
+            -h2,
+            b2,
+            -h2,
+            b2,
+            -h2 + tf,
+            w2,
+            -h2 + tf,
+            w2,
+            h2 - tf,
+            b2,
+            h2 - tf,
+            b2,
+            h2,
+            -b2,
+            h2,
+            -b2,
+            h2 - tf,
+            -w2,
+            h2 - tf,
+            -w2,
+            -h2 + tf,
+            -b2,
+            -h2 + tf,
+        ]),
+        "T" => pairs(&[
+            -w2,
+            -h2,
+            w2,
+            -h2,
+            w2,
+            h2 - tf,
+            b2,
+            h2 - tf,
+            b2,
+            h2,
+            -b2,
+            h2,
+            -b2,
+            h2 - tf,
+            -w2,
+            h2 - tf,
+        ]),
+        "L" => pairs(&[0.0, 0.0, b, 0.0, b, tw, tw, tw, tw, h, 0.0, h]),
+        "C" => pairs(&[
+            0.0,
+            0.0,
+            b,
+            0.0,
+            b,
+            tf,
+            tw,
+            tf,
+            tw,
+            h - tf,
+            b,
+            h - tf,
+            b,
+            h,
+            0.0,
+            h,
+        ]),
+        "poly" => {
+            let f: Vec<f64> = s
+                .extra
+                .get("Points")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_f64()).collect())
+                .unwrap_or_default();
+            pairs(&f)
+        }
+        _ => rect(b.max(0.01), h.max(0.01)),
+    };
+    if raw.len() < 3 {
+        return rect(0.3, 0.3);
+    }
+    // centroid (Green)
+    let (mut a, mut sx, mut sy) = (0.0, 0.0, 0.0);
+    for i in 0..raw.len() {
+        let (p, q) = (raw[i], raw[(i + 1) % raw.len()]);
+        let c = p.perp_dot(q);
+        a += c / 2.0;
+        sx += (p.x + q.x) * c / 6.0;
+        sy += (p.y + q.y) * c / 6.0;
+    }
+    if a.abs() < 1e-12 {
+        return raw;
+    }
+    let cen = DVec2::new(sx / a, sy / a);
+    raw.into_iter().map(|p| p - cen).collect()
+}
+
+fn pairs(f: &[f64]) -> Vec<DVec2> {
+    f.chunks_exact(2).map(|c| DVec2::new(c[0], c[1])).collect()
+}
+
+fn rect(w: f64, h: f64) -> Vec<DVec2> {
+    vec![
+        DVec2::new(-w / 2.0, -h / 2.0),
+        DVec2::new(w / 2.0, -h / 2.0),
+        DVec2::new(w / 2.0, h / 2.0),
+        DVec2::new(-w / 2.0, h / 2.0),
+    ]
+}
+
+fn circle(r: f64) -> Vec<DVec2> {
+    let n = 24;
+    (0..n)
+        .map(|i| {
+            let t = std::f64::consts::TAU * i as f64 / n as f64;
+            DVec2::new(r * t.cos(), r * t.sin())
+        })
+        .collect()
+}
+
+fn member(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3], d: &MemberData) {
+    if pts.len() < 2 {
+        return;
+    }
+    let (a, b) = (pts[0], pts[1]);
+    let Some([_, y, z]) = member_axes(a, b, d.rotation) else {
+        return;
+    };
+    let mut outline = section_outline(ctx, &d.section);
+    if d.flip != 0 {
+        outline.iter_mut().for_each(|p| p.x = -p.x);
+        outline.reverse();
+    }
+    // a hanging beam has its top at the nodes (cadBeam.SectionShift)
+    let shift = if e.entity == "BEAM" && d.hang != 0 {
+        -outline.iter().map(|p| p.y).fold(f64::MIN, f64::max)
+    } else {
+        0.0
+    };
+    let base: Vec<DVec3> = outline
+        .iter()
+        .map(|p| a + z * p.x + y * (p.y + shift))
+        .collect();
+    let colour = ctx
+        .sections
+        .get(d.section.as_str())
+        .map(|s| ctx.material_colour(&s.material))
+        .unwrap_or([0.7, 0.7, 0.7, 1.0]);
+    let colour = if e.entity == "BEAM" {
+        tint(colour, 0.95)
+    } else {
+        colour
+    };
+    g.prism(&base, b - a, colour, Some(EDGE));
+}
+
+fn tint(c: [f32; 4], k: f32) -> [f32; 4] {
+    [c[0] * k, c[1] * k, c[2] * k, c[3]]
+}
+
+fn slab(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &SlabData) {
+    if pts.len() < 4 {
+        return;
+    }
+    let quad = &pts[..4];
+    let mut n = crate::builder::newell(quad).normalize_or_zero();
+    if n.y < 0.0 {
+        n = -n;
+    }
+    let t = if d.thickness > 0.0 { d.thickness } else { 0.12 };
+    // hang: the top face at the nodes
+    let base: Vec<DVec3> = if d.hang != 0 {
+        quad.iter().map(|p| *p - n * t).collect()
+    } else {
+        quad.to_vec()
+    };
+    g.prism(&base, n * t, ctx.material_colour(&d.material), Some(EDGE));
+}
+
+fn node(g: &mut Geo, pts: &[DVec3], d: &NodeData) {
+    let Some(&p) = pts.first() else { return };
+    let s = 0.1;
+    let o = p - DVec3::splat(s / 2.0);
+    let fixed = d.restraints().iter().any(|&r| r != 0);
+    let c = if fixed {
+        [0.9, 0.3, 0.2, 1.0]
+    } else {
+        [0.95, 0.85, 0.2, 1.0]
+    };
+    g.boxed(o, DVec3::X * s, DVec3::Z * s, DVec3::Y * s, c, Some(EDGE));
+}
+
+fn footing(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &FootingData) {
+    let Some(&p) = pts.first() else { return };
+    let (s, c) = d.rotation.to_radians().sin_cos();
+    let ux = DVec3::new(c, 0.0, -s);
+    let uz = DVec3::new(s, 0.0, c);
+    let centre = p + ux * d.dx + uz * d.dz;
+    let o = centre - ux * (d.b / 2.0) - uz * (d.l / 2.0) - DVec3::Y * d.h;
+    g.boxed(
+        o,
+        ux * d.b,
+        uz * d.l,
+        DVec3::Y * d.h,
+        ctx.material_colour(&d.material),
+        Some(EDGE),
+    );
+}
+
+fn shear_wall(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &ShearWallData) {
+    if pts.len() < 3 {
+        return;
+    }
+    let n = crate::builder::newell(pts).normalize_or_zero();
+    let t = if d.thickness > 0.0 { d.thickness } else { 0.2 };
+    let base: Vec<DVec3> = pts.iter().map(|p| *p - n * (t / 2.0)).collect();
+    g.prism(&base, n * t, ctx.material_colour(&d.material), Some(EDGE));
+}
+
+fn strip_footing(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &StripFootingData) {
+    if pts.len() < 2 {
+        return;
+    }
+    let (a, b) = (pts[0], pts[1]);
+    let Some(u) = DVec3::new(b.x - a.x, 0.0, b.z - a.z).try_normalize() else {
+        return;
+    };
+    let n = DVec3::new(-u.z, 0.0, u.x);
+    let o = a - n * (d.b / 2.0) - DVec3::Y * d.h;
+    g.boxed(
+        o,
+        b - a,
+        n * d.b,
+        DVec3::Y * d.h,
+        ctx.material_colour(&d.material),
+        Some(EDGE),
+    );
+}
+
+// ------------------------------------------------------------------ walls
+
+/// What a wall is made of across, from side B (-n) to side A (+n): (thickness, colour) per layer, and the
+/// thickness of side B's layers (the core is centred on the line).
+fn wall_layers(ctx: &Ctx, d: &WallData) -> (Vec<(f64, [f32; 4])>, f64, f64) {
+    let Some(t) = ctx.wall_types.iter().find(|t| t.name == d.type_name) else {
+        return (vec![(0.15, [0.8, 0.5, 0.4, 1.0])], 0.0, 0.15);
+    };
+    let side = |finish: &str| -> Vec<(f64, [f32; 4])> {
+        ctx.finishes
+            .get(finish)
+            .map(|f| {
+                f.layers
+                    .iter()
+                    .filter_map(|c| ctx.coats.get(c).copied())
+                    .filter(|(th, _)| *th > 0.0)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // side B's layers go from the core outward: reversed, they run from the far face in
+    let b: Vec<(f64, [f32; 4])> = side(&t.finish_b).into_iter().rev().collect();
+    let b_side: f64 = b.iter().map(|l| l.0).sum();
+    let core = t.thickness.max(0.01);
+    let mut out = b;
+    out.push((core, core_colour(ctx, &t.material, &t.kind)));
+    out.extend(side(&t.finish_a));
+    (out, b_side, core)
+}
+
+fn core_colour(ctx: &Ctx, material: &str, kind: &str) -> [f32; 4] {
+    if let Some(m) = ctx.materials.get(material) {
+        if m.colour != 0x80_8080 {
+            return rgb(m.colour);
+        }
+    }
+    match kind {
+        "bricks" => [0.72, 0.38, 0.28, 1.0],
+        "blocks" => [0.62, 0.62, 0.6, 1.0],
+        "frame" | "steelframe" => [0.8, 0.8, 0.85, 1.0],
+        _ => [0.78, 0.7, 0.62, 1.0],
+    }
+}
+
+/// `Walls.ParseOpenings`: "type;from start;sill|..." -> (from, width, sill, height).
+fn wall_openings(ctx: &Ctx, s: &str) -> Vec<(f64, f64, f64, f64)> {
+    if s.is_empty() || s == "none" {
+        return vec![];
+    }
+    s.split('|')
+        .filter_map(|o| {
+            let f: Vec<&str> = o.split(';').collect();
+            let (w, h, sill) = *ctx.openings.get(*f.first()?)?;
+            let from: f64 = f.get(1)?.trim().parse().ok()?;
+            let sill = f.get(2).and_then(|x| x.trim().parse().ok()).unwrap_or(sill);
+            Some((from, w, sill, h))
+        })
+        .collect()
+}
+
+fn wall(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &WallData) {
+    if pts.len() < 2 {
+        return;
+    }
+    let (a, b) = (pts[0], pts[1]);
+    let flat = DVec3::new(b.x - a.x, 0.0, b.z - a.z);
+    let len = flat.length();
+    if len < 1e-6 {
+        return;
+    }
+    let u = flat / len;
+    let n = DVec3::new(-u.z, 0.0, u.x);
+    let base = a.y;
+    let height = if d.height > 0.0 {
+        d.height
+    } else if let Some(l) = ctx.next_level_above(base) {
+        l.elevation - base
+    } else {
+        ctx.level_at(base)
+            .map(|i| ctx.levels[i].height)
+            .filter(|h| *h > 0.5)
+            .unwrap_or(3.0)
+    };
+    let openings = wall_openings(ctx, &d.openings);
+    let (layers, b_side, core_t) = wall_layers(ctx, d);
+    let total: f64 = layers.iter().map(|l| l.0).sum();
+    let start_n = -core_t / 2.0 - b_side;
+    // pieces of the face: cuts along at the openings' sides
+    let mut cuts = vec![0.0, len];
+    for o in &openings {
+        cuts.push(o.0.clamp(0.0, len));
+        cuts.push((o.0 + o.1).clamp(0.0, len));
+    }
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|x, y| (*x - *y).abs() < 1e-6);
+    let mut pieces: Vec<(f64, f64, f64, f64)> = Vec::new();
+    for w in cuts.windows(2) {
+        let (s0, s1) = (w[0], w[1]);
+        let mid = (s0 + s1) / 2.0;
+        let mut spans = vec![(0.0, height)];
+        for o in openings.iter().filter(|o| o.0 < mid && mid < o.0 + o.1) {
+            let (h0, h1) = (o.2, o.2 + o.3);
+            spans = spans
+                .into_iter()
+                .flat_map(|(y0, y1)| {
+                    let mut v = vec![];
+                    if h0 > y0 {
+                        v.push((y0, h0.min(y1)));
+                    }
+                    if h1 < y1 {
+                        v.push((h1.max(y0), y1));
+                    }
+                    v
+                })
+                .filter(|(y0, y1)| y1 - y0 > 1e-6)
+                .collect();
+        }
+        for (y0, y1) in spans {
+            pieces.push((s0, s1, y0, y1));
+        }
+    }
+    let at = |s: f64, off: f64, y: f64| DVec3::new(a.x, base, a.z) + u * s + n * off + DVec3::Y * y;
+    let mut off = start_n;
+    for (t, colour) in &layers {
+        for &(s0, s1, y0, y1) in &pieces {
+            g.boxed(
+                at(s0, off, y0),
+                u * (s1 - s0),
+                n * *t,
+                DVec3::Y * (y1 - y0),
+                *colour,
+                None,
+            );
+        }
+        off += t;
+    }
+    // edges: the wall's outline on both faces and the openings
+    let (nb, na) = (start_n, start_n + total);
+    for o in [nb, na] {
+        g.polyline(
+            &[
+                at(0.0, o, 0.0),
+                at(len, o, 0.0),
+                at(len, o, height),
+                at(0.0, o, height),
+            ],
+            true,
+            EDGE,
+        );
+        for op in &openings {
+            let (s0, s1) = (op.0.max(0.0), (op.0 + op.1).min(len));
+            let (y0, y1) = (op.2, (op.2 + op.3).min(height));
+            g.polyline(
+                &[at(s0, o, y0), at(s1, o, y0), at(s1, o, y1), at(s0, o, y1)],
+                true,
+                EDGE,
+            );
+        }
+    }
+    for s in [0.0, len] {
+        for y in [0.0, height] {
+            g.line(at(s, nb, y), at(s, na, y), EDGE);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ stairs
+
+fn stair(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &StairData) {
+    let Some(&p0) = pts.first() else { return };
+    let colour = ctx.material_colour(&d.material);
+    let height = if d.height > 0.0 { d.height } else { 2.8 };
+    let n = if d.count > 0 {
+        d.count
+    } else if d.risers > 0 {
+        d.risers
+    } else {
+        (height / 0.175).round() as i64
+    }
+    .max(2) as usize;
+    let r = height / n as f64;
+    let tread = if d.tread > 0.0 {
+        d.tread
+    } else {
+        0.63 - 2.0 * r
+    };
+    let w = if d.width > 0.0 { d.width } else { 1.2 };
+    let waist = if d.waist > 0.0 { d.waist } else { 0.15 };
+    let (s, c) = d.rotation.to_radians().sin_cos();
+    let fwd = DVec3::new(s, 0.0, c);
+    let left = DVec3::new(c, 0.0, -s);
+    let side = if d.turn == "left" { left } else { -left };
+    let step = |g: &mut Geo, o: DVec3, dir: DVec3, across: DVec3, k: usize| {
+        let y0 = o.y + k as f64 * r;
+        let corner = DVec3::new(o.x, y0 - waist, o.z) + dir * (k as f64 * tread);
+        g.boxed(
+            corner,
+            dir * tread,
+            across * w,
+            DVec3::Y * (r + waist),
+            colour,
+            Some(darker(colour)),
+        );
+    };
+    // the foot is the middle of the first riser
+    let start = p0 - side * (w / 2.0);
+    match d.shape.as_str() {
+        "U" | "L" => {
+            let n1 = n / 2;
+            for k in 0..n1 {
+                step(g, start, fwd, side, k);
+            }
+            let land_y = p0.y + n1 as f64 * r;
+            let land_o = DVec3::new(start.x, land_y, start.z) + fwd * (n1 as f64 * tread);
+            let gap = d.gap.max(0.0);
+            if d.shape == "U" {
+                // the landing across both flights, the second flight back beside the first
+                let land_len = if d.landing > 0.0 { d.landing } else { w };
+                g.boxed(
+                    land_o - DVec3::Y * waist,
+                    fwd * land_len,
+                    side * (2.0 * w + gap),
+                    DVec3::Y * waist,
+                    colour,
+                    Some(darker(colour)),
+                );
+                let o2 = land_o + side * (w + gap);
+                for k in 0..(n - n1) {
+                    // going back: each step's box starts at its far edge
+                    step(g, o2 - fwd * tread, -fwd, side, k);
+                }
+            } else {
+                g.boxed(
+                    land_o - DVec3::Y * waist,
+                    fwd * w,
+                    side * w,
+                    DVec3::Y * waist,
+                    colour,
+                    Some(darker(colour)),
+                );
+                let o2 = land_o + side * w;
+                for k in 0..(n - n1) {
+                    step(g, o2, side, fwd, k);
+                }
+            }
+        }
+        "spiral" => {
+            let radius = if d.radius > 0.0 { d.radius } else { 0.2 };
+            let sweep = if d.sweep > 0.0 { d.sweep } else { 360.0 };
+            let da = sweep.to_radians() / n as f64;
+            for k in 0..n {
+                let a0 = k as f64 * da;
+                let a1 = a0 + da;
+                let pt = |ang: f64, rr: f64| p0 + (fwd * ang.cos() + side * ang.sin()) * rr;
+                let y0 = p0.y + k as f64 * r - waist;
+                let quad: Vec<DVec3> = [
+                    pt(a0, radius),
+                    pt(a0, radius + w),
+                    pt(a1, radius + w),
+                    pt(a1, radius),
+                ]
+                .iter()
+                .map(|q| DVec3::new(q.x, y0, q.z))
+                .collect();
+                g.prism(&quad, DVec3::Y * (r + waist), colour, Some(darker(colour)));
+            }
+        }
+        _ => {
+            for k in 0..n {
+                step(g, start, fwd, side, k);
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ installations
+
+/// `Plumbing.Heading`: rotation 0 looks to +Z, 90 to +X.
+fn heading(rotation: f64) -> (DVec3, DVec3) {
+    let (s, c) = rotation.to_radians().sin_cos();
+    let f = DVec3::new(s, 0.0, c);
+    (f, DVec3::new(c, 0.0, -s))
+}
+
+/// `Plumbing.KindValues` / `Hvac.KindValues`: width, depth, height.
+fn fixture_size(kind: &str) -> (f64, f64, f64) {
+    match kind {
+        "bidet" => (0.38, 0.58, 0.4),
+        "basin" => (0.55, 0.45, 0.85),
+        "shower" => (0.9, 0.9, 2.1),
+        "bathtub" => (1.7, 0.7, 0.55),
+        "sink" => (1.2, 0.6, 0.9),
+        "laundry" => (0.6, 0.5, 0.85),
+        "washer" => (0.6, 0.6, 0.85),
+        "heater" => (0.45, 0.45, 1.0),
+        "boiler" => (0.7, 0.7, 1.7),
+        "tank" => (1.1, 1.1, 1.25),
+        "cistern" => (1.5, 1.0, 1.2),
+        "pump" => (0.45, 0.25, 0.3),
+        "biodigester" => (1.1, 1.1, 1.6),
+        "bed" => (2.0, 6.0, 0.6),
+        "network" => (0.4, 0.4, 0.1),
+        "chamber" => (0.6, 0.6, 0.6),
+        "condenser" => (0.85, 0.35, 0.65),
+        "chiller" => (2.2, 1.0, 1.8),
+        "heatboiler" => (0.45, 0.35, 0.75),
+        "cassette" => (0.6, 0.6, 0.28),
+        "ducted" => (1.0, 0.7, 0.27),
+        "fancoil" => (0.9, 0.22, 0.55),
+        "radiator" => (1.0, 0.1, 0.6),
+        "manifold" => (0.6, 0.12, 0.5),
+        "extractor" => (0.25, 0.25, 0.25),
+        "ahu" => (1.2, 0.7, 0.6),
+        "grille" => (0.4, 0.05, 0.2),
+        "diffuser" => (0.6, 0.6, 0.1),
+        "split" => (0.85, 0.22, 0.3),
+        _ => (0.4, 0.65, 0.78),
+    }
+}
+
+fn is_hvac(kind: &str) -> bool {
+    matches!(
+        kind,
+        "condenser"
+            | "chiller"
+            | "heatboiler"
+            | "split"
+            | "cassette"
+            | "ducted"
+            | "fancoil"
+            | "radiator"
+            | "manifold"
+            | "extractor"
+            | "ahu"
+            | "grille"
+            | "diffuser"
+    )
+}
+
+fn plumb_fix(g: &mut Geo, pts: &[DVec3], d: &PlumbFixData) {
+    let Some(&p) = pts.first() else { return };
+    let (w0, d0, h0) = fixture_size(&d.kind);
+    let (w, dp, h) = (
+        pos_or(d.width, w0),
+        pos_or(d.depth, d0),
+        pos_or(d.height, h0),
+    );
+    let (f, side) = heading(d.rotation);
+    let colour = if is_hvac(&d.kind) {
+        [0.55, 0.85, 0.9, 1.0]
+    } else if matches!(d.kind.as_str(), "tank" | "cistern" | "biodigester") {
+        [0.25, 0.3, 0.35, 1.0]
+    } else {
+        [0.95, 0.95, 0.97, 1.0]
+    };
+    let o = p - side * (w / 2.0);
+    g.boxed(
+        o,
+        side * w,
+        f * dp,
+        DVec3::Y * h,
+        colour,
+        Some([0.3, 0.35, 0.45, 1.0]),
+    );
+}
+
+fn pos_or(v: f64, d: f64) -> f64 {
+    if v > 0.0 {
+        v
+    } else {
+        d
+    }
+}
+
+/// `Electrical.KindValues` / `LowCurrent.KindValues`: width, tall, depth.
+fn box_size(kind: &str) -> (f64, f64, f64) {
+    match kind {
+        "special" | "switch" | "control" | "button" => (0.055, 0.10, 0.05),
+        "single" | "junction" | "pass" | "actuator" | "callpoint" | "camera" => (0.10, 0.10, 0.05),
+        "light" => (0.09, 0.09, 0.04),
+        "secondary" | "storey" => (0.30, 0.40, 0.12),
+        "main" => (0.40, 0.50, 0.12),
+        "meter" => (0.35, 0.50, 0.20),
+        "panel" | "controller" => (0.30, 0.30, 0.10),
+        "rack" => (0.55, 0.50, 0.12),
+        "recorder" | "amplifier" => (0.40, 0.30, 0.12),
+        "smoke" | "heat" => (0.11, 0.11, 0.05),
+        "accesspoint" | "speaker" | "siren" | "splitter" => (0.18, 0.18, 0.06),
+        _ => (0.055, 0.10, 0.05),
+    }
+}
+
+fn elec_box(g: &mut Geo, pts: &[DVec3], d: &ElecBoxData) {
+    let Some(&p) = pts.first() else { return };
+    let (w0, t0, d0) = box_size(&d.kind);
+    let (w, t, dp) = (pos_or(d.width, w0), pos_or(d.tall, t0), pos_or(d.depth, d0));
+    let colour = conduit_colour(if d.system.is_empty() {
+        "power"
+    } else {
+        &d.system
+    });
+    if d.side == "bottom" || d.side == "top" {
+        // on a slab: flat, under the ceiling or on the floor
+        let o = p
+            - DVec3::new(w / 2.0, 0.0, w / 2.0)
+            - if d.side == "bottom" {
+                DVec3::ZERO
+            } else {
+                DVec3::Y * dp
+            };
+        let o = if d.side == "bottom" {
+            o
+        } else {
+            o + DVec3::Y * dp
+        };
+        g.boxed(
+            o,
+            DVec3::X * w,
+            DVec3::Z * w,
+            DVec3::Y * if d.side == "bottom" { -dp } else { dp },
+            colour,
+            Some(darker(colour)),
+        );
+        return;
+    }
+    let (f, side) = heading(d.rotation);
+    // P is the middle of its front: the box goes back into the wall
+    let o = p - side * (w / 2.0) - DVec3::Y * (t / 2.0) - f * dp;
+    g.boxed(
+        o,
+        side * w,
+        f * dp,
+        DVec3::Y * t,
+        colour,
+        Some(darker(colour)),
+    );
+}
+
+fn duct(g: &mut Geo, pts: &[DVec3], d: &DuctData) {
+    if pts.len() < 2 {
+        return;
+    }
+    let (f, side) = heading(d.rotation);
+    let o = pts[0] - side * (d.width / 2.0) - f * (d.depth / 2.0);
+    let colour = match d.usage.as_str() {
+        "cables" => [0.95, 0.75, 0.1, 1.0],
+        "air" => [0.4, 0.75, 0.85, 1.0],
+        _ => [0.25, 0.45, 0.9, 1.0],
+    };
+    g.box_edges(o, side * d.width, f * d.depth, pts[1] - pts[0], colour);
+}
+
+fn lift(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &LiftData) {
+    let Some(&p) = pts.first() else { return };
+    let top = ctx
+        .level_named(&d.top)
+        .map(|l| l.elevation)
+        .or_else(|| ctx.levels.last().map(|l| l.elevation))
+        .unwrap_or(p.y + 3.0);
+    let (f, side) = heading(d.rotation);
+    let o = p - side * (d.car_width / 2.0) - f * (d.car_depth / 2.0);
+    g.box_edges(
+        o,
+        side * d.car_width,
+        f * d.car_depth,
+        DVec3::Y * (top - p.y).max(1.0),
+        [0.3, 0.3, 0.35, 1.0],
+    );
+    g.boxed(
+        o,
+        side * d.car_width,
+        f * d.car_depth,
+        DVec3::Y * 2.2,
+        [0.7, 0.72, 0.75, 1.0],
+        Some(EDGE),
+    );
+}
+
+fn terrain(g: &mut Geo, pts: &[DVec3]) {
+    if pts.len() < 3 {
+        return;
+    }
+    let coords: Vec<delaunator::Point> = pts
+        .iter()
+        .map(|p| delaunator::Point { x: p.x, y: p.z })
+        .collect();
+    let t = delaunator::triangulate(&coords);
+    let colour = [0.55, 0.62, 0.38, 1.0];
+    for tri in t.triangles.chunks_exact(3) {
+        let (a, b, c) = (pts[tri[0]], pts[tri[1]], pts[tri[2]]);
+        // upward
+        if (b - a).cross(c - a).y >= 0.0 {
+            g.tri(a, b, c, colour);
+        } else {
+            g.tri(a, c, b, colour);
+        }
+    }
+    for k in (0..t.halfedges.len())
+        .filter(|&k| t.halfedges[k] == delaunator::EMPTY || k < t.halfedges[k])
+    {
+        let a = t.triangles[k];
+        let b = t.triangles[if k % 3 == 2 { k - 2 } else { k + 1 }];
+        g.line(pts[a], pts[b], [0.4, 0.45, 0.28, 1.0]);
+    }
+}
+
+// ------------------------------------------------------------------ drawing entities
+
+fn drawing(g: &mut Geo, e: &Entity, pts: &[DVec3]) {
+    let colour = if e.color > 0 && e.color < 256 {
+        [0.85, 0.85, 0.85, 1.0]
+    } else {
+        [0.75, 0.75, 0.78, 1.0]
+    };
+    match e.entity.as_str() {
+        "LINE" | "RAY" => {
+            if pts.len() >= 2 {
+                g.line(pts[0], pts[1], colour)
+            }
+        }
+        "POLYLINE" | "LWPOLYLINE" | "POLYGON" | "RECTANGLE" | "SPLINE" => {
+            g.polyline(pts, e.iparam(0) & 1 == 1, colour)
+        }
+        "CIRCLE" => {
+            if let Some(&c) = pts.first() {
+                let r = e.fparam(0);
+                let n = e
+                    .extrusion
+                    .map(DVec3::from)
+                    .unwrap_or(DVec3::Y)
+                    .normalize_or(DVec3::Y);
+                let (u, v) = crate::builder::plane_axes(n);
+                let ring: Vec<DVec3> = (0..48)
+                    .map(|i| {
+                        let t = std::f64::consts::TAU * i as f64 / 48.0;
+                        c + (u * t.cos() + v * t.sin()) * r
+                    })
+                    .collect();
+                g.polyline(&ring, true, colour);
+            }
+        }
+        "3DFACE" => {
+            if pts.len() >= 3 {
+                let mut q = pts[..pts.len().min(4)].to_vec();
+                if q.len() == 4 && q[3].distance(q[2]) < 1e-9 {
+                    q.pop();
+                }
+                g.polygon(&q, [0.8, 0.8, 0.8, 1.0]);
+                g.polyline(&q, true, EDGE);
+            }
+        }
+        "MESH" | "POLYFACEMESH" | "PARALLELEPIPED" | "CILINDER" | "SPHERE" | "TORUS" => mesh(g, e),
+        _ => {}
+    }
+}
+
+/// sumi-e's meshes: `"faces"`, each a flat polygon as x,y,z triplets.
+fn mesh(g: &mut Geo, e: &Entity) {
+    let Some(faces) = e.extra.get("faces").and_then(|v| v.as_array()) else {
+        return;
+    };
+    let colour = match e.color {
+        c if c > 0 && c < 256 => [0.8, 0.75, 0.65, 1.0],
+        _ => [0.78, 0.68, 0.55, 1.0],
+    };
+    for f in faces {
+        let v: Vec<f64> = f
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_f64()).collect())
+            .unwrap_or_default();
+        let poly: Vec<DVec3> = v
+            .chunks_exact(3)
+            .map(|c| DVec3::new(c[0], c[1], c[2]))
+            .collect();
+        if poly.len() < 3 {
+            continue;
+        }
+        g.polygon(&poly, colour);
+        g.polyline(&poly, true, darker(colour));
+    }
+    let _ = ear_clip;
+}

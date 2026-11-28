@@ -1,0 +1,271 @@
+//! Triangles and lines for one element, and the shapes the elements are made of.
+
+use glam::{DVec2, DVec3};
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Vertex {
+    pub pos: [f32; 3],
+    pub normal: [f32; 3],
+    pub color: [f32; 4],
+}
+
+/// One element's geometry: triangles (three vertices each) and segments (two each), in world meters, Y up.
+#[derive(Debug, Clone, Default)]
+pub struct Geo {
+    pub tris: Vec<Vertex>,
+    pub lines: Vec<Vertex>,
+}
+
+impl Geo {
+    pub fn is_empty(&self) -> bool {
+        self.tris.is_empty() && self.lines.is_empty()
+    }
+
+    pub fn bounds(&self) -> Option<(DVec3, DVec3)> {
+        let mut it = self.tris.iter().chain(&self.lines).map(|v| v.pos);
+        let first = it.next()?;
+        let mut lo = to_d(first);
+        let mut hi = lo;
+        for p in it {
+            let p = to_d(p);
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        Some((lo, hi))
+    }
+
+    pub fn tri(&mut self, a: DVec3, b: DVec3, c: DVec3, color: [f32; 4]) {
+        let n = (b - a).cross(c - a);
+        let n = if n.length_squared() > 0.0 {
+            n.normalize()
+        } else {
+            DVec3::Y
+        };
+        for p in [a, b, c] {
+            self.tris.push(Vertex {
+                pos: to_f(p),
+                normal: to_f(n),
+                color,
+            });
+        }
+    }
+
+    pub fn quad(&mut self, a: DVec3, b: DVec3, c: DVec3, d: DVec3, color: [f32; 4]) {
+        self.tri(a, b, c, color);
+        self.tri(a, c, d, color);
+    }
+
+    pub fn line(&mut self, a: DVec3, b: DVec3, color: [f32; 4]) {
+        for p in [a, b] {
+            self.lines.push(Vertex {
+                pos: to_f(p),
+                normal: [0.0; 3],
+                color,
+            });
+        }
+    }
+
+    pub fn polyline(&mut self, pts: &[DVec3], closed: bool, color: [f32; 4]) {
+        for w in pts.windows(2) {
+            self.line(w[0], w[1], color);
+        }
+        if closed && pts.len() > 2 {
+            self.line(pts[pts.len() - 1], pts[0], color);
+        }
+    }
+
+    /// A flat polygon (any simple outline, convex or not).
+    pub fn polygon(&mut self, pts: &[DVec3], color: [f32; 4]) {
+        if pts.len() < 3 {
+            return;
+        }
+        let n = newell(pts);
+        if n.length_squared() < 1e-24 {
+            return;
+        }
+        let (u, v) = plane_axes(n.normalize());
+        let flat: Vec<DVec2> = pts.iter().map(|p| DVec2::new(p.dot(u), p.dot(v))).collect();
+        for [a, b, c] in ear_clip(&flat) {
+            self.tri(pts[a], pts[b], pts[c], color);
+        }
+    }
+
+    /// A prism: the outline `base` (a flat polygon) pushed along `d`; edges on its outlines and corners.
+    pub fn prism(&mut self, base: &[DVec3], d: DVec3, color: [f32; 4], edge: Option<[f32; 4]>) {
+        if base.len() < 3 {
+            return;
+        }
+        let top: Vec<DVec3> = base.iter().map(|p| *p + d).collect();
+        let mut bottom: Vec<DVec3> = base.to_vec();
+        bottom.reverse();
+        self.polygon(&bottom, color);
+        self.polygon(&top, color);
+        let n = base.len();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            self.quad(base[i], base[j], top[j], top[i], color);
+        }
+        if let Some(ec) = edge {
+            self.polyline(base, true, ec);
+            self.polyline(&top, true, ec);
+            for i in 0..n {
+                self.line(base[i], top[i], ec);
+            }
+        }
+    }
+
+    /// A box from its corner `o` along three edges.
+    pub fn boxed(
+        &mut self,
+        o: DVec3,
+        a: DVec3,
+        b: DVec3,
+        c: DVec3,
+        color: [f32; 4],
+        edge: Option<[f32; 4]>,
+    ) {
+        self.prism(&[o, o + a, o + a + b, o + b], c, color, edge);
+    }
+
+    /// Only the edges of a box (voids: ducts, shafts).
+    pub fn box_edges(&mut self, o: DVec3, a: DVec3, b: DVec3, c: DVec3, color: [f32; 4]) {
+        let base = [o, o + a, o + a + b, o + b];
+        let top: Vec<DVec3> = base.iter().map(|p| *p + c).collect();
+        self.polyline(&base, true, color);
+        self.polyline(&top, true, color);
+        for i in 0..4 {
+            self.line(base[i], top[i], color);
+        }
+    }
+
+    /// A tube along a path: square for small sizes is enough at this scale; `w` x `h` across.
+    pub fn tube(&mut self, path: &[DVec3], w: f64, h: f64, color: [f32; 4]) {
+        for s in path.windows(2) {
+            let (a, b) = (s[0], s[1]);
+            let x = b - a;
+            if x.length_squared() < 1e-12 {
+                continue;
+            }
+            let x = x.normalize();
+            let side = if x.y.abs() > 0.99 {
+                DVec3::X
+            } else {
+                DVec3::Y.cross(x).normalize()
+            };
+            let up = x.cross(side).normalize();
+            let o = a - side * (w / 2.0) - up * (h / 2.0);
+            self.boxed(o, side * w, up * h, b - a, color, None);
+        }
+        self.polyline(path, false, darker(color));
+    }
+
+    pub fn extend(&mut self, other: Geo) {
+        self.tris.extend(other.tris);
+        self.lines.extend(other.lines);
+    }
+}
+
+pub fn to_f(p: DVec3) -> [f32; 3] {
+    [p.x as f32, p.y as f32, p.z as f32]
+}
+
+pub fn to_d(p: [f32; 3]) -> DVec3 {
+    DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64)
+}
+
+pub fn darker(c: [f32; 4]) -> [f32; 4] {
+    [c[0] * 0.45, c[1] * 0.45, c[2] * 0.45, 1.0]
+}
+
+/// Gambas colours are &HRRGGBB.
+pub fn rgb(c: i64) -> [f32; 4] {
+    let c = c.max(0) as u32;
+    [
+        ((c >> 16) & 255) as f32 / 255.0,
+        ((c >> 8) & 255) as f32 / 255.0,
+        (c & 255) as f32 / 255.0,
+        1.0,
+    ]
+}
+
+/// The polygon's normal (Newell), any winding.
+pub fn newell(pts: &[DVec3]) -> DVec3 {
+    let mut n = DVec3::ZERO;
+    for i in 0..pts.len() {
+        let a = pts[i];
+        let b = pts[(i + 1) % pts.len()];
+        n.x += (a.y - b.y) * (a.z + b.z);
+        n.y += (a.z - b.z) * (a.x + b.x);
+        n.z += (a.x - b.x) * (a.y + b.y);
+    }
+    n
+}
+
+/// Two axes in the plane of normal n, so that u x v = n.
+pub fn plane_axes(n: DVec3) -> (DVec3, DVec3) {
+    let r = if n.y.abs() < 0.9 { DVec3::Y } else { DVec3::X };
+    let u = r.cross(n).normalize();
+    let v = n.cross(u);
+    (u, v)
+}
+
+/// Ear clipping of a simple polygon (either winding); indices of the triangles, in the polygon's winding.
+pub fn ear_clip(p: &[DVec2]) -> Vec<[usize; 3]> {
+    let n = p.len();
+    if n < 3 {
+        return vec![];
+    }
+    let area: f64 = (0..n).map(|i| p[i].perp_dot(p[(i + 1) % n])).sum();
+    let ccw = area > 0.0;
+    let mut idx: Vec<usize> = (0..n).collect();
+    let mut out = Vec::with_capacity(n - 2);
+    let mut guard = 0;
+    while idx.len() > 3 && guard < 10 * n {
+        guard += 1;
+        let m = idx.len();
+        let mut cut = None;
+        for k in 0..m {
+            let (ia, ib, ic) = (idx[(k + m - 1) % m], idx[k], idx[(k + 1) % m]);
+            let (a, b, c) = (p[ia], p[ib], p[ic]);
+            let cr = (b - a).perp_dot(c - b);
+            if (cr > 1e-14) != ccw || cr.abs() <= 1e-14 {
+                continue;
+            }
+            let inside = idx
+                .iter()
+                .any(|&j| j != ia && j != ib && j != ic && in_tri(p[j], a, b, c));
+            if !inside {
+                cut = Some(k);
+                out.push([ia, ib, ic]);
+                break;
+            }
+        }
+        match cut {
+            Some(k) => {
+                idx.remove(k);
+            }
+            None => {
+                // degenerate: fan the rest
+                let m = idx.len();
+                for k in 1..m - 1 {
+                    out.push([idx[0], idx[k], idx[k + 1]]);
+                }
+                return out;
+            }
+        }
+    }
+    if idx.len() == 3 {
+        out.push([idx[0], idx[1], idx[2]]);
+    }
+    out
+}
+
+fn in_tri(p: DVec2, a: DVec2, b: DVec2, c: DVec2) -> bool {
+    let d1 = (b - a).perp_dot(p - a);
+    let d2 = (c - b).perp_dot(p - b);
+    let d3 = (a - c).perp_dot(p - c);
+    let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(neg && pos)
+}

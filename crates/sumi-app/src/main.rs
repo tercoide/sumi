@@ -1,0 +1,61 @@
+//! sumi-designer, the Rust port: `sumi-designer [project]`.
+//! Options: `--plan <n>` opens in the n-th plan (bottom up, from 0), `--view top|front|back|left|right|iso`
+//! sets the 3D view, `--en` / `--es` the language (else `SUMI_LANG`, Spanish by default).
+
+mod app;
+mod camera;
+mod doc;
+mod parts;
+mod render;
+mod tools;
+
+use std::path::PathBuf;
+
+fn main() -> eframe::Result {
+    sumi_i18n::init_from_env();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut take = |flag: &str| -> Option<String> {
+        let i = args.iter().position(|a| a == flag)?;
+        if i + 1 < args.len() && !args[i + 1].starts_with("--") {
+            let v = args[i + 1].clone();
+            args.drain(i..i + 2);
+            Some(v)
+        } else {
+            args.remove(i);
+            Some(String::new())
+        }
+    };
+    let plan = take("--plan").and_then(|v| v.parse::<usize>().ok());
+    let view = take("--view");
+    if take("--en").is_some() {
+        sumi_i18n::set(sumi_i18n::Lang::En);
+    }
+    if take("--es").is_some() {
+        sumi_i18n::set(sumi_i18n::Lang::Es);
+    }
+    let file = args.first().map(PathBuf::from);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1400.0, 900.0])
+            .with_title("sumi-designer"),
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "sumi-designer",
+        options,
+        Box::new(move |cc| {
+            let mut app = app::App::new(cc);
+            if let Some(f) = file {
+                app.open(&f);
+            }
+            if let Some(p) = plan {
+                app.show_plan(p);
+            }
+            if let Some(v) = view {
+                app.standard_view(&v);
+            }
+            Ok(Box::new(app))
+        }),
+    )
+}

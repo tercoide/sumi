@@ -1,0 +1,329 @@
+//! What each element of a project looks like: triangles and edges built from its data, for the viewer and for
+//! picking. The Gambas reference is each class's `BuildGeometry` (and `BIMEntityBase.ExtrudeProfile`,
+//! `MemberAxes`); this first version builds the shapes from the data as saved, without the walls' cuts under
+//! beams and at joins or the slabs' holes (they need the sync code), see the plan.
+
+pub mod builder;
+pub mod elements;
+
+use std::collections::HashMap;
+
+pub use builder::{Geo, Vertex};
+use glam::DVec3;
+use serde_json::Value;
+use sumi_file::model::{Finish, Level, Material, Section, WallType};
+use sumi_file::{Entity, Project};
+
+/// One drawable entity.
+#[derive(Debug, Clone)]
+pub struct Item {
+    /// Its place in its Model's entities.
+    pub entity: usize,
+    pub gender: String,
+    pub id: String,
+    pub layer: String,
+    /// The storey (index in [`Ctx::levels`], by elevation) whose plan shows it.
+    pub level: Option<usize>,
+    /// A reference for the plans (lines, circles...): hidden in 3D.
+    pub is_2d: bool,
+    pub geo: Geo,
+    pub lo: DVec3,
+    pub hi: DVec3,
+}
+
+/// The tables the shapes need.
+pub struct Ctx<'a> {
+    /// Sorted by elevation.
+    pub levels: Vec<&'a Level>,
+    pub sections: HashMap<&'a str, &'a Section>,
+    pub materials: HashMap<&'a str, &'a Material>,
+    pub wall_types: Vec<&'a WallType>,
+    pub finishes: HashMap<&'a str, &'a Finish>,
+    /// Coat name -> (thickness, colour)
+    pub coats: HashMap<String, (f64, [f32; 4])>,
+    /// Opening type -> (width, height, sill)
+    pub openings: HashMap<String, (f64, f64, f64)>,
+}
+
+impl<'a> Ctx<'a> {
+    pub fn new(p: &'a Project) -> Self {
+        let mut levels: Vec<&Level> = p.levels.iter().collect();
+        levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
+        let materials: HashMap<&str, &Material> =
+            p.materials.iter().map(|m| (m.name.as_str(), m)).collect();
+        let mut coats = HashMap::new();
+        for c in &p.coats {
+            let name = c
+                .get("Name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let t = c.get("Thickness").and_then(Value::as_f64).unwrap_or(0.0);
+            let mut col = c.get("Colour").and_then(Value::as_i64).map(builder::rgb);
+            if col.is_none() {
+                col = c
+                    .get("Material")
+                    .and_then(Value::as_str)
+                    .and_then(|m| materials.get(m))
+                    .map(|m| builder::rgb(m.colour));
+            }
+            coats.insert(name, (t, col.unwrap_or([0.85, 0.85, 0.82, 1.0])));
+        }
+        let mut openings = HashMap::new();
+        for o in &p.opening_types {
+            let f = |k: &str| o.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            let name = o
+                .get("Name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            openings.insert(name, (f("Width"), f("Height"), f("Sill")));
+        }
+        Ctx {
+            levels,
+            sections: p.sections.iter().map(|s| (s.name.as_str(), s)).collect(),
+            materials,
+            wall_types: p.wall_types.iter().collect(),
+            finishes: p.finishes.iter().map(|f| (f.name.as_str(), f)).collect(),
+            coats,
+            openings,
+        }
+    }
+
+    /// The level whose elevation is y (within 5 mm).
+    pub fn level_at(&self, y: f64) -> Option<usize> {
+        self.levels
+            .iter()
+            .position(|l| (l.elevation - y).abs() < 0.005)
+    }
+
+    /// The storey whose plan shows an element at heights lo..hi (`PlanView.InRange`, simplified): what hangs
+    /// from a level (beams, slabs, column heads) belongs to the level at its top; what rises from one (walls,
+    /// fixtures, boxes) to the highest level at or below its bottom; footings to the lowest level.
+    pub fn storey_of(&self, gender: &str, lo: f64, hi: f64) -> Option<usize> {
+        if self.levels.is_empty() {
+            return None;
+        }
+        let eps = 0.01;
+        match gender {
+            "FOOTING" | "STRIPFOOTING" => Some(0),
+            "BEAM" | "SLAB" | "COLUMN" | "SHEARWALL" | "NODE" => self
+                .levels
+                .iter()
+                .position(|l| l.elevation >= hi - eps)
+                .or(Some(self.levels.len() - 1)),
+            _ => {
+                let mut best = Some(0);
+                for (i, l) in self.levels.iter().enumerate() {
+                    if l.elevation <= lo + eps {
+                        best = Some(i);
+                    }
+                }
+                best
+            }
+        }
+    }
+
+    pub fn material_colour(&self, name: &str) -> [f32; 4] {
+        match self.materials.get(name) {
+            Some(m) => builder::rgb(m.colour),
+            None => [0.7, 0.7, 0.7, 1.0],
+        }
+    }
+
+    /// The first level above y.
+    pub fn next_level_above(&self, y: f64) -> Option<&Level> {
+        self.levels.iter().copied().find(|l| l.elevation > y + 0.01)
+    }
+
+    pub fn level_named(&self, name: &str) -> Option<&Level> {
+        self.levels.iter().copied().find(|l| l.name == name)
+    }
+}
+
+/// The geometry of one entity.
+pub fn build_entity(ctx: &Ctx, i: usize, e: &Entity) -> Option<Item> {
+    if !e.visible {
+        return None;
+    }
+    let geo = elements::build(ctx, e);
+    let (lo, hi) = geo.bounds()?;
+    let is_2d = elements::is_reference(&e.entity);
+    let level = ctx.storey_of(if is_2d { "" } else { &e.entity }, lo.y, hi.y);
+    Some(Item {
+        entity: i,
+        gender: e.entity.clone(),
+        id: e.id.clone(),
+        layer: e.layer.clone(),
+        level,
+        is_2d,
+        geo,
+        lo,
+        hi,
+    })
+}
+
+/// The geometry of every entity of a Model.
+pub fn build_model(p: &Project, entities: &[Entity]) -> Vec<Item> {
+    let ctx = Ctx::new(p);
+    entities
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| build_entity(&ctx, i, e))
+        .collect()
+}
+
+/// A ray against an item's triangles: the distance along the ray to the nearest hit at a height inside `clip`.
+pub fn ray_hit(item: &Item, o: DVec3, d: DVec3, clip: Option<(f64, f64)>) -> Option<f64> {
+    let inv = DVec3::ONE / d;
+    let t0 = (item.lo - DVec3::splat(0.02) - o) * inv;
+    let t1 = (item.hi + DVec3::splat(0.02) - o) * inv;
+    let tmin = t0.min(t1).max_element();
+    let tmax = t0.max(t1).min_element();
+    if tmax < tmin.max(0.0) {
+        return None;
+    }
+    let mut best: Option<f64> = None;
+    for t in item.geo.tris.chunks_exact(3) {
+        let a = builder::to_d(t[0].pos);
+        let b = builder::to_d(t[1].pos);
+        let c = builder::to_d(t[2].pos);
+        if let Some(s) = ray_triangle(o, d, a, b, c) {
+            if let Some((ylo, yhi)) = clip {
+                let y = o.y + d.y * s;
+                if y < ylo || y > yhi {
+                    continue;
+                }
+            }
+            if best.is_none_or(|b| s < b) {
+                best = Some(s);
+            }
+        }
+    }
+    // lines (2D references, ducts): within a few cm of the ray
+    if best.is_none() {
+        for l in item.geo.lines.chunks_exact(2) {
+            let a = builder::to_d(l[0].pos);
+            let b = builder::to_d(l[1].pos);
+            if let Some((s, dist)) = ray_segment(o, d, a, b) {
+                if dist < 0.05 + s * 0.004 && best.is_none_or(|b| s < b) {
+                    best = Some(s);
+                }
+            }
+        }
+    }
+    best
+}
+
+fn ray_triangle(o: DVec3, d: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
+    let e1 = b - a;
+    let e2 = c - a;
+    let p = d.cross(e2);
+    let det = e1.dot(p);
+    if det.abs() < 1e-14 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let s = o - a;
+    let u = s.dot(p) * inv;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = s.cross(e1);
+    let v = d.dot(q) * inv;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = e2.dot(q) * inv;
+    (t > 1e-6).then_some(t)
+}
+
+/// The closest approach of a ray (unit d) and a segment: (distance along the ray, gap).
+fn ray_segment(o: DVec3, d: DVec3, a: DVec3, b: DVec3) -> Option<(f64, f64)> {
+    let u = b - a;
+    let w = o - a;
+    let (aa, bb, cc, dd, ee) = (d.dot(d), d.dot(u), u.dot(u), d.dot(w), u.dot(w));
+    let den = aa * cc - bb * bb;
+    if den.abs() < 1e-12 || cc < 1e-12 {
+        return None;
+    }
+    let s = ((bb * ee - cc * dd) / den).max(0.0);
+    let t = ((aa * ee - bb * dd) / den).clamp(0.0, 1.0);
+    let gap = (o + d * s - (a + u * t)).length();
+    Some((s, gap))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::elements::member_axes;
+
+    #[test]
+    fn estru3d_axes() {
+        // a vertical member going up: y = -X, z = +Z
+        let [x, y, z] = member_axes(DVec3::ZERO, DVec3::Y * 3.0, 0.0).unwrap();
+        assert!(
+            x.abs_diff_eq(DVec3::Y, 1e-12)
+                && y.abs_diff_eq(DVec3::NEG_X, 1e-12)
+                && z.abs_diff_eq(DVec3::Z, 1e-12)
+        );
+        // a beam along +X: y up, z = x × y
+        let [x, y, z] = member_axes(DVec3::ZERO, DVec3::X * 5.0, 0.0).unwrap();
+        assert!(y.abs_diff_eq(DVec3::Y, 1e-12) && z.abs_diff_eq(x.cross(y), 1e-12));
+    }
+
+    #[test]
+    fn ear_clip_concave() {
+        use glam::DVec2;
+        // an L: 6 points, 4 triangles, the whole area
+        let l = [
+            (0.0, 0.0),
+            (2.0, 0.0),
+            (2.0, 1.0),
+            (1.0, 1.0),
+            (1.0, 2.0),
+            (0.0, 2.0),
+        ]
+        .map(|(x, y)| DVec2::new(x, y));
+        let t = builder::ear_clip(&l);
+        assert_eq!(t.len(), 4);
+        let area: f64 = t
+            .iter()
+            .map(|[a, b, c]| (l[*b] - l[*a]).perp_dot(l[*c] - l[*a]) / 2.0)
+            .sum();
+        assert!((area - 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn base_project_builds() {
+        let Some(home) = std::env::var_os("HOME") else {
+            return;
+        };
+        let path =
+            std::path::Path::new(&home).join(".config/sumi-designer/base/base.designer-proj");
+        if !path.exists() {
+            return;
+        }
+        let (p, _) = sumi_file::load(&path).unwrap();
+        let m = p.model().unwrap();
+        let items = build_model(&p, &m.entities);
+        let walls = items.iter().filter(|i| i.gender == "WALL").count();
+        assert_eq!(
+            walls,
+            m.entities.iter().filter(|e| e.entity == "WALL").count()
+        );
+        assert!(items.iter().all(|i| i.lo.is_finite() && i.hi.is_finite()));
+        // every BIM element got some geometry
+        for g in [
+            "COLUMN", "BEAM", "SLAB", "FOOTING", "STAIR", "PLUMBFIX", "ELECBOX", "PIPE", "CONDUIT",
+            "TERRAIN",
+        ] {
+            assert!(
+                items
+                    .iter()
+                    .any(|i| i.gender == g && !i.geo.tris.is_empty()),
+                "{g}"
+            );
+        }
+    }
+}

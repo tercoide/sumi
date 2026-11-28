@@ -1,0 +1,23 @@
+[package]
+name = "sumi-app"
+description = "sumi-designer desktop application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "sumi-designer"
+path = "src/main.rs"
+
+[dependencies]
+sumi-file = { path = "../sumi-file" }
+sumi-geom = { path = "../sumi-geom" }
+sumi-i18n = { path = "../sumi-i18n" }
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11", "accesskit"] }
+egui-wgpu = "0.37"
+egui = "0.37"
+rfd = "0.18"
+glam.workspace = true
+bytemuck.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,140 @@
+//! The 3D orbit camera and the plans' top-down camera (+X right, -Z up, as in Gambas' plans).
+
+use glam::{DMat4, DVec3, Mat4};
+
+#[derive(Debug, Clone, Copy)]
+pub struct Orbit {
+    pub target: DVec3,
+    /// Around +Y, radians; 0 looks along -Z.
+    pub yaw: f64,
+    /// Above the horizon, radians.
+    pub pitch: f64,
+    pub distance: f64,
+    pub fov: f64,
+}
+
+impl Default for Orbit {
+    fn default() -> Self {
+        Orbit {
+            target: DVec3::ZERO,
+            yaw: 0.6,
+            pitch: 0.55,
+            distance: 30.0,
+            fov: 45f64.to_radians(),
+        }
+    }
+}
+
+impl Orbit {
+    pub fn eye(&self) -> DVec3 {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        self.target + DVec3::new(sy * cp, sp, cy * cp) * self.distance
+    }
+
+    pub fn view(&self) -> DMat4 {
+        DMat4::look_at_rh(self.eye(), self.target, DVec3::Y)
+    }
+
+    pub fn proj(&self, aspect: f64, extent: f64) -> DMat4 {
+        let near = (self.distance * 0.002).max(0.01);
+        let far = self.distance * 4.0 + extent * 4.0 + 100.0;
+        DMat4::perspective_rh(self.fov, aspect, near, far)
+    }
+
+    /// Fits the box lo..hi in view, keeping the direction.
+    pub fn fit(&mut self, lo: DVec3, hi: DVec3) {
+        self.target = (lo + hi) / 2.0;
+        let r = ((hi - lo).length() / 2.0).max(1.0);
+        self.distance = r / (self.fov / 2.0).sin() * 1.05;
+    }
+
+    pub fn rotate(&mut self, dx: f64, dy: f64) {
+        self.yaw -= dx * 0.008;
+        self.pitch = (self.pitch + dy * 0.008).clamp(-1.55, 1.55);
+    }
+
+    /// Moves the target with the mouse: `dx`, `dy` in pixels of a view `h` pixels tall.
+    pub fn pan(&mut self, dx: f64, dy: f64, h: f64) {
+        let v = self.view().inverse();
+        let right = v.transform_vector3(DVec3::X);
+        let up = v.transform_vector3(DVec3::Y);
+        let k = 2.0 * self.distance * (self.fov / 2.0).tan() / h.max(1.0);
+        self.target += (-right * dx + up * dy) * k;
+    }
+
+    /// Zooms towards the point under the cursor (`toward`, if any).
+    pub fn zoom(&mut self, factor: f64, toward: Option<DVec3>) {
+        let old = self.distance;
+        self.distance = (self.distance * factor).clamp(0.05, 1e6);
+        if let Some(p) = toward {
+            let k = 1.0 - self.distance / old;
+            self.target += (p - self.target) * k;
+        }
+    }
+
+    pub fn standard(&mut self, which: &str) {
+        let (yaw, pitch) = match which {
+            "top" => (0.0, 1.5607),
+            "front" => (0.0, 0.0),
+            "back" => (std::f64::consts::PI, 0.0),
+            "left" => (-std::f64::consts::FRAC_PI_2, 0.0),
+            "right" => (std::f64::consts::FRAC_PI_2, 0.0),
+            _ => (0.6, 0.55),
+        };
+        self.yaw = yaw;
+        self.pitch = pitch;
+    }
+}
+
+/// A plan: looking down, `half` meters from the middle to the top edge.
+#[derive(Debug, Clone, Copy)]
+pub struct Plan {
+    pub center: DVec3,
+    pub half: f64,
+}
+
+impl Default for Plan {
+    fn default() -> Self {
+        Plan {
+            center: DVec3::ZERO,
+            half: 15.0,
+        }
+    }
+}
+
+impl Plan {
+    pub fn view_proj(&self, aspect: f64, ylo: f64, yhi: f64) -> DMat4 {
+        let eye = DVec3::new(self.center.x, yhi + 50.0, self.center.z);
+        // up on screen is -Z
+        let view = DMat4::look_at_rh(eye, DVec3::new(eye.x, ylo, eye.z), DVec3::NEG_Z);
+        let h = self.half;
+        let w = h * aspect;
+        let proj = DMat4::orthographic_rh(-w, w, -h, h, 0.01, (yhi - ylo) + 100.0 + 50.0);
+        proj * view
+    }
+
+    pub fn fit(&mut self, lo: DVec3, hi: DVec3, aspect: f64) {
+        self.center = (lo + hi) / 2.0;
+        let dx = (hi.x - lo.x) / 2.0 / aspect.max(0.1);
+        let dz = (hi.z - lo.z) / 2.0;
+        self.half = dx.max(dz).max(1.0) * 1.08;
+    }
+
+    /// Meters per pixel in a view `h` pixels tall.
+    pub fn scale(&self, h: f64) -> f64 {
+        2.0 * self.half / h.max(1.0)
+    }
+}
+
+pub fn to_f32(m: DMat4) -> Mat4 {
+    m.as_mat4()
+}
+
+/// The ray under a point of the view (`nx`, `ny` in -1..1, y up) for a view-projection.
+pub fn ray(vp: DMat4, nx: f64, ny: f64) -> (DVec3, DVec3) {
+    let inv = vp.inverse();
+    let a = inv.project_point3(DVec3::new(nx, ny, 0.0));
+    let b = inv.project_point3(DVec3::new(nx, ny, 1.0));
+    (a, (b - a).normalize())
+}
