@@ -342,14 +342,71 @@ fn footing(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &FootingData) {
     );
 }
 
+/// A shear wall (`cadShearWall.BuildGeometry`): a concrete plate on its base line `P[0]`-`P[1]`, from its bottom
+/// (`P[0].y`) to its top (`P[2].y`), its openings notches where they touch the base or the head, else holes.
 fn shear_wall(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &ShearWallData) {
-    if pts.len() < 3 {
+    if pts.len() < 4 {
         return;
     }
-    let n = crate::builder::newell(pts).normalize_or_zero();
-    let t = if d.thickness > 0.0 { d.thickness } else { 0.2 };
-    let base: Vec<DVec3> = pts.iter().map(|p| *p - n * (t / 2.0)).collect();
-    g.prism(&base, n * t, ctx.material_colour(&d.material), Some(EDGE));
+    let l = DVec2::new(pts[1].x - pts[0].x, pts[1].z - pts[0].z).length();
+    let (y0, y1) = (pts[0].y, pts[2].y);
+    let t = d.thickness;
+    if l <= 0.0 || y1 <= y0 {
+        return;
+    }
+    let (ux, uz) = ((pts[1].x - pts[0].x) / l, (pts[1].z - pts[0].z) / l);
+    // ShearWalls.LevelOf / StoreyBase: sills are measured from its storey's base
+    let level = ctx
+        .levels
+        .iter()
+        .position(|lv| lv.name == d.level && !d.level.is_empty())
+        .or_else(|| ctx.levels.iter().position(|lv| (lv.elevation - pts[0].y).abs() < 0.01))
+        .or_else(|| ctx.levels.iter().position(|lv| lv.elevation > pts[0].y - 0.01));
+    let base = level.map(|i| ctx.level_base(i)).unwrap_or(pts[0].y + d.below);
+    let holes: Vec<[f64; 4]> = d
+        .openings
+        .split('|')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "none")
+        .filter_map(|s| {
+            let v: Vec<f64> = s.split(';').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
+            (v.len() >= 4).then(|| [v[0], base + v[1], v[0] + v[2], base + v[1] + v[3]])
+        })
+        .collect();
+    // Outer: the notches at the base, left to right, and at the head, right to left
+    let mut bottom: Vec<&[f64; 4]> = holes.iter().filter(|h| h[1] <= y0 + 1e-6 && h[3] < y1 - 1e-6).collect();
+    let mut top: Vec<&[f64; 4]> = holes.iter().filter(|h| h[3] >= y1 - 1e-6 && h[1] > y0 + 1e-6).collect();
+    bottom.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    top.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let p = DVec2::new;
+    let mut outer = vec![p(0.0, y0)];
+    for h in &bottom {
+        outer.extend([p(h[0].max(0.0), y0), p(h[0].max(0.0), h[3]), p(h[2].min(l), h[3]), p(h[2].min(l), y0)]);
+    }
+    outer.extend([p(l, y0), p(l, y1)]);
+    for h in top.iter().rev() {
+        outer.extend([p(h[2].min(l), y1), p(h[2].min(l), h[1]), p(h[0].max(0.0), h[1]), p(h[0].max(0.0), y1)]);
+    }
+    outer.push(p(0.0, y1));
+    outer.dedup_by(|a, b| a.distance(*b) < 1e-9);
+    let mut contours = vec![outer];
+    for h in &holes {
+        if h[1] <= y0 + 1e-6 || h[3] >= y1 - 1e-6 {
+            continue;
+        }
+        contours.push(vec![p(h[0], h[1]), p(h[2], h[1]), p(h[2], h[3]), p(h[0], h[3])]);
+    }
+    // u along, v up: u x v is the normal (-uz, 0, ux); from -t/2 to t/2
+    let o = DVec3::new(pts[0].x + uz * t / 2.0, 0.0, pts[0].z - ux * t / 2.0);
+    g.extrude(
+        &contours,
+        o,
+        DVec3::new(ux, 0.0, uz),
+        DVec3::Y,
+        DVec3::new(-uz * t, 0.0, ux * t),
+        ctx.material_colour(&d.material),
+        EDGE,
+    );
 }
 
 fn strip_footing(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &StripFootingData) {

@@ -236,6 +236,15 @@ impl<'a> Ctx<'a> {
         self.levels.iter().copied().find(|l| l.elevation > y + 0.01)
     }
 
+    /// Where a level's storey starts (`Floors.LevelBase`): the level below, or the lowest one's foundation.
+    pub fn level_base(&self, i: usize) -> f64 {
+        if i > 0 {
+            self.levels[i - 1].elevation
+        } else {
+            self.levels[0].elevation - self.levels[0].height
+        }
+    }
+
     pub fn level_named(&self, name: &str) -> Option<&Level> {
         self.levels.iter().copied().find(|l| l.name == name)
     }
@@ -370,6 +379,34 @@ mod tests {
         // a beam along +X: y up, z = x × y
         let [x, y, z] = member_axes(DVec3::ZERO, DVec3::X * 5.0, 0.0).unwrap();
         assert!(y.abs_diff_eq(DVec3::Y, 1e-12) && z.abs_diff_eq(x.cross(y), 1e-12));
+    }
+
+    #[test]
+    fn shear_wall_with_openings() {
+        // 4 m long, 0 to 3 high, on Level 0 (base 0): a door 0.9 x 2.1 at 0.5 (a notch), a window 1 x 1 at 2.5, sill 1
+        let mut p = Project::default();
+        p.levels.push(Level { name: "L0".into(), elevation: 0.0, height: 0.0, ..Default::default() });
+        p.levels.push(Level { name: "L1".into(), elevation: 3.0, height: 3.0, ..Default::default() });
+        let e: Entity = serde_json::from_value(serde_json::json!({
+            "entity": "SHEARWALL", "id": "1",
+            "pts": [0, 0, 0, 4, 0, 0, 4, 3, 0, 0, 3, 0],
+            "data": {"Thickness": 0.2, "Level": "L1", "Openings": "0.5;0;0.9;2.1|2.5;1;1;1"}
+        }))
+        .unwrap();
+        let items = build_model(&p, &[e]);
+        let g = &items[0].geo;
+        // the face on the plane z = -0.1 (side B): its area
+        let area: f64 = g
+            .tris
+            .chunks_exact(3)
+            .filter(|t| t.iter().all(|v| (v.pos[2] + 0.1).abs() < 1e-6))
+            .map(|t| {
+                let (a, b, c) = (builder::to_d(t[0].pos), builder::to_d(t[1].pos), builder::to_d(t[2].pos));
+                (b - a).cross(c - a).length() / 2.0
+            })
+            .sum();
+        assert!((area - (12.0 - 0.9 * 2.1 - 1.0)).abs() < 1e-5, "{area}");
+        assert!((items[0].lo.z + 0.1).abs() < 1e-6 && (items[0].hi.z - 0.1).abs() < 1e-6);
     }
 
     #[test]

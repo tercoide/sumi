@@ -187,6 +187,31 @@ impl Geo {
         }
     }
 
+    /// A flat profile with holes pushed along d (`BIMEntityBase.ExtrudeProfile`): contours (outer first) in the
+    /// plane through `o` with axes u, v.
+    pub fn extrude(&mut self, contours: &[Vec<DVec2>], o: DVec3, u: DVec3, v: DVec3, d: DVec3, color: [f32; 4], edge: [f32; 4]) {
+        let Some((outer, holes)) = contours.split_first() else { return };
+        if outer.len() < 3 {
+            return;
+        }
+        let at = |p: DVec2| o + u * p.x + v * p.y;
+        let (flat, _) = bridge_holes(outer, holes);
+        for [a, b, c] in ear_clip(&flat) {
+            self.tri(at(flat[a]), at(flat[c]), at(flat[b]), color);
+            self.tri(at(flat[a]) + d, at(flat[b]) + d, at(flat[c]) + d, color);
+        }
+        for ring in contours {
+            let n = ring.len();
+            for i in 0..n {
+                let (a, b) = (at(ring[i]), at(ring[(i + 1) % n]));
+                self.quad(a, b, b + d, a + d, color);
+                self.line(a, b, edge);
+                self.line(a + d, b + d, edge);
+                self.line(a, a + d, edge);
+            }
+        }
+    }
+
     pub fn extend(&mut self, other: Geo) {
         self.tris.extend(other.tris);
         self.lines.extend(other.lines);
