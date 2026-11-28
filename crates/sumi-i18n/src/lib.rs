@@ -432,6 +432,9 @@ static ES: &[(&str, &str)] = &[
     ("Asset", "Bloque"),
     ("Measure and view", "Medir y ver"),
     ("Plans:", "Plantas:"),
+    ("Cold water", "Agua fría"),
+    ("Hot water", "Agua caliente"),
+    ("Drain", "Desagüe"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),
