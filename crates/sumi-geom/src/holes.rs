@@ -16,7 +16,12 @@ pub struct Holes {
     stairs: Vec<(f64, Vec<DVec2>)>,
     /// Lifts: the slabs from y to y (the top less the overhead), the shaft's inside
     lifts: Vec<(f64, f64, Vec<DVec2>)>,
+    /// Air ducts: their axis and size across (width, height)
+    air: Vec<(Vec<DVec3>, f64, f64)>,
 }
+
+/// The clearance around an air duct's hole (`AirDucts.Clear`).
+const AIR_CLEAR: f64 = 0.01;
 
 impl Holes {
     pub fn new(entities: &[Entity]) -> Self {
@@ -38,6 +43,10 @@ impl Holes {
                         h.stairs.push((pts[0].y + d.height, f));
                     }
                 }
+                Some(ElementData::AirDuct(d)) if pts.len() >= 2 => {
+                    let hh = if d.shape == "round" { d.width } else { d.height };
+                    h.air.push((pts.clone(), d.width, hh));
+                }
                 Some(ElementData::Lift(d)) if pts.len() >= 2 => {
                     h.lifts.push((pts[0].y, pts[1].y - d.overhead, lift_shaft(pts[0], &d, 0.0)));
                 }
@@ -52,13 +61,60 @@ impl Holes {
         self.of_slab_by_kind(quad).into_iter().flat_map(|(_, f)| f).collect()
     }
 
-    /// The same as (kind, holes) with kind 0 ducts, 1 stairs, 2 lifts, in that order (`Plumbing.HolesSign`).
+    /// The same as (kind, holes) with kind 0 ducts, 3 air ducts, 1 stairs, 2 lifts, in that order
+    /// (`Plumbing.HolesSign`).
     pub fn of_slab_by_kind(&self, quad: &[DVec3]) -> Vec<(u8, Vec<Vec<DVec2>>)> {
-        let mut by = vec![(0u8, Vec::new()), (1, Vec::new()), (2, Vec::new())];
+        let mut by = vec![(0u8, Vec::new()), (3, Vec::new()), (1, Vec::new()), (2, Vec::new())];
         for f in self.holes_in(quad) {
-            by[f.0 as usize].1.push(f.1);
+            let k = [0, 2, 3, 1][f.0 as usize];
+            by[k].1.push(f.1);
         }
         by
+    }
+
+    /// The holes air ducts make in a wall from a to b (`AirDucts.WallHoles`): from, to along it, bottom, top
+    /// above its base.
+    pub fn of_wall(&self, a: DVec3, b: DVec3) -> Vec<(f64, f64, f64, f64)> {
+        let mut out = Vec::new();
+        let len = DVec2::new(b.x - a.x, b.z - a.z).length();
+        if len < 1e-9 {
+            return out;
+        }
+        let u = DVec2::new(b.x - a.x, b.z - a.z) / len;
+        let (c, d) = (DVec2::new(a.x, a.z), DVec2::new(a.x, a.z) + u * len);
+        for (path, w, h) in &self.air {
+            for s in path.windows(2) {
+                let (p, q) = (s[0], s[1]);
+                let r = DVec2::new(q.x - p.x, q.z - p.z);
+                let l = r.length();
+                if l < 1e-6 {
+                    continue;
+                }
+                let sv = d - c;
+                let den = r.perp_dot(sv);
+                if den.abs() < 1e-9 {
+                    continue;
+                }
+                let pc = c - DVec2::new(p.x, p.z);
+                let (t, k) = (pc.perp_dot(sv) / den, pc.perp_dot(r) / den);
+                if !(-1e-6..=1.0 + 1e-6).contains(&t) || !(-1e-6..=1.0 + 1e-6).contains(&k) {
+                    continue;
+                }
+                let sin = (r.perp_dot(u) / l).abs();
+                if sin < 0.05 {
+                    continue; // along the wall: it doesn't cross it
+                }
+                let along = k * len;
+                let y = p.y + (q.y - p.y) * t - a.y;
+                let hw = w / 2.0 / sin.max(0.2) + AIR_CLEAR;
+                let hh = h / 2.0 + AIR_CLEAR;
+                if y + hh <= 0.0 {
+                    continue;
+                }
+                out.push(((along - hw).max(0.0), (along + hw).min(len), (y - hh).max(0.0), y + hh));
+            }
+        }
+        out
     }
 
     fn holes_in(&self, quad: &[DVec3]) -> Vec<(u8, Vec<DVec2>)> {
@@ -74,6 +130,27 @@ impl Holes {
             }
             if f.iter().all(|p| in_quad(&q, *p)) {
                 out.push((0, f.clone()));
+            }
+        }
+        // the air ducts crossing it (AirDucts.SlabQuads)
+        for (path, w, h) in &self.air {
+            for s in path.windows(2) {
+                let (a, b) = (s[0], s[1]);
+                if (b.y - a.y).abs() < 0.05 || (a.y - y) * (b.y - y) > 0.0 {
+                    continue;
+                }
+                let t = (y - a.y) / (b.y - a.y);
+                let c = DVec2::new(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
+                let (hw, hh) = (w / 2.0 + AIR_CLEAR, h / 2.0 + AIR_CLEAR);
+                let f = vec![
+                    c + DVec2::new(-hw, -hh),
+                    c + DVec2::new(hw, -hh),
+                    c + DVec2::new(hw, hh),
+                    c + DVec2::new(-hw, hh),
+                ];
+                if f.iter().all(|p| in_quad(&q, *p)) {
+                    out.push((3, f));
+                }
             }
         }
         for (top, f) in &self.stairs {

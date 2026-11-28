@@ -449,6 +449,7 @@ fn wall(ctx: &Ctx, g: &mut Geo, id: &str, pts: &[DVec3], d: &WallData) {
     let holes: Vec<(f64, f64, f64, f64)> = wall_openings(ctx, &d.openings)
         .into_iter()
         .map(|(from, w, sill, h)| (from, from + w, sill, sill + h))
+        .chain(ctx.holes.of_wall(a, b))
         .collect();
     // a wall that isn't masonry stands on the subfloor of the slabs under it (FloorLayers.WallLift)
     let lift = crate::walls::lift(ctx, d, &analysis);
