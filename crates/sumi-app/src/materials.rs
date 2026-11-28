@@ -519,7 +519,7 @@ impl App {
                         for (i, l) in x.layers.iter().enumerate() {
                             ui.horizontal(|ui| {
                                 ui.label(format!("{}. {l}", i + 1));
-                                if ui.small_button("✕").clicked() {
+                                if ui.add(egui::Button::image(egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0))).frame(false)).clicked() {
                                     remove = Some(i);
                                 }
                                 if i > 0 && ui.small_button(t("In")).clicked() {

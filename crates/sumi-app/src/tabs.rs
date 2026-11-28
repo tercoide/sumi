@@ -58,7 +58,10 @@ impl App {
                     ("Pipes", pipes),
                 ]
             }
-            "Sections" => vec![("The sections of the columns and beams.", sections_table(d))],
+            "Sections" => {
+                self.sections_tab(ui);
+                return true;
+            }
             "Materials" => {
                 self.materials_tab(ui);
                 return true;
@@ -440,17 +443,6 @@ fn plumb_tables(app: &App) -> (Table, Table, Table) {
     )
 }
 
-fn sections_table(d: &crate::doc::Doc) -> Table {
-    Table {
-        headers: vec!["Name", "Shape", "B", "H", "Tw", "Tf", "Material"],
-        rows: d
-            .project
-            .sections
-            .iter()
-            .map(|s| (None, vec![s.name.clone(), s.shape.clone(), blank(s.b), blank(s.h), blank(s.tw), blank(s.tf), s.material.clone()]))
-            .collect(),
-    }
-}
 
 
 
@@ -531,5 +523,200 @@ pub fn kind_title(kind: &str, system: &str) -> &'static str {
         ("grille", _) => "Grille",
         ("diffuser", _) => "Diffuser",
         _ => "",
+    }
+}
+
+/// A section's area and second moments about its centroid (`Section.Update`): exact for rectangles, circles and
+/// tubes, the others from their outline. Ix about the section's x axis, Iy about y, J = Ix + Iy (as Gambas).
+pub fn section_props(ctx: &sumi_geom::Ctx, s: &sumi_file::model::Section) -> (f64, f64, f64, f64) {
+    let (b, h, tw) = (s.b, s.h, s.tw);
+    let rect = |b: f64, h: f64| (b * h, b * h.powi(3) / 12.0, h * b.powi(3) / 12.0);
+    let circ = |r: f64| (std::f64::consts::PI * r * r, std::f64::consts::PI * r.powi(4) / 4.0, std::f64::consts::PI * r.powi(4) / 4.0);
+    let (a, ix, iy) = match s.shape.as_str() {
+        "circle" => circ(b / 2.0),
+        "CHS" => {
+            let (o, i) = (circ(b / 2.0), circ((b / 2.0 - tw).max(0.0)));
+            (o.0 - i.0, o.1 - i.1, o.2 - i.2)
+        }
+        "RHS" => {
+            let (o, i) = (rect(b, h), rect((b - 2.0 * tw).max(0.0), (h - 2.0 * tw).max(0.0)));
+            (o.0 - i.0, o.1 - i.1, o.2 - i.2)
+        }
+        "rect" | "" => rect(b, h),
+        _ => {
+            // a polygon's area and moments (about the centroid)
+            let p = sumi_geom::elements::section_outline(ctx, &s.name);
+            let n = p.len();
+            let (mut a, mut cx, mut cy, mut sxx, mut syy) = (0.0, 0.0, 0.0, 0.0, 0.0);
+            for i in 0..n {
+                let (q, r) = (p[i], p[(i + 1) % n]);
+                let c = q.x * r.y - r.x * q.y;
+                a += c;
+                cx += (q.x + r.x) * c;
+                cy += (q.y + r.y) * c;
+                sxx += (q.y * q.y + q.y * r.y + r.y * r.y) * c;
+                syy += (q.x * q.x + q.x * r.x + r.x * r.x) * c;
+            }
+            a /= 2.0;
+            if a.abs() < 1e-12 {
+                (0.0, 0.0, 0.0)
+            } else {
+                let (cx, cy) = (cx / (6.0 * a), cy / (6.0 * a));
+                let (ix, iy) = (sxx / 12.0 - a * cy * cy, syy / 12.0 - a * cx * cx);
+                (a.abs(), ix.abs(), iy.abs())
+            }
+        }
+    };
+    (a, ix, iy, ix + iy)
+}
+
+const SHAPES: [&str; 9] = ["rect", "circle", "I", "T", "L", "C", "RHS", "CHS", "poly"];
+
+impl App {
+    /// The Sections tab (`fSections`): the current ones for new columns and beams, the table (a cell edits it),
+    /// Add section, Delete (refused while used).
+    pub(super) fn sections_tab(&mut self, ui: &mut egui::Ui) {
+        let Some(d) = &mut self.doc else { return };
+        let names: Vec<String> = d.project.sections.iter().map(|s| s.name.clone()).collect();
+        let mats: Vec<String> = d.project.materials.iter().map(|m| m.name.clone()).collect();
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            let cur = &mut d.project.current;
+            for (label, v, id) in [("New columns", &mut cur.section, "sc"), ("New beams", &mut cur.beam_section, "sb")] {
+                ui.label(t(label));
+                egui::ComboBox::from_id_salt(id).selected_text(v.clone()).width(160.0).show_ui(ui, |ui| {
+                    for n in &names {
+                        changed |= ui.selectable_value(v, n.clone(), n).changed();
+                    }
+                });
+                ui.add_space(12.0);
+            }
+        });
+        ui.label(t("Click a cell to change it. Sizes in meters."));
+        let props: Vec<(f64, f64, f64, f64)> = {
+            let ctx = sumi_geom::Ctx::new(&d.project);
+            d.project.sections.iter().map(|s| section_props(&ctx, s)).collect()
+        };
+        let mut delete = None;
+        let mut renamed: Option<(String, String)> = None;
+        egui::ScrollArea::vertical().max_height(ui.available_height() - 40.0).show(ui, |ui| {
+            egui::Grid::new("sections").striped(true).num_columns(12).show(ui, |ui| {
+                for h in ["Name", "Shape", "B (m)", "H (m)", "Tw (m)", "Tf (m)", "Material", "Area (m2)", "Ix (m4)", "Iy (m4)", "J (m4)", ""] {
+                    ui.strong(t(h));
+                }
+                ui.end_row();
+                for (k, s) in d.project.sections.iter_mut().enumerate() {
+                    let mut name = s.name.clone();
+                    if ui.add_sized([110.0, 20.0], egui::TextEdit::singleline(&mut name)).lost_focus() && name != s.name && !name.is_empty() {
+                        renamed = Some((s.name.clone(), name));
+                    }
+                    egui::ComboBox::from_id_salt(("shape", k)).selected_text(s.shape.clone()).width(70.0).show_ui(ui, |ui| {
+                        for sh in SHAPES {
+                            changed |= ui.selectable_value(&mut s.shape, sh.to_string(), sh).changed();
+                        }
+                    });
+                    for v in [&mut s.b, &mut s.h, &mut s.tw, &mut s.tf] {
+                        changed |= ui.add(egui::DragValue::new(v).speed(0.005).max_decimals(4).range(0.0..=5.0)).changed();
+                    }
+                    egui::ComboBox::from_id_salt(("smat", k)).selected_text(s.material.clone()).width(90.0).show_ui(ui, |ui| {
+                        for m in &mats {
+                            changed |= ui.selectable_value(&mut s.material, m.clone(), m).changed();
+                        }
+                    });
+                    let (a, ix, iy, j) = props[k];
+                    ui.monospace(format!("{a:.5}"));
+                    for v in [ix, iy, j] {
+                        ui.monospace(format!("{v:.3e}"));
+                    }
+                    let del = egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0));
+                    if ui.add(egui::Button::image(del).frame(false)).on_hover_text(t("Delete")).clicked() {
+                        delete = Some(k);
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            if ui.button(t("Add section")).clicked() {
+                let mut i = 1;
+                let name = loop {
+                    let n = format!("{} {i}", t("Section"));
+                    if !names.contains(&n) {
+                        break n;
+                    }
+                    i += 1;
+                };
+                let mut s: sumi_file::model::Section = serde_json::from_value(serde_json::json!({"Shape": "rect", "B": 0.2, "H": 0.3})).unwrap();
+                s.name = name;
+                s.material = mats.first().cloned().unwrap_or_default();
+                d.project.sections.push(s);
+                changed = true;
+            }
+        });
+        if let Some(k) = delete {
+            let name = d.project.sections[k].name.clone();
+            let used = d.entities().iter().filter(|e| matches!(e.element(), Some(ElementData::Member(m)) if m.section == name)).count();
+            if used > 0 {
+                self.message = Some(sumi_i18n::tf("{0} is used by {1} element(s) or table(s): it can't be deleted", &[&name, &used]));
+            } else {
+                d.project.sections.remove(k);
+                changed = true;
+            }
+        }
+        if let Some((old, new)) = renamed {
+            if names.contains(&new) {
+                self.message = Some(sumi_i18n::tf("There is already a section {0}", &[&new]));
+            } else {
+                // its members and the current ones follow it (Cmd SECTION rename)
+                for s in d.project.sections.iter_mut().filter(|s| s.name == old) {
+                    s.name = new.clone();
+                }
+                for e in d.entities_mut().iter_mut() {
+                    if let Some(ElementData::Member(mut m)) = e.element() {
+                        if m.section == old {
+                            m.section = new.clone();
+                            e.set_element(&ElementData::Member(m));
+                        }
+                    }
+                }
+                let cur = &mut d.project.current;
+                for v in [&mut cur.section, &mut cur.beam_section] {
+                    if *v == old {
+                        *v = new.clone();
+                    }
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            if let Some(d) = &mut self.doc {
+                d.dirty = true;
+                d.rebuild_all();
+            }
+            self.scene_dirty = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::section_props;
+
+    /// The values Gambas' STRUCTURE gives for the base project's sections.
+    #[test]
+    fn sections_as_gambas() {
+        let p: sumi_file::Project = serde_json::from_value(serde_json::json!({"sections": [
+            {"Name": "R30x30", "Shape": "rect", "B": 0.3, "H": 0.3},
+            {"Name": "IPE200", "Shape": "I", "B": 0.1, "H": 0.2, "Tw": 0.0056, "Tf": 0.0085},
+            {"Name": "V20x50", "Shape": "rect", "B": 0.2, "H": 0.5}]}))
+        .unwrap();
+        let ctx = sumi_geom::Ctx::new(&p);
+        let want = [(0.09, 0.000675, 0.000675), (0.0027248, 1.84559022666667e-05, 1.41934481066667e-06), (0.1, 0.002083333333333, 0.000333333333333)];
+        for (s, w) in p.sections.iter().zip(want) {
+            let (a, ix, iy, j) = section_props(&ctx, s);
+            for (x, y) in [(a, w.0), (ix, w.1), (iy, w.2), (j, w.1 + w.2)] {
+                assert!((x - y).abs() <= 1e-9 + 1e-6 * y.abs(), "{}: {x} / {y}", s.name);
+            }
+        }
     }
 }
