@@ -54,6 +54,9 @@ for cmd in sys.argv[1].split(";"):
     c = a[0]
     if c == "move": move(a[1], a[2])
     elif c == "click": b = a[1] if len(a) > 1 else 1; button(b, True); button(b, False); flush(0.25)
+    elif c == "dclick":
+        for _ in range(2): button(1, True); button(1, False); flush(0.05)
+        flush(0.25)
     elif c == "down": button(a[1], True)
     elif c == "up": button(a[1], False)
     elif c == "drag":

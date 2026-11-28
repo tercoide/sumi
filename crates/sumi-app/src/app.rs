@@ -82,6 +82,8 @@ pub struct App {
 
 #[path = "shell.rs"]
 mod shell;
+#[path = "tabs.rs"]
+mod tabs;
 pub use shell::ORANGE;
 
 impl App {

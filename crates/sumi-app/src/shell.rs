@@ -544,6 +544,9 @@ impl App {
     /// The tabs not in this version yet, and the Building tab's table of floors (read only for now).
     pub(super) fn other_tab(&mut self, ui: &mut egui::Ui) {
         let name = MAIN_TABS[self.main_tab];
+        if self.data_tab(ui, name) {
+            return;
+        }
         if name == "Building" {
             if let Some(d) = &self.doc {
                 ui.label(t("The floors of the building, the highest first. Each one goes from its elevation to the top of its columns, which hold the beams and the slab above. Click a cell to change it."));
