@@ -147,6 +147,9 @@ pub struct Renderer {
     tex_params: wgpu::Buffer,
     target: Option<Target>,
     pub texture: Option<egui::TextureId>,
+    /// The drawing plane's dot grid and the axes (3D only)
+    pub helpers: Mesh,
+    point: wgpu::RenderPipeline,
     pub scene: Mesh,
     pub selected: Mesh,
     pub hovered: Mesh,
@@ -263,6 +266,7 @@ impl Renderer {
         // X-ray: see-through faces that hide nothing
         let xray = pipeline(wgpu::PrimitiveTopology::TriangleList, "fs_tri", 2, false);
         let line = pipeline(wgpu::PrimitiveTopology::LineList, "fs_line", 0, true);
+        let point = pipeline(wgpu::PrimitiveTopology::PointList, "fs_line", 0, true);
         let mk = || {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("u"),
@@ -316,6 +320,8 @@ impl Renderer {
             tex_params,
             target: None,
             texture: None,
+            helpers: Mesh::default(),
+            point,
             scene: Mesh::default(),
             selected: Mesh::default(),
             hovered: Mesh::default(),
@@ -469,6 +475,7 @@ impl Renderer {
         size: [u32; 2],
         background: [f32; 3],
         u: [Uniforms; 3],
+        show_helpers: bool,
     ) {
         let size = [size[0].max(1), size[1].max(1)];
         self.ensure_target(rs, size);
@@ -511,6 +518,20 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(1, &self.tex_group, &[]);
+            // the grid's dots (in the helpers' triangle buffer, drawn as points) and the axes, under the model
+            if show_helpers {
+                pass.set_bind_group(0, &self.groups[0], &[]);
+                if let Some(b) = &self.helpers.tris {
+                    pass.set_pipeline(&self.point);
+                    pass.set_vertex_buffer(0, b.slice(..));
+                    pass.draw(0..self.helpers.n_tris, 0..1);
+                }
+                if let Some(b) = &self.helpers.lines {
+                    pass.set_pipeline(&self.line);
+                    pass.set_vertex_buffer(0, b.slice(..));
+                    pass.draw(0..self.helpers.n_lines, 0..1);
+                }
+            }
             for (k, m) in [&self.scene, &self.selected, &self.hovered]
                 .into_iter()
                 .enumerate()

@@ -459,6 +459,8 @@ impl App {
         if let Some((n, (tris, lines))) = scene {
             r.scene.upload(&rs.device, &tris, &lines);
             self.shown_count = n;
+            let (dots, axes) = helpers(d);
+            r.helpers.upload(&rs.device, &dots, &axes);
         }
         if let Some((tris, lines)) = sel {
             r.selected.upload(&rs.device, &tris, &lines);
@@ -1056,7 +1058,7 @@ impl App {
                 Uniforms::new(vp, light, c, plan, HOVER_TINT, 1.0).with_textures(tx),
             ];
             if let Some(r) = &mut self.renderer {
-                r.draw(rs, mode, size, BACKGROUND, u);
+                r.draw(rs, mode, size, BACKGROUND, u, !plan);
                 if let Some(tex) = r.texture {
                     ui.painter().image(
                         tex,
@@ -1597,4 +1599,34 @@ fn in_triangle(p: egui::Pos2, a: egui::Pos2, b: egui::Pos2, c: egui::Pos2) -> bo
     let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
     let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
     !(neg && pos)
+}
+
+/// Gambas' 3D view helpers: the drawing plane (y = 0) as a green dot grid around the model, every 0.5 m, and the
+/// axes through the origin, X red, Y green, Z blue (as `fModels` draws them). The dots go in the triangle list and
+/// are drawn as points.
+fn helpers(d: &Doc) -> (Vec<GpuVertex>, Vec<GpuVertex>) {
+    let v = |p: [f32; 3], c: [f32; 4]| GpuVertex::from(&sumi_geom::Vertex { pos: p, normal: [0.0; 3], color: c, tex: 0 });
+    let (lo, hi) = d.bounds(|i| !i.is_2d).unwrap_or((DVec3::splat(-10.0), DVec3::splat(10.0)));
+    let r = ((hi - lo).length() * 0.75).clamp(10.0, 400.0);
+    let c = (lo + hi) / 2.0;
+    let step = if r > 150.0 { 2.0 } else if r > 60.0 { 1.0 } else { 0.5 };
+    let green = [0.1, 0.75, 0.15, 1.0];
+    let mut dots = Vec::new();
+    let (x0, z0) = (((c.x - r) / step).floor() * step, ((c.z - r) / step).floor() * step);
+    let n = (2.0 * r / step) as i32;
+    for i in 0..=n {
+        for j in 0..=n {
+            dots.push(v([(x0 + i as f64 * step) as f32, 0.0, (z0 + j as f64 * step) as f32], green));
+        }
+    }
+    let e = (r * 1.5) as f32;
+    let axes = vec![
+        v([-e, 0.0, 0.0], [0.85, 0.1, 0.1, 1.0]),
+        v([e, 0.0, 0.0], [0.85, 0.1, 0.1, 1.0]),
+        v([0.0, -e, 0.0], [0.1, 0.8, 0.1, 1.0]),
+        v([0.0, e, 0.0], [0.1, 0.8, 0.1, 1.0]),
+        v([0.0, 0.0, -e], [0.15, 0.25, 0.95, 1.0]),
+        v([0.0, 0.0, e], [0.15, 0.25, 0.95, 1.0]),
+    ];
+    (dots, axes)
 }
