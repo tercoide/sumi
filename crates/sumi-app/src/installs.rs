@@ -406,7 +406,15 @@ fn sync_plumbing(d: &mut Doc) -> Vec<usize> {
             let e = &ents[i];
             let Some(ElementData::PlumbFix(mut f)) = e.element() else { continue };
             let old = f.clone();
-            let Some(p_old) = pts(e).first().copied() else { continue };
+            // without a point yet (ADD by wall and along): it gets one (`Place`)
+            let none = pts(e).is_empty();
+            let p_old = match pts(e).first().copied() {
+                Some(q) => q,
+                None => match wall_of(ents, index, &f).and_then(|w| pts(w).first().copied()) {
+                    Some(q) => q,
+                    None => continue,
+                },
+            };
             if let Some(w) = wall_of(ents, index, &f) {
                 let Some(ElementData::Wall(wd)) = w.element() else { continue };
                 if f.sign == fix_sign(&ctx0, w, &wd, &f) {
@@ -442,7 +450,7 @@ fn sync_plumbing(d: &mut Doc) -> Vec<usize> {
                 },
                 None => String::new(),
             };
-            let moved = p.distance(p_old) > 1e-9;
+            let moved = none || p.distance(p_old) > 1e-9;
             if !moved && f == old {
                 continue;
             }
@@ -530,7 +538,7 @@ fn fix_problem(router: &Router, ents: &[Entity], index: &std::collections::HashM
             return format!("A {} stands against a wall: its pipes run inside it, never in the floor", crate::app::tabs::kind_title(&f.kind, "").to_lowercase());
         }
     }
-    let p = pts(e)[0];
+    let Some(p) = pts(e).first().copied() else { return String::new() };
     let fq = footprint(p, f);
     for (j, g) in all_fix {
         let o = &ents[*j];
@@ -579,8 +587,9 @@ fn sync_electrical(d: &mut Doc) -> Vec<usize> {
             let e = &ents[i];
             let Some(ElementData::ElecBox(mut b)) = e.element() else { continue };
             let old = b.clone();
-            let Some(p_old) = pts(e).first().copied() else { continue };
             let Some(mut h) = by_id(ents, index, &b.host).filter(|h| matches!(h.entity.as_str(), "WALL" | "SLAB")) else { continue };
+            let none = pts(e).is_empty();
+            let Some(p_old) = pts(e).first().copied().or_else(|| pts(h).first().copied()) else { continue };
             let mut sign = box_sign(&ctx0, h, &b);
             if let Some(ElementData::Wall(wd)) = h.element() {
                 let sgn = if b.side == "B" { -1.0 } else { 1.0 };
@@ -632,7 +641,7 @@ fn sync_electrical(d: &mut Doc) -> Vec<usize> {
                 _ => p_old,
             };
             b.sign = sign;
-            let moved = p.distance(p_old) > 1e-9;
+            let moved = none || p.distance(p_old) > 1e-9;
             if !moved && b == old {
                 continue;
             }
@@ -947,12 +956,12 @@ fn box_problem(router: &Router, ents: &[Entity], index: &std::collections::HashM
         if b.side != "top" && b.side != "bottom" {
             return "On a slab its side is bottom (the ceiling) or top".into();
         }
-        let p = pts(e)[0];
+        let Some(p) = pts(e).first().copied() else { return String::new() };
         if !in_slab(h, p.x, p.z) {
             return format!("It falls outside slab {}", h.id);
         }
     }
-    let p = pts(e)[0];
+    let Some(p) = pts(e).first().copied() else { return String::new() };
     for (j, o) in all {
         if *j == i || o.host != b.host || o.side != b.side || b.host.is_empty() {
             continue;
@@ -961,7 +970,7 @@ fn box_problem(router: &Router, ents: &[Entity], index: &std::collections::HashM
         let clash = if b.side == "A" || b.side == "B" {
             (b.along - o.along).abs() < (a[0] + fb[0]) / 2.0 - EPS && (b.height - o.height).abs() < (a[1] + fb[1]) / 2.0 - EPS
         } else {
-            let q = pts(&ents[*j])[0];
+            let Some(q) = pts(&ents[*j]).first().copied() else { continue };
             (p.x - q.x).abs() < (a[0] + fb[0]) / 2.0 - EPS && (p.z - q.z).abs() < (a[1] + fb[1]) / 2.0 - EPS
         };
         if clash {

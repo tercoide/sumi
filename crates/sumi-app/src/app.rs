@@ -133,6 +133,8 @@ pub(crate) mod materials;
 mod walls_tab;
 #[path = "ai.rs"]
 mod ai;
+#[path = "cmd.rs"]
+pub(crate) mod cmd;
 
 #[path = "issues.rs"]
 mod issues;
@@ -160,6 +162,11 @@ impl App {
             .wgpu_render_state
             .as_ref()
             .map(|rs| Renderer::new(&rs.device));
+        Self::with_renderer(renderer)
+    }
+
+    /// The app without a window yet (and in tests, without any)
+    pub(crate) fn with_renderer(renderer: Option<Renderer>) -> Self {
         App {
             doc: None,
             vis: Visibility::default(),

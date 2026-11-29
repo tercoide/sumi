@@ -71,12 +71,15 @@ pub struct Assistant {
 }
 
 /// What the model is told (the Rust side's counterpart of `ai-api.md`).
-const API: &str = r#"# sumi-designer (Rust) assistant
+/// The Gambas assistant's API (copied by tools/ai-from-gambas.py)
+const GAMBAS_API: &str = include_str!("../ai-api.md");
+
+const API: &str = r#"# sumi-designer (Rust): viewing tools
 
 You help the user look at a building design in sumi-designer: a BIM modeler (structure, walls, floors, plumbing,
 electrical, low currents, HVAC). Meters, Y up, plans seen from above with +X to the right and -Z up. This version of the
-program can show things, and lay pipes (connect_pipe, connect_plumbing: one undo step each); nothing else of the
-design changes.
+program shows things with the viewing tools below, and changes the design with the tools of the Gambas sumi-designer
+that are already in this version (the API above; "In this version" lists them).
 
 Answer ONLY with one JSON object, no other text:
 {"message": "what you tell the user, short", "steps": [{"tool": "...", "input": {...}}], "continue": false}
@@ -154,7 +157,27 @@ fn tool_schemas() -> Value {
 
 impl App {
     fn system_prompt(&self) -> String {
-        let mut s = API.to_string();
+        // the Gambas assistant's API (the design tools), then this version's viewing tools and which design tools it has
+        let mut s = GAMBAS_API.to_string();
+        s.push_str("\n\n");
+        s.push_str(API);
+        let have: Vec<&str> = crate::ai_tools::TOOLS.iter().filter(|t| super::cmd::LIST.iter().any(|c| c.0 == t.1)).map(|t| t.0).collect();
+        let not: Vec<&str> = crate::ai_tools::TOOLS.iter().filter(|t| !super::cmd::LIST.iter().any(|c| c.0 == t.1) && !matches!(t.0, "special_view" | "trace_network")).map(|t| t.0).collect();
+        // each element type's named properties (what add_entities' props and set_properties take: Gambas' PropsHelp)
+        s.push_str("\n\n## Named properties of each element type (props)\n");
+        let mut last = "";
+        for r in crate::props_table::PROPS {
+            if r.0 != last {
+                s.push_str(&format!("\n{}:\n", r.0));
+                last = r.0;
+            }
+            s.push_str(&format!("- {}{} ({}{}): {}\n", r.1, if r.6 { " [read only]" } else { "" }, r.2, if r.4.is_empty() { String::new() } else { format!(", default {}", r.4) }, r.5));
+        }
+        s.push_str(&format!(
+            "\n\n## In this version\n\nDesign tools that work here: {}. Not yet in this version (say so if the user needs them): {}.\n",
+            have.join(", "),
+            not.join(", ")
+        ));
         if sumi_i18n::get() == sumi_i18n::Lang::Es {
             s.push_str("\n\n## Language\n\nThe user works in Spanish, as spoken in Argentina: write your `message` in Argentine Spanish. Tool names, entity types and data names stay as this document gives them.");
         }
@@ -461,7 +484,39 @@ impl App {
                     json!({"count": list.len(), "issues": list}).to_string()
                 }
             },
-            _ => format!("unknown tool {tool}"),
+            _ => match crate::ai_tools::TOOLS.iter().find(|t| t.0 == tool) {
+                Some(t) if super::cmd::LIST.iter().any(|c| c.0 == t.1) => {
+                    // as Gambas' RunTool: ids default to the selection, all = every entity
+                    let mut args = input.clone();
+                    if !args.is_object() {
+                        args = json!({});
+                    }
+                    if args.get("ids").is_none() {
+                        if let Some(d) = &self.doc {
+                            let ids: Vec<String> = if args["all"].as_bool() == Some(true) {
+                                d.entities().iter().map(|e| e.id.clone()).collect()
+                            } else {
+                                self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect()
+                            };
+                            if !ids.is_empty() && matches!(t.1, "DELETE" | "MOVE" | "COPY" | "ROTATE" | "SCALE" | "MIRROR" | "SET") {
+                                args["ids"] = json!(ids);
+                            }
+                        }
+                    }
+                    if t.0 == "list_entities" {
+                        let lim = args["limit"].as_u64().unwrap_or(200).min(1000);
+                        args["limit"] = json!(lim);
+                    }
+                    let mut r = self.cmd(t.1, &args);
+                    // the entities' JSON is long: the model gets what it needs
+                    if let Some(a) = r.get_mut("entities").and_then(|v| v.as_array_mut()) {
+                        a.truncate(200);
+                    }
+                    r.to_string()
+                }
+                Some(t) => format!("{} ({}) is not in this version of sumi-designer yet", t.0, t.1),
+                None => format!("unknown tool {tool}"),
+            },
         };
         if let Some(m) = mode {
             self.set_mode(&m);

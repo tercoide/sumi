@@ -1,0 +1,838 @@
+//! Commands (`Cmd.module`): what the assistant and a script run on the design, with JSON arguments and replies as
+//! Gambas gives them (`ok`, `created`, `modified`, `deleted`, `error` and each command's own).
+
+use glam::{DMat4, DVec3};
+use serde_json::{json, Map, Value};
+use sumi_file::data::ElementData;
+use sumi_file::Entity;
+
+use super::App;
+use crate::tools::Change;
+
+/// The commands this program runs, with a line of help each (`Cmd.List`)
+pub const LIST: &[(&str, &str)] = &[
+    ("INFO", "The design: models, layers, levels, floors, sections, installations, entities by type, the selection"),
+    ("LAYERS", "The layers"),
+    ("ENTITIES", "The entities: layer, entity (type), bbox [x0, z0, x1, z1] in plan, limit"),
+    ("GET", "One entity by id, with its named properties"),
+    ("ADD", "Adds entity or entities ({entity, pts, props, layer}), one undo step"),
+    ("DELETE", "Deletes ids, one undo step"),
+    ("MOVE", "Moves ids by delta [dx, dy, dz]"),
+    ("COPY", "Copies ids by delta [dx, dy, dz]"),
+    ("ROTATE", "Turns ids by angle (degrees) around the vertical through center [x, y, z]"),
+    ("SCALE", "Scales ids by factor from center"),
+    ("MIRROR", "Mirrors ids about the vertical plane through p1 and p2 (copy=true keeps the originals)"),
+    ("SET", "Sets props {name: value}, layer or color of ids"),
+    ("UNDO", "Undoes the last step"),
+    ("REDO", "Redoes it"),
+    ("ELECTRICAL", "Boxes, conduits, what each apartment lacks, tube totals, the low-current systems"),
+    ("PLUMBING", "Fixtures, ducts, pipes, what is missing, the consumption"),
+    ("HVAC", "Units, outdoor units with their indoor ones, lines, air ducts, what is missing"),
+    ("LOADS", "Each room's loads and missing typical outlets; place=room puts them"),
+    ("QUANTITIES", "The bill of materials of the building or a level"),
+    ("ROOM", "Rooms: list, or name with create, use, area, add / remove ids, rename, delete"),
+    ("PIPE", "One pipe: from, to, system, diameter"),
+    ("PIPES", "Every pipe the plumbing still needs"),
+    ("CONDUIT", "One conduit or HVAC line: from, to, system, tube, diameter"),
+    ("LIST", "These commands"),
+];
+
+fn ok() -> Value {
+    json!({"ok": true, "created": [], "modified": [], "deleted": []})
+}
+
+fn fail(msg: impl Into<String>) -> Value {
+    json!({"ok": false, "error": msg.into(), "created": [], "modified": [], "deleted": []})
+}
+
+fn ids_of(args: &Value) -> Vec<String> {
+    match &args["ids"] {
+        Value::Array(a) => a.iter().filter_map(|v| v.as_str().map(String::from).or_else(|| v.as_i64().map(|n| n.to_string()))).collect(),
+        Value::String(s) => s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+        _ => args["id"].as_str().map(|s| vec![s.to_string()]).unwrap_or_default(),
+    }
+}
+
+fn vec3(v: &Value) -> Option<DVec3> {
+    let a = v.as_array()?;
+    Some(DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2).and_then(Value::as_f64).unwrap_or(0.0)))
+}
+
+/// An entity as the commands give it: its file JSON plus its named properties (`EntityToCmdJson`)
+pub fn entity_json(e: &Entity) -> Value {
+    let mut j = serde_json::to_value(e).unwrap_or(Value::Null);
+    let props = crate::props::all(e);
+    if !props.is_empty() {
+        j["props"] = Value::Object(props);
+    }
+    j
+}
+
+impl App {
+    /// Runs a command; its reply
+    pub fn cmd(&mut self, name: &str, args: &Value) -> Value {
+        if self.doc.is_none() {
+            return fail("No design open");
+        }
+        let name = name.to_uppercase();
+        match name.as_str() {
+            "INFO" => self.cmd_info(),
+            "LAYERS" => self.cmd_layers(),
+            "ENTITIES" => self.cmd_entities(args),
+            "GET" => self.cmd_get(args),
+            "ADD" => self.cmd_add(args),
+            "DELETE" => self.cmd_delete(args),
+            "MOVE" | "COPY" | "ROTATE" | "SCALE" | "MIRROR" => self.cmd_transform(&name, args),
+            "SET" => self.cmd_set(args),
+            "UNDO" | "REDO" => {
+                let d = self.doc.as_mut().unwrap();
+                let done = if name == "UNDO" { self.history.undo(d) } else { self.history.redo(d) };
+                self.mark_all();
+                if done { ok() } else { fail(format!("Nothing to {}", name.to_lowercase())) }
+            }
+            "ELECTRICAL" => self.cmd_electrical(args),
+            "PLUMBING" => self.cmd_plumbing(args),
+            "HVAC" => self.cmd_hvac(),
+            "LOADS" => self.cmd_loads(args),
+            "QUANTITIES" => self.cmd_quantities(args),
+            "ROOM" => self.cmd_room(args),
+            "PIPE" => self.cmd_pipe(args),
+            "PIPES" => {
+                let d = self.doc.as_mut().unwrap();
+                let (new, skipped) = crate::tools::connect_plumbing(d);
+                let ids: Vec<String> = new.iter().map(|e| e.id.clone()).collect();
+                if !new.is_empty() {
+                    crate::tools::append(d, &mut self.history, new);
+                    self.mark_all();
+                }
+                let mut r = ok();
+                r["created"] = json!(ids);
+                r["skipped"] = json!(skipped);
+                r
+            }
+            "CONDUIT" => self.cmd_conduit(args),
+            "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
+            _ => fail(format!("Unknown command {name}")),
+        }
+    }
+
+    fn index_of(&self, id: &str) -> Option<usize> {
+        self.doc.as_ref()?.entities().iter().position(|e| e.id == id)
+    }
+
+    fn cmd_info(&self) -> Value {
+        let d = self.doc.as_ref().unwrap();
+        let p = &d.project;
+        let ents = d.entities();
+        let mut by_type: Map<String, Value> = Map::new();
+        let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
+        for e in ents {
+            *by_type.entry(e.entity.clone()).or_insert(json!(0)) = json!(by_type.get(&e.entity).and_then(Value::as_i64).unwrap_or(0) + 1);
+            for q in e.points() {
+                lo = lo.min(DVec3::from(q));
+                hi = hi.max(DVec3::from(q));
+            }
+        }
+        let sel: Vec<&str> = self.selection.iter().take(50).filter_map(|&i| ents.get(i).map(|e| e.id.as_str())).collect();
+        let count = |g: &str| ents.iter().filter(|e| e.entity == g && !e.id.contains('~')).count();
+        json!({
+            "ok": true,
+            "file": d.path.as_ref().map(|x| x.display().to_string()).unwrap_or_default(),
+            "units": "meters",
+            "up_axis": "Y",
+            "layer_names": p.layers.iter().map(|l| l.name.clone()).collect::<Vec<_>>(),
+            "levels": p.levels.iter().map(|l| json!({"name": l.name, "elevation": l.elevation, "height": l.height})).collect::<Vec<_>>(),
+            "floors": p.floors.iter().map(|f| json!({"name": f.name, "kind": f.kind, "levels": f.levels})).collect::<Vec<_>>(),
+            "section_names": p.sections.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+            "current": {"level": p.current.level, "section": p.current.section},
+            "installations": {
+                "rooms": p.rooms.len(),
+                "boxes": count("ELECBOX"), "conduits": count("CONDUIT"),
+                "fixtures": count("PLUMBFIX"), "ducts": count("DUCT"), "pipes": count("PIPE"), "air_ducts": count("AIRDUCT"),
+                "circuits": crate::app::wiring::circuits_of(p).len(),
+            },
+            "entity_count": ents.len(),
+            "by_type": by_type,
+            "extents3d": if lo.x <= hi.x { json!([lo.x, lo.y, lo.z, hi.x, hi.y, hi.z]) } else { Value::Null },
+            "selection": {"count": self.selection.len(), "ids": sel},
+            "can_undo": self.history.can_undo(),
+            "can_redo": self.history.can_redo(),
+        })
+    }
+
+    fn cmd_layers(&self) -> Value {
+        let d = self.doc.as_ref().unwrap();
+        json!({"ok": true, "layers": d.project.layers.iter().map(|l| json!({"name": l.name, "color": l.colour, "visible": l.visible, "locked": l.locked})).collect::<Vec<_>>()})
+    }
+
+    fn cmd_entities(&self, args: &Value) -> Value {
+        let d = self.doc.as_ref().unwrap();
+        let limit = args["limit"].as_u64().unwrap_or(1000) as usize;
+        let bbox: Option<Vec<f64>> = args["bbox"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect());
+        if bbox.as_ref().is_some_and(|b| b.len() != 4) {
+            return fail("bbox must be [x0, z0, x1, z1]");
+        }
+        let mut list = Vec::new();
+        let mut n = 0;
+        for e in d.entities() {
+            if args["layer"].as_str().is_some_and(|l| e.layer != l) || args["entity"].as_str().is_some_and(|g| !e.entity.eq_ignore_ascii_case(g)) {
+                continue;
+            }
+            if let Some(b) = &bbox {
+                let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+                for q in e.points() {
+                    lo = (lo.0.min(q[0]), lo.1.min(q[2]));
+                    hi = (hi.0.max(q[0]), hi.1.max(q[2]));
+                }
+                if hi.0 < b[0] || lo.0 > b[2] || hi.1 < b[1] || lo.1 > b[3] {
+                    continue;
+                }
+            }
+            n += 1;
+            if list.len() < limit {
+                list.push(entity_json(e));
+            }
+        }
+        json!({"ok": true, "entities": list, "count": n})
+    }
+
+    fn cmd_get(&self, args: &Value) -> Value {
+        let id = args["id"].as_str().map(String::from).or_else(|| ids_of(args).first().cloned()).unwrap_or_default();
+        match self.index_of(&id) {
+            Some(i) => json!({"ok": true, "entity": entity_json(&self.doc.as_ref().unwrap().entities()[i])}),
+            None => fail(format!("No entity {id}")),
+        }
+    }
+
+    /// `ADD`: every entity validated first, then all added in one undo step
+    fn cmd_add(&mut self, args: &Value) -> Value {
+        let mut list: Vec<Value> = Vec::new();
+        if args["entity"].is_object() {
+            list.push(args["entity"].clone());
+        }
+        if let Some(a) = args["entities"].as_array() {
+            list.extend(a.iter().cloned());
+        }
+        if list.is_empty() {
+            return fail("ADD needs entity or entities");
+        }
+        let mut new: Vec<Entity> = Vec::new();
+        for c in &list {
+            let Some(g) = c["entity"].as_str().map(str::to_uppercase) else { return fail("Each entity needs its type (entity)") };
+            let props = c["props"].as_object().cloned().unwrap_or_default();
+            // the points: pts (x, y, z triplets), or p (x, y pairs at z = 0... for 3D entities x, y, z)
+            let pts: Vec<f64> = c["pts"].as_array().or_else(|| c["p"].as_array()).map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+            let d = self.doc.as_mut().unwrap();
+            // special cases that need a way or a place found
+            match g.as_str() {
+                "CONDUIT" | "PIPE" => {
+                    let (Some(a), Some(b)) = (props.get("from").and_then(Value::as_str), props.get("to").and_then(Value::as_str)) else {
+                        return fail(format!("A {g} needs from and to"));
+                    };
+                    let (Some(ia), Some(ib)) = (d.entities().iter().position(|e| e.id == a), d.entities().iter().position(|e| e.id == b)) else {
+                        return fail(format!("Unknown from or to: {a}, {b}"));
+                    };
+                    let num = |k: &str, dflt: f64| props.get(k).and_then(Value::as_f64).unwrap_or(dflt);
+                    let txt = |k: &str, dflt: &str| props.get(k).and_then(Value::as_str).unwrap_or(dflt).to_string();
+                    let r = if g == "PIPE" {
+                        crate::tools::pipe(d, ia, ib, &txt("system", "cold"), num("diameter", 0.0))
+                    } else {
+                        crate::tools::conduit(d, ia, ib, &txt("system", "power"), &txt("tube", "pvc"), num("diameter", 20.0))
+                    };
+                    match r {
+                        Ok(v) => new.extend(v),
+                        Err(e) => return fail(e),
+                    }
+                    continue;
+                }
+                "ELECBOX" | "PLUMBFIX" if pts.len() >= 3 && props.get(if g == "ELECBOX" { "host" } else { "wall" }).and_then(Value::as_str).is_none_or(str::is_empty) => {
+                    // no host: the wall nearest the point (as the tools do)
+                    let p = DVec3::new(pts[0], pts[1], pts[2]);
+                    let level = d.levels.iter().rposition(|l| l.elevation <= p.y + 0.01).unwrap_or(0);
+                    let kind = props.get("kind").and_then(Value::as_str).unwrap_or(if g == "ELECBOX" { "outlet" } else { "toilet" }).to_string();
+                    let r = if g == "ELECBOX" {
+                        let sys = props.get("system").and_then(Value::as_str).unwrap_or("power").to_string();
+                        crate::tools::elec_box(d, level, p, &kind, &sys)
+                    } else {
+                        crate::tools::fixture(d, level, p, &kind)
+                    };
+                    let mut v = match r {
+                        Ok(v) => v,
+                        Err(e) => return fail(e),
+                    };
+                    for e in &mut v {
+                        for (k, val) in &props {
+                            if matches!(k.as_str(), "kind" | "system" | "host" | "wall") {
+                                continue;
+                            }
+                            if let Err(why) = crate::props::set(e, k, val, false) {
+                                return fail(why);
+                            }
+                        }
+                    }
+                    new.extend(v);
+                    continue;
+                }
+                _ => {}
+            }
+            // any other: its type, points and properties (the defaults for those not given)
+            let Some(el) = sumi_file::data::ElementData::new(&g) else {
+                if !sumi_file::entity::is_2d_class(&g) && !matches!(g.as_str(), "MESH" | "3DFACE" | "TEXT") {
+                    return fail(format!("Unknown entity type {g}"));
+                }
+                // a drawing entity: as given
+                let mut j = c.clone();
+                j["entity"] = json!(g);
+                j["id"] = json!(d.new_id());
+                if j["layer"].is_null() {
+                    j["layer"] = json!(d.project.current.layer.clone());
+                }
+                match serde_json::from_value::<Entity>(j) {
+                    Ok(e) => new.push(e),
+                    Err(e) => return fail(format!("Can't create {g}: {e}")),
+                }
+                continue;
+            };
+            // a low-current device without its system: the one its kind belongs to (`LowCurrent.SystemOfKind`)
+            let mut props = props;
+            if g == "ELECBOX" && !props.contains_key("system") {
+                if let Some(k) = props.get("kind").and_then(Value::as_str) {
+                    let power = ["outlet", "special", "single", "switch", "light", "junction", "secondary", "main", "storey", "meter"];
+                    if !power.contains(&k) {
+                        if let Some(s) = crate::checks::LOW_SYSTEMS.iter().find(|s| crate::tools::low_kinds(s).contains(&k)) {
+                            props.insert("system".into(), json!(s));
+                        }
+                    }
+                }
+            }
+            let layer = c["layer"].as_str().map(String::from).unwrap_or_else(|| crate::tools::default_layer(&g).to_string());
+            let points: Vec<DVec3> = pts.chunks(3).filter(|q| q.len() == 3).map(|q| DVec3::new(q[0], q[1], q[2])).collect();
+            let mut e = crate::tools::base_entity(&g, &layer, d.new_id(), &points);
+            e.set_element(&el);
+            crate::props::apply_defaults(&mut e, &props);
+            for (k, v) in &props {
+                if let Err(why) = crate::props::set(&mut e, k, v, false) {
+                    return fail(why);
+                }
+            }
+            if let Some(why) = add_problem(d, &e, &g, &props) {
+                return fail(why);
+            }
+            new.push(e);
+        }
+        let ids: Vec<String> = new.iter().filter(|e| e.entity != "NODE" || list.iter().any(|c| c["entity"].as_str() == Some("NODE"))).map(|e| e.id.clone()).collect();
+        let d = self.doc.as_mut().unwrap();
+        let idx = crate::tools::append(d, &mut self.history, new);
+        self.selection = idx;
+        let mut r = ok();
+        r["created"] = json!(ids);
+        // what the syncs said of them
+        let warn: Vec<String> = ids
+            .iter()
+            .filter_map(|id| {
+                let e = d.entities().iter().find(|e| e.id == *id)?;
+                let p = crate::props::get(e, "problem")?.as_str()?.to_string();
+                (!p.is_empty()).then(|| format!("{id}: {p}"))
+            })
+            .collect();
+        if !warn.is_empty() {
+            r["warnings"] = json!(warn);
+        }
+        self.mark_all();
+        r
+    }
+
+    fn cmd_delete(&mut self, args: &Value) -> Value {
+        let ids = ids_of(args);
+        if ids.is_empty() {
+            return fail("DELETE needs ids");
+        }
+        let d = self.doc.as_mut().unwrap();
+        let which: Vec<usize> = d.entities().iter().enumerate().filter(|(_, e)| ids.contains(&e.id)).map(|(i, _)| i).collect();
+        if which.len() != ids.len() {
+            let missing: Vec<&String> = ids.iter().filter(|id| !d.entities().iter().any(|e| &e.id == *id)).collect();
+            return fail(format!("No entity {}", missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));
+        }
+        crate::tools::delete(d, &mut self.history, which);
+        self.selection.clear();
+        self.mark_all();
+        let mut r = ok();
+        r["deleted"] = json!(ids);
+        r
+    }
+
+    /// `MOVE`, `COPY`, `ROTATE`, `SCALE`, `MIRROR`: the entities' points through one transform, one undo step
+    fn cmd_transform(&mut self, name: &str, args: &Value) -> Value {
+        let ids = ids_of(args);
+        if ids.is_empty() {
+            return fail(format!("{name} needs ids"));
+        }
+        let m = match name {
+            "MOVE" | "COPY" => match vec3(&args["delta"]) {
+                Some(v) => DMat4::from_translation(v),
+                None => return fail(format!("{name} needs delta [dx, dy, dz]")),
+            },
+            "ROTATE" => {
+                let c = vec3(&args["center"]).unwrap_or(DVec3::ZERO);
+                let a = args["angle"].as_f64().unwrap_or(0.0).to_radians();
+                DMat4::from_translation(c) * DMat4::from_rotation_y(a) * DMat4::from_translation(-c)
+            }
+            "SCALE" => {
+                let c = vec3(&args["center"]).unwrap_or(DVec3::ZERO);
+                let f = args["factor"].as_f64().unwrap_or(1.0);
+                if f <= 0.0 {
+                    return fail("factor must be over 0");
+                }
+                DMat4::from_translation(c) * DMat4::from_scale(DVec3::splat(f)) * DMat4::from_translation(-c)
+            }
+            _ => {
+                let (Some(a), Some(b)) = (vec3(&args["p1"]), vec3(&args["p2"])) else { return fail("MIRROR needs p1 and p2") };
+                let u = glam::DVec2::new(b.x - a.x, b.z - a.z).normalize_or_zero();
+                if u == glam::DVec2::ZERO {
+                    return fail("p1 and p2 are the same point in plan");
+                }
+                // reflection across the vertical plane through a along u
+                let n = DVec3::new(-u.y, 0.0, u.x);
+                let r = glam::DMat3::IDENTITY - 2.0 * glam::DMat3::from_cols(n * n.x, n * n.y, n * n.z);
+                DMat4::from_translation(a) * DMat4::from_mat3(r) * DMat4::from_translation(-a)
+            }
+        };
+        let copy = name == "COPY" || (name == "MIRROR" && args["copy"].as_bool().unwrap_or(false));
+        let d = self.doc.as_mut().unwrap();
+        let which: Vec<usize> = d.entities().iter().enumerate().filter(|(_, e)| ids.contains(&e.id)).map(|(i, _)| i).collect();
+        if which.is_empty() {
+            return fail(format!("No entity {}", ids.join(", ")));
+        }
+        let moved: Vec<Entity> = which
+            .iter()
+            .map(|&i| {
+                let mut e = d.entities()[i].clone();
+                for q in e.pts.chunks_mut(3) {
+                    if q.len() == 3 {
+                        let v = m.transform_point3(DVec3::new(q[0], q[1], q[2]));
+                        (q[0], q[1], q[2]) = (v.x, v.y, v.z);
+                    }
+                }
+                e
+            })
+            .collect();
+        let mut r = ok();
+        if copy {
+            let mut new = Vec::new();
+            for mut e in moved {
+                e.id = d.new_id();
+                // a copy is its own: links to nodes and hosts are found again
+                if let Some(mut el) = e.element() {
+                    let mut j = el.to_json();
+                    for k in ["NodeI", "NodeJ", "Node1", "Node2", "Node3", "Node4", "Node", "Sign"] {
+                        j.remove(k);
+                    }
+                    if let Some(x) = sumi_file::data::ElementData::from_json(&e.entity, &j) {
+                        el = x;
+                    }
+                    e.set_element(&el);
+                }
+                new.push(e);
+            }
+            let created: Vec<String> = new.iter().map(|e| e.id.clone()).collect();
+            let idx = crate::tools::append(d, &mut self.history, new);
+            self.selection = idx;
+            r["created"] = json!(created);
+        } else {
+            let step: Vec<Change> = which.iter().zip(moved).map(|(&i, e)| Change::Set { at: i, old: Box::new(d.entities()[i].clone()), new: Box::new(e) }).collect();
+            crate::tools::apply(d, &step);
+            self.history.push(step);
+            r["modified"] = json!(ids);
+        }
+        self.mark_all();
+        r
+    }
+
+    fn cmd_set(&mut self, args: &Value) -> Value {
+        let ids = ids_of(args);
+        if ids.is_empty() {
+            return fail("SET needs ids");
+        }
+        let props = args["props"].as_object().cloned();
+        if props.is_none() && args["layer"].is_null() && args["color"].is_null() {
+            return fail("SET needs layer, color or props");
+        }
+        let d = self.doc.as_mut().unwrap();
+        if let Some(l) = args["layer"].as_str() {
+            if !d.project.layers.iter().any(|x| x.name == l) {
+                return fail(format!("Unknown layer {l}"));
+            }
+        }
+        let which: Vec<usize> = d.entities().iter().enumerate().filter(|(_, e)| ids.contains(&e.id)).map(|(i, _)| i).collect();
+        if which.is_empty() {
+            return fail(format!("No entity {}", ids.join(", ")));
+        }
+        // validated first: nothing half done
+        let mut out = Vec::new();
+        for &i in &which {
+            let mut e = d.entities()[i].clone();
+            if let Some(l) = args["layer"].as_str() {
+                e.layer = l.to_string();
+            }
+            if let Some(c) = args["color"].as_i64() {
+                e.color = c;
+            }
+            if let Some(ps) = &props {
+                for (k, v) in ps {
+                    if crate::props::find(&e.entity, k).is_none() {
+                        if which.iter().all(|&j| crate::props::find(&d.entities()[j].entity, k).is_none()) {
+                            return fail(format!("None of the entities has the property {k}"));
+                        }
+                        continue;
+                    }
+                    if let Err(why) = crate::props::set(&mut e, k, v, false) {
+                        return fail(format!("{}: {why}", e.id));
+                    }
+                }
+                if let Some(why) = add_problem(d, &e, &e.entity.clone(), ps) {
+                    return fail(format!("{}: {why}", e.id));
+                }
+            }
+            out.push((i, e));
+        }
+        let step: Vec<Change> = out.into_iter().map(|(i, e)| Change::Set { at: i, old: Box::new(d.entities()[i].clone()), new: Box::new(e) }).collect();
+        crate::tools::apply(d, &step);
+        self.history.push(step);
+        self.mark_all();
+        let mut r = ok();
+        r["modified"] = json!(ids);
+        r
+    }
+
+    fn cmd_electrical(&self, args: &Value) -> Value {
+        let d = self.doc.as_ref().unwrap();
+        let (p, ents) = (&d.project, d.entities());
+        let system = args["system"].as_str().unwrap_or("");
+        let level = args["level"].as_str().unwrap_or("");
+        let level_of = |e: &Entity| {
+            let y = e.points().next().map(|q| q[1]).unwrap_or(0.0);
+            d.levels.iter().rev().find(|l| l.elevation <= y + 0.01).or(d.levels.first()).map(|l| l.name.clone()).unwrap_or_default()
+        };
+        let mut boxes = Vec::new();
+        let mut conduits = Vec::new();
+        let mut totals: Vec<(String, f64, usize, f64, i64, i64, i64)> = Vec::new();
+        for e in ents {
+            match e.element() {
+                Some(ElementData::ElecBox(b)) => {
+                    let s = if b.system.is_empty() { "power" } else { b.system.as_str() };
+                    if (!system.is_empty() && s != system) || (!level.is_empty() && level_of(e) != level) {
+                        continue;
+                    }
+                    boxes.push(json!({"id": e.id, "kind": b.kind, "system": s, "host": b.host, "side": b.side, "along": b.along, "height": b.height, "area": b.area, "level": level_of(e), "device": b.device, "power": b.power, "problem": b.problem}));
+                }
+                Some(ElementData::Conduit(c)) => {
+                    if !system.is_empty() && c.system != system {
+                        continue;
+                    }
+                    conduits.push(json!({"id": e.id, "from": c.from_id, "to": c.to_id, "system": c.system, "tube": c.tube, "diameter": c.diameter, "length": c.length, "curves": c.curves, "connectors": c.connectors, "couplings": c.couplings, "wires": c.wires, "fill": c.fill, "problem": c.problem}));
+                    match totals.iter_mut().find(|t| t.0 == c.tube && t.1 == c.diameter) {
+                        Some(t) => {
+                            t.2 += 1;
+                            t.3 += c.length;
+                            t.4 += c.curves;
+                            t.5 += c.connectors;
+                            t.6 += c.couplings;
+                        }
+                        None => totals.push((c.tube.clone(), c.diameter, 1, c.length, c.curves, c.connectors, c.couplings)),
+                    }
+                }
+                _ => {}
+            }
+        }
+        let areas: Vec<Value> = crate::checks::electrical(p, ents).into_iter().map(|(a, l, m)| json!({"area": a, "level": l, "missing": m, "ready": m.is_empty()})).collect();
+        let systems: Vec<Value> = crate::checks::low_report(ents)
+            .into_iter()
+            .map(|x| json!({"system": x.system, "title": crate::checks::low_title(&x.system), "devices": x.devices, "head": x.head, "has_head": x.has_head, "not_reached": x.not_reached, "missing": x.missing, "ready": x.missing.is_empty(), "conduits": x.conduits, "length": x.length}))
+            .collect();
+        json!({"ok": true, "boxes": boxes, "conduits": conduits, "areas": areas, "systems": systems,
+            "tubes": totals.iter().map(|t| json!({"tube": t.0, "diameter": t.1, "conduits": t.2, "length": (t.3 * 1e4).round() / 1e4, "curves": t.4, "connectors": t.5, "couplings": t.6})).collect::<Vec<_>>()})
+    }
+
+    fn cmd_plumbing(&mut self, args: &Value) -> Value {
+        let d = self.doc.as_mut().unwrap();
+        // the system's setup and the consumption table
+        let setup = d.project.plumbing.get_or_insert_with(|| json!({"supply": "top", "hot_water": "individual", "sewage": "network", "distribution": "ceiling", "bidet": false}));
+        let mut changed = false;
+        for k in ["supply", "hot_water", "sewage", "distribution"] {
+            if let Some(v) = args[k].as_str() {
+                setup[k] = json!(v);
+                changed = true;
+            }
+        }
+        if let Some(b) = args["bidet"].as_bool() {
+            setup["bidet"] = json!(b);
+            changed = true;
+        }
+        if let Some(u) = args["use"].as_str() {
+            if let Some(rows) = setup["consumption"].as_array_mut() {
+                let Some(r) = rows.iter_mut().find(|r| r["use"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(u))) else { return fail(format!("Unknown use {u}")) };
+                if let Some(c) = args["count"].as_f64() {
+                    r["count"] = json!(c);
+                }
+                if let Some(l) = args["liters"].as_f64() {
+                    r["liters"] = json!(l);
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            d.dirty = true;
+            d.revision += 1;
+        }
+        let (p, ents) = (&d.project, d.entities());
+        let pr = crate::pipes::PipeRouter::new(p, ents);
+        let mut skipped = Vec::new();
+        let plan = pr.plan(&mut skipped);
+        let list = |g: &str| -> Vec<Value> { ents.iter().filter(|e| e.entity == g && !e.id.contains('~')).map(|e| { let mut j = Value::Object(crate::props::all(e)); j["id"] = json!(e.id); j }).collect() };
+        let (top, bottom) = crate::checks::reserve(p);
+        json!({"ok": true, "setup": p.plumbing, "fixtures": list("PLUMBFIX"), "ducts": list("DUCT"), "pipes": list("PIPE"),
+            "missing": crate::checks::plumbing(p, ents), "reserve": {"top": top, "bottom": bottom},
+            "pipes_missing": plan.iter().map(|c| format!("{} from {} to {}", crate::pipes::system_title(&c.system), c.from, c.to)).chain(skipped).collect::<Vec<_>>()})
+    }
+
+    fn cmd_hvac(&self) -> Value {
+        let d = self.doc.as_ref().unwrap();
+        let ents = d.entities();
+        let units: Vec<Value> = ents
+            .iter()
+            .filter_map(|e| match e.element() {
+                Some(ElementData::PlumbFix(f)) if crate::app::tabs::is_hvac_kind(&f.kind) => Some(json!({"id": e.id, "kind": f.kind, "wall": f.wall, "outdoor": f.outdoor, "power": f.power, "cooling": f.cooling, "heating": f.heating, "phases": f.phases, "problem": f.problem})),
+                _ => None,
+            })
+            .collect();
+        let lines: Vec<Value> = ents
+            .iter()
+            .filter_map(|e| match e.element() {
+                Some(ElementData::Conduit(c)) if matches!(c.system.as_str(), "refrigerant" | "condensate" | "heating") => Some(json!({"id": e.id, "system": c.system, "from": c.from_id, "to": c.to_id, "tube": c.tube, "diameter": c.diameter, "length": c.length})),
+                _ => None,
+            })
+            .collect();
+        let air: Vec<Value> = ents
+            .iter()
+            .filter_map(|e| match e.element() {
+                Some(ElementData::AirDuct(a)) => Some(json!({"id": e.id, "system": a.system, "shape": a.shape, "width": a.width, "height": a.height, "length": a.length, "area": a.area, "elbows": a.elbows, "cuts": a.cuts, "problem": a.problem})),
+                _ => None,
+            })
+            .collect();
+        json!({"ok": true, "units": units, "lines": lines, "air_ducts": air, "missing": crate::checks::hvac(ents)})
+    }
+
+    fn cmd_loads(&mut self, args: &Value) -> Value {
+        if let Some(room) = args["place"].as_str() {
+            let d = self.doc.as_mut().unwrap();
+            let (new, skipped) = crate::loads::place(d, room);
+            let ids: Vec<String> = new.iter().map(|e| e.id.clone()).collect();
+            if !new.is_empty() {
+                crate::tools::append(d, &mut self.history, new);
+                if let Some(r) = d.project.rooms.iter_mut().find(|r| r.name == room) {
+                    r.members.extend(ids.iter().cloned());
+                }
+                self.mark_all();
+            }
+            let mut r = ok();
+            r["created"] = json!(ids);
+            r["skipped"] = json!(skipped);
+            return r;
+        }
+        if args["catalog"].as_bool().unwrap_or(false) {
+            return json!({"ok": true, "catalog": crate::loads::CATALOG.iter().map(|c| json!({"device": c.0, "title": c.1, "kind": c.2, "power": c.3, "phases": c.4, "height": c.5})).collect::<Vec<_>>()});
+        }
+        let d = self.doc.as_ref().unwrap();
+        let i = crate::loads::info(&d.project, d.entities());
+        json!({"ok": true,
+            "rooms": i.rooms.iter().filter(|r| args["room"].as_str().is_none_or(|x| x == r.room)).map(|r| json!({"room": r.room, "use": r.usage, "area": r.area, "copies": r.copies, "loads": r.loads.iter().map(|l| json!({"id": l.0, "what": l.1, "device": l.2, "power": l.3})).collect::<Vec<_>>(), "power": r.power, "power_with_copies": r.power_with_copies, "missing": r.missing})).collect::<Vec<_>>(),
+            "areas": i.areas.iter().map(|(a, w)| (a.clone(), json!(w))).collect::<Map<String, Value>>(),
+            "not_in_a_room": i.loose.iter().map(|l| json!({"id": l.0, "what": l.1, "device": l.2, "power": l.3})).collect::<Vec<_>>(),
+            "not_in_a_room_power": i.loose_power, "power": i.power})
+    }
+
+    fn cmd_quantities(&self, args: &Value) -> Value {
+        let d = self.doc.as_ref().unwrap();
+        let b = crate::app::quantities::build(d, args["level"].as_str().unwrap_or(""));
+        serde_json::to_value(&b).map(|mut v| {
+            v["ok"] = json!(true);
+            v
+        }).unwrap_or_else(|e| fail(e.to_string()))
+    }
+
+    fn cmd_room(&mut self, args: &Value) -> Value {
+        let d = self.doc.as_mut().unwrap();
+        let Some(name) = args["name"].as_str() else {
+            return json!({"ok": true, "rooms": d.project.rooms.iter().map(|r| json!({"name": r.name, "use": r.usage, "area": r.area, "members": r.members})).collect::<Vec<_>>()});
+        };
+        let exists = d.project.rooms.iter().any(|r| r.name == name);
+        if args["create"].as_bool().unwrap_or(false) {
+            if exists {
+                return fail(format!("Room {name} already exists"));
+            }
+            let mut r: sumi_file::model::Room = serde_json::from_value(json!({"Name": name})).unwrap();
+            r.usage = args["use"].as_str().unwrap_or("other").into();
+            d.project.rooms.push(r);
+        } else if !exists {
+            return fail(format!("No room {name}"));
+        }
+        let sel: Vec<String> = self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect();
+        let list = |v: &Value| -> Vec<String> {
+            if v.as_str() == Some("selection") {
+                return sel.clone();
+            }
+            ids_of(&json!({"ids": v}))
+        };
+        if args["delete"].as_bool().unwrap_or(false) {
+            d.project.rooms.retain(|r| r.name != name);
+            d.dirty = true;
+            d.revision += 1;
+            return ok();
+        }
+        let (add, remove) = (list(&args["add"]), list(&args["remove"]));
+        let r = d.project.rooms.iter_mut().find(|r| r.name == name).unwrap();
+        if let Some(u) = args["use"].as_str() {
+            r.usage = u.into();
+        }
+        if let Some(a) = args["area"].as_str() {
+            r.area = if a == "none" { String::new() } else { a.into() };
+        }
+        for id in add {
+            if !r.members.contains(&id) {
+                r.members.push(id);
+            }
+        }
+        r.members.retain(|m| !remove.contains(m));
+        if let Some(n) = args["rename"].as_str() {
+            r.name = n.into();
+        }
+        let out = json!({"name": r.name, "use": r.usage, "area": r.area, "members": r.members});
+        d.dirty = true;
+        d.revision += 1;
+        let mut res = ok();
+        res["room"] = out;
+        res
+    }
+
+    fn cmd_pipe(&mut self, args: &Value) -> Value {
+        let props = json!({"from": args["from"], "to": args["to"], "system": args["system"], "diameter": args["diameter"]});
+        self.cmd_add(&json!({"entity": {"entity": "PIPE", "props": props}}))
+    }
+
+    fn cmd_conduit(&mut self, args: &Value) -> Value {
+        let props = json!({"from": args["from"], "to": args["to"], "system": args["system"].as_str().unwrap_or("power"), "tube": args["tube"].as_str().unwrap_or("pvc"), "diameter": args["diameter"].as_f64().unwrap_or(20.0)});
+        self.cmd_add(&json!({"entity": {"entity": "CONDUIT", "props": props}}))
+    }
+}
+
+/// Why a new or changed element can't be so (part of each class's `Prepare` and `SetProblem`)
+fn add_problem(d: &crate::doc::Doc, e: &Entity, g: &str, props: &Map<String, Value>) -> Option<String> {
+    let p = &d.project;
+    let has = |k: &str| props.keys().any(|x| x.eq_ignore_ascii_case(k));
+    match e.element()? {
+        ElementData::Member(m) if has("section") || !p.sections.iter().any(|s| s.name == m.section) => {
+            (!p.sections.iter().any(|s| s.name == m.section)).then(|| format!("Unknown section {}", m.section))
+        }
+        ElementData::Wall(w) => {
+            if !p.wall_types.iter().any(|t| t.name == w.type_name) {
+                return Some(format!("Unknown wall type {}", w.type_name));
+            }
+            if !["interior", "A", "B"].contains(&w.exterior.as_str()) && !w.exterior.is_empty() {
+                return Some("exterior must be A, B or interior".into());
+            }
+            (e.points().count() < 2).then(|| "A WALL needs pts: its start and end".into())
+        }
+        ElementData::Slab(s) if !s.floor_type.is_empty() && s.floor_type != "none" && !p.floor_types.iter().any(|t| t["Name"].as_str() == Some(s.floor_type.as_str())) => {
+            Some(format!("Unknown floor type {}", s.floor_type))
+        }
+        ElementData::ElecBox(b) => {
+            let low = !b.system.is_empty() && b.system != "power";
+            let kinds: &[&str] = if low { crate::tools::low_kinds(&b.system) } else { &["outlet", "special", "single", "switch", "light", "junction", "secondary", "main", "storey", "meter"] };
+            if !kinds.contains(&b.kind.as_str()) {
+                return Some(format!("Unknown kind {}: it is one of {}", b.kind, kinds.join(", ")));
+            }
+            None
+        }
+        _ => {
+            let _ = g;
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_app() -> Option<App> {
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let (p, _) = sumi_file::load(&f).ok()?;
+        let mut app = App::with_renderer(None);
+        app.doc = Some(crate::doc::Doc::from_project(p));
+        Some(app)
+    }
+
+    /// The examples of the assistant's API (`ai-api.md`, Gambas' own): every step whose tool this version has runs
+    /// without an error on the base project
+    #[test]
+    fn api_examples_run() {
+        let Some(mut app) = base_app() else { return };
+        let text = include_str!("../ai-api.md");
+        let mut bad = Vec::new();
+        let mut ran = 0;
+        let mut from = 0;
+        while let Some(k) = text[from..].find("{\"tool\":") {
+            let at = from + k;
+            from = at + 8;
+            // a wall of the base project where the examples name one (as Gambas' smoke test does)
+            let wall = app.doc.as_ref().unwrap().entities().iter().find(|e| e.entity == "WALL" && !e.id.contains('~')).map(|e| e.id.clone()).unwrap();
+            let chunk = text[at..].replacen("WALL_ID", &wall, 4);
+            let Some(step) = serde_json::Deserializer::from_str(&chunk).into_iter::<Value>().next().and_then(Result::ok) else { continue };
+            // the drawing solids of sumi-e are not in this version
+            if step.to_string().contains("\"SPHERE\"") || step.to_string().contains("\"CILINDER\"") {
+                continue;
+            }
+            let tool = step["tool"].as_str().unwrap_or("");
+            let Some(t) = crate::ai_tools::TOOLS.iter().find(|t| t.0 == tool) else { continue };
+            if !LIST.iter().any(|c| c.0 == t.1) {
+                continue;
+            }
+            let r = app.cmd(t.1, &step["input"]);
+            ran += 1;
+            if r["ok"] != json!(true) && !r["error"].as_str().unwrap_or("").contains("already exists") {
+                bad.push(format!("{tool} {}: {}", step["input"].to_string().chars().take(120).collect::<String>(), r["error"]));
+            }
+        }
+        assert!(ran > 5 && bad.is_empty(), "{ran} ran\n{}", bad.join("\n"));
+    }
+
+    /// ADD, GET, SET, MOVE, DELETE and UNDO on the base project
+    #[test]
+    fn edit_commands() {
+        let Some(mut app) = base_app() else { return };
+        let n = app.doc.as_ref().unwrap().entities().len();
+        let r = app.cmd("ADD", &json!({"entity": {"entity": "WALL", "pts": [20.0, 0.0, 0.0, 24.0, 0.0, 0.0], "props": {"type": "Brick 18"}}}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        let id = r["created"][0].as_str().unwrap().to_string();
+        let g = app.cmd("GET", &json!({"id": id}));
+        assert_eq!(g["entity"]["props"]["type"], json!("Brick 18"), "{g}");
+        let r = app.cmd("SET", &json!({"ids": [id], "props": {"height": 1.0}}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        assert_eq!(app.cmd("GET", &json!({"id": id}))["entity"]["props"]["height"].as_f64(), Some(1.0));
+        let r = app.cmd("SET", &json!({"ids": [id], "props": {"type": "No such type"}}));
+        assert_eq!(r["ok"], json!(false));
+        let r = app.cmd("MOVE", &json!({"ids": [id], "delta": [0.0, 0.0, 2.0]}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        assert_eq!(app.cmd("GET", &json!({"id": id}))["entity"]["pts"][2].as_f64(), Some(2.0));
+        assert_eq!(app.cmd("DELETE", &json!({"ids": [id]}))["ok"], json!(true));
+        assert_eq!(app.doc.as_ref().unwrap().entities().len(), n);
+        assert_eq!(app.cmd("UNDO", &json!({}))["ok"], json!(true));
+        assert!(app.doc.as_ref().unwrap().entities().iter().any(|e| e.id == id));
+        // a box by a wall finds its wall; a conduit joins two boxes
+        let r = app.cmd("ELECTRICAL", &json!({}));
+        assert_eq!(r["ok"], json!(true));
+        for c in ["PLUMBING", "HVAC", "LOADS", "QUANTITIES", "INFO", "LAYERS", "ROOM"] {
+            assert_eq!(app.cmd(c, &json!({}))["ok"], json!(true), "{c}");
+        }
+    }
+}

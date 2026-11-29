@@ -280,6 +280,30 @@ pub fn translate(d: &mut Doc, hist: &mut History, which: &[usize], delta: DVec3)
 
 // ------------------------------------------------------------------ new elements
 
+/// The part layer a new element of that type goes on (`designer.AssignLayers`)
+pub(crate) fn default_layer(gender: &str) -> &'static str {
+    match gender {
+        "COLUMN" => "Structure/Columns",
+        "BEAM" => "Structure/Beams",
+        "SLAB" => "Structure/Slabs",
+        "FOOTING" => "Structure/Footings",
+        "NODE" => "Structure/Nodes",
+        "SHEARWALL" => "Structure/Shear walls",
+        "STRIPFOOTING" => "Structure/Footings",
+        "STAIR" => "Structure/Stairs",
+        "LIFT" => "Structure/Lifts",
+        "WALL" => "Walling/Bricks",
+        "PLUMBFIX" => "Plumbing/Fixtures",
+        "DUCT" => "Plumbing/Ducts",
+        "PIPE" => "Plumbing/Water",
+        "ELECBOX" => "Electrical/Power",
+        "CONDUIT" => "Electrical/Conduits",
+        "AIRDUCT" => "HVAC/Air",
+        "TERRAIN" => "Site/Terrain",
+        _ => "0",
+    }
+}
+
 pub(crate) fn base_entity(gender: &str, layer: &str, id: String, pts: &[DVec3]) -> Entity {
     Entity {
         entity: gender.into(),

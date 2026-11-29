@@ -17,6 +17,7 @@ use crate::doc::Doc;
 const TOL: f64 = 0.001;
 
 #[derive(Debug, Clone, Default)]
+#[derive(serde::Serialize)]
 pub struct Row {
     pub group: String,
     pub item: String,
@@ -27,7 +28,7 @@ pub struct Row {
     pub kg: f64,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Bill {
     pub rows: Vec<Row>,
     pub total_kg: f64,

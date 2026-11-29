@@ -16,6 +16,9 @@ mod pipes;
 mod installs;
 mod checks;
 mod loads;
+mod props;
+mod props_table;
+mod ai_tools;
 mod tools;
 
 use std::path::PathBuf;
