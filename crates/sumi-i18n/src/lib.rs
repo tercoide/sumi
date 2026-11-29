@@ -533,6 +533,7 @@ static ES: &[(&str, &str)] = &[
     ("Go to", "Ir a"),
     ("Issues", "Observaciones"),
     ("Family", "Familia"),
+    ("A floor of repeated storeys becomes single floors: its copies become elements of their own", "Un piso de plantas repetidas pasa a pisos sueltos: sus copias pasan a ser elementos propios"),
     ("No slab above to cross: give the path by points", "No hay una losa arriba para cruzar: dá el recorrido por puntos"),
     ("No wall near and no slab above to hang it from", "No hay un muro cerca ni una losa arriba de donde colgarla"),
     ("Click near a wall: a box goes on a wall", "Clic cerca de un muro: una caja va en un muro"),
