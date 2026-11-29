@@ -526,6 +526,24 @@ impl App {
     }
 
     /// The entities of ids plus those fitting all the filters (`Views.module`).
+    /// Opens a special view of these ids (TRACE's view): how many it shows
+    pub(crate) fn ai_view_ids(&mut self, ids: &Value, args: &Value) -> usize {
+        let Some(d) = &self.doc else { return 0 };
+        let want: std::collections::HashSet<&str> = ids.as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        let set: std::collections::HashSet<usize> = d.entities().iter().enumerate().filter(|(_, e)| want.contains(e.id.as_str())).map(|(i, _)| i).collect();
+        let n = set.len();
+        if n == 0 {
+            return 0;
+        }
+        let f = Focus::new(d, set, args["ghost"].as_bool().unwrap_or(true), args["title"].as_str().unwrap_or("Trace").to_string());
+        self.open_focus(f);
+        if let Some(m) = args["mode"].as_str() {
+            self.set_mode(m);
+        }
+        self.scene_dirty = true;
+        n
+    }
+
     fn ai_find(&self, input: &Value) -> Vec<usize> {
         let Some(d) = &self.doc else { return vec![] };
         let strs = |k: &str| -> Option<Vec<String>> { input[k].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()) };

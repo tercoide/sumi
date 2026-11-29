@@ -82,6 +82,22 @@ pub struct Circuit {
     pub extra: Map<String, Value>,
 }
 
+/// The board each of these entities is fed from (`Wiring.BoardFor`), or its apartment's main board (`main`)
+pub fn boards_of(p: &Project, ents: &[Entity], ids: &[String], main: bool) -> Vec<Option<String>> {
+    let m = Model::new(p, ents);
+    let boards = m.boards();
+    ids.iter()
+        .map(|id| {
+            let t = m.things.iter().find(|t| t.e.id == *id)?;
+            if main {
+                boards.iter().find(|b| b.box_kind() == "main" && b.area_key() == t.area_key()).map(|b| b.e.id.clone())
+            } else {
+                m.board_for(t, &boards)
+            }
+        })
+        .collect()
+}
+
 pub fn circuits_of(p: &Project) -> Vec<Circuit> {
     p.circuits.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect()
 }

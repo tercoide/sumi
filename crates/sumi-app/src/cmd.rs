@@ -55,6 +55,7 @@ pub const LIST: &[(&str, &str)] = &[
     ("TERRAIN", "The terrain and the earthworks"),
     ("STRUCTURE", "The structural model: levels, materials, sections, nodes, members, slabs, footings"),
     ("BATHROOM", "A bathroom in a row against a wall: wall and along, or at; side, bidet, area"),
+    ("TRACE", "The shortest way through the networks from ids (from) to to (ids, board, main) or all they reach; view"),
     ("LIST", "These commands"),
 ];
 
@@ -135,7 +136,7 @@ impl App {
             "WALLTYPE" | "CORETYPE" | "FLOORTYPE" | "OPENINGTYPE" | "OPENING" | "SECTION" | "MATERIAL" | "COAT" | "FINISH" | "DESTINATION" | "LEVEL" | "FLOOR" | "WIRING" | "CIRCUIT" => {
                 self.cmd_table(&name, args).unwrap_or_else(|| fail("?"))
             }
-            "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
+            "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
             "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
             _ => fail(format!("Unknown command {name}")),
         }
