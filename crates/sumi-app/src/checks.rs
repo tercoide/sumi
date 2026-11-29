@@ -2,6 +2,7 @@
 //! `Plumbing.Check`, `Hvac.Check`, `Electrical.Missing`.
 
 use glam::DVec3;
+use sumi_i18n::{t, tf};
 use sumi_file::data::{ElementData, PlumbFixData};
 use sumi_file::{Entity, Project};
 
@@ -15,7 +16,7 @@ fn area_of(s: &str) -> String {
 }
 
 fn area_title(a: &str) -> String {
-    if a.is_empty() { "The house".into() } else { a.into() }
+    if a.is_empty() { t("The house").to_string() } else { a.into() }
 }
 
 /// `Plumbing.KindValues`' liters
@@ -87,21 +88,21 @@ pub fn plumbing(p: &Project, ents: &[Entity]) -> Vec<String> {
     let (r_top, r_bottom) = reserve(p);
     // the water
     if supply != "bottom" && how_many("tank", None) == 0 {
-        a.push("The water comes from a top tank: place it on the roof".into());
+        a.push(t("The water comes from a top tank: place it on the roof").to_string());
     }
     if supply != "top" {
         if how_many("cistern", None) == 0 {
-            a.push("The water is pumped from a cistern: place it at the bottom".into());
+            a.push(t("The water is pumped from a cistern: place it at the bottom").to_string());
         }
         if how_many("pump", None) == 0 {
-            a.push("The cistern needs its pump".into());
+            a.push(t("The cistern needs its pump").to_string());
         }
     }
     if r_top > 0.0 && how_many("tank", None) > 0 && held("tank") < r_top - 0.5 {
-        a.push(format!("The top tanks hold {:.0} L and the reserve up there is {:.0} L", held("tank"), r_top));
+        a.push(tf("The top tanks hold {0} L and the reserve up there is {1} L", &[&format!("{:.0}", held("tank")), &format!("{r_top:.0}")]));
     }
     if r_bottom > 0.0 && how_many("cistern", None) > 0 && held("cistern") < r_bottom - 0.5 {
-        a.push(format!("The cisterns hold {:.0} L and the reserve down there is {:.0} L", held("cistern"), r_bottom));
+        a.push(tf("The cisterns hold {0} L and the reserve down there is {1} L", &[&format!("{:.0}", held("cistern")), &format!("{r_bottom:.0}")]));
     }
     // the hot water
     let uses_hot = |k: &str| matches!(k, "bidet" | "basin" | "shower" | "bathtub" | "sink" | "laundry");
@@ -116,13 +117,13 @@ pub fn plumbing(p: &Project, ents: &[Entity]) -> Vec<String> {
     if fix.iter().any(|(_, f)| uses_hot(&f.kind)) {
         if hot == "central" {
             if how_many("boiler", None) == 0 {
-                a.push("Hot water is central: place the boiler".into());
+                a.push(t("Hot water is central: place the boiler").to_string());
             }
         } else if hot == "individual" {
             for x in &areas {
                 let wants = fix.iter().any(|(_, f)| area_of(&f.area) == *x && uses_hot(&f.kind));
                 if wants && how_many("heater", Some(x)) == 0 {
-                    a.push(format!("{} has no water heater", area_title(x)));
+                    a.push(tf("{0} has no water heater", &[&area_title(x)]));
                 }
             }
         }
@@ -131,14 +132,14 @@ pub fn plumbing(p: &Project, ents: &[Entity]) -> Vec<String> {
     if fix.iter().any(|(_, f)| crate::pipes::is_sanitary(&f.kind)) {
         if sewage == "network" {
             if how_many("network", None) == 0 {
-                a.push("Served water goes to the sewer network: place the connection".into());
+                a.push(t("Served water goes to the sewer network: place the connection").to_string());
             }
         } else {
             if how_many("biodigester", None) == 0 {
-                a.push("Served water goes to a biodigester: place it".into());
+                a.push(t("Served water goes to a biodigester: place it").to_string());
             }
             if how_many("bed", None) == 0 {
-                a.push("The biodigester needs its nitrifying bed".into());
+                a.push(t("The biodigester needs its nitrifying bed").to_string());
             }
         }
     }
@@ -154,7 +155,7 @@ pub fn plumbing(p: &Project, ents: &[Entity]) -> Vec<String> {
                 g.kind == "bidet" && (r.y - q.y).abs() <= 0.5 && ((r.x - q.x).powi(2) + (r.z - q.z).powi(2)).sqrt() <= 2.5
             });
             if !has {
-                a.push(format!("The bathroom of toilet {} ({}) has no bidet", e.id, level_name(p, q.y)));
+                a.push(tf("The bathroom of toilet {0} ({1}) has no bidet", &[&e.id, &level_name(p, q.y)]));
             }
         }
     }
@@ -170,7 +171,7 @@ pub fn plumbing(p: &Project, ents: &[Entity]) -> Vec<String> {
         }
         seen.push(lv.clone());
         if !ducts.iter().any(|o| crate::pipes::duct_at(o, p0(e).y)) {
-            a.push(format!("{lv} has fixtures and no duct for their pipes"));
+            a.push(tf("{0} has fixtures and no duct for their pipes", &[&lv]));
         }
     }
     // what is wrong
@@ -221,7 +222,7 @@ pub fn hvac(ents: &[Entity]) -> Vec<String> {
             _ => None,
         }
     };
-    let title = |k: &str| crate::app::tabs::kind_title(k, "");
+    let title = |k: &str| t(crate::app::tabs::kind_title(k, "")).to_string();
     for (e, f) in units.iter().filter(|(e, _)| !e.id.contains('~')) {
         if !f.problem.is_empty() {
             a.push(format!("{}: {}", e.id, f.problem));
@@ -229,13 +230,13 @@ pub fn hvac(ents: &[Entity]) -> Vec<String> {
         let ok = outdoor_kinds(&f.kind);
         if !ok.is_empty() && outdoor_of(f).is_none() {
             if !f.outdoor.is_empty() && !f.outdoor.eq_ignore_ascii_case("none") {
-                a.push(format!("{} {}: its outdoor unit is gone ({})", title(&f.kind), e.id, f.outdoor));
+                a.push(tf("{0} {1}: its outdoor unit is gone ({2})", &[&title(&f.kind), &e.id, &f.outdoor]));
             } else {
-                a.push(format!("{} {} has no {} yet", title(&f.kind), e.id, ok.join(" or ")));
+                a.push(tf("{0} {1} has no {2} yet", &[&title(&f.kind), &e.id, &ok.join(" or ")]));
             }
         }
         if f.power <= 0.0 && !matches!(f.kind.as_str(), "radiator" | "manifold" | "grille" | "diffuser") {
-            a.push(format!("{} {} has no electrical power set: the wiring will need it", title(&f.kind), e.id));
+            a.push(tf("{0} {1} has no electrical power set: the wiring will need it", &[&title(&f.kind), &e.id]));
         }
     }
     // an outdoor unit with less capacity than its indoor ones
@@ -269,18 +270,18 @@ pub fn outdoor_problem(ents: &[Entity], f: &PlumbFixData) -> String {
     if id.is_empty() || id.eq_ignore_ascii_case("none") {
         return String::new();
     }
-    let title = crate::app::tabs::kind_title(&f.kind, "").to_lowercase();
+    let title = t(crate::app::tabs::kind_title(&f.kind, "")).to_lowercase();
     if !crate::app::tabs::is_hvac_kind(&f.kind) {
-        return "Only HVAC units have an outdoor unit".into();
+        return t("Only HVAC units have an outdoor unit").to_string();
     }
     let ok = outdoor_kinds(&f.kind);
     if ok.is_empty() {
-        return format!("A {title} is not served by an outdoor unit");
+        return tf("A {0} is not served by an outdoor unit", &[&title]);
     }
-    let Some(o) = ents.iter().find(|e| e.id == id) else { return format!("Unknown outdoor unit {id}") };
+    let Some(o) = ents.iter().find(|e| e.id == id) else { return tf("Unknown outdoor unit {0}", &[&id]) };
     match o.element() {
         Some(ElementData::PlumbFix(g)) if crate::app::tabs::is_hvac_kind(&g.kind) && ok.contains(&g.kind.as_str()) => String::new(),
-        _ => format!("A {title} is served by a {}: {id} is not one", ok.join(" or ")),
+        _ => tf("A {0} is served by a {1}: {2} is not one", &[&title, &ok.join(" or "), &id]),
     }
 }
 
@@ -308,9 +309,9 @@ pub fn electrical(p: &Project, ents: &[Entity]) -> Vec<(String, String, String)>
             continue;
         }
         let missing = if !boxes.iter().any(|b| b.2 == "main" && b.0 == *area) {
-            format!("{} has no main board yet: place it before the conduits", area_title(area))
+            tf("{0} has no main board yet: place it before the conduits", &[&area_title(area)])
         } else if areas.len() > 1 && !boxes.iter().any(|b| b.2 == "storey" && b.1 == *level) {
-            format!("Several apartments: {level} needs a storey distribution box before the conduits")
+            tf("Several apartments: {0} needs a storey distribution box before the conduits", &[&level])
         } else {
             String::new()
         };
@@ -361,11 +362,11 @@ pub fn join_problem(a: &Entity, b: &Entity) -> String {
     let (sa, sb) = (system_of(a), system_of(b));
     if sa == "hvac" || sb == "hvac" {
         if sa != sb {
-            return "A conduit joins electrical boxes; an HVAC line joins units: not one with the other".into();
+            return t("A conduit joins electrical boxes; an HVAC line joins units: not one with the other").to_string();
         }
         let unit = |e: &Entity| matches!(e.element(), Some(ElementData::PlumbFix(f)) if crate::app::tabs::is_hvac_kind(&f.kind));
         if !unit(a) && !unit(b) {
-            return "A line starts or ends on an HVAC unit".into();
+            return t("A line starts or ends on an HVAC unit").to_string();
         }
         return String::new();
     }
@@ -373,15 +374,15 @@ pub fn join_problem(a: &Entity, b: &Entity) -> String {
         return String::new();
     }
     if sa == "power" || sb == "power" {
-        return format!("Power and low currents never share a conduit: {} is {} and {} is {}", a.id, low_title(&sa).to_lowercase(), b.id, low_title(&sb).to_lowercase());
+        return tf("Power and low currents never share a conduit: {0} is {1} and {2} is {3}", &[&a.id, &t(low_title(&sa)).to_lowercase(), &b.id, &t(low_title(&sb)).to_lowercase()]);
     }
     if sa == "fire" || sb == "fire" {
-        return "Fire detection goes in its own conduits and boxes: use a pass box of the fire system".into();
+        return t("Fire detection goes in its own conduits and boxes: use a pass box of the fire system").to_string();
     }
     if sa == "low" || sb == "low" {
         return String::new();
     }
-    format!("{} and {} are different systems: join them through a shared pass box (system low, kind pass)", low_title(&sa), low_title(&sb))
+    tf("{0} and {1} are different systems: join them through a shared pass box (system low, kind pass)", &[&t(low_title(&sa)), &t(low_title(&sb))])
 }
 
 /// One low-current system in use (`LowCurrent.Report`)
@@ -461,11 +462,11 @@ pub fn low_report(ents: &[Entity]) -> Vec<LowSystem> {
                 }
             }
         }
-        let head_title = crate::app::tabs::kind_title(head, s).to_lowercase();
+        let head_title = t(crate::app::tabs::kind_title(head, s)).to_lowercase();
         let missing = if !head.is_empty() && heads == 0 {
-            format!("{} has no {head_title} yet: place it before its conduits", low_title(s))
+            tf("{0} has no {1} yet: place it before its conduits", &[&t(low_title(s)), &head_title])
         } else if !not.is_empty() {
-            format!("{}: {} device(s) don't reach the {head_title} by conduits", low_title(s), not.len())
+            tf("{0}: {1} device(s) don't reach the {2} by conduits", &[&t(low_title(s)), &not.len(), &head_title])
         } else {
             String::new()
         };
@@ -491,6 +492,7 @@ mod tests {
     /// numbers compared with a dot (Gambas ran with decimal commas)
     #[test]
     fn checks_as_gambas() {
+        sumi_i18n::set(sumi_i18n::Lang::En);
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check");
         let Ok(text) = std::fs::read_to_string(dir.join("checks-gambas.json")) else { return };
         let g: serde_json::Value = serde_json::from_str(&text).unwrap();
