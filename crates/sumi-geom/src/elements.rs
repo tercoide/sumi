@@ -991,6 +991,24 @@ fn drawing(g: &mut Geo, e: &Entity, pts: &[DVec3]) {
                 g.polyline(&ring, true, colour);
             }
         }
+        "ARC" => {
+            // its center, radius and the start and end angles in its plane (degrees, counterclockwise)
+            if let Some(&c) = pts.first() {
+                let (r, a0, mut a1) = (e.fparam(0), e.fparam(1).to_radians(), e.fparam(2).to_radians());
+                if a1 <= a0 {
+                    a1 += std::f64::consts::TAU;
+                }
+                let n = e.extrusion.map(DVec3::from).unwrap_or(DVec3::Y).normalize_or(DVec3::Y);
+                // in plan, as a plan pasted from GambasCAD: x right, its y toward -Z
+                let (u, v) = if (n - DVec3::Y).length() < 1e-9 { (DVec3::X, DVec3::NEG_Z) } else { crate::builder::plane_axes(n) };
+                let k = (((a1 - a0) / 0.1).ceil() as usize).max(2);
+                let arc: Vec<DVec3> = (0..=k).map(|i| {
+                    let t = a0 + (a1 - a0) * i as f64 / k as f64;
+                    c + (u * t.cos() + v * t.sin()) * r
+                }).collect();
+                g.polyline(&arc, false, colour);
+            }
+        }
         "3DFACE" => {
             if pts.len() >= 3 {
                 let mut q = pts[..pts.len().min(4)].to_vec();

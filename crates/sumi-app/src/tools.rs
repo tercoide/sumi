@@ -53,6 +53,10 @@ pub enum Kind {
     Mirror,
     Ruler,
     Area,
+    Protractor,
+    Arc,
+    Spline,
+    Polygon,
 }
 
 impl Kind {
@@ -61,8 +65,9 @@ impl Kind {
         match self {
             Kind::Node | Kind::Footing | Kind::StripFooting | Kind::Duct | Kind::Point => 1,
             Kind::ShearWall | Kind::Lift | Kind::Stair | Kind::Line | Kind::Rectangle | Kind::Circle | Kind::Copy | Kind::Rotate | Kind::Mirror => 2,
-            Kind::Scale => 3,
-            Kind::AirDuct | Kind::Polyline | Kind::Ruler | Kind::Area => 0,
+            Kind::Scale | Kind::Protractor | Kind::Arc => 3,
+            Kind::Polygon => 2,
+            Kind::AirDuct | Kind::Polyline | Kind::Ruler | Kind::Area | Kind::Spline => 0,
         }
     }
 }
@@ -101,6 +106,10 @@ impl Tool {
                 Kind::Mirror => "Mirror",
                 Kind::Ruler => "Distance measure",
                 Kind::Area => "Area measure",
+                Kind::Protractor => "Angle measure",
+                Kind::Arc => "Arc 3 point",
+                Kind::Spline => "Spline",
+                Kind::Polygon => "Polygon",
             },
         }
     }
@@ -155,6 +164,15 @@ impl Tool {
                 (Kind::Mirror, _) => "Click another point of it",
                 (Kind::Ruler, _) => "Click points: the distances are measured; Enter reports, Esc ends",
                 (Kind::Area, _) => "Click the corners of the area, Enter to measure",
+                (Kind::Protractor, 0) => "Click a point of the first side",
+                (Kind::Protractor, 1) => "Click the vertex",
+                (Kind::Protractor, _) => "Click a point of the second side",
+                (Kind::Arc, 0) => "Click the start of the arc",
+                (Kind::Arc, 1) => "Click a point it passes through",
+                (Kind::Arc, _) => "Click its end",
+                (Kind::Spline, _) => "Click its points, Enter to end",
+                (Kind::Polygon, 0) => "Click the center",
+                (Kind::Polygon, _) => "Click a corner (six sides)",
             },
         }
     }

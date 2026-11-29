@@ -42,6 +42,12 @@ enum Act {
     Tool(Tool),
     Delete,
     Mode(Mode),
+    /// Isolate the selection in its own view
+    Isolate,
+    /// Snap to the grid or not
+    Grid,
+    /// The Props tab
+    Props,
     None,
 }
 
@@ -54,7 +60,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
             vec![
                 ("cad/select.svg", "New Selection", Tool(crate::tools::Tool::Select)),
                 ("cad/select-polyline.svg", "Select with polyline", None),
-                ("cad/locks-grid.svg", "Toggle Grid", None),
+                ("cad/locks-grid.svg", "Toggle Grid", Grid),
             ],
         ),
         (
@@ -98,13 +104,13 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
                 ("cad/draw-ray.svg", "Ray", None),
                 ("cad/draw-circle.svg", "Circle", Tool(crate::tools::Tool::Do(crate::tools::Kind::Circle))),
                 ("cad/draw-arc.svg", "Arc", None),
-                ("cad/draw-arc.svg", "Arc 3 point", None),
+                ("cad/draw-arc.svg", "Arc 3 point", Tool(crate::tools::Tool::Do(crate::tools::Kind::Arc))),
                 ("cad/draw-polyline.svg", "Polyline", Tool(crate::tools::Tool::Do(crate::tools::Kind::Polyline))),
                 ("cad/draw-ellipse.svg", "Ellipse", None),
                 ("cad/draw-text.svg", "3D text", None),
-                ("cad/draw-spline.svg", "Spline", None),
+                ("cad/draw-spline.svg", "Spline", Tool(crate::tools::Tool::Do(crate::tools::Kind::Spline))),
                 ("cad/draw-rectangle.svg", "Rectangle", Tool(crate::tools::Tool::Do(crate::tools::Kind::Rectangle))),
-                ("cad/draw-polygon.svg", "Polygon", None),
+                ("cad/draw-polygon.svg", "Polygon", Tool(crate::tools::Tool::Do(crate::tools::Kind::Polygon))),
                 ("cad/draw-point.svg", "Point", Tool(crate::tools::Tool::Do(crate::tools::Kind::Point))),
             ],
         ),
@@ -143,10 +149,10 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
             "Measure and view",
             vec![
                 ("cad/measure-ruler.svg", "Distance measure", Tool(crate::tools::Tool::Do(crate::tools::Kind::Ruler))),
-                ("cad/measure-protractor.svg", "Angle measure", None),
+                ("cad/measure-protractor.svg", "Angle measure", Tool(crate::tools::Tool::Do(crate::tools::Kind::Protractor))),
                 ("cad/measure-area.svg", "Area measure", Tool(crate::tools::Tool::Do(crate::tools::Kind::Area))),
-                ("cad/isolate.svg", "Isolate: edit the selection alone, in its own tab", None),
-                ("cad/alter-properties.svg", "Alter properties", None),
+                ("cad/isolate.svg", "Isolate: edit the selection alone, in its own tab", Isolate),
+                ("cad/alter-properties.svg", "Alter properties", Props),
             ],
         ),
     ]
@@ -323,6 +329,9 @@ impl App {
                                 ),
                                 Act::Delete => (!self.selection.is_empty(), false),
                                 Act::Mode(m) => (has, self.mode == m),
+                                Act::Isolate => (!self.selection.is_empty(), false),
+                                Act::Grid => (has, self.grid_snap),
+                                Act::Props => (has, self.side_tab == 0),
                                 Act::None => (false, false),
                             };
                             if icon_button(ui, path, TOOL_ICON, tip, enabled, on).clicked() {
@@ -336,6 +345,14 @@ impl App {
                                         self.mode = m;
                                         self.scene_dirty = true;
                                     }
+                                    Act::Isolate => {
+                                        if let Some(d) = &self.doc {
+                                            let f = super::Focus::new(d, self.selection.iter().copied().collect(), false, t("Isolated").to_string());
+                                            self.open_focus(f);
+                                        }
+                                    }
+                                    Act::Grid => self.grid_snap = !self.grid_snap,
+                                    Act::Props => self.side_tab = 0,
                                     Act::None => {}
                                 }
                             }

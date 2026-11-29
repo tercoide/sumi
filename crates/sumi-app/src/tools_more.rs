@@ -157,6 +157,47 @@ impl App {
                 self.status = tf("Total {0} m (dx {1}, dy {2}, dz {3})", &[&format!("{total:.3}"), &format!("{:.3}", delta.x), &format!("{:.3}", delta.y), &format!("{:.3}", delta.z)]);
                 return;
             }
+            Kind::Protractor => {
+                let (a, v, b) = (pts[0] - pts[1], pts[1], pts[2] - pts[1]);
+                let ang = a.angle_between(b).to_degrees();
+                let _ = v;
+                self.status = tf("Angle {0} degrees", &[&format!("{ang:.2}")]);
+                return;
+            }
+            Kind::Arc => {
+                // the circle through the three points, in plan
+                let (a, b, c) = (DVec2::new(pts[0].x, -pts[0].z), DVec2::new(pts[1].x, -pts[1].z), DVec2::new(pts[2].x, -pts[2].z));
+                let dd = 2.0 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+                if dd.abs() < 1e-12 {
+                    self.status = t("The three points are in line").to_string();
+                    return;
+                }
+                let (a2, b2, c2) = (a.length_squared(), b.length_squared(), c.length_squared());
+                let o = DVec2::new((a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / dd, (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / dd);
+                let r = o.distance(a);
+                let ang = |p: DVec2| (p - o).y.atan2((p - o).x).to_degrees().rem_euclid(360.0);
+                let (s0, sm, s1) = (ang(a), ang(b), ang(c));
+                // counterclockwise from start to end through the middle, else the other way
+                let ccw = |x: f64| (x - s0).rem_euclid(360.0);
+                let (start, end) = if ccw(sm) <= ccw(s1) { (s0, s1) } else { (s1, s0) };
+                let center = [o.x, pts[0].y, -o.y];
+                self.cmd("ADD", &json!({"entity": {"entity": "ARC", "pts": center, "fparam": [r, start, end]}}))
+            }
+            Kind::Spline => {
+                if pts.len() < 2 {
+                    return;
+                }
+                self.cmd("ADD", &json!({"entity": {"entity": "SPLINE", "pts": flat(pts)}}))
+            }
+            Kind::Polygon => {
+                let (c, v) = (pts[0], pts[1]);
+                let (r, a0) = (DVec2::new(v.x - c.x, v.z - c.z).length(), (v.z - c.z).atan2(v.x - c.x));
+                let q: Vec<DVec3> = (0..6).map(|i| {
+                    let t = a0 + std::f64::consts::TAU * i as f64 / 6.0;
+                    DVec3::new(c.x + r * t.cos(), c.y, c.z + r * t.sin())
+                }).collect();
+                self.cmd("ADD", &json!({"entity": {"entity": "POLYLINE", "pts": flat(&q), "iparam": [1]}}))
+            }
             Kind::Area => {
                 if pts.len() < 3 {
                     return;
@@ -239,6 +280,16 @@ mod tests {
         // the measures
         assert!(click(&mut app, Kind::Ruler, &[[0.0, 0.0, 0.0], [3.0, 0.0, 4.0]]).contains("5.000"));
         assert!(click(&mut app, Kind::Area, &[[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, 3.0], [0.0, 0.0, 3.0]]).contains("6.000"));
+        // an arc through three points: radius 1, from 0 to 180 degrees (its y toward -Z)
+        click(&mut app, Kind::Arc, &[[11.0, 0.0, 40.0], [10.0, 0.0, 39.0], [9.0, 0.0, 40.0]]);
+        let arc = app.doc_ref().entities().iter().rfind(|e| e.entity == "ARC").expect("an arc");
+        assert!((arc.fparam(0) - 1.0).abs() < 1e-9 && arc.fparam(1).abs() < 1e-9 && (arc.fparam(2) - 180.0).abs() < 1e-9, "{:?}", arc.fparam);
+        assert!(click(&mut app, Kind::Protractor, &[[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]]).contains("90.00"));
+        let n = count(&app, "POLYLINE");
+        click(&mut app, Kind::Polygon, &[[20.0, 0.0, 40.0], [21.0, 0.0, 40.0]]);
+        assert_eq!(count(&app, "POLYLINE"), n + 1);
+        click(&mut app, Kind::Spline, &[[0.0, 0.0, 50.0], [1.0, 0.0, 51.0], [2.0, 0.0, 50.0]]);
+        assert_eq!(count(&app, "SPLINE"), 1);
         // copy and mirror the line
         let line = app.doc_ref().entities().iter().position(|e| e.entity == "LINE").unwrap();
         app.selection = vec![line];
