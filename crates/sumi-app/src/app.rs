@@ -63,6 +63,8 @@ pub struct App {
     mat_sel: Option<materials::MatSel>,
     /// The room chosen in the Rooms tab
     room_sel: Option<String>,
+    /// The Rooms tab's name field (create, rename)
+    room_name: String,
     /// The Walls tab's dialog: 1 wall types, 2 openings
     walls_dialog: u8,
     library: Option<materials::Library>,
@@ -214,6 +216,7 @@ impl App {
             ai: Default::default(),
             mat_sel: None,
             room_sel: None,
+            room_name: String::new(),
             walls_dialog: 0,
             library: None,
             thumbs: Default::default(),

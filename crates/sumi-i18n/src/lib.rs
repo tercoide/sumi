@@ -715,6 +715,12 @@ static ES: &[(&str, &str)] = &[
     ("Click a point it passes through", "Haga clic en un punto por donde pasa"),
     ("Click a corner (six sides)", "Haga clic en una esquina (seis lados)"),
     ("Isolated", "Aislado"),
+    ("Create from selection", "Crear desde la selección"),
+    ("Add selection", "Agregar la selección"),
+    ("Remove selection", "Quitar la selección"),
+    ("Copies", "Copias"),
+    ("What", "Qué"),
+    ("Also in", "También en"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),

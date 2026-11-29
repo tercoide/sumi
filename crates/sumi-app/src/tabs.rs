@@ -965,6 +965,50 @@ impl App {
             }
         }
         ui.label(RichText::new(t("The rooms: what each one holds.")).strong());
+        // what the user does with them (fRooms): create from the selection, add or remove it, use, apartment, rename,
+        // delete, through Cmd ROOM
+        let mut run: Option<serde_json::Value> = None;
+        let chosen_now = self.room_sel.clone().or_else(|| d.project.rooms.first().map(|r| r.name.clone()));
+        let current = d.project.rooms.iter().find(|r| Some(&r.name) == chosen_now.as_ref()).map(|r| (r.name.clone(), r.usage.clone(), r.area.clone()));
+        let nsel = self.selection.len();
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t("Name"));
+            ui.add(egui::TextEdit::singleline(&mut self.room_name).desired_width(140.0));
+            if ui.add_enabled(!self.room_name.trim().is_empty(), egui::Button::new(t("Create from selection"))).clicked() {
+                run = Some(serde_json::json!({"name": self.room_name.trim(), "create": true, "add": "selection"}));
+            }
+            if let Some((name, usage, area)) = &current {
+                ui.separator();
+                if ui.add_enabled(nsel > 0, egui::Button::new(t("Add selection"))).clicked() {
+                    run = Some(serde_json::json!({"name": name, "add": "selection"}));
+                }
+                if ui.add_enabled(nsel > 0, egui::Button::new(t("Remove selection"))).clicked() {
+                    run = Some(serde_json::json!({"name": name, "remove": "selection"}));
+                }
+                ui.label(t("Use"));
+                let uses = ["bedroom", "living", "dining", "kitchen", "bathroom", "toilet", "laundry", "office", "meeting", "corridor", "hall", "stairs", "garage", "storage", "balcony", "terrace", "shop", "plant", "other"];
+                let mut u = usage.clone();
+                egui::ComboBox::from_id_salt("room-use").selected_text(use_title(&u)).show_ui(ui, |ui| {
+                    for x in uses {
+                        ui.selectable_value(&mut u, x.to_string(), use_title(x));
+                    }
+                });
+                if u != *usage {
+                    run = Some(serde_json::json!({"name": name, "use": u}));
+                }
+                ui.label(t("Apartment"));
+                let mut a = area.clone();
+                if ui.add(egui::TextEdit::singleline(&mut a).desired_width(60.0)).lost_focus() && a != *area {
+                    run = Some(serde_json::json!({"name": name, "area": if a.trim().is_empty() { "none".to_string() } else { a.trim().to_string() }}));
+                }
+                if ui.add_enabled(!self.room_name.trim().is_empty(), egui::Button::new(t("Rename"))).clicked() {
+                    run = Some(serde_json::json!({"name": name, "rename": self.room_name.trim()}));
+                }
+                if ui.button(t("Delete")).clicked() {
+                    run = Some(serde_json::json!({"name": name, "delete": true}));
+                }
+            }
+        });
         if let Some(l) = &loads {
             let areas: Vec<String> = l.areas.iter().map(|(a, w)| format!("{}: {:.0} W", if a == "none" { t("no apartment").to_string() } else { a.clone() }, w)).collect();
             ui.label(sumi_i18n::tf(
@@ -1006,6 +1050,19 @@ impl App {
         });
         if let Some(n) = pick {
             self.room_sel = Some(n);
+        }
+        if let Some(args) = run {
+            let r = self.cmd("ROOM", &args);
+            if r["ok"] == serde_json::json!(true) {
+                if let Some(n) = r["room"]["name"].as_str() {
+                    self.room_sel = Some(n.to_string());
+                }
+                self.loads = None;
+                self.status = t("Done").to_string();
+            } else {
+                self.status = r["error"].as_str().unwrap_or("").to_string();
+            }
+            return;
         }
         let mut place = false;
         if let Some(name) = chosen.clone() {
