@@ -643,6 +643,7 @@ static ES: &[(&str, &str)] = &[
     ("Place devices", "Poner dispositivos"),
     ("Place fixture", "Poner artefacto"),
     ("Place unit", "Poner equipo"),
+    ("Separate storeys", "Separar niveles"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),

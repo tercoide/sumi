@@ -132,6 +132,34 @@ pub fn sync(d: &mut Doc) -> bool {
 mod tests {
     use super::*;
 
+    /// Level 1 as three storeys, separated: single floors whose elements are real ones
+    #[test]
+    fn separate_storeys() {
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        if !f.exists() {
+            return;
+        }
+        let (p, _) = sumi_file::load(&f).unwrap();
+        let mut d = Doc::from_project(p);
+        d.entities_mut().retain(|e| matches!(e.entity.as_str(), "WALL" | "BEAM" | "SLAB" | "COLUMN" | "NODE" | "FOOTING" | "ELECBOX"));
+        d.rebuild_all();
+        crate::floors::set_storeys(&mut d, "Level 1", 3).unwrap();
+        let copies = d.entities().iter().filter(|e| is_copy(&e.id)).count();
+        let n = explode_floor(&mut d, "Level 1").unwrap();
+        assert_eq!(n, copies);
+        assert_eq!(d.entities().iter().filter(|e| is_copy(&e.id)).count(), 0);
+        let names: Vec<&str> = d.project.floors.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(d.project.floors.len(), 5, "{names:?}");
+        assert!(d.project.floors.iter().all(|f| f.levels.len() == 1));
+        // a box of a separated storey names a wall of its own storey, not the first's
+        let ids: HashSet<&str> = d.entities().iter().map(|e| e.id.as_str()).collect();
+        for e in d.entities() {
+            if let Some(ElementData::ElecBox(b)) = e.element() {
+                assert!(b.host.is_empty() || ids.contains(b.host.as_str()), "{} names {}", e.id, b.host);
+            }
+        }
+    }
+
     /// Level 1 as three storeys: its elements copied 3 and 6 m up, with their nodes; back to one, they go.
     #[test]
     fn storeys_get_copies() {
@@ -163,4 +191,146 @@ mod tests {
         crate::floors::set_storeys(&mut d, "Level 1", 1).unwrap();
         assert_eq!(d.entities().iter().filter(|e| is_copy(&e.id)).count(), 0);
     }
+}
+
+/// Separate storeys (`designer.ExplodeFloor`): a floor of repeated storeys becomes single floors; the copies become
+/// elements with new ids, what they named (their wall, their boxes...) becomes their storey's, the levels they name
+/// shift with them, the rooms are copied per storey and the circuits take the new ids. Not undoable, like the tables.
+pub fn explode_floor(d: &mut Doc, floor: &str) -> Result<usize, String> {
+    let Some(f) = d.project.floors.iter().find(|f| f.name == floor).cloned() else { return Err(format!("Unknown floor {floor}")) };
+    if f.levels.len() < 2 {
+        return Err(format!("Floor {} has only one storey", f.name));
+    }
+    if let Some(l) = f.levels.iter().find(|l| !d.project.levels.iter().any(|x| &x.name == *l)) {
+        return Err(format!("Level {l} does not exist"));
+    }
+    sync(d);
+    let mut names: Vec<(f64, String)> = d.project.levels.iter().map(|l| (l.elevation, l.name.clone())).collect();
+    names.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let names: Vec<String> = names.into_iter().map(|x| x.1).collect();
+    // every copy of this floor's storeys gets a new id: copy id -> (new id, k)
+    let ks = f.levels.len();
+    let copies: Vec<(String, usize)> = d
+        .entities()
+        .iter()
+        .filter_map(|e| {
+            let (_, k) = e.id.rsplit_once('~')?;
+            let k: usize = k.parse().ok()?;
+            (k >= 1 && k < ks).then(|| (e.id.clone(), k))
+        })
+        .collect();
+    // only the copies of this floor: their original stands on its first level
+    let first = f.levels[0].clone();
+    let ctx = sumi_geom::Ctx::with_entities(&d.project, &[]);
+    let first_ix = {
+        let mut lv: Vec<f64> = d.project.levels.iter().map(|l| l.elevation).collect();
+        lv.sort_by(f64::total_cmp);
+        let y = d.project.levels.iter().find(|l| l.name == first).map(|l| l.elevation).unwrap_or(0.0);
+        lv.iter().position(|v| (*v - y).abs() < 1e-9)
+    };
+    let originals: HashMap<&str, &Entity> = d.entities().iter().map(|e| (e.id.as_str(), e)).collect();
+    let mine: Vec<(String, usize)> = copies
+        .into_iter()
+        .filter(|(id, _)| {
+            let base = id.rsplit_once('~').unwrap().0;
+            originals.get(base).is_some_and(|o| {
+                let (lo, hi) = o.points().map(|q| q[1]).fold((f64::MAX, f64::MIN), |(a, b), y| (a.min(y), b.max(y)));
+                ctx.storey_of(&o.entity, lo, hi) == first_ix
+            })
+        })
+        .collect();
+    drop(ctx);
+    let mut new_id: HashMap<String, String> = HashMap::new();
+    for (id, _) in &mine {
+        let n = d.new_id();
+        new_id.insert(id.clone(), n);
+    }
+    // ids in a text (one, or several with ;): a copy or its original becomes storey k's new element
+    let map_ids = |v: &str, k: usize| -> Option<String> {
+        if v.is_empty() {
+            return None;
+        }
+        let mut any = false;
+        let parts: Vec<String> = v
+            .split(';')
+            .map(|x| {
+                if let Some(n) = new_id.get(&format!("{x}~{k}")) {
+                    any = true;
+                    n.clone()
+                } else if let Some(n) = new_id.get(x) {
+                    any = true;
+                    n.clone()
+                } else {
+                    x.to_string()
+                }
+            })
+            .collect();
+        any.then(|| parts.join(";"))
+    };
+    let k_of: HashMap<String, usize> = mine.iter().cloned().collect();
+    for e in d.entities_mut().iter_mut() {
+        let Some(&k) = k_of.get(&e.id) else { continue };
+        let nodes = ElementData::node_fields(&e.entity);
+        if let Some(map) = e.data.as_mut() {
+            for (key, v) in map.iter_mut() {
+                if nodes.contains(&key.as_str()) {
+                    continue;
+                }
+                let Some(s) = v.as_str() else { continue };
+                if matches!(key.as_str(), "Level" | "Bottom" | "Top") {
+                    // the levels it names: k storeys up (`ShiftLevels`)
+                    if let Some(i) = names.iter().position(|n| n == s) {
+                        if let Some(up) = names.get(i + k) {
+                            *v = serde_json::json!(up);
+                        }
+                    }
+                    continue;
+                }
+                if let Some(m) = map_ids(s, k) {
+                    *v = serde_json::json!(m);
+                }
+            }
+        }
+        e.id = new_id[&e.id].clone();
+    }
+    // the rooms: one per storey with the new elements
+    let mut rooms = Vec::new();
+    for t in &d.project.rooms {
+        for k in 1..ks {
+            let members: Vec<String> = t.members.iter().filter_map(|m| new_id.get(&format!("{m}~{k}")).cloned()).collect();
+            if members.is_empty() {
+                continue;
+            }
+            let mut r = t.clone();
+            r.id = String::new();
+            r.name = format!("{} ({})", t.name, f.levels[k]);
+            r.members = members;
+            rooms.push(r);
+        }
+    }
+    for mut r in rooms {
+        if !d.project.rooms.iter().any(|x| x.name == r.name) {
+            r.id = d.new_id();
+            d.project.rooms.push(r);
+        }
+    }
+    // the circuits that named copies
+    for c in d.project.circuits.iter_mut() {
+        if let Some(list) = c.get_mut("Members").and_then(|m| m.as_array_mut()) {
+            for m in list.iter_mut() {
+                if let Some(n) = m.as_str().and_then(|s| new_id.get(s)) {
+                    *m = serde_json::json!(n);
+                }
+            }
+        }
+    }
+    // the floor keeps its first level; each other level gets its own floor (`Reconcile`)
+    if let Some(fl) = d.project.floors.iter_mut().find(|x| x.name == floor) {
+        fl.levels.truncate(1);
+    }
+    crate::floors::reconcile_pub(d);
+    d.dirty = true;
+    d.refresh_levels();
+    d.rebuild_all();
+    Ok(mine.len())
 }

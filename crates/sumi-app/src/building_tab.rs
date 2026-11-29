@@ -22,6 +22,7 @@ enum Act {
     Add(String, String, usize, f64, String),
     Rename(String, String),
     Delete(String),
+    Separate(String),
 }
 
 /// A number edited in place, given back when the edit ends (a drag let go, Enter, focus lost)
@@ -108,6 +109,10 @@ impl super::App {
             if ui.add_enabled(sel.is_some(), egui::Button::image_and_text(icon("cad/alter-delete.svg"), t("Delete"))).on_hover_text(t("Only a floor with nothing of its own: what is above comes down")).clicked() {
                 act = Some(Act::Delete(sel.clone().unwrap()));
             }
+            let repeated = sel.as_ref().is_some_and(|n| floors.iter().any(|f| &f.0 == n && f.2 > 1));
+            if ui.add_enabled(repeated, egui::Button::new(t("Separate storeys"))).on_hover_text(t("A floor of repeated storeys becomes single floors: its copies become elements of their own")).clicked() {
+                act = Some(Act::Separate(sel.clone().unwrap()));
+            }
             ui.add_enabled(false, egui::Button::image_and_text(icon("cad/bim-column.svg"), t("Export to Estru3D"))).on_disabled_hover_text(t("not in this version yet"));
         });
         if let Some((name, kind, n, h, above)) = &mut bu.adding {
@@ -183,6 +188,7 @@ impl super::App {
                 }
                 r
             }
+            Act::Separate(f) => crate::copies::explode_floor(d, &f).map(|_| ()),
             Act::Delete(f) => {
                 let r = delete_floor(d, &f);
                 if r.is_ok() {

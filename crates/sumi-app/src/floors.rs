@@ -144,6 +144,10 @@ fn reconcile(d: &mut Doc) {
     d.project.floors = floors;
 }
 
+pub fn reconcile_pub(d: &mut Doc) {
+    reconcile(d);
+}
+
 /// After a change: the tables, the plans, the drawing
 fn done(d: &mut Doc) {
     reconcile(d);
