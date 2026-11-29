@@ -729,6 +729,8 @@ static ES: &[(&str, &str)] = &[
     ("{0} elements written to {1}", "{0} elementos escritos en {1}"),
     ("Could not write the .glb: {0}", "No se pudo escribir el .glb: {0}"),
     ("Pasted {0}", "Pegado: {0}"),
+    ("Command", "Comando"),
+    ("Unknown command or tool: {0}", "Comando o herramienta desconocida: {0}"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),

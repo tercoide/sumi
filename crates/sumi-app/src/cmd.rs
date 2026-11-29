@@ -57,6 +57,8 @@ pub const LIST: &[(&str, &str)] = &[
     ("BATHROOM", "A bathroom in a row against a wall: wall and along, or at; side, bidet, area"),
     ("TRACE", "The shortest way through the networks from ids (from) to to (ids, board, main) or all they reach; view"),
     ("GRILLAGE", "A ribbed or waffle slab on four columns: ids or pts, type, direction, count or spacing, width, height, thickness, material"),
+    ("ARRAY", "Copies ids in rows: nx, ny, nz along X, Y (up), Z, spaced dx, dy, dz; one undo step"),
+    ("ARRAYPOLAR", "Copies ids around the vertical through center: n items, angle between them (default 360/n), rotate"),
     ("LIST", "These commands"),
 ];
 
@@ -137,6 +139,7 @@ impl App {
             "WALLTYPE" | "CORETYPE" | "FLOORTYPE" | "OPENINGTYPE" | "OPENING" | "SECTION" | "MATERIAL" | "COAT" | "FINISH" | "DESTINATION" | "LEVEL" | "FLOOR" | "WIRING" | "CIRCUIT" => {
                 self.cmd_table(&name, args).unwrap_or_else(|| fail("?"))
             }
+            "ARRAY" | "ARRAYPOLAR" => self.cmd_array(&name, args),
             "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
             "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
             _ => fail(format!("Unknown command {name}")),
@@ -395,7 +398,13 @@ impl App {
         if ids.is_empty() {
             return fail(format!("{name} needs ids"));
         }
+        // an internal matrix (the arrays' copies), column major
+        let given: Option<DMat4> = args["matrix"].as_array().filter(|a| a.len() == 16).map(|a| {
+            let f: Vec<f64> = a.iter().map(|v| v.as_f64().unwrap_or(0.0)).collect();
+            DMat4::from_cols_slice(&f)
+        });
         let m = match name {
+            _ if given.is_some() => given.unwrap(),
             "MOVE" | "COPY" => match vec3(&args["delta"]) {
                 Some(v) => DMat4::from_translation(v),
                 None => return fail(format!("{name} needs delta [dx, dy, dz]")),
@@ -753,6 +762,211 @@ impl App {
     }
 }
 
+impl App {
+    /// `ARRAY`, `ARRAYPOLAR` (`EntityArray`): the original is the first item; the copies in one undo step
+    fn cmd_array(&mut self, name: &str, args: &Value) -> Value {
+        let ids = ids_of(args);
+        if ids.is_empty() {
+            return fail(format!("{name} needs ids"));
+        }
+        let mut mats: Vec<DMat4> = Vec::new();
+        if name == "ARRAY" {
+            let n = |k: &str| args[k].as_u64().unwrap_or(1).max(1) as usize;
+            let f = |k: &str| args[k].as_f64().unwrap_or(0.0);
+            let (nx, ny, nz) = (n("nx"), n("ny"), n("nz"));
+            if nx * ny * nz > 100_000 {
+                return fail("At most 100000 copies");
+            }
+            for i in 0..nx {
+                for j in 0..ny {
+                    for k in 0..nz {
+                        if i + j + k > 0 {
+                            mats.push(DMat4::from_translation(DVec3::new(i as f64 * f("dx"), j as f64 * f("dy"), k as f64 * f("dz"))));
+                        }
+                    }
+                }
+            }
+        } else {
+            let n = args["n"].as_u64().unwrap_or(0) as usize;
+            if n < 2 {
+                return fail("ARRAYPOLAR needs n: 2 or more items");
+            }
+            let step = args["angle"].as_f64().unwrap_or(360.0 / n as f64).to_radians();
+            let c = vec3(&args["center"]).unwrap_or(DVec3::ZERO);
+            let rotate = args["rotate"].as_bool().unwrap_or(true);
+            for k in 1..n {
+                let r = DMat4::from_rotation_y(step * k as f64);
+                mats.push(if rotate {
+                    DMat4::from_translation(c) * r * DMat4::from_translation(-c)
+                } else {
+                    // each copy only moves as the selection's center turns
+                    let d = self.doc.as_ref().unwrap();
+                    let pts: Vec<DVec3> = d.entities().iter().filter(|e| ids.contains(&e.id)).flat_map(|e| e.points().map(DVec3::from)).collect();
+                    let mid = pts.iter().fold(DVec3::ZERO, |a, p| a + *p) / pts.len().max(1) as f64;
+                    let moved = (DMat4::from_translation(c) * r * DMat4::from_translation(-c)).transform_point3(mid);
+                    DMat4::from_translation(moved - mid)
+                });
+            }
+        }
+        let k = self.history.len();
+        let mut created: Vec<Value> = Vec::new();
+        for m in mats {
+            let r = self.cmd_transform("COPY", &json!({"ids": ids, "matrix": m.to_cols_array().to_vec()}));
+            if r["ok"] != json!(true) {
+                return r;
+            }
+            created.extend(r["created"].as_array().cloned().unwrap_or_default());
+        }
+        self.history.merge_from(k);
+        let d = self.doc.as_ref().unwrap();
+        let set: std::collections::HashSet<&str> = created.iter().filter_map(Value::as_str).collect();
+        self.selection = d.entities().iter().enumerate().filter(|(_, e)| set.contains(e.id.as_str())).map(|(i, _)| i).collect();
+        let mut r = ok();
+        r["created"] = json!(created);
+        r
+    }
+}
+
+/// A typed value: a number, yes / no, a list of numbers or names (with commas), or a text
+fn typed_value(v: &str) -> Value {
+    let v = v.trim().trim_matches('"');
+    if let Ok(f) = v.parse::<f64>() {
+        return json!(f);
+    }
+    match v.to_lowercase().as_str() {
+        "yes" | "true" | "si" | "sí" => return json!(true),
+        "no" | "false" => return json!(false),
+        _ => {}
+    }
+    if v.contains(',') {
+        let parts: Vec<&str> = v.split(',').map(str::trim).collect();
+        if parts.iter().all(|p| p.parse::<f64>().is_ok()) {
+            return json!(parts.iter().map(|p| p.parse::<f64>().unwrap()).collect::<Vec<_>>());
+        }
+        return json!(parts);
+    }
+    json!(v)
+}
+
+/// A typed command's arguments: `{json}`, or `key=value` words (values may be quoted to hold spaces)
+pub fn typed_args(rest: &str) -> Value {
+    let rest = rest.trim();
+    if rest.starts_with('{') {
+        return serde_json::from_str(rest).unwrap_or(json!({}));
+    }
+    let mut out = serde_json::Map::new();
+    let mut words: Vec<String> = Vec::new();
+    let (mut cur, mut quoted) = (String::new(), false);
+    for ch in rest.chars() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                cur.push(ch);
+            }
+            ' ' if !quoted => {
+                if !cur.is_empty() {
+                    words.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    for w in words {
+        match w.split_once('=') {
+            Some((k, v)) => {
+                // ids are names as written (an id like 4E10 is not a number)
+                let val = if matches!(k, "ids" | "from" | "to" | "id" | "host" | "wall") {
+                    if k == "ids" {
+                        json!(v.split(',').map(|x| x.trim().trim_matches('"').to_string()).filter(|x| !x.is_empty()).collect::<Vec<_>>())
+                    } else {
+                        json!(v.trim().trim_matches('"'))
+                    }
+                } else {
+                    typed_value(v)
+                };
+                out.insert(k.to_lowercase(), val);
+            }
+            // a bare word: the name the command acts on
+            None => {
+                out.entry("name").or_insert(json!(w.trim_matches('"')));
+            }
+        }
+    }
+    Value::Object(out)
+}
+
+impl App {
+    /// What was typed in the command line: a tool by its name, or a command with its arguments
+    pub(super) fn typed(&mut self, line: &str) {
+        let line = line.trim();
+        if line.is_empty() {
+            return;
+        }
+        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let up = word.to_uppercase();
+        if LIST.iter().any(|c| c.0 == up) {
+            let mut args = typed_args(rest);
+            // ids default to the selection
+            if args.get("ids").is_none() && !self.selection.is_empty() && matches!(up.as_str(), "DELETE" | "MOVE" | "COPY" | "ROTATE" | "SCALE" | "MIRROR" | "SET" | "ARRAY" | "ARRAYPOLAR") {
+                if let Some(d) = &self.doc {
+                    args["ids"] = json!(self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect::<Vec<_>>());
+                }
+            }
+            let r = self.cmd(&up, &args);
+            self.status = if r["ok"] == json!(true) {
+                let mut s = r.to_string();
+                if s.len() > 300 {
+                    s.truncate(300);
+                    s.push('…');
+                }
+                s
+            } else {
+                r["error"].as_str().unwrap_or("").to_string()
+            };
+            return;
+        }
+        // a tool by its name, in either language
+        let tools = [
+            crate::tools::Tool::Select, crate::tools::Tool::Wall, crate::tools::Tool::Column, crate::tools::Tool::Beam, crate::tools::Tool::Slab,
+            crate::tools::Tool::Move, crate::tools::Tool::Box, crate::tools::Tool::Fixture, crate::tools::Tool::Conduit, crate::tools::Tool::Pipe,
+        ];
+        use crate::tools::Kind::*;
+        let kinds = [Node, Footing, ShearWall, StripFooting, Lift, Stair, Duct, AirDuct, Line, Polyline, Rectangle, Circle, Point, Copy, Rotate, Scale, Mirror, Ruler, Area, Protractor, Arc, Spline, Polygon];
+        let all = tools.into_iter().chain(kinds.into_iter().map(crate::tools::Tool::Do));
+        let want = line.to_lowercase();
+        for tool in all {
+            let l = tool.label();
+            if l.to_lowercase() == want || sumi_i18n::t(l).to_lowercase() == want {
+                self.tool = tool;
+                self.tool_points.clear();
+                self.status = sumi_i18n::t(tool.prompt(0)).to_string();
+                return;
+            }
+        }
+        self.status = sumi_i18n::tf("Unknown command or tool: {0}", &[&word]);
+    }
+}
+
+#[cfg(test)]
+mod typed_tests {
+    use super::*;
+
+    #[test]
+    fn typed_arguments() {
+        let a = typed_args(r#"Kitchen create=yes use=kitchen ids=4121,4122 delta=1,0,2 label="T 1""#);
+        assert_eq!(a["name"], json!("Kitchen"));
+        assert_eq!(a["create"], json!(true));
+        assert_eq!(a["ids"], json!(["4121", "4122"]));
+        assert_eq!(a["delta"], json!([1.0, 0.0, 2.0]));
+        assert_eq!(a["label"], json!("T 1"));
+        assert_eq!(typed_args(r#"{"n": 4}"#)["n"], json!(4));
+        assert_eq!(typed_args("ids=4E10")["ids"], json!(["4E10"]));
+    }
+}
+
 /// Why a new or changed element can't be so (part of each class's `Prepare` and `SetProblem`)
 fn add_problem(d: &crate::doc::Doc, e: &Entity, g: &str, props: &Map<String, Value>) -> Option<String> {
     let p = &d.project;
@@ -904,6 +1118,16 @@ mod tests {
         assert_eq!(app.doc.as_ref().unwrap().entities().len(), n0 + 2);
         app.cmd("UNDO", &json!({}));
         assert_eq!(app.doc.as_ref().unwrap().entities().len(), n0);
+        // arrays: a 3 x 2 of a node is 5 copies, a polar of 4 is 3, each one undo step
+        let r = app.cmd("ADD", &json!({"entity": {"entity": "NODE", "pts": [40.0, 0.0, 0.0]}}));
+        let nid = r["created"][0].clone();
+        let r = app.cmd("ARRAY", &json!({"ids": [nid], "nx": 3, "nz": 2, "dx": 1.0, "dz": 1.0}));
+        assert_eq!(r["created"].as_array().unwrap().len(), 5, "{r}");
+        let r = app.cmd("ARRAYPOLAR", &json!({"ids": [nid], "n": 4, "center": [41.0, 0.0, 0.0]}));
+        assert_eq!(r["created"].as_array().unwrap().len(), 3, "{r}");
+        let n1 = app.doc.as_ref().unwrap().entities().len();
+        app.cmd("UNDO", &json!({}));
+        assert_eq!(app.doc.as_ref().unwrap().entities().len(), n1 - 3);
         for c in ["PLUMBING", "HVAC", "LOADS", "QUANTITIES", "INFO", "LAYERS", "ROOM"] {
             assert_eq!(app.cmd(c, &json!({}))["ok"], json!(true), "{c}");
         }

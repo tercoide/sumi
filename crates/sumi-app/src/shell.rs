@@ -578,6 +578,13 @@ impl App {
             }
         });
         ui.separator();
+        // the command line: a tool's name starts it, a command runs (Gambas' typed commands)
+        let r = ui.add(egui::TextEdit::singleline(&mut self.command_line).hint_text(t("Command")).desired_width(ui.available_width()));
+        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            let line = std::mem::take(&mut self.command_line);
+            self.typed(&line);
+            r.request_focus();
+        }
         egui::ScrollArea::vertical().id_salt("help").show(ui, |ui| {
             ui.set_width(ui.available_width());
             for line in self.help_lines() {

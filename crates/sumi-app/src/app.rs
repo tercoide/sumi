@@ -65,6 +65,8 @@ pub struct App {
     room_sel: Option<String>,
     /// The Rooms tab's name field (create, rename)
     room_name: String,
+    /// The command line under the help
+    command_line: String,
     /// The Walls tab's dialog: 1 wall types, 2 openings
     walls_dialog: u8,
     library: Option<materials::Library>,
@@ -221,6 +223,7 @@ impl App {
             mat_sel: None,
             room_sel: None,
             room_name: String::new(),
+            command_line: String::new(),
             walls_dialog: 0,
             library: None,
             thumbs: Default::default(),
