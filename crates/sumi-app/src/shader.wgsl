@@ -24,8 +24,11 @@ struct TexParams {
     place: vec4<f32>,
     // linear RGBA
     factor: vec4<f32>,
+    // metallic, roughness, the normal map's scale, 1 = it has a normal map
+    pbr: vec4<f32>,
 };
 @group(1) @binding(0) var maps: texture_2d_array<f32>;
+@group(1) @binding(5) var normals: texture_2d_array<f32>;
 @group(1) @binding(1) var samp: sampler;
 @group(1) @binding(2) var<uniform> tex: array<TexParams, 128>;
 @group(1) @binding(3) var shadow_map: texture_depth_2d;
@@ -100,10 +103,50 @@ fn triplanar(w: vec3<f32>, n: vec3<f32>, t: u32) -> vec3<f32> {
     return (x * b.x + y * b.y + z * b.z) * tex[k].factor.rgb;
 }
 
+// The normal map seen from the three axes (whiteout blend), around the surface normal n
+fn triplanar_normal(w: vec3<f32>, n: vec3<f32>, t: u32) -> vec3<f32> {
+    let k = max(t, 1u) - 1u;
+    let p = tex[k].place;
+    var b = pow(abs(n), vec3<f32>(4.0));
+    b = b / max(b.x + b.y + b.z, 1e-5);
+    let s = tex[k].pbr.z;
+    var tx = textureSample(normals, samp, place(vec2<f32>(w.z, -w.y), p), k).xyz * 2.0 - 1.0;
+    var ty = textureSample(normals, samp, place(vec2<f32>(w.x, w.z), p), k).xyz * 2.0 - 1.0;
+    var tz = textureSample(normals, samp, place(vec2<f32>(w.x, -w.y), p), k).xyz * 2.0 - 1.0;
+    tx = vec3<f32>(tx.xy * s, tx.z);
+    ty = vec3<f32>(ty.xy * s, ty.z);
+    tz = vec3<f32>(tz.xy * s, tz.z);
+    // each projection's tangent space laid on the world axes (v runs down the image on the walls)
+    let nx = vec3<f32>(tx.xy + vec2<f32>(n.z, -n.y), abs(tx.z) * n.x);
+    let ny = vec3<f32>(ty.xy + n.xz, abs(ty.z) * n.y);
+    let nz = vec3<f32>(tz.xy + vec2<f32>(n.x, -n.y), abs(tz.z) * n.z);
+    let wx = vec3<f32>(nx.z, -nx.y, nx.x);
+    let wy = vec3<f32>(ny.x, ny.z, ny.y);
+    let wz = vec3<f32>(nz.x, -nz.y, nz.z);
+    return normalize(wx * b.x + wy * b.y + wz * b.z);
+}
+
+// Cook-Torrance (GGX, Smith, Schlick with F0 0.04 for dielectrics): the sun's specular
+fn specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, metal: f32, rough: f32) -> vec3<f32> {
+    let h = normalize(v + l);
+    let a = max(rough * rough, 0.002);
+    let nh = max(dot(n, h), 0.0);
+    let nv = max(dot(n, v), 1e-4);
+    let nl = max(dot(n, l), 0.0);
+    let d = a * a / (3.14159 * pow(nh * nh * (a * a - 1.0) + 1.0, 2.0));
+    let k = (rough + 1.0) * (rough + 1.0) / 8.0;
+    let g = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    let f0 = mix(vec3<f32>(0.04), base, metal);
+    let f = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+    return d * g * f / (4.0 * nv * max(nl, 1e-4)) * nl;
+}
+
 @fragment
 fn fs_tri(i: VO) -> @location(0) vec4<f32> {
     // sampled before any branch (implicit derivatives need uniform control flow)
     let textured = triplanar(i.w, i.n, i.t);
+    let geo_n = normalize(i.n + vec3<f32>(0.0, 1e-6, 0.0));
+    let mapped_n = triplanar_normal(i.w, geo_n, i.t);
     if (i.w.y < u.clip.x || i.w.y > u.clip.y) {
         discard;
     }
@@ -118,11 +161,19 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
     }
     if (u.clip.z < 0.5) {
         // winding isn't reliable: the normal turned toward the eye (as Gambas' shaders do)
-        var n = normalize(i.n + vec3<f32>(0.0, 1e-6, 0.0));
+        var n = geo_n;
         let to_eye = u.eye.xyz - i.w;
         let dist = length(to_eye);
         let v = to_eye / max(dist, 1e-4);
-        if (dot(n, v) < 0.0) {
+        let pbr_on = u.light.w > 0.5 && i.t > 0u;
+        var pbr = vec4<f32>(0.0, 1.0, 1.0, 0.0);
+        if (pbr_on) {
+            pbr = tex[i.t - 1u].pbr;
+            if (pbr.w > 0.5) {
+                n = mapped_n;
+            }
+        }
+        if (dot(geo_n, v) < 0.0) {
             n = -n;
         }
         // the sun, fixed in the world (from the north-west, ~50 degrees up)
@@ -136,7 +187,21 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
         let fill = max(dot(n, normalize(vec3<f32>(0.55, 0.3, 0.78))), 0.0);
         // a soft light from the eye, so rooms seen from inside aren't dark
         let head = max(dot(n, v), 0.0) * u.eye.w;
-        var lit = c * (hemi * 0.7 + vec3<f32>(1.0, 0.95, 0.86) * sun * 1.0 + vec3<f32>(0.55, 0.62, 0.75) * fill * 0.5 + vec3<f32>(head * 0.55));
+        // a metal's colour is its reflection, not a diffuse one
+        let diffuse = c * (1.0 - pbr.x);
+        var lit = diffuse * (hemi * 0.7 + vec3<f32>(1.0, 0.95, 0.86) * sun * 1.0 + vec3<f32>(0.55, 0.62, 0.75) * fill * 0.5 + vec3<f32>(head * 0.55));
+        if (pbr_on) {
+            // the sun's highlight, and the sky in the reflection (rougher: dimmer and more even)
+            var spec = vec3<f32>(0.0);
+            if (sun > 0.0) {
+                spec = specular(n, v, u.light.xyz, c, pbr.x, pbr.y) * vec3<f32>(1.0, 0.95, 0.86) * (sun / max(dot(n, u.light.xyz), 1e-4));
+            }
+            let r = reflect(-v, n);
+            let sky = mix(vec3<f32>(0.30, 0.27, 0.24), vec3<f32>(0.58, 0.64, 0.74), r.y * 0.5 + 0.5);
+            let f0 = mix(vec3<f32>(0.04), c, pbr.x);
+            let fres = f0 + (max(vec3<f32>(1.0 - pbr.y), f0) - f0) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+            lit = lit + spec + sky * fres * (1.0 - pbr.y * 0.7);
+        }
         // filmic (ACES fitted): bright faces keep their colour instead of burning white
         lit = clamp((lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
         // the haze of distance on big projects

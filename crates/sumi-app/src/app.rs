@@ -443,7 +443,9 @@ impl App {
         }
         let want: Vec<PathBuf> = used
             .iter()
-            .filter_map(|k| d.looks.get(*k as usize - 1)?.base_color.clone())
+            .filter_map(|k| d.looks.get(*k as usize - 1))
+            .flat_map(|l| [l.base_color.clone(), l.normal.clone()])
+            .flatten()
             .filter(|p| !self.tex_cache.contains_key(p))
             .collect();
         let decoded: Vec<(PathBuf, Option<image::RgbaImage>)> = std::thread::scope(|s| {
@@ -463,6 +465,10 @@ impl App {
                     .contains(&(i as u32 + 1))
                     .then(|| l.base_color.as_ref().and_then(|p| self.tex_cache.get(p).cloned().flatten()))
                     .flatten(),
+                normal: used
+                    .contains(&(i as u32 + 1))
+                    .then(|| l.normal.as_ref().and_then(|p| self.tex_cache.get(p).cloned().flatten()))
+                    .flatten(),
                 params: TexParams {
                     place: [
                         (1.0 / l.tile) as f32,
@@ -471,6 +477,7 @@ impl App {
                         l.offset[1] as f32,
                     ],
                     factor: l.factor,
+                    pbr: [l.metallic as f32, l.roughness as f32, l.normal_scale as f32, l.normal.as_ref().is_some_and(|p| self.tex_cache.get(p).is_some_and(|x| x.is_some())) as u8 as f32],
                 },
             })
             .collect();

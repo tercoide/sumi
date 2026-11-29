@@ -280,6 +280,10 @@ pub struct TextureLook {
     /// Degrees
     pub rotation: f64,
     pub offset: [f64; 2],
+    pub metallic: f64,
+    pub roughness: f64,
+    /// The normal map's strength
+    pub normal_scale: f64,
 }
 
 /// A texture's look: `own` is its library folder (none for a design's), looked in first.
@@ -326,6 +330,10 @@ pub fn texture_look(t: &Value, own: Option<&Path>, project_dir: Option<&Path>, p
         tile: num(sumi.and_then(|s| s.get("tileSize")), 1.0).max(1e-3),
         rotation: num(sumi.and_then(|s| s.get("tileRotation")), 0.0),
         offset,
+        // glTF's defaults when not given
+        metallic: num(pbr.and_then(|p| p.get("metallicFactor")), 1.0),
+        roughness: num(pbr.and_then(|p| p.get("roughnessFactor")), 1.0),
+        normal_scale: num(t.get("normalTexture").and_then(|n| n.get("scale")), 1.0),
     }
 }
 

@@ -137,11 +137,15 @@ pub struct TexParams {
     pub place: [f32; 4],
     /// Linear RGBA
     pub factor: [f32; 4],
+    /// Metallic, roughness, the normal map's scale, 1 = it has a normal map
+    pub pbr: [f32; 4],
 }
 
-/// A texture ready to upload: its colour map (sRGB, any size; none = the factor alone) and its params.
+/// A texture ready to upload: its colour map (sRGB, any size; none = the factor alone), its normal map (linear,
+/// OpenGL convention) and its params.
 pub struct TexImage {
     pub rgba: Option<image::RgbaImage>,
+    pub normal: Option<image::RgbaImage>,
     pub params: TexParams,
 }
 
@@ -285,6 +289,16 @@ impl Renderer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
                     },
                     count: None,
                 },
@@ -639,55 +653,44 @@ impl Renderer {
         shadow_map: &wgpu::TextureView,
         shadow_sampler: &wgpu::Sampler,
     ) -> wgpu::BindGroup {
-        let layers = images.len().max(1) as u32;
-        let mips = TEX_SIZE.ilog2() + 1;
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("textures"),
-            size: wgpu::Extent3d {
-                width: TEX_SIZE,
-                height: TEX_SIZE,
-                depth_or_array_layers: layers,
-            },
-            mip_level_count: mips,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        if let Some(queue) = queue {
-            for (layer, img) in images.iter().enumerate() {
-                let mut level = match &img.rgba {
-                    Some(i) => image::imageops::resize(i, TEX_SIZE, TEX_SIZE, image::imageops::FilterType::Triangle),
-                    None => image::RgbaImage::from_pixel(TEX_SIZE, TEX_SIZE, image::Rgba([255; 4])),
-                };
-                for mip in 0..mips {
-                    let size = level.width();
-                    queue.write_texture(
-                        wgpu::TexelCopyTextureInfo {
-                            texture: &tex,
-                            mip_level: mip,
-                            origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 },
-                            aspect: wgpu::TextureAspect::All,
-                        },
-                        level.as_raw(),
-                        wgpu::TexelCopyBufferLayout {
-                            offset: 0,
-                            bytes_per_row: Some(4 * size),
-                            rows_per_image: Some(size),
-                        },
-                        wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
-                    );
-                    if size > 1 {
-                        level = image::imageops::resize(&level, size / 2, size / 2, image::imageops::FilterType::Triangle);
+        // the colour maps (sRGB) and the normal maps (linear): one layer per image each
+        let array = |format: wgpu::TextureFormat, pick: &dyn Fn(&TexImage) -> Option<&image::RgbaImage>, blank: [u8; 4]| {
+            let layers = images.len().max(1) as u32;
+            let mips = TEX_SIZE.ilog2() + 1;
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("textures"),
+                size: wgpu::Extent3d { width: TEX_SIZE, height: TEX_SIZE, depth_or_array_layers: layers },
+                mip_level_count: mips,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            if let Some(queue) = queue {
+                for (layer, img) in images.iter().enumerate() {
+                    let mut level = match pick(img) {
+                        Some(i) => image::imageops::resize(i, TEX_SIZE, TEX_SIZE, image::imageops::FilterType::Triangle),
+                        None => image::RgbaImage::from_pixel(TEX_SIZE, TEX_SIZE, image::Rgba(blank)),
+                    };
+                    for mip in 0..mips {
+                        let size = level.width();
+                        queue.write_texture(
+                            wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: mip, origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 }, aspect: wgpu::TextureAspect::All },
+                            level.as_raw(),
+                            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * size), rows_per_image: Some(size) },
+                            wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+                        );
+                        if size > 1 {
+                            level = image::imageops::resize(&level, size / 2, size / 2, image::imageops::FilterType::Triangle);
+                        }
                     }
                 }
             }
-        }
-        let view = tex.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
+            tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
+        };
+        let view = array(wgpu::TextureFormat::Rgba8UnormSrgb, &|i| i.rgba.as_ref(), [255; 4]);
+        let normals = array(wgpu::TextureFormat::Rgba8Unorm, &|i| i.normal.as_ref(), [128, 128, 255, 255]);
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("textures"),
             layout,
@@ -697,6 +700,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 2, resource: params.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(shadow_map) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(shadow_sampler) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&normals) },
             ],
         })
     }
