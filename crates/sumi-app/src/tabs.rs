@@ -58,6 +58,14 @@ impl App {
                 self.plumbing_tab(ui);
                 return true;
             }
+            "HVAC" => {
+                let (units, lines) = hvac_tables(self);
+                vec![
+                    ("Units: double click one to see it in the model.", units),
+                    ("Lines and air ducts.", lines),
+                ]
+            }
+            "Wiring" => vec![("The circuits, by AEA 90364: typical values, check them against your code.", circuits_table(d))],
             "Sections" => {
                 self.sections_tab(ui);
                 return true;
@@ -303,7 +311,7 @@ fn elec_tables(app: &App, low: bool) -> (Table, Table) {
                     blank(b.height),
                     b.problem.clone(),
                     b.device.clone(),
-                    blank(b.power),
+                    if b.power > 0.0 { format!("{:.0}", b.power) } else { String::new() },
                 ],
             )),
             Some(ElementData::Conduit(c)) if is_low(&c.system) == low && !matches!(c.system.as_str(), "refrigerant" | "condensate" | "heating") => conduits.push((
@@ -1146,4 +1154,121 @@ impl App {
             d.dirty = true;
         }
     }
+}
+
+/// The HVAC tab (`fHvac`): the units, then the lines and air ducts.
+fn hvac_tables(app: &App) -> (Table, Table) {
+    let d = app.doc.as_ref().unwrap();
+    let ents = d.entities();
+    let label = |id: &str| -> String {
+        match ents.iter().find(|e| e.id == id).and_then(|e| e.element()) {
+            Some(ElementData::PlumbFix(f)) => format!("{} {id}", t(or(kind_title(&f.kind, ""), &f.kind))),
+            _ => id.to_string(),
+        }
+    };
+    let room_of = |id: &str| d.project.rooms.iter().filter(|r| r.members.iter().any(|m| m == id)).map(|r| r.name.clone()).collect::<Vec<_>>().join(", ");
+    let (mut units, mut lines) = (Vec::new(), Vec::new());
+    for (i, e) in ents.iter().enumerate() {
+        if e.is_copy() {
+            continue;
+        }
+        match e.element() {
+            Some(ElementData::PlumbFix(f)) if is_hvac_kind(&f.kind) => units.push((
+                Some(i),
+                vec![
+                    e.id.clone(),
+                    t(or(kind_title(&f.kind, ""), &f.kind)).to_string(),
+                    f.label.clone(),
+                    room_of(&e.id),
+                    app.level_of(i),
+                    if f.power > 0.0 { format!("{:.0}", f.power) } else { String::new() },
+                    if f.phases > 0 { f.phases.to_string() } else { String::new() },
+                    blank(f.cooling),
+                    blank(f.heating),
+                    f.outdoor.clone(),
+                    f.problem.clone(),
+                ],
+            )),
+            Some(ElementData::Conduit(c)) if matches!(c.system.as_str(), "refrigerant" | "condensate" | "heating") => lines.push((
+                Some(i),
+                vec![
+                    e.id.clone(),
+                    t(match c.system.as_str() {
+                        "refrigerant" => "Refrigerant line",
+                        "condensate" => "Condensate drain",
+                        _ => "Heating line",
+                    })
+                    .to_string(),
+                    label(&c.from_id),
+                    label(&c.to_id),
+                    format!("{} {}", c.tube, c.diameter),
+                    n2(c.length),
+                    c.curves.to_string(),
+                    String::new(),
+                    c.problem.clone(),
+                ],
+            )),
+            Some(ElementData::AirDuct(a)) => lines.push((
+                Some(i),
+                vec![
+                    e.id.clone(),
+                    format!("{}: {}", t("Air duct"), t(&a.system)),
+                    label(&a.from_id),
+                    label(&a.to_id),
+                    if a.shape == "round" { format!("Ø {:.2}", a.width) } else { format!("{:.2} x {:.2}", a.width, a.height) },
+                    n2(a.length),
+                    a.elbows.to_string(),
+                    a.cuts.clone(),
+                    a.problem.clone(),
+                ],
+            )),
+            _ => {}
+        }
+    }
+    (
+        Table { headers: vec!["Unit", "Kind", "Label", "Room", "Level", "W", "Phases", "Cool kW", "Heat kW", "Outdoor", "Problem"], rows: units },
+        Table { headers: vec!["Id", "What", "From", "To", "Size", "Length", "Elbows", "Cuts", "Problem"], rows: lines },
+    )
+}
+
+/// The Wiring tab (`fWiring`): the circuits, as `Wiring.Build` and the user left them.
+fn circuits_table(d: &crate::doc::Doc) -> Table {
+    let ents = d.entities();
+    let board = |id: &str| match ents.iter().find(|e| e.id == id).and_then(|e| e.element()) {
+        Some(ElementData::ElecBox(b)) if !b.label.is_empty() => format!("{} ({id})", b.label),
+        _ => id.to_string(),
+    };
+    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let f = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
+    let rows = Some(&d.project.circuits)
+        .map(|a| {
+            a.iter()
+                .map(|c| {
+                    let three = f(c, "Phases") >= 3.0;
+                    let sec = f(c, "Section");
+                    let wires = if sec > 0.0 { format!("{}x{} + PE {}", if three { 4 } else { 2 }, sec, sec) } else { String::new() };
+                    let by = if c.get("Auto").and_then(|x| x.as_bool()).unwrap_or(false) { t("program") } else { t("you") };
+                    (
+                        None,
+                        vec![
+                            s(c, "Name"),
+                            s(c, "Kind"),
+                            board(&s(c, "Board")),
+                            c.get("Members").and_then(|m| m.as_array()).map(|m| m.len()).unwrap_or(0).to_string(),
+                            format!("{:.0}", f(c, "Demand")),
+                            format!("{:.1}", f(c, "Current")),
+                            format!("{:.0}", f(c, "Breaker")),
+                            wires,
+                            format!("{:.1}", f(c, "Length")),
+                            format!("{:.2}", f(c, "Drop")),
+                            s(c, "Phase"),
+                            by.to_string(),
+                            s(c, "Problem"),
+                        ],
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Table { headers: vec!["Circuit", "Kind", "Board", "Feeds", "VA", "A", "Breaker A", "Wires", "Length m", "Drop %", "Phase", "By", "Problem"], rows }
 }
