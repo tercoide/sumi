@@ -439,6 +439,8 @@ impl App {
         }
         let item_of = |e: usize| d.by_entity.get(e).copied().flatten().map(|k| &d.items[k]);
         let plan = matches!(self.view, View::Plan(_));
+        let view = self.view;
+        let below = self.vis.layer_shown("Structure/Level below");
         let scene = self.scene_dirty.then(|| {
             let shown: Vec<&sumi_geom::Item> = d.items.iter().filter(|i| self.shown(i)).collect();
             let (mut tris, mut lines) = (Vec::new(), Vec::new());
@@ -468,7 +470,12 @@ impl App {
         if let Some((n, (tris, lines))) = scene {
             r.scene.upload(&rs.device, &tris, &lines);
             self.shown_count = n;
-            let (dots, axes) = helpers(d);
+            // 3D: the dot grid and the axes; a plan: the level below in grey (part Structure/Level below)
+            let (dots, axes) = match view {
+                View::Plan(l) if below => (Vec::new(), plan_refs(d, l)),
+                View::Plan(_) => (Vec::new(), Vec::new()),
+                View::Model => helpers(d),
+            };
             r.helpers.upload(&rs.device, &dots, &axes);
         }
         if let Some((tris, lines)) = sel {
@@ -1073,7 +1080,7 @@ impl App {
                 Uniforms::new(vp, light, c, plan, HOVER_TINT, 1.0).with_textures(tx),
             ];
             if let Some(r) = &mut self.renderer {
-                r.draw(rs, mode, size, BACKGROUND, u, !plan);
+                r.draw(rs, mode, size, BACKGROUND, u, true);
                 if let Some(tex) = r.texture {
                     ui.painter().image(
                         tex,
@@ -1646,4 +1653,59 @@ fn helpers(d: &Doc) -> (Vec<GpuVertex>, Vec<GpuVertex>) {
         v([0.0, 0.0, e], [0.15, 0.25, 0.95, 1.0]),
     ];
     (dots, axes)
+}
+
+/// What a plan marks in grey of the level below (`PlanView.Refs`, `RefEdges`): the beams and slabs at its base,
+/// and the nodes there that no column of this storey stands on, drawn at the plan's height.
+fn plan_refs(d: &Doc, l: usize) -> Vec<GpuVertex> {
+    let Some(lv) = d.levels.get(l) else { return vec![] };
+    let base = if l > 0 { d.levels[l - 1].elevation } else { return vec![] };
+    let y = lv.elevation as f32;
+    let grey = [0.45, 0.45, 0.45, 1.0];
+    let v = |x: f32, z: f32| GpuVertex::from(&sumi_geom::Vertex { pos: [x, y, z], normal: [0.0; 3], color: grey, tex: 0 });
+    let ents = d.entities();
+    let at_base = |e: &sumi_file::Entity| {
+        let mut n = 0;
+        e.points().all(|p| {
+            n += 1;
+            (p[1] - base).abs() < 0.01
+        }) && n > 0
+    };
+    let mut out = Vec::new();
+    // columns of this storey: where they stand
+    let columns: Vec<(f64, f64)> = d
+        .items
+        .iter()
+        .filter(|it| it.gender == "COLUMN" && it.level == Some(l))
+        .filter_map(|it| ents.get(it.entity).and_then(|e| e.points().next()).map(|p| (p[0], p[2])))
+        .collect();
+    for it in &d.items {
+        let Some(e) = ents.get(it.entity) else { continue };
+        match it.gender.as_str() {
+            "BEAM" | "SLAB" if at_base(e) => {
+                // its outline in plan: the edges of its geometry, flattened
+                for seg in it.geo.lines.chunks_exact(2) {
+                    let (a, b) = (seg[0].pos, seg[1].pos);
+                    if (a[0] - b[0]).abs() + (a[2] - b[2]).abs() < 1e-4 {
+                        continue;
+                    }
+                    out.push(v(a[0], a[2]));
+                    out.push(v(b[0], b[2]));
+                }
+            }
+            "NODE" if at_base(e) => {
+                let Some(p) = e.points().next() else { continue };
+                if columns.iter().any(|c| (c.0 - p[0]).abs() < 0.001 && (c.1 - p[2]).abs() < 0.001) {
+                    continue;
+                }
+                let (x, z, h) = (p[0] as f32, p[2] as f32, 0.08f32);
+                for (a, b) in [((-h, -h), (h, -h)), ((h, -h), (h, h)), ((h, h), (-h, h)), ((-h, h), (-h, -h))] {
+                    out.push(v(x + a.0, z + a.1));
+                    out.push(v(x + b.0, z + b.1));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
