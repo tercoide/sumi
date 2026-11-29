@@ -115,6 +115,8 @@ pub struct App {
     needs_fit: bool,
     /// The selected element's data being edited: (entity, field -> text).
     edit: Option<(usize, Vec<(String, char, String)>)>,
+    /// Several selected: their common named properties (selection, [(name, value, as it was)])
+    multi: Option<(Vec<usize>, Vec<(String, String, String)>)>,
     mode: Mode,
     settings: Settings,
     /// Decoded colour maps, by file (None: unreadable)
@@ -241,6 +243,7 @@ impl App {
             shown_count: 0,
             needs_fit: false,
             edit: None,
+            multi: None,
             mode: Mode::Textured,
             settings: Settings::load(),
             tex_cache: HashMap::new(),
@@ -1124,8 +1127,68 @@ impl App {
                 for (g, n) in count {
                     ui.label(format!("{}: {n}", t(g)));
                 }
+                self.multi_editor(ui);
             }
         }
+    }
+
+    /// Several selected: the named properties they all have (writable), a value where they agree; Apply sets what
+    /// changed on all of them (Cmd SET, one undo step), as Gambas' inspector does
+    fn multi_editor(&mut self, ui: &mut egui::Ui) {
+        let Some(d) = &self.doc else { return };
+        let sel = self.selection.clone();
+        if self.multi.as_ref().is_none_or(|m| m.0 != sel) {
+            let genders: std::collections::BTreeSet<&str> = sel.iter().filter_map(|&i| d.entities().get(i)).map(|e| e.entity.as_str()).collect();
+            let first = genders.iter().next().copied().unwrap_or("");
+            let names: Vec<&str> = crate::props::defs(first)
+                .into_iter()
+                .filter(|p| !p.read_only && !p.slot.starts_with('p'))
+                .map(|p| p.name)
+                .filter(|n| genders.iter().all(|g| crate::props::find(g, n).is_some()))
+                .collect();
+            let rows = names
+                .iter()
+                .map(|n| {
+                    let vals: std::collections::BTreeSet<String> = sel.iter().filter_map(|&i| d.entities().get(i)).filter_map(|e| crate::props::get(e, n)).map(|v| show_full(&v)).collect();
+                    let v = if vals.len() == 1 { vals.into_iter().next().unwrap() } else { String::new() };
+                    (n.to_string(), v.clone(), v)
+                })
+                .collect();
+            self.multi = Some((sel.clone(), rows));
+        }
+        let Some((_, rows)) = &mut self.multi else { return };
+        if rows.is_empty() {
+            return;
+        }
+        ui.separator();
+        let mut apply = false;
+        egui::Grid::new("multi-editor").num_columns(2).striped(true).show(ui, |ui| {
+            for (n, v, _) in rows.iter_mut() {
+                ui.label(n.as_str());
+                if ui.add(egui::TextEdit::singleline(v).desired_width(150.0)).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    apply = true;
+                }
+                ui.end_row();
+            }
+        });
+        if ui.button(t("Apply")).clicked() {
+            apply = true;
+        }
+        if !apply {
+            return;
+        }
+        let props: serde_json::Map<String, serde_json::Value> = rows
+            .iter()
+            .filter(|(_, v, old)| v != old && !v.trim().is_empty())
+            .map(|(n, v, _)| (n.clone(), v.trim().parse::<f64>().map(|f| serde_json::json!(f)).unwrap_or_else(|_| serde_json::json!(v.trim()))))
+            .collect();
+        if props.is_empty() {
+            return;
+        }
+        let ids: Vec<String> = sel.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect();
+        let r = self.cmd("SET", &serde_json::json!({"ids": ids, "props": props}));
+        self.multi = None;
+        self.status = if r["ok"] == serde_json::json!(true) { t("Done").to_string() } else { r["error"].as_str().unwrap_or("").to_string() };
     }
 
     /// The element's own data, edited as text and applied as one Undo step.
