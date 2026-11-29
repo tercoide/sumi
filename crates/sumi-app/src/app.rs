@@ -67,6 +67,7 @@ pub struct App {
     room_name: String,
     /// The command line under the help
     command_line: String,
+    settings_win: settings_win::SettingsWin,
     /// The Walls tab's dialog: 1 wall types, 2 openings
     walls_dialog: u8,
     library: Option<materials::Library>,
@@ -149,6 +150,8 @@ mod cmd_more;
 mod tools_more;
 #[path = "clipboard.rs"]
 mod clipboard;
+#[path = "settings_win.rs"]
+mod settings_win;
 
 #[path = "issues.rs"]
 mod issues;
@@ -224,6 +227,7 @@ impl App {
             room_sel: None,
             room_name: String::new(),
             command_line: String::new(),
+            settings_win: Default::default(),
             walls_dialog: 0,
             library: None,
             thumbs: Default::default(),
@@ -1701,6 +1705,7 @@ impl eframe::App for App {
             self.walls_dialogs(&ctx);
             self.ai_poll(&ctx);
             self.ai_window(&ctx);
+            self.settings_window(&ctx);
             return;
         }
         egui::Panel::left("tools")
@@ -1721,6 +1726,7 @@ impl eframe::App for App {
         self.walls_dialogs(&ctx);
         self.ai_poll(&ctx);
         self.ai_window(&ctx);
+        self.settings_window(&ctx);
     }
 }
 

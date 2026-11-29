@@ -270,6 +270,10 @@ impl App {
                     self.settings.save();
                 }
                 ui.separator();
+                if ui.button(t("Settings…")).clicked() {
+                    self.settings_win.open = true;
+                }
+                ui.separator();
                 ui.checkbox(&mut self.inspector, t("Hover inspector"));
                 if ui.checkbox(&mut self.settings.glb_on_save, t("Write the .glb for sumi-e with every Save")).changed() {
                     self.settings.save();
