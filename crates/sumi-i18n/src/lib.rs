@@ -527,6 +527,11 @@ static ES: &[(&str, &str)] = &[
     ("The catalog gives kg/m2 and R directly: thickness x density and thickness / λ don't hold for holed bricks or steel frame. Typical values, check them.", "El catálogo da los kg/m2 y la R directamente: espesor x densidad y espesor / λ no valen para ladrillos huecos ni steel frame. Valores típicos, verificalos."),
     ("Height changed to {0} m", "Altura cambiada a {0} m"),
     ("height must be > 0", "la altura debe ser mayor que 0"),
+    ("View from inside", "Ver desde adentro"),
+    ("The room seen from where you'd stand in it: drag to look around, the wheel or the arrows to walk, Esc to leave", "El local visto desde donde estarías parado: arrastrá para mirar alrededor, la rueda o las flechas para caminar, Esc para salir"),
+    ("Room view: {0}. Drag to look around, the wheel or the arrows to walk, Esc to leave", "Vista del local: {0}. Arrastrá para mirar alrededor, la rueda o las flechas para caminar, Esc para salir"),
+    ("Everything", "Todo"),
+    ("Show one installation solid and the rest of the building see-through", "Muestra una instalación sólida y el resto del edificio transparente"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),

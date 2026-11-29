@@ -212,6 +212,77 @@ impl Geo {
         }
     }
 
+    /// A triangle with a normal at each corner (smooth shading).
+    pub fn tri_smooth(&mut self, p: [DVec3; 3], n: [DVec3; 3], color: [f32; 4]) {
+        for k in 0..3 {
+            self.tris.push(Vertex { pos: to_f(p[k]), normal: to_f(n[k]), color, tex: self.tex });
+        }
+    }
+
+    /// A round tube along a path (pipes, conduits): `sides` faces around, smooth, a ball at each bend so the
+    /// joints close, the ends capped.
+    pub fn round_tube(&mut self, path: &[DVec3], radius: f64, color: [f32; 4]) {
+        const SIDES: usize = 10;
+        let ring = |c: DVec3, x: DVec3| -> Vec<(DVec3, DVec3)> {
+            let side = if x.y.abs() > 0.99 { DVec3::X } else { DVec3::Y.cross(x).normalize() };
+            let up = x.cross(side).normalize();
+            (0..SIDES)
+                .map(|i| {
+                    let a = i as f64 / SIDES as f64 * std::f64::consts::TAU;
+                    let n = side * a.cos() + up * a.sin();
+                    (c + n * radius, n)
+                })
+                .collect()
+        };
+        let mut last_dir = None;
+        for (k, s) in path.windows(2).enumerate() {
+            let (a, b) = (s[0], s[1]);
+            let x = b - a;
+            if x.length_squared() < 1e-12 {
+                continue;
+            }
+            let x = x.normalize();
+            let (ra, rb) = (ring(a, x), ring(b, x));
+            for i in 0..SIDES {
+                let j = (i + 1) % SIDES;
+                self.tri_smooth([ra[i].0, ra[j].0, rb[j].0], [ra[i].1, ra[j].1, rb[j].1], color);
+                self.tri_smooth([ra[i].0, rb[j].0, rb[i].0], [ra[i].1, rb[j].1, rb[i].1], color);
+            }
+            // the start capped, or a ball where it bends
+            if k == 0 {
+                for i in 0..SIDES {
+                    self.tri(a, ra[(i + 1) % SIDES].0, ra[i].0, color);
+                }
+            } else if last_dir.is_some_and(|d: DVec3| d.dot(x) < 0.999) {
+                self.ball(a, radius, color);
+            }
+            if k + 2 == path.len() {
+                for i in 0..SIDES {
+                    self.tri(b, rb[i].0, rb[(i + 1) % SIDES].0, color);
+                }
+            }
+            last_dir = Some(x);
+        }
+    }
+
+    /// A small ball (the joint of a tube).
+    pub fn ball(&mut self, c: DVec3, r: f64, color: [f32; 4]) {
+        const U: usize = 10;
+        const V: usize = 5;
+        let pt = |i: usize, j: usize| {
+            let (a, b) = (i as f64 / U as f64 * std::f64::consts::TAU, j as f64 / V as f64 * std::f64::consts::PI - std::f64::consts::FRAC_PI_2);
+            let n = DVec3::new(b.cos() * a.cos(), b.sin(), b.cos() * a.sin());
+            (c + n * r, n)
+        };
+        for j in 0..V {
+            for i in 0..U {
+                let (p00, p10, p01, p11) = (pt(i, j), pt(i + 1, j), pt(i, j + 1), pt(i + 1, j + 1));
+                self.tri_smooth([p00.0, p10.0, p11.0], [p00.1, p10.1, p11.1], color);
+                self.tri_smooth([p00.0, p11.0, p01.0], [p00.1, p11.1, p01.1], color);
+            }
+        }
+    }
+
     pub fn extend(&mut self, other: Geo) {
         self.tris.extend(other.tris);
         self.lines.extend(other.lines);

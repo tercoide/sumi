@@ -972,6 +972,11 @@ impl App {
         if let Some(n) = pick {
             self.room_sel = Some(n);
         }
+        if let Some(name) = chosen.clone() {
+            if ui.button(t("View from inside")).on_hover_text(t("The room seen from where you'd stand in it: drag to look around, the wheel or the arrows to walk, Esc to leave")).clicked() {
+                self.room_view(&name);
+            }
+        }
         ui.add_space(6.0);
         ui.label(RichText::new(tf_room(chosen.as_deref())).strong());
         let table = Table { headers: vec!["Entity", "What", "Level", "Also in"], rows: members };
@@ -1316,4 +1321,60 @@ fn quantities_table(d: &crate::doc::Doc) -> (String, Table) {
         None => t("This file has no quantities yet: save it once with sumi-designer (Gambas).").to_string(),
     };
     (title, Table { headers: vec!["Group", "Item", "Unit", "Quantity", "kg"], rows })
+}
+
+impl App {
+    /// The room seen from inside (`fModels.ShowRoom`): the eye at `Rooms.Eye` (the median of its walls' midpoints,
+    /// which a long shared facade wall doesn't pull out of the room; its level + 1.6 m) looking at `EyeTarget` (its
+    /// farthest wall's midpoint).
+    pub(super) fn room_view(&mut self, name: &str) {
+        let Some(d) = &self.doc else { return };
+        let Some(room) = d.project.rooms.iter().find(|r| r.name == name) else { return };
+        let ents = d.entities();
+        let index: std::collections::HashMap<&str, usize> = ents.iter().enumerate().map(|(i, e)| (e.id.as_str(), i)).collect();
+        let members: Vec<usize> = room.members.iter().filter_map(|m| index.get(m.as_str()).copied()).collect();
+        let mids: Vec<glam::DVec3> = members
+            .iter()
+            .filter(|&&i| ents[i].entity == "WALL")
+            .filter_map(|&i| {
+                let p: Vec<glam::DVec3> = ents[i].points().map(glam::DVec3::from).collect();
+                (p.len() >= 2).then(|| (p[0] + p[1]) / 2.0)
+            })
+            .collect();
+        let level = members
+            .iter()
+            .filter_map(|&i| d.by_entity.get(i).copied().flatten().and_then(|k| d.items[k].level))
+            .min()
+            .and_then(|l| d.levels.get(l))
+            .map(|l| l.elevation)
+            .unwrap_or(0.0);
+        let median = |mut v: Vec<f64>| -> f64 {
+            v.sort_by(f64::total_cmp);
+            let n = v.len();
+            if n == 0 { 0.0 } else if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }
+        };
+        let eye = if mids.is_empty() {
+            // no walls: the middle of what it holds
+            let (lo, hi) = members
+                .iter()
+                .filter_map(|&i| d.by_entity.get(i).copied().flatten().map(|k| (d.items[k].lo, d.items[k].hi)))
+                .fold((glam::DVec3::MAX, glam::DVec3::MIN), |(a, b), (l, h)| (a.min(l), b.max(h)));
+            if lo.x > hi.x {
+                return;
+            }
+            glam::DVec3::new((lo.x + hi.x) / 2.0, level + 1.6, (lo.z + hi.z) / 2.0)
+        } else {
+            glam::DVec3::new(median(mids.iter().map(|p| p.x).collect()), level + 1.6, median(mids.iter().map(|p| p.z).collect()))
+        };
+        let target = mids
+            .iter()
+            .map(|m| glam::DVec3::new(m.x, eye.y, m.z))
+            .max_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
+            .filter(|t| t.distance_squared(eye) >= 0.01)
+            .unwrap_or(eye + glam::DVec3::NEG_Z);
+        self.main_tab = 0;
+        self.set_view(View::Model);
+        self.walk = Some((crate::camera::Walk::looking(eye, target), name.to_string()));
+        self.scene_dirty = true;
+    }
 }

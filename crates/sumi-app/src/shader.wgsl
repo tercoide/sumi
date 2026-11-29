@@ -105,5 +105,7 @@ fn fs_line(i: VO) -> @location(0) vec4<f32> {
     if (u.light.w > 1.5 && dot(c, vec3<f32>(0.3, 0.59, 0.11)) < 0.35 && max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)) < 0.15) {
         c = vec3<f32>(0.88, 0.88, 0.88);
     }
-    return vec4<f32>(mix(c, u.tint.rgb, u.tint.a), 1.0);
+    // see-through (X-ray, the rest around an installation): the edges fade with the faces
+    let a = select(1.0, min(1.0, u.clip.w * 2.2), u.clip.w < 0.99);
+    return vec4<f32>(mix(c, u.tint.rgb, u.tint.a), a);
 }

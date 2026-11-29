@@ -422,8 +422,28 @@ impl App {
         let plans = d.plans.clone();
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal(|ui| {
-                if ui.selectable_label(self.view == View::Model, model).clicked() {
+                let special = self.focus.as_ref().is_some_and(|f| f.active);
+                if ui.selectable_label(self.view == View::Model && !special, model).clicked() {
                     self.set_view(View::Model);
+                    if let Some(f) = &mut self.focus {
+                        f.active = false;
+                    }
+                    self.scene_dirty = true;
+                }
+                if let Some(f) = &self.focus {
+                    // the special view, as Gambas' extra tab: its name and its x
+                    let title = format!("{}: {}", t("View"), f.title);
+                    if ui.selectable_label(self.view == View::Model && f.active, title).clicked() {
+                        self.set_view(View::Model);
+                        if let Some(f) = &mut self.focus {
+                            f.active = true;
+                        }
+                        self.scene_dirty = true;
+                    }
+                    if ui.small_button("x").on_hover_text(t("Close")).clicked() {
+                        self.focus = None;
+                        self.scene_dirty = true;
+                    }
                 }
                 ui.add_enabled(false, egui::Button::new("+").frame(false));
                 ui.label(t("Plans:"));
@@ -524,6 +544,9 @@ impl App {
             v.push(t("Open a project with File > Open, or the example project.").to_string());
             return v;
         };
+        if let Some((_, room)) = &self.walk {
+            v.push(tf("Room view: {0}. Drag to look around, the wheel or the arrows to walk, Esc to leave", &[room]));
+        }
         let where_ = match self.view {
             View::Model => tf("3D view. {0} entities.", &[&d.entities().len()]),
             View::Plan(l) => tf("Plan {0}. {1} entities shown.", &[&d.levels.get(l).map(|x| x.name.as_str()).unwrap_or(""), &self.shown_count]),

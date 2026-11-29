@@ -8,7 +8,7 @@ use egui_wgpu::wgpu;
 use glam::{DMat4, DVec3};
 use sumi_i18n::{t, tf};
 
-use crate::camera::{self, Orbit, Plan};
+use crate::camera::{self, Orbit, Plan, Walk};
 use crate::doc::Doc;
 use crate::parts::Visibility;
 use crate::render::{GpuVertex, Mode, Renderer, TexImage, TexParams, Uniforms};
@@ -48,6 +48,11 @@ pub struct App {
     /// The main tab (`fMain.tabMain`: Models, Building...) and the right side's (Props, Layer, Parts)
     main_tab: usize,
     side_tab: usize,
+    /// A special view (`Views.module`, Cmd VIEW): what it shows, solid; with ghost, the rest of its storeys
+    /// see-through
+    focus: Option<Focus>,
+    /// Seen from inside (the room view): the eye, and the name of the room
+    walk: Option<(Walk, String)>,
     /// The wall editor, while open
     wall_edit: Option<wall_edit::WallEdit>,
     /// The Materials tab: what is chosen, the library (read once), the texture thumbnails
@@ -122,6 +127,8 @@ impl App {
             main_tab: 0,
             side_tab: 2,
             wall_edit: None,
+            walk: None,
+            focus: None,
             mat_sel: None,
             room_sel: None,
             walls_dialog: 0,
@@ -269,6 +276,8 @@ impl App {
     }
 
     fn set_view(&mut self, v: View) {
+        // a plan or the Model's button ends the room view
+        self.walk = None;
         if self.view != v {
             self.view = v;
             self.tool_points.clear();
@@ -344,7 +353,24 @@ impl App {
         }
     }
 
+    /// A special view of one discipline (its parts' layers), the rest see-through.
+    pub fn set_focus(&mut self, discipline: &str) {
+        let Some(d) = &self.doc else { return };
+        let ids = d.items.iter().filter(|i| i.layer.starts_with(discipline)).map(|i| i.entity).collect();
+        self.open_focus(Focus::new(d, ids, true, discipline.to_string()));
+    }
+
+    /// Opens a special view (it replaces the one open).
+    pub fn open_focus(&mut self, f: Focus) {
+        self.status = tf("View: {0}", &[&f.title]);
+        self.focus = Some(f);
+        self.set_view(View::Model);
+        self.scene_dirty = true;
+        self.selection_dirty = true;
+    }
+
     pub fn standard_view(&mut self, which: &str) {
+        self.walk = None;
         self.set_view(View::Model);
         self.orbit.standard(which);
         self.needs_fit = true;
@@ -379,7 +405,23 @@ impl App {
     }
 
     /// Whether an item is drawn in the current view.
+    /// Drawn see-through: in a special view with ghost, what it doesn't show (3D only).
+    fn ghosted(&self, it: &sumi_geom::Item) -> bool {
+        match (&self.focus, self.view) {
+            (Some(f), View::Model) => f.active && f.ghost && !f.ids.contains(&it.entity),
+            _ => false,
+        }
+    }
+
     fn shown(&self, it: &sumi_geom::Item) -> bool {
+        // a special view: what it shows, and with ghost the rest of those storeys (3D only)
+        if let (Some(f), View::Model) = (&self.focus, self.view) {
+            if f.active && !f.ids.contains(&it.entity) {
+                if !f.ghost || it.is_2d || !it.level.is_none_or(|l| f.levels.contains(&l)) {
+                    return false;
+                }
+            }
+        }
         if !self.vis.layer_shown(&it.layer) {
             return false;
         }
@@ -408,6 +450,9 @@ impl App {
                     .and_then(|d| d.bounds(|_| true))
                     .map(|(lo, hi)| (hi - lo).length())
                     .unwrap_or(50.0);
+                if let Some((w, _)) = &self.walk {
+                    return w.proj(aspect, ext) * w.view();
+                }
                 self.orbit.proj(aspect, ext) * self.orbit.view()
             }
             View::Plan(l) => {
@@ -444,7 +489,13 @@ impl App {
         let scene = self.scene_dirty.then(|| {
             let shown: Vec<&sumi_geom::Item> = d.items.iter().filter(|i| self.shown(i)).collect();
             let (mut tris, mut lines) = (Vec::new(), Vec::new());
+            let (mut gtris, mut glines) = (Vec::new(), Vec::new());
             for it in &shown {
+                if self.ghosted(it) {
+                    gtris.extend(it.geo.tris.iter().map(GpuVertex::from));
+                    glines.extend(it.geo.lines.iter().map(GpuVertex::from));
+                    continue;
+                }
                 // plans: walls by their type's colour, columns opaque, beams and slabs fainter (set3)
                 let colour = if plan { plan_colour(d, it) } else { None };
                 match colour {
@@ -458,7 +509,7 @@ impl App {
                 }
                 lines.extend(it.geo.lines.iter().map(GpuVertex::from));
             }
-            (shown.len(), (tris, lines))
+            (shown.len(), (tris, lines), (gtris, glines))
         });
         let sel = self
             .selection_dirty
@@ -467,8 +518,9 @@ impl App {
             .hover_dirty
             .then(|| collect(self.hover.and_then(item_of).into_iter()));
         let Some(r) = &mut self.renderer else { return };
-        if let Some((n, (tris, lines))) = scene {
+        if let Some((n, (tris, lines), (gtris, glines))) = scene {
             r.scene.upload(&rs.device, &tris, &lines);
+            r.ghost.upload(&rs.device, &gtris, &glines);
             self.shown_count = n;
             // 3D: the dot grid and the axes; a plan: the level below in grey (part Structure/Level below)
             let (dots, axes) = match view {
@@ -519,7 +571,7 @@ impl App {
         let clip = self.clip();
         let clip = Some((clip.0, clip.1));
         let mut best: Option<(f64, usize)> = None;
-        for it in d.items.iter().filter(|i| self.shown(i) && self.vis.pickable(&i.layer, i.level)) {
+        for it in d.items.iter().filter(|i| self.shown(i) && self.vis.pickable(&i.layer, i.level) && !self.ghosted(i)) {
             if let Some(s) = sumi_geom::ray_hit(it, o, dir, clip) {
                 // in a plan, the top of what is cut is a tie: smaller things (columns, boxes) first
                 let s = if matches!(self.view, View::Plan(_)) {
@@ -546,7 +598,7 @@ impl App {
         if (b - a).x.abs() + (b - a).y.abs() > 10.0 {
             let (ylo, yhi) = self.clip();
             let plan = matches!(self.view, View::Plan(_));
-            for it in d.items.iter().filter(|i| self.shown(i) && self.vis.pickable(&i.layer, i.level)) {
+            for it in d.items.iter().filter(|i| self.shown(i) && self.vis.pickable(&i.layer, i.level) && !self.ghosted(i)) {
                 let pts: Vec<DVec3> = it
                     .geo
                     .tris
@@ -957,6 +1009,8 @@ impl App {
             let (dx, dy) = (dlt.x as f64, dlt.y as f64);
             let primary = resp.dragged_by(egui::PointerButton::Primary);
             match self.view {
+                // inside, any drag looks around (fModels.RoomView)
+                View::Model if self.walk.is_some() => self.walk.as_mut().unwrap().0.look(dx, dy),
                 View::Model if primary => self.orbit.rotate(dx, dy),
                 View::Model => self.orbit.pan(dx, dy, rect.height() as f64),
                 View::Plan(l) => {
@@ -974,6 +1028,10 @@ impl App {
                 let factor = (-scroll * 0.0015).exp();
                 let pos = ui.input(|i| i.pointer.hover_pos());
                 match self.view {
+                    View::Model if self.walk.is_some() => {
+                        // the wheel walks
+                        self.walk.as_mut().unwrap().0.walk(scroll * 0.004, 0.0);
+                    }
                     View::Model => {
                         let toward = pos.and_then(|p| self.pick_point(p));
                         self.orbit.zoom(factor, toward);
@@ -1078,6 +1136,8 @@ impl App {
                 scene_u,
                 Uniforms::new(vp, light, c, plan, SELECT_TINT, 1.0).with_textures(tx),
                 Uniforms::new(vp, light, c, plan, HOVER_TINT, 1.0).with_textures(tx),
+                // the see-through rest: pale faces, edges half faded
+                Uniforms::new(vp, light, c, plan, [0.55, 0.6, 0.68, 0.4], 0.055),
             ];
             if let Some(r) = &mut self.renderer {
                 r.draw(rs, mode, size, BACKGROUND, u, true);
@@ -1262,6 +1322,34 @@ impl App {
                 i.key_pressed(egui::Key::F8),
             )
         });
+        if self.walk.is_some() && self.view == View::Model {
+            let (dt, up, down, left, right, a, dkey) = ctx.input(|i| {
+                (
+                    i.stable_dt.min(0.1) as f64,
+                    i.key_down(egui::Key::ArrowUp) || i.key_down(egui::Key::W),
+                    i.key_down(egui::Key::ArrowDown) || i.key_down(egui::Key::S),
+                    i.key_down(egui::Key::ArrowLeft),
+                    i.key_down(egui::Key::ArrowRight),
+                    i.key_down(egui::Key::A),
+                    i.key_down(egui::Key::D),
+                )
+            });
+            let w = &mut self.walk.as_mut().unwrap().0;
+            let step = 1.4 * dt;
+            let fwd = (up as i32 - down as i32) as f64 * step;
+            let side = (dkey as i32 - a as i32) as f64 * step;
+            let turn = (right as i32 - left as i32) as f64 * dt * 1.2;
+            if fwd != 0.0 || side != 0.0 || turn != 0.0 {
+                w.walk(fwd, side);
+                w.yaw += turn;
+                ctx.request_repaint();
+            }
+        }
+        if esc && self.walk.is_some() {
+            // back to the camera it had (LeaveRoomView)
+            self.walk = None;
+            return;
+        }
         if esc {
             if self.window.is_some() {
                 self.window = None;
@@ -1708,4 +1796,22 @@ fn plan_refs(d: &Doc, l: usize) -> Vec<GpuVertex> {
         }
     }
     out
+}
+
+/// A special view (`Isolation` with `Special`): what it shows (entity indices), whether the rest of their storeys
+/// is drawn see-through, those storeys, and its title.
+pub struct Focus {
+    /// Its tab is the one shown (the Model's button shows the whole model, the view stays open)
+    pub active: bool,
+    pub ids: std::collections::HashSet<usize>,
+    pub ghost: bool,
+    pub levels: std::collections::HashSet<usize>,
+    pub title: String,
+}
+
+impl Focus {
+    pub fn new(d: &Doc, ids: std::collections::HashSet<usize>, ghost: bool, title: String) -> Focus {
+        let levels = ids.iter().filter_map(|&i| d.by_entity.get(i).copied().flatten().and_then(|k| d.items[k].level)).collect();
+        Focus { active: true, ids, ghost, levels, title }
+    }
 }

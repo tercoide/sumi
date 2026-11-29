@@ -45,18 +45,14 @@ pub fn build(ctx: &Ctx, e: &Entity) -> Geo {
         Some(ElementData::PlumbFix(d)) => plumb_fix(&mut g, &pts, &d),
         Some(ElementData::ElecBox(d)) => elec_box(&mut g, &pts, &d),
         Some(ElementData::Duct(d)) => duct(&mut g, &pts, &d),
-        Some(ElementData::Pipe(d)) => g.tube(
-            &pts,
-            mm(d.diameter, 20.0),
-            mm(d.diameter, 20.0),
-            pipe_colour(&d.system),
-        ),
-        Some(ElementData::Conduit(d)) => {
-            let w = mm(d.diameter, 20.0);
-            g.tube(&pts, w, w, conduit_colour(&d.system))
-        }
+        Some(ElementData::Pipe(d)) => g.round_tube(&pts, mm(d.diameter, 20.0) / 2.0, pipe_colour(&d.system)),
+        Some(ElementData::Conduit(d)) => g.round_tube(&pts, mm(d.diameter, 20.0) / 2.0, conduit_colour(&d.system)),
         Some(ElementData::AirDuct(d)) => {
             let w = if d.width > 0.0 { d.width } else { 0.3 };
+            if d.shape == "round" {
+                g.round_tube(&pts, w / 2.0, [0.72, 0.78, 0.82, 1.0]);
+                return g;
+            }
             let h = if d.shape == "round" {
                 w
             } else if d.height > 0.0 {

@@ -138,3 +138,55 @@ pub fn ray(vp: DMat4, nx: f64, ny: f64) -> (DVec3, DVec3) {
     let b = inv.project_point3(DVec3::new(nx, ny, 1.0));
     (a, (b - a).normalize())
 }
+
+/// Seen from inside (`glCamera.Look`, `Walk`): an eye that turns and walks, at eye height in a room.
+#[derive(Debug, Clone, Copy)]
+pub struct Walk {
+    pub eye: DVec3,
+    /// Around +Y, radians; 0 looks along -Z
+    pub yaw: f64,
+    /// Above the horizon, radians
+    pub pitch: f64,
+    pub fov: f64,
+}
+
+impl Walk {
+    /// At `eye` looking at `target`.
+    pub fn looking(eye: DVec3, target: DVec3) -> Walk {
+        let d = (target - eye).normalize_or(DVec3::NEG_Z);
+        Walk {
+            eye,
+            yaw: (-d.x).atan2(-d.z),
+            pitch: d.y.clamp(-1.0, 1.0).asin(),
+            fov: 70f64.to_radians(),
+        }
+    }
+
+    pub fn dir(&self) -> DVec3 {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        DVec3::new(-sy * cp, sp, -cy * cp)
+    }
+
+    pub fn view(&self) -> DMat4 {
+        DMat4::look_to_rh(self.eye, self.dir(), DVec3::Y)
+    }
+
+    pub fn proj(&self, aspect: f64, extent: f64) -> DMat4 {
+        DMat4::perspective_rh(self.fov, aspect, 0.03, extent * 2.0 + 200.0)
+    }
+
+    /// Turns the view: pixels of drag.
+    pub fn look(&mut self, dx: f64, dy: f64) {
+        self.yaw += dx * 0.004;
+        self.pitch = (self.pitch - dy * 0.004).clamp(-1.45, 1.45);
+    }
+
+    /// Walks level with the floor: forward and to the right, meters.
+    pub fn walk(&mut self, forward: f64, right: f64) {
+        let (sy, cy) = self.yaw.sin_cos();
+        let f = DVec3::new(-sy, 0.0, -cy);
+        let r = DVec3::new(cy, 0.0, -sy);
+        self.eye += f * forward + r * right;
+    }
+}

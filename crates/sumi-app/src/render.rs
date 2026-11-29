@@ -154,8 +154,8 @@ pub struct Renderer {
     tri: wgpu::RenderPipeline,
     xray: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
-    uniforms: [wgpu::Buffer; 3],
-    groups: [wgpu::BindGroup; 3],
+    uniforms: [wgpu::Buffer; 4],
+    groups: [wgpu::BindGroup; 4],
     tex_layout: wgpu::BindGroupLayout,
     tex_group: wgpu::BindGroup,
     sampler: wgpu::Sampler,
@@ -167,6 +167,8 @@ pub struct Renderer {
     point: wgpu::RenderPipeline,
     pub scene: Mesh,
     pub selected: Mesh,
+    /// What is seen through when one installation is in focus (drawn see-through over the rest)
+    pub ghost: Mesh,
     pub hovered: Mesh,
 }
 
@@ -290,7 +292,7 @@ impl Renderer {
                 mapped_at_creation: false,
             })
         };
-        let uniforms = [mk(), mk(), mk()];
+        let uniforms = [mk(), mk(), mk(), mk()];
         let group = |b: &wgpu::Buffer| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("u"),
@@ -305,6 +307,7 @@ impl Renderer {
             group(&uniforms[0]),
             group(&uniforms[1]),
             group(&uniforms[2]),
+            group(&uniforms[3]),
         ];
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("textures"),
@@ -339,6 +342,7 @@ impl Renderer {
             point,
             scene: Mesh::default(),
             selected: Mesh::default(),
+            ghost: Mesh::default(),
             hovered: Mesh::default(),
         }
     }
@@ -489,7 +493,7 @@ impl Renderer {
         mode: Mode,
         size: [u32; 2],
         background: [f32; 3],
-        u: [Uniforms; 3],
+        u: [Uniforms; 4],
         show_helpers: bool,
     ) {
         let size = [size[0].max(1), size[1].max(1)];
@@ -547,11 +551,27 @@ impl Renderer {
                     pass.draw(0..self.helpers.n_lines, 0..1);
                 }
             }
-            for (k, m) in [&self.scene, &self.selected, &self.hovered]
+            for (k, m) in [&self.scene, &self.ghost, &self.selected, &self.hovered]
                 .into_iter()
                 .enumerate()
             {
-                pass.set_bind_group(0, &self.groups[k], &[]);
+                // uniform sets: 0 scene, 3 ghost, 1 selection, 2 hover
+                let g = [0, 3, 1, 2][k];
+                pass.set_bind_group(0, &self.groups[g], &[]);
+                if k == 1 {
+                    // the rest, see-through: faces that hide nothing, faint edges
+                    if let Some(b) = &m.tris {
+                        pass.set_pipeline(&self.xray);
+                        pass.set_vertex_buffer(0, b.slice(..));
+                        pass.draw(0..m.n_tris, 0..1);
+                    }
+                    if let Some(b) = &m.lines {
+                        pass.set_pipeline(&self.line);
+                        pass.set_vertex_buffer(0, b.slice(..));
+                        pass.draw(0..m.n_lines, 0..1);
+                    }
+                    continue;
+                }
                 // the scene's faces as the mode says; the selection and hover always solid
                 let faces = if k == 0 || mode == Mode::Textured { mode } else { Mode::Shaded };
                 if let (Some(b), true) = (&m.tris, faces != Mode::Wireframe) {
