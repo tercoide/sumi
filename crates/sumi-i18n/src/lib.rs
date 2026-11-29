@@ -512,6 +512,8 @@ static ES: &[(&str, &str)] = &[
     ("Air duct", "Conducto de aire"),
     ("program", "programa"),
     ("you", "usted"),
+    ("The quantities as sumi-designer (Gambas) computed them on {0}, for {1}: {2} kg in all. They are not computed here yet.", "Los cómputos como los calculó sumi-designer (Gambas) el {0}, para {1}: {2} kg en total. Acá todavía no se calculan."),
+    ("This file has no quantities yet: save it once with sumi-designer (Gambas).", "Este archivo todavía no tiene cómputos: guardalo una vez con sumi-designer (Gambas)."),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),
