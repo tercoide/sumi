@@ -412,12 +412,45 @@ impl App {
             ui.separator();
             ui.label(t("Coords:"));
             let c = self.cursor.unwrap_or_default();
-            for (k, v) in [c.x, c.y, c.z].into_iter().enumerate() {
-                if k > 0 {
-                    ui.label(";");
+            match &mut self.goto {
+                // Go to: typed x, y, z; Enter stands there (a point of view), Esc leaves
+                Some(g) => {
+                    let mut enter = false;
+                    for (k, s) in g.iter_mut().enumerate() {
+                        if k > 0 {
+                            ui.label(";");
+                        }
+                        let r = ui.add(egui::TextEdit::singleline(s).desired_width(56.0));
+                        enter |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    }
+                    let go = ui.button(t("Go")).clicked() || enter;
+                    let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    if go {
+                        let v: Vec<f64> = g.iter().filter_map(|s| s.trim().replace(',', ".").parse().ok()).collect();
+                        if v.len() == 3 {
+                            let eye = glam::DVec3::new(v[0], v[1], v[2]);
+                            let dir = self.walk.as_ref().map(|(w, _)| w.dir()).unwrap_or(glam::DVec3::NEG_Z);
+                            let h = glam::DVec3::new(dir.x, 0.0, dir.z).normalize_or(glam::DVec3::NEG_Z);
+                            self.goto = None;
+                            self.look_from(eye, eye + h);
+                        }
+                    } else if cancel {
+                        self.goto = None;
+                    }
                 }
-                let mut s = format!("{v:.2}");
-                ui.add_enabled(false, egui::TextEdit::singleline(&mut s).desired_width(56.0));
+                None => {
+                    for (k, v) in [c.x, c.y, c.z].into_iter().enumerate() {
+                        if k > 0 {
+                            ui.label(";");
+                        }
+                        let mut s = format!("{v:.2}");
+                        ui.add_enabled(false, egui::TextEdit::singleline(&mut s).desired_width(56.0));
+                    }
+                    if ui.button(t("Go to")).on_hover_text(t("Stand at a point: x; height; z, then Enter")).clicked() {
+                        let e = self.walk.as_ref().map(|(w, _)| w.eye).unwrap_or(c);
+                        self.goto = Some([format!("{:.2}", e.x), format!("{:.2}", e.y), format!("{:.2}", e.z)]);
+                    }
+                }
             }
         });
     }
@@ -552,7 +585,7 @@ impl App {
             return v;
         };
         if let Some((_, room)) = &self.walk {
-            v.push(tf("Room view: {0}. Drag to look around, the wheel or the arrows to walk, Esc to leave", &[room]));
+            v.push(tf("Room view: {0}. Drag to look around, the wheel or the arrows to walk (Shift faster), PageUp / PageDown a floor up or down, a double click stands there, Esc to leave", &[room]));
         }
         let where_ = match self.view {
             View::Model => tf("3D view. {0} entities.", &[&d.entities().len()]),

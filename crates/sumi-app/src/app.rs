@@ -16,6 +16,8 @@ use crate::tools::{self, History, Tool};
 
 // Gambas' view: black
 const BACKGROUND: [f32; 3] = [0.0, 0.0, 0.0];
+/// Behind the windows in the inside views
+const SKY: [f32; 3] = [0.50, 0.60, 0.72];
 const SELECT_TINT: [f32; 4] = [1.0, 0.55, 0.1, 0.55];
 const HOVER_TINT: [f32; 4] = [0.45, 0.8, 1.0, 0.18];
 const SNAP_PX: f32 = 10.0;
@@ -77,6 +79,8 @@ pub struct App {
     history: History,
     grid_snap: bool,
     ortho: bool,
+    /// The Go to boxes being typed (x, y, z), None = showing the cursor's coordinates
+    pub(crate) goto: Option<[String; 3]>,
     inspector: bool,
     slab_material: String,
     slab_thickness: f64,
@@ -132,6 +136,7 @@ impl App {
             side_tab: 2,
             wall_edit: None,
             walk: None,
+            goto: None,
             focus: None,
             ai: Default::default(),
             mat_sel: None,
@@ -371,6 +376,48 @@ impl App {
         self.set_view(View::Model);
         self.walk = Some((Walk::looking(eye, at), format!("{:.2}; {:.2}; {:.2}", eye.x, eye.y, eye.z)));
         self.scene_dirty = true;
+    }
+
+    /// The floor under a point: the highest level at or below it (its elevation).
+    fn floor_under(&self, y: f64) -> f64 {
+        self.doc
+            .as_ref()
+            .and_then(|d| d.levels.iter().map(|l| l.elevation).filter(|&e| e <= y + 0.05).max_by(f64::total_cmp))
+            .unwrap_or(y)
+    }
+
+    /// Stands at a point picked in 3D: on the floor under it, 1.6 m up (past it when it is a wall: a double click on
+    /// a facade enters the building), looking as the camera looked (level).
+    pub fn stand_at(&mut self, p: DVec3) {
+        let dir = match &self.walk {
+            Some((w, _)) => w.dir(),
+            None => (self.orbit.target - self.orbit.eye()).normalize_or(DVec3::NEG_Z),
+        };
+        let h = DVec3::new(dir.x, 0.0, dir.z).normalize_or(DVec3::NEG_Z);
+        let floor = self.floor_under(p.y);
+        // a floor: stand on it; a wall (well above its floor): go through it, into the room behind
+        let mut eye = if p.y - floor > 0.3 { p + h * 0.6 } else { p };
+        eye.y = floor + 1.6;
+        self.look_from(eye, eye + h);
+    }
+
+    /// Goes to the floor above (+1) or below (-1) while walking, at eye height.
+    fn walk_floor(&mut self, step: i32) {
+        let Some(d) = &self.doc else { return };
+        let mut el: Vec<f64> = d.levels.iter().map(|l| l.elevation).collect();
+        el.sort_by(f64::total_cmp);
+        let Some((w, label)) = &mut self.walk else { return };
+        let here = w.eye.y - 1.6;
+        let next = if step > 0 {
+            el.iter().copied().find(|&e| e > here + 0.05)
+        } else {
+            el.iter().copied().rev().find(|&e| e < here - 0.05)
+        };
+        if let Some(e) = next {
+            w.eye.y = e + 1.6;
+            *label = format!("{:.2}; {:.2}; {:.2}", w.eye.x, w.eye.y, w.eye.z);
+            self.scene_dirty = true;
+        }
     }
 
     /// Opens a special view (it replaces the one open).
@@ -1090,6 +1137,12 @@ impl App {
                 self.hover_dirty = true;
             }
         }
+        // a double click in 3D stands there (a point of view at eye height, looking the same way)
+        if resp.double_clicked() && self.view == View::Model {
+            if let Some(p) = ui.input(|i| i.pointer.interact_pos()).and_then(|q| self.pick_point(q)) {
+                self.stand_at(p);
+            }
+        }
         if resp.clicked() {
             let shift = ui.input(|i| i.modifiers.shift);
             if self.tool == Tool::Select
@@ -1185,7 +1238,9 @@ impl App {
                 Uniforms::new(vp, light, c, plan, [0.55, 0.6, 0.68, 0.4], 0.055).with_eye(eye_f, headlight, haze),
             ];
             if let Some(r) = &mut self.renderer {
-                r.draw(rs, mode, size, BACKGROUND, u, true);
+                // seen from inside, a sky behind the windows instead of the black of the model space
+                let bg = if self.walk.is_some() && !matches!(mode, Mode::Hidden | Mode::Wireframe) { SKY } else { BACKGROUND };
+                r.draw(rs, mode, size, bg, u, true);
                 if let Some(tex) = r.texture {
                     ui.painter().image(
                         tex,
@@ -1372,9 +1427,19 @@ impl App {
             )
         });
         if self.walk.is_some() && self.view == View::Model {
+            let (pgup, pgdn) = ctx.input(|i| {
+                (
+                    i.key_pressed(egui::Key::PageUp) || i.key_pressed(egui::Key::E),
+                    i.key_pressed(egui::Key::PageDown) || i.key_pressed(egui::Key::Q),
+                )
+            });
+            if pgup || pgdn {
+                self.walk_floor(if pgup { 1 } else { -1 });
+            }
+            let fast = ctx.input(|i| i.modifiers.shift);
             let (dt, up, down, left, right, a, dkey) = ctx.input(|i| {
                 (
-                    i.stable_dt.min(0.1) as f64,
+                    i.stable_dt.min(0.1) as f64 * if fast { 3.0 } else { 1.0 },
                     i.key_down(egui::Key::ArrowUp) || i.key_down(egui::Key::W),
                     i.key_down(egui::Key::ArrowDown) || i.key_down(egui::Key::S),
                     i.key_down(egui::Key::ArrowLeft),
