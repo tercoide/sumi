@@ -91,6 +91,8 @@ pub struct App {
     wiring_ui: wiring::WiringUi,
     /// The Building tab's state
     building_ui: building_tab::BuildingUi,
+    /// What the box, fixture and conduit tools place
+    pub(crate) place: Place,
     /// The last click in the view (when, where), for double clicks
     last_click: Option<(std::time::Instant, egui::Pos2)>,
     inspector: bool,
@@ -173,6 +175,7 @@ impl App {
             qty_ui: Default::default(),
             wiring_ui: Default::default(),
             building_ui: Default::default(),
+            place: Place::default(),
             focus: None,
             ai: Default::default(),
             mat_sel: None,
@@ -862,6 +865,60 @@ impl App {
                 }
                 return;
             }
+            Tool::Box | Tool::Fixture => {
+                let r = if self.tool == Tool::Box {
+                    tools::elec_box(d, level, p, &self.place.box_kind, &self.place.system)
+                } else {
+                    tools::fixture(d, level, p, &self.place.fixture_kind)
+                };
+                match r {
+                    Ok(v) => v,
+                    Err(e) => {
+                        self.status = t(&e).to_string();
+                        return;
+                    }
+                }
+            }
+            Tool::Conduit => {
+                // the box or unit nearest the click in plan (0.35 m)
+                let near = d
+                    .entities()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| matches!(e.entity.as_str(), "ELECBOX" | "PLUMBFIX") && !e.id.contains('~'))
+                    .filter_map(|(i, e)| {
+                        let q = DVec3::from(e.points().next()?);
+                        let lv = d.levels[level].elevation;
+                        let next = d.levels.get(level + 1).map(|l| l.elevation).unwrap_or(f64::MAX);
+                        (q.y >= lv - 0.01 && q.y < next - 0.01).then(|| (i, glam::DVec2::new(q.x - p.x, q.z - p.z).length()))
+                    })
+                    .filter(|x| x.1 <= 0.35)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|x| x.0);
+                let Some(i) = near else {
+                    self.status = t("No box or unit there").to_string();
+                    return;
+                };
+                match self.place.from.take() {
+                    None => {
+                        self.place.from = Some(i);
+                        self.tool_points = vec![p];
+                        self.status = tf("From {0}: now the box or unit it goes to", &[&d.entities()[i].id]);
+                        return;
+                    }
+                    Some(a) => {
+                        self.tool_points.clear();
+                        let pl = self.place.clone();
+                        match tools::conduit(d, a, i, &pl.line_system, &pl.tube, pl.diameter) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                self.status = t(&e).to_string();
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
             Tool::Select => return,
         };
         if new.is_empty() {
@@ -1536,6 +1593,7 @@ impl App {
                 self.window = None;
             } else if !self.tool_points.is_empty() {
                 self.tool_points.clear();
+                self.place.from = None;
             } else if self.tool != Tool::Select {
                 self.tool = Tool::Select;
             } else {
@@ -1981,6 +2039,33 @@ fn plan_refs(d: &Doc, l: usize) -> Vec<GpuVertex> {
 
 /// A special view (`Isolation` with `Special`): what it shows (entity indices), whether the rest of their storeys
 /// is drawn see-through, those storeys, and its title.
+/// What the box, fixture and conduit tools place (fElec, fLowCurr, fPlumb, fHvac: what new ones take)
+#[derive(Clone)]
+pub struct Place {
+    pub box_kind: String,
+    pub system: String,
+    pub fixture_kind: String,
+    pub line_system: String,
+    pub tube: String,
+    pub diameter: f64,
+    /// The conduit tool's first box
+    pub from: Option<usize>,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Place {
+            box_kind: "outlet".into(),
+            system: "power".into(),
+            fixture_kind: "split".into(),
+            line_system: "power".into(),
+            tube: "pvc".into(),
+            diameter: 20.0,
+            from: None,
+        }
+    }
+}
+
 pub struct Focus {
     /// Its tab is the one shown (the Model's button shows the whole model, the view stays open)
     pub active: bool,

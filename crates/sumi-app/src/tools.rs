@@ -19,6 +19,12 @@ pub enum Tool {
     Beam,
     Slab,
     Move,
+    /// An electrical or low-current box
+    Box,
+    /// A fixture or an HVAC unit
+    Fixture,
+    /// A conduit or an HVAC line between two boxes or units
+    Conduit,
 }
 
 impl Tool {
@@ -31,6 +37,9 @@ impl Tool {
             Tool::Beam => "Beam",
             Tool::Slab => "Slab",
             Tool::Move => "Move",
+            Tool::Box => "Box",
+            Tool::Fixture => "Fixture",
+            Tool::Conduit => "Conduit",
         }
     }
 
@@ -46,6 +55,10 @@ impl Tool {
             (Tool::Slab, _) => "Click the opposite corner",
             (Tool::Move, 0) => "Click the base point",
             (Tool::Move, _) => "Click where it goes",
+            (Tool::Box, _) => "Click by a wall, on the side the box goes (Esc ends)",
+            (Tool::Fixture, _) => "Click by a wall, on the side it goes; away from walls it stands free (Esc ends)",
+            (Tool::Conduit, 0) => "Click the box or unit it starts from",
+            (Tool::Conduit, _) => "Click the box or unit it goes to (Esc ends)",
             (Tool::Select, _) => "",
         }
     }
@@ -587,5 +600,416 @@ mod tests {
             std::fs::copy(&out, keep).unwrap();
         }
         let _ = std::fs::remove_file(out);
+    }
+}
+
+// ---------------------------------------------------------------- installations (Electrical, Plumbing, HVAC)
+
+/// A wall's frame (`Electrical.WallFrame`): its start, its unit direction in plan, its length
+fn wall_frame(e: &Entity) -> Option<(DVec3, glam::DVec2, f64)> {
+    let p: Vec<DVec3> = e.points().map(DVec3::from).collect();
+    if p.len() < 2 {
+        return None;
+    }
+    let u = glam::DVec2::new(p[1].x - p[0].x, p[1].z - p[0].z);
+    let l = u.length();
+    (l > 1e-9).then(|| (p[0], u / l, l))
+}
+
+/// From a wall's line to its finished face on that side: half the core and the layers (`FaceOffset`)
+fn face_offset(d: &Doc, w: &WallData, side: &str) -> f64 {
+    let ctx = sumi_geom::Ctx::with_entities(&d.project, &[]);
+    match sumi_geom::walls::type_thickness(&ctx, &w.type_name) {
+        Some((core, a, b)) => core / 2.0 + if side == "B" { b } else { a },
+        None => 0.1,
+    }
+}
+
+/// The wall nearest a click on a plan's level (within `max` of its line, between its ends): its index, along, the
+/// signed distance (side A positive)
+fn wall_near(d: &Doc, level: usize, p: DVec3, max: f64) -> Option<(usize, f64, f64)> {
+    let y = d.levels[level].elevation;
+    let mut best: Option<(usize, f64, f64)> = None;
+    for (i, e) in d.entities().iter().enumerate() {
+        if e.entity != "WALL" || e.id.contains('~') {
+            continue;
+        }
+        let Some((o, u, l)) = wall_frame(e) else { continue };
+        if (o.y - y).abs() > 0.01 {
+            continue;
+        }
+        let q = glam::DVec2::new(p.x - o.x, p.z - o.z);
+        let (s, n) = (q.dot(u), u.perp_dot(q));
+        if s < -0.02 || s > l + 0.02 || n.abs() > max {
+            continue;
+        }
+        if best.is_none_or(|b| n.abs() < b.2.abs()) {
+            best = Some((i, s.clamp(0.0, l), n));
+        }
+    }
+    best
+}
+
+/// The slab over a point (its bottom face): (index, bottom y), the lowest above `y + 1`
+fn slab_over(d: &Doc, p: DVec3) -> Option<(usize, f64)> {
+    let mut best: Option<(usize, f64)> = None;
+    for (i, e) in d.entities().iter().enumerate() {
+        let Some(ElementData::Slab(s)) = e.element() else { continue };
+        let q: Vec<DVec3> = e.points().map(DVec3::from).collect();
+        if q.len() < 4 {
+            continue;
+        }
+        let poly: Vec<glam::DVec2> = q[..4].iter().map(|v| glam::DVec2::new(v.x, v.z)).collect();
+        let pt = glam::DVec2::new(p.x, p.z);
+        let inside = (0..4).all(|k| (poly[(k + 1) % 4] - poly[k]).perp_dot(pt - poly[k]) >= -1e-9) || (0..4).all(|k| (poly[(k + 1) % 4] - poly[k]).perp_dot(pt - poly[k]) <= 1e-9);
+        if !inside {
+            continue;
+        }
+        let top = q[0].y + if s.hang != 0 { 0.0 } else { s.thickness / 2.0 };
+        let bottom = top - s.thickness;
+        if bottom < p.y + 1.0 || best.is_some_and(|b| b.1 <= bottom) {
+            continue;
+        }
+        best = Some((i, bottom));
+    }
+    best
+}
+
+/// The heading of what looks along f (`Plumbing.Heading`: 0 looks to +Z, 90 to +X)
+fn heading_of(f: glam::DVec2) -> f64 {
+    let a = f.x.atan2(f.y).to_degrees();
+    if a.abs() < 1e-9 { 0.0 } else { a }
+}
+
+/// `Electrical.KindValues` (power): width, tall, depth, usual height
+pub fn box_values(kind: &str) -> (f64, f64, f64, f64) {
+    match kind {
+        "special" => (0.055, 0.10, 0.05, 0.60),
+        "single" => (0.10, 0.10, 0.05, 1.20),
+        "switch" => (0.055, 0.10, 0.05, 1.10),
+        "light" => (0.09, 0.09, 0.04, 2.00),
+        "junction" => (0.10, 0.10, 0.05, 2.20),
+        "secondary" => (0.30, 0.25, 0.10, 1.50),
+        "main" => (0.40, 0.50, 0.12, 1.50),
+        "storey" => (0.30, 0.40, 0.12, 1.50),
+        "meter" => (0.35, 0.50, 0.20, 1.50),
+        _ => (0.055, 0.10, 0.05, 0.30),
+    }
+}
+
+/// `LowCurrent.KindValues`: width, tall, depth, usual height
+pub fn low_values(kind: &str) -> (f64, f64, f64, f64) {
+    match kind {
+        "panel" | "controller" => (0.30, 0.30, 0.10, 1.50),
+        "keypad" | "touch" => (0.12, 0.12, 0.03, 1.40),
+        "motion" => (0.07, 0.11, 0.05, 2.20),
+        "contact" => (0.04, 0.08, 0.02, 2.00),
+        "siren" => (0.20, 0.20, 0.08, 2.50),
+        "smoke" | "heat" => (0.11, 0.11, 0.05, 2.50),
+        "callpoint" => (0.10, 0.10, 0.05, 1.40),
+        "sounder" => (0.12, 0.12, 0.08, 2.30),
+        "pass" | "actuator" => (0.10, 0.10, 0.05, 2.20),
+        "storey" => (0.30, 0.40, 0.12, 1.50),
+        "recorder" => (0.40, 0.30, 0.12, 1.50),
+        "camera" => (0.10, 0.10, 0.05, 2.50),
+        "monitor" => (0.50, 0.30, 0.05, 1.50),
+        "rack" => (0.55, 0.50, 0.12, 1.50),
+        "accesspoint" => (0.18, 0.18, 0.04, 2.50),
+        "entry" => (0.12, 0.30, 0.05, 1.40),
+        "handset" => (0.10, 0.22, 0.04, 1.40),
+        "splitter" => (0.20, 0.20, 0.08, 2.20),
+        "amplifier" => (0.45, 0.30, 0.12, 1.50),
+        "speaker" => (0.20, 0.20, 0.08, 2.50),
+        "control" | "button" => (0.055, 0.10, 0.05, 1.10),
+        "reader" => (0.05, 0.12, 0.03, 1.20),
+        "lock" => (0.04, 0.15, 0.04, 1.05),
+        "sensor" => (0.07, 0.07, 0.04, 1.50),
+        _ => (0.055, 0.10, 0.05, 0.30),
+    }
+}
+
+/// `LowCurrent.Kinds`
+pub fn low_kinds(system: &str) -> &'static [&'static str] {
+    match system {
+        "alarm" => &["panel", "keypad", "motion", "contact", "siren"],
+        "fire" => &["panel", "smoke", "heat", "callpoint", "sounder", "pass", "storey"],
+        "cctv" => &["recorder", "camera", "monitor"],
+        "data" => &["rack", "outlet", "accesspoint"],
+        "intercom" => &["entry", "handset"],
+        "tv" => &["splitter", "outlet"],
+        "audio" => &["amplifier", "speaker", "control"],
+        "access" => &["controller", "reader", "lock", "button"],
+        "automation" => &["controller", "sensor", "actuator", "touch"],
+        "low" => &["pass", "storey"],
+        _ => &[],
+    }
+}
+
+fn box_part(kind: &str, system: &str) -> String {
+    if !system.is_empty() && system != "power" {
+        return format!("Low currents/{}", match system {
+            "alarm" => "Alarm",
+            "fire" => "Fire",
+            "cctv" => "CCTV",
+            "data" => "Data",
+            "intercom" => "Intercom",
+            "tv" => "TV",
+            "audio" => "Audio",
+            "access" => "Access",
+            "automation" => "Automation",
+            _ => "Boxes",
+        });
+    }
+    match kind {
+        "outlet" | "special" | "single" => "Electrical/Power",
+        "switch" | "light" => "Electrical/Lighting",
+        "main" | "secondary" | "meter" | "storey" => "Electrical/Boards",
+        _ => "Electrical/Boxes",
+    }
+    .to_string()
+}
+
+/// A box clicked by a wall in a plan (`cadElecBox`, `Electrical.Place`): on the side the click falls, at its kind's
+/// usual height, its front on the finished face; a light away from walls goes under the slab above.
+pub fn elec_box(d: &mut Doc, level: usize, p: DVec3, kind: &str, system: &str) -> Result<Vec<Entity>, String> {
+    let low = !system.is_empty() && system != "power";
+    let (w, t, dp, usual) = if low { low_values(kind) } else { box_values(kind) };
+    let ceiling = if low { matches!(kind, "smoke" | "heat" | "accesspoint" | "speaker") } else { kind == "light" };
+    let mut data = sumi_file::data::ElecBoxData { kind: kind.into(), system: if system.is_empty() { "power".into() } else { system.into() }, width: w, tall: t, depth: dp, ..Default::default() };
+    let at = match wall_near(d, level, p, 0.6) {
+        Some((i, along, n)) => {
+            let host = d.entities()[i].clone();
+            let Some(ElementData::Wall(wd)) = host.element() else { return Err("no wall".into()) };
+            let (o, u, _) = wall_frame(&host).unwrap();
+            let along = (along * 1e4).round() / 1e4;
+            let side = if n < 0.0 { "B" } else { "A" };
+            let off = face_offset(d, &wd, side) * if side == "B" { -1.0 } else { 1.0 };
+            let nrm = glam::DVec2::new(-u.y, u.x);
+            let q = glam::DVec2::new(o.x, o.z) + u * along + nrm * off;
+            data.host = host.id.clone();
+            data.side = side.into();
+            data.along = (along * 1e4).round() / 1e4;
+            data.height = usual;
+            data.rotation = heading_of(if side == "B" { -nrm } else { nrm });
+            DVec3::new(q.x, o.y + usual, q.y)
+        }
+        None if ceiling => {
+            let probe = DVec3::new(p.x, d.levels[level].elevation, p.z);
+            let (i, bottom) = slab_over(d, probe).ok_or("No wall near and no slab above to hang it from")?;
+            data.host = d.entities()[i].id.clone();
+            data.side = "bottom".into();
+            DVec3::new(p.x, bottom, p.z)
+        }
+        None => return Err("Click near a wall: a box goes on a wall".into()),
+    };
+    (data.x, data.y, data.z) = (at.x, at.y, at.z);
+    let id = d.new_id();
+    let mut e = base_entity("ELECBOX", &box_part(kind, system), id, &[at]);
+    e.set_element(&ElementData::ElecBox(data));
+    Ok(vec![e])
+}
+
+/// The finished floor's top at a point of a level: the slab's top plus its floor's layers (`Plumbing.FloorTop`)
+fn floor_top(d: &Doc, level: usize, p: DVec3) -> f64 {
+    let y = d.levels[level].elevation;
+    let ctx = sumi_geom::Ctx::with_entities(&d.project, &[]);
+    for e in d.entities() {
+        let Some(ElementData::Slab(s)) = e.element() else { continue };
+        let q: Vec<DVec3> = e.points().map(DVec3::from).collect();
+        if q.len() < 4 || (q[0].y - y).abs() > 0.01 {
+            continue;
+        }
+        let poly: Vec<glam::DVec2> = q[..4].iter().map(|v| glam::DVec2::new(v.x, v.z)).collect();
+        let pt = glam::DVec2::new(p.x, p.z);
+        let inside = (0..4).all(|k| (poly[(k + 1) % 4] - poly[k]).perp_dot(pt - poly[k]) >= -1e-9) || (0..4).all(|k| (poly[(k + 1) % 4] - poly[k]).perp_dot(pt - poly[k]) <= 1e-9);
+        if !inside {
+            continue;
+        }
+        let top = q[0].y + if s.hang != 0 { 0.0 } else { s.thickness / 2.0 };
+        let layers = ctx
+            .floor_types
+            .get(&s.floor_type)
+            .map(|(ftop, _)| sumi_geom::floors::layers_of(&ctx, ftop).iter().filter_map(|n| ctx.coats.get(n)).map(|c| c.0).sum::<f64>())
+            .unwrap_or(0.0);
+        return top + layers;
+    }
+    y
+}
+
+/// A fixture or an HVAC unit clicked by a wall in a plan (`cadPlumbFix`): against the wall on the side the click
+/// falls, standing on the finished floor, its point the middle of what it occupies; outdoor units and equipment far
+/// from walls stand free.
+pub fn fixture(d: &mut Doc, level: usize, p: DVec3, kind: &str) -> Result<Vec<Entity>, String> {
+    let (_, depth, _, _) = sumi_geom::fixtures::kind_values(kind);
+    let hvac = crate::app::tabs::is_hvac_kind(kind);
+    let mut data = sumi_file::data::PlumbFixData { kind: kind.into(), ..Default::default() };
+    let at = match wall_near(d, level, p, 0.6 + depth / 2.0) {
+        Some((i, along, n)) => {
+            let host = d.entities()[i].clone();
+            let Some(ElementData::Wall(wd)) = host.element() else { return Err("no wall".into()) };
+            let (o, u, _) = wall_frame(&host).unwrap();
+            let along = (along * 1e4).round() / 1e4;
+            let side = if n < 0.0 { "B" } else { "A" };
+            let sign = if side == "B" { -1.0 } else { 1.0 };
+            let off = (face_offset(d, &wd, side) + depth / 2.0) * sign;
+            let nrm = glam::DVec2::new(-u.y, u.x);
+            let q = glam::DVec2::new(o.x, o.z) + u * along + nrm * off;
+            data.wall = host.id.clone();
+            data.side = side.into();
+            data.along = (along * 1e4).round() / 1e4;
+            data.rotation = heading_of(nrm * sign);
+            let probe = DVec3::new(q.x, o.y, q.y);
+            DVec3::new(q.x, floor_top(d, level, probe), q.y)
+        }
+        None => {
+            data.wall = "none".into();
+            DVec3::new(p.x, floor_top(d, level, p), p.z)
+        }
+    };
+    (data.x, data.y, data.z) = (at.x, at.y, at.z);
+    let layer = if hvac {
+        match kind {
+            "condenser" | "chiller" | "heatboiler" => "HVAC/Outdoor units",
+            "grille" | "diffuser" => "HVAC/Air",
+            _ => "HVAC/Indoor units",
+        }
+    } else {
+        match kind {
+            "heater" | "boiler" | "tank" | "cistern" | "pump" => "Plumbing/Equipment",
+            "biodigester" | "bed" | "network" | "chamber" => "Plumbing/Sewage",
+            _ => "Plumbing/Fixtures",
+        }
+    };
+    let id = d.new_id();
+    let mut e = base_entity("PLUMBFIX", layer, id, &[at]);
+    e.set_element(&ElementData::PlumbFix(data));
+    Ok(vec![e])
+}
+
+/// Where a conduit leaves a box: on its wall's axis at its height, or in its slab's middle
+fn anchor_of(d: &Doc, b: &Entity) -> Option<(DVec3, Option<String>)> {
+    let p = DVec3::from(b.points().next()?);
+    let (host, side) = match b.element()? {
+        ElementData::ElecBox(x) => (x.host, x.side),
+        ElementData::PlumbFix(x) => (x.wall, x.side),
+        _ => return None,
+    };
+    let h = d.entities().iter().find(|e| e.id == host);
+    match h.and_then(|h| h.element().map(|x| (h, x))) {
+        Some((h, ElementData::Wall(_))) => {
+            let (o, u, l) = wall_frame(h)?;
+            let q = glam::DVec2::new(p.x - o.x, p.z - o.z);
+            let s = q.dot(u).clamp(0.0, l);
+            Some((DVec3::new(o.x + u.x * s, p.y, o.z + u.y * s), Some(host)))
+        }
+        Some((_, ElementData::Slab(s))) => {
+            let dy = if side == "top" { -s.thickness / 2.0 } else { s.thickness / 2.0 };
+            Some((DVec3::new(p.x, p.y + dy, p.z), None))
+        }
+        _ => Some((p, None)),
+    }
+}
+
+/// A conduit (or an HVAC line) from one box or unit to another (`Electrical.Route`, its basic way): straight along a
+/// wall they share at one height, else up its wall, across the slab above in its middle, and down to the other.
+pub fn conduit(d: &mut Doc, a: usize, b: usize, system: &str, tube: &str, diameter: f64) -> Result<Vec<Entity>, String> {
+    let (ea, eb) = (d.entities()[a].clone(), d.entities()[b].clone());
+    let (pa, wa) = anchor_of(d, &ea).ok_or("The start is not a box")?;
+    let (pb, wb) = anchor_of(d, &eb).ok_or("The end is not a box")?;
+    let path: Vec<DVec3> = if wa.is_some() && wa == wb && (pa.y - pb.y).abs() < 1e-6 {
+        vec![pa, pb]
+    } else {
+        let up = |q: DVec3| slab_over(d, q - DVec3::Y * 0.9).map(|(i, bottom)| {
+            let t = match d.entities()[i].element() {
+                Some(ElementData::Slab(s)) => s.thickness,
+                _ => 0.1,
+            };
+            bottom + t / 2.0
+        });
+        let ya = up(pa).or_else(|| up(pb)).ok_or("No slab above to cross: give the path by points")?;
+        let mut v = vec![pa];
+        if (ya - pa.y).abs() > 1e-6 {
+            v.push(DVec3::new(pa.x, ya, pa.z));
+        }
+        if DVec3::new(pa.x, 0.0, pa.z).distance(DVec3::new(pb.x, 0.0, pb.z)) > 1e-6 {
+            v.push(DVec3::new(pb.x, ya, pb.z));
+        }
+        if (ya - pb.y).abs() > 1e-6 {
+            v.push(pb);
+        }
+        v
+    };
+    let length: f64 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let curves = path.windows(3).filter(|w| (w[1] - w[0]).normalize_or_zero().dot((w[2] - w[1]).normalize_or_zero()) < 5f64.to_radians().cos()).count() as i64;
+    let couplings = if tube == "corrugated" { 0 } else { ((length / 3.0).ceil() as i64 - 1).max(0) };
+    let data = sumi_file::data::ConduitData {
+        tube: tube.into(),
+        from_id: ea.id.clone(),
+        to_id: eb.id.clone(),
+        system: system.into(),
+        diameter,
+        length: (length * 1e4).round() / 1e4,
+        curves,
+        connectors: 2,
+        couplings,
+        ..Default::default()
+    };
+    let layer = match system {
+        "refrigerant" | "condensate" | "heating" => "HVAC/Lines".to_string(),
+        "power" | "" => "Electrical/Conduits".to_string(),
+        _ => "Low currents/Conduits".to_string(),
+    };
+    let id = d.new_id();
+    let mut e = base_entity("CONDUIT", &layer, id, &path);
+    e.set_element(&ElementData::Conduit(data));
+    Ok(vec![e])
+}
+
+#[cfg(test)]
+mod placing_tests {
+    use super::*;
+
+    /// A click at each box and fixture Gambas placed on a wall gives the same point and heading.
+    #[test]
+    fn placing_as_gambas() {
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        if !f.exists() {
+            return;
+        }
+        let (p, _) = sumi_file::load(&f).unwrap();
+        let mut d = Doc::from_project(p);
+        let list: Vec<Entity> = d.entities().to_vec();
+        let mut checked = 0;
+        let mut bad = Vec::new();
+        for e in &list {
+            let q = DVec3::from(e.points().next().unwrap_or([0.0; 3]));
+            match e.element() {
+                Some(ElementData::ElecBox(b)) if b.side == "A" || b.side == "B" => {
+                    let Some(level) = d.levels.iter().rposition(|l| l.elevation <= q.y + 0.001) else { continue };
+                    let Ok(new) = elec_box(&mut d, level, q, &b.kind, &b.system) else { bad.push(format!("{} refused", e.id)); continue };
+                    let Some(ElementData::ElecBox(nb)) = new[0].element() else { continue };
+                    let np = DVec3::from(new[0].points().next().unwrap());
+                    let low = !b.system.is_empty() && b.system != "power";
+                    let same_h = (b.height - if low { low_values(&b.kind).3 } else { box_values(&b.kind).3 }).abs() < 1e-9;
+                    if (np.x - q.x).abs() > 1e-6 || (np.z - q.z).abs() > 1e-6 || (same_h && (np.y - q.y).abs() > 1e-6) || nb.side != b.side || nb.host != b.host {
+                        bad.push(format!("{} {}: {:?} side {} host {} / gambas {:?} side {} host {}", e.id, b.kind, np, nb.side, nb.host, q, b.side, b.host));
+                    }
+                    checked += 1;
+                }
+                Some(ElementData::PlumbFix(x)) if !x.wall.is_empty() && x.wall != "none" => {
+                    let Some(level) = d.levels.iter().rposition(|l| l.elevation <= q.y + 0.001) else { continue };
+                    let Ok(new) = fixture(&mut d, level, q, &x.kind) else { bad.push(format!("{} refused", e.id)); continue };
+                    let Some(ElementData::PlumbFix(nx)) = new[0].element() else { continue };
+                    let np = DVec3::from(new[0].points().next().unwrap());
+                    if np.distance(q) > 1e-6 || (nx.rotation - x.rotation).abs() > 1e-6 || nx.wall != x.wall {
+                        bad.push(format!("{} {}: {:?} rot {} wall {} / gambas {:?} rot {} wall {}", e.id, x.kind, np, nx.rotation, nx.wall, q, x.rotation, x.wall));
+                    }
+                    checked += 1;
+                }
+                _ => {}
+            }
+        }
+        println!("{checked} checked");
+        assert!(checked > 10 && bad.is_empty(), "\n{}", bad.join("\n"));
     }
 }

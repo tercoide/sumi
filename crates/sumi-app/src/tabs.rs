@@ -98,6 +98,9 @@ impl App {
             }
             _ => return false,
         };
+        if matches!(name, "Electrical" | "Low currents" | "Plumbing" | "HVAC") {
+            self.place_controls(ui, name);
+        }
         let n = tables.len();
         let each = ((ui.available_height() - 40.0 * n as f32) / n as f32).max(120.0);
         let mut show: Option<usize> = None;
@@ -1042,6 +1045,18 @@ fn tf_room(name: Option<&str>) -> String {
     }
 }
 
+/// A diameter (mm) among the usual ones
+fn diameter(ui: &mut egui::Ui, id: &str, v: &mut f64, list: &[f64]) {
+    if !list.iter().any(|x| (x - *v).abs() < 1e-9) {
+        *v = list[list.len() / 2];
+    }
+    egui::ComboBox::from_id_salt(id).selected_text(format!("{} mm", *v)).width(70.0).show_ui(ui, |ui| {
+        for &x in list {
+            ui.selectable_value(v, x, format!("{x} mm"));
+        }
+    });
+}
+
 /// The HVAC kinds of a PLUMBFIX (`Hvac.Kinds`): units, not fixtures.
 pub fn is_hvac_kind(k: &str) -> bool {
     matches!(k, "condenser" | "chiller" | "heatboiler" | "split" | "cassette" | "ducted" | "fancoil" | "radiator" | "manifold" | "extractor" | "ahu" | "grille" | "diffuser")
@@ -1261,6 +1276,125 @@ fn hvac_tables(app: &App) -> (Table, Table) {
 
 /// The Wiring tab (`fWiring`): the circuits, as `Wiring.Build` and the user left them.
 impl App {
+    /// The tab's row to place things (fElec, fLowCurr, fPlumb, fHvac): what new ones take, and the tools, which go
+    /// to the current level's plan.
+    fn place_controls(&mut self, ui: &mut egui::Ui, name: &str) {
+        use crate::tools::Tool;
+        let combo = |ui: &mut egui::Ui, id: &str, v: &mut String, list: &[&str], title: &dyn Fn(&str) -> String| {
+            egui::ComboBox::from_id_salt(id).selected_text(title(v)).show_ui(ui, |ui| {
+                for k in list {
+                    ui.selectable_value(v, k.to_string(), title(k));
+                }
+            });
+        };
+        let mut start: Option<Tool> = None;
+        let pl = &mut self.place;
+        ui.horizontal_wrapped(|ui| match name {
+            "Electrical" => {
+                ui.label(t("New boxes"));
+                let kinds = ["outlet", "special", "single", "switch", "light", "junction", "secondary", "main", "storey", "meter"];
+                if !kinds.contains(&pl.box_kind.as_str()) {
+                    pl.box_kind = "outlet".into();
+                }
+                combo(ui, "ebox", &mut pl.box_kind, &kinds, &|k| t(kind_title(k, "power")).to_string());
+                if ui.button(t("Place boxes")).clicked() {
+                    pl.system = "power".into();
+                    start = Some(Tool::Box);
+                }
+                ui.separator();
+                ui.label(t("Conduits"));
+                combo(ui, "etube", &mut pl.tube, &["pvc", "corrugated", "steel"], &|k| t(k).to_string());
+                diameter(ui, "edia", &mut pl.diameter, &[16.0, 20.0, 25.0, 32.0, 40.0, 50.0]);
+                if ui.button(t("Draw conduit")).clicked() {
+                    pl.line_system = "power".into();
+                    start = Some(Tool::Conduit);
+                }
+            }
+            "Low currents" => {
+                let systems = ["alarm", "fire", "cctv", "data", "intercom", "tv", "audio", "access", "automation", "low"];
+                if !systems.contains(&pl.system.as_str()) {
+                    pl.system = "alarm".into();
+                }
+                ui.label(t("System"));
+                combo(ui, "lsys", &mut pl.system, &systems, &|k| t(k).to_string());
+                let kinds = crate::tools::low_kinds(&pl.system);
+                if !kinds.contains(&pl.box_kind.as_str()) {
+                    pl.box_kind = kinds[0].to_string();
+                }
+                let sys = pl.system.clone();
+                combo(ui, "lkind", &mut pl.box_kind, kinds, &|k| t(kind_title(k, &sys)).to_string());
+                if ui.button(t("Place devices")).clicked() {
+                    start = Some(Tool::Box);
+                }
+                ui.separator();
+                diameter(ui, "ldia", &mut pl.diameter, &[16.0, 20.0, 25.0, 32.0]);
+                if ui.button(t("Draw conduit")).clicked() {
+                    pl.line_system = pl.system.clone();
+                    pl.tube = "pvc".into();
+                    start = Some(Tool::Conduit);
+                }
+            }
+            "Plumbing" => {
+                let kinds = ["toilet", "bidet", "basin", "shower", "bathtub", "sink", "laundry", "washer", "heater", "boiler", "tank", "cistern", "pump", "biodigester", "bed", "network", "chamber"];
+                if !kinds.contains(&pl.fixture_kind.as_str()) {
+                    pl.fixture_kind = "toilet".into();
+                }
+                ui.label(t("New fixtures"));
+                combo(ui, "pkind", &mut pl.fixture_kind, &kinds, &|k| t(kind_title(k, "")).to_string());
+                if ui.button(t("Place fixture")).clicked() {
+                    start = Some(Tool::Fixture);
+                }
+            }
+            _ => {
+                let kinds = ["split", "cassette", "ducted", "fancoil", "radiator", "manifold", "extractor", "grille", "diffuser", "condenser", "chiller", "heatboiler", "ahu"];
+                if !kinds.contains(&pl.fixture_kind.as_str()) {
+                    pl.fixture_kind = "split".into();
+                }
+                ui.label(t("New units"));
+                combo(ui, "hkind", &mut pl.fixture_kind, &kinds, &|k| t(kind_title(k, "")).to_string());
+                if ui.button(t("Place unit")).clicked() {
+                    start = Some(Tool::Fixture);
+                }
+                ui.separator();
+                ui.label(t("Lines"));
+                if !matches!(pl.line_system.as_str(), "refrigerant" | "condensate" | "heating") {
+                    pl.line_system = "refrigerant".into();
+                }
+                combo(ui, "hline", &mut pl.line_system, &["refrigerant", "condensate", "heating"], &|k| t(k).to_string());
+                if !["copper", "pvc", "pex", "steel"].contains(&pl.tube.as_str()) {
+                    pl.tube = "copper".into();
+                }
+                combo(ui, "htube", &mut pl.tube, &["copper", "pvc", "pex", "steel"], &|k| t(k).to_string());
+                let ds: &[f64] = match pl.line_system.as_str() {
+                    "condensate" => &[16.0, 20.0, 25.0, 32.0],
+                    "heating" => &[16.0, 20.0, 25.0, 32.0, 40.0],
+                    _ => &[6.0, 10.0, 12.0, 16.0, 19.0, 22.0, 28.0],
+                };
+                diameter(ui, "hdia", &mut pl.diameter, ds);
+                if ui.button(t("Draw line")).clicked() {
+                    start = Some(Tool::Conduit);
+                }
+            }
+        });
+        ui.add_space(4.0);
+        if let Some(tool) = start {
+            self.start_in_plan(tool);
+        }
+    }
+
+    /// A tool started from a tab: the Models tab, the current level's plan
+    fn start_in_plan(&mut self, tool: crate::tools::Tool) {
+        let Some(d) = &self.doc else { return };
+        let cur = d.project.current.level.clone();
+        let level = d.levels.iter().position(|l| l.name == cur).or_else(|| d.plans.first().map(|p| p.1)).unwrap_or(0);
+        self.main_tab = 0;
+        self.set_view(View::Plan(level));
+        self.tool = tool;
+        self.tool_points.clear();
+        self.place.from = None;
+        self.status = t(tool.prompt(0)).to_string();
+    }
+
     /// The room seen from inside (`fModels.ShowRoom`): the eye at `Rooms.Eye` (the median of its walls' midpoints,
     /// which a long shared facade wall doesn't pull out of the room; its level + 1.6 m) looking at `EyeTarget` (its
     /// farthest wall's midpoint).
