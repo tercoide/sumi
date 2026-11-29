@@ -54,6 +54,8 @@ pub struct App {
     mat_sel: Option<materials::MatSel>,
     /// The room chosen in the Rooms tab
     room_sel: Option<String>,
+    /// The Walls tab's dialog: 1 wall types, 2 openings
+    walls_dialog: u8,
     library: Option<materials::Library>,
     thumbs: materials::Thumbs,
     /// A selection window being drawn: where its first click was (screen).
@@ -96,6 +98,8 @@ mod tabs;
 mod wall_edit;
 #[path = "materials.rs"]
 mod materials;
+#[path = "walls_tab.rs"]
+mod walls_tab;
 pub use shell::ORANGE;
 
 impl App {
@@ -120,6 +124,7 @@ impl App {
             wall_edit: None,
             mat_sel: None,
             room_sel: None,
+            walls_dialog: 0,
             library: None,
             thumbs: Default::default(),
             window: None,
@@ -1210,6 +1215,7 @@ impl eframe::App for App {
             egui::CentralPanel::default().show(ui, |ui| self.other_tab(ui));
             self.modals(&ctx);
             self.wall_editor(&ctx);
+            self.walls_dialogs(&ctx);
             return;
         }
         egui::Panel::left("tools")
@@ -1227,6 +1233,7 @@ impl eframe::App for App {
             .show(ui, |ui| self.central(ui, frame));
         self.modals(&ctx);
         self.wall_editor(&ctx);
+        self.walls_dialogs(&ctx);
     }
 }
 

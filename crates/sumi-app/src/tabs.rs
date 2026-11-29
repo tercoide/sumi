@@ -11,7 +11,7 @@ use sumi_i18n::t;
 use super::{App, View};
 
 /// A table: its rows, each with the entity it is (if any) and its cells.
-struct Table {
+pub struct Table {
     headers: Vec<&'static str>,
     rows: Vec<(Option<usize>, Vec<String>)>,
 }
@@ -40,7 +40,10 @@ impl App {
                 qty = title;
                 vec![(qty.as_str(), table)]
             }
-            "Walls" => vec![("The walls of this building. Double click one to edit it.", self.walls_table())],
+            "Walls" => {
+                self.walls_tab(ui);
+                return true;
+            }
             "Slabs" => {
                 self.slabs_tab(ui);
                 return true;
@@ -109,7 +112,7 @@ impl App {
     }
 
     /// A table; the entity of the row double clicked, if any.
-    fn table(&self, ui: &mut egui::Ui, table: &Table) -> Option<usize> {
+    pub(super) fn table(&self, ui: &mut egui::Ui, table: &Table) -> Option<usize> {
         let mut hit = None;
         let cols = table.headers.len();
         let room = (ui.available_height() - 26.0).max(40.0);
@@ -183,7 +186,7 @@ impl App {
             .unwrap_or_default()
     }
 
-    fn walls_table(&self) -> Table {
+    pub(super) fn walls_table(&self) -> Table {
         let d = self.doc.as_ref().unwrap();
         let p = &d.project;
         let ents = d.entities();
