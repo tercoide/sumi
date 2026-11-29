@@ -58,7 +58,7 @@ pub const LIST: &[(&str, &str)] = &[
     ("TRACE", "The shortest way through the networks from ids (from) to to (ids, board, main) or all they reach; view"),
     ("GRILLAGE", "A ribbed or waffle slab on four columns: ids or pts, type, direction, count or spacing, width, height, thickness, material"),
     ("ARRAY", "Copies ids in rows: nx, ny, nz along X, Y (up), Z, spaced dx, dy, dz; one undo step"),
-    ("ARRAYPOLAR", "Copies ids around the vertical through center: n items, angle between them (default 360/n), rotate"),
+    ("ARRAYPOLAR", "Copies ids around the axis through base (axis, default the plane's normal): n items, angle between them (default 360/n), rotate"),
     ("STRETCH", "Moves the points of ids inside window [x0, z0, x1, z1] (in plan) by delta; one undo step"),
     ("PAINT", "Gives faces of meshes a finish: ids, finish (empty removes it), at (the face nearest each point; default all faces) or faces [[id, index], ...]; one undo step"),
     ("PLANE", "The drawing plane: plane XZ (the ground), XY or YZ"),
@@ -433,10 +433,21 @@ impl App {
 
     /// `MOVE`, `COPY`, `ROTATE`, `SCALE`, `MIRROR`: the entities' points through one transform, one undo step
     fn cmd_transform(&mut self, name: &str, args: &Value) -> Value {
-        let ids = ids_of(args);
+        let mut ids = ids_of(args);
+        if ids.is_empty() {
+            // Gambas' `Targets`: the selection
+            if let Some(d) = &self.doc {
+                ids = self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect();
+            }
+        }
         if ids.is_empty() {
             return fail(format!("{name} needs ids"));
         }
+        // Gambas' names (the assistant's): dx, dy, dz; base; axis; normal; keep
+        let f = |k: &str| args[k].as_f64();
+        let delta = vec3(&args["delta"]).or_else(|| (f("dx").is_some() || f("dy").is_some() || f("dz").is_some()).then(|| DVec3::new(f("dx").unwrap_or(0.0), f("dy").unwrap_or(0.0), f("dz").unwrap_or(0.0))));
+        let base = vec3(&args["base"]).or_else(|| vec3(&args["center"])).unwrap_or(DVec3::ZERO);
+        let axis = vec3(&args["axis"]).and_then(|a| a.try_normalize()).unwrap_or(self.plane.normal());
         // an internal matrix (the arrays' copies), column major
         let given: Option<DMat4> = args["matrix"].as_array().filter(|a| a.len() == 16).map(|a| {
             let f: Vec<f64> = a.iter().map(|v| v.as_f64().unwrap_or(0.0)).collect();
@@ -444,36 +455,38 @@ impl App {
         });
         let m = match name {
             _ if given.is_some() => given.unwrap(),
-            "MOVE" | "COPY" => match vec3(&args["delta"]) {
+            "MOVE" | "COPY" => match delta {
                 Some(v) => DMat4::from_translation(v),
-                None => return fail(format!("{name} needs delta [dx, dy, dz]")),
+                None => return fail(format!("{name} needs dx, dy, dz")),
             },
             "ROTATE" => {
-                let c = vec3(&args["center"]).unwrap_or(DVec3::ZERO);
+                if args["angle"].is_null() {
+                    return fail("ROTATE needs angle");
+                }
+                // counterclockwise looking from the axis' tip
                 let a = args["angle"].as_f64().unwrap_or(0.0).to_radians();
-                DMat4::from_translation(c) * DMat4::from_rotation_y(a) * DMat4::from_translation(-c)
+                DMat4::from_translation(base) * DMat4::from_axis_angle(axis, a) * DMat4::from_translation(-base)
             }
             "SCALE" => {
-                let c = vec3(&args["center"]).unwrap_or(DVec3::ZERO);
-                let f = args["factor"].as_f64().unwrap_or(1.0);
+                let f = args["factor"].as_f64().unwrap_or(0.0);
                 if f <= 0.0 {
                     return fail("factor must be over 0");
                 }
-                DMat4::from_translation(c) * DMat4::from_scale(DVec3::splat(f)) * DMat4::from_translation(-c)
+                DMat4::from_translation(base) * DMat4::from_scale(DVec3::splat(f)) * DMat4::from_translation(-base)
             }
             _ => {
-                let (Some(a), Some(b)) = (vec3(&args["p1"]), vec3(&args["p2"])) else { return fail("MIRROR needs p1 and p2") };
-                let u = glam::DVec2::new(b.x - a.x, b.z - a.z).normalize_or_zero();
-                if u == glam::DVec2::ZERO {
-                    return fail("p1 and p2 are the same point in plan");
-                }
-                // reflection across the vertical plane through a along u
-                let n = DVec3::new(-u.y, 0.0, u.x);
+                // the plane through base with that normal; or the vertical plane through p1 and p2
+                let (a, n) = match (vec3(&args["normal"]), vec3(&args["p1"]), vec3(&args["p2"])) {
+                    (Some(n), _, _) => (base, n),
+                    (None, Some(a), Some(b)) => (a, DVec3::new(-(b.z - a.z), 0.0, b.x - a.x)),
+                    _ => return fail("MIRROR needs normal (and base)"),
+                };
+                let Some(n) = n.try_normalize() else { return fail("The mirror plane has no direction") };
                 let r = glam::DMat3::IDENTITY - 2.0 * glam::DMat3::from_cols(n * n.x, n * n.y, n * n.z);
                 DMat4::from_translation(a) * DMat4::from_mat3(r) * DMat4::from_translation(-a)
             }
         };
-        let copy = name == "COPY" || (name == "MIRROR" && args["copy"].as_bool().unwrap_or(false));
+        let copy = name == "COPY" || (name == "MIRROR" && (args["copy"].as_bool().unwrap_or(false) || args["keep"].as_bool().unwrap_or(false)));
         let d = self.doc.as_mut().unwrap();
         let which: Vec<usize> = d.entities().iter().enumerate().filter(|(_, e)| ids.contains(&e.id)).map(|(i, _)| i).collect();
         if which.is_empty() {
@@ -871,10 +884,14 @@ impl App {
                 return fail("ARRAYPOLAR needs n: 2 or more items");
             }
             let step = args["angle"].as_f64().unwrap_or(360.0 / n as f64).to_radians();
-            let c = vec3(&args["center"]).unwrap_or(DVec3::ZERO);
+            let c = match vec3(&args["base"]).or_else(|| vec3(&args["center"])) {
+                Some(c) => c,
+                None => return fail("ARRAYPOLAR needs base: a point of the axis"),
+            };
+            let axis = vec3(&args["axis"]).and_then(|a| a.try_normalize()).unwrap_or(self.plane.normal());
             let rotate = args["rotate"].as_bool().unwrap_or(true);
             for k in 1..n {
-                let r = DMat4::from_rotation_y(step * k as f64);
+                let r = DMat4::from_axis_angle(axis, step * k as f64);
                 mats.push(if rotate {
                     DMat4::from_translation(c) * r * DMat4::from_translation(-c)
                 } else {
@@ -1210,6 +1227,24 @@ mod tests {
         let e = app.doc_ref().entities().iter().find(|e| json!(e.id) == bid).unwrap();
         assert_eq!(e.extra["face_finishes"], json!(["Painted", "Varnished", "Painted", "Painted", "Painted", "Painted"]));
         assert_eq!(app.cmd("PAINT", &json!({"ids": [bid], "finish": "Nothing like it"}))["ok"], json!(false));
+        // the transforms with Gambas' arguments (the assistant's) give Gambas' points
+        let r = app.cmd("ADD", &json!({"entity": {"entity": "LINE", "pts": [80,0,0, 82,1,0]}}));
+        let lid = r["created"][0].clone();
+        for (c, a) in [
+            ("MOVE", json!({"ids": [lid], "dx": 1, "dz": 2})),
+            ("ROTATE", json!({"ids": [lid], "angle": 30, "base": [80,0,0], "axis": [0,1,0]})),
+            ("ROTATE", json!({"ids": [lid], "angle": 20, "base": [81,0,0], "axis": [1,0,1]})),
+            ("SCALE", json!({"ids": [lid], "factor": 1.5, "base": [80,0,0]})),
+        ] {
+            assert_eq!(app.cmd(c, &a)["ok"], json!(true), "{c}");
+        }
+        let r = app.cmd("MIRROR", &json!({"ids": [lid], "base": [85,0,0], "normal": [1,0,0.3], "keep": true}));
+        let near = |id: &Value, want: [f64; 6]| {
+            let e = app.doc_ref().entities().iter().find(|e| json!(e.id) == *id).unwrap();
+            assert!(e.pts.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-5), "{:?} / {want:?}", e.pts);
+        };
+        near(&lid, [82.815594, -0.132782, 1.831521, 84.927331, 2.267855, 0.81786]);
+        near(&r["created"][0], [85.815502, -0.132782, 2.731493, 84.610471, 2.267855, 0.722802]);
         // drawing entities' values by name, through their typed data
         let r = app.cmd("ADD", &json!({"entity": {"entity": "TEXT", "pts": [0.0, 0.0, 90.0], "props": {"text": "A", "height": 0.2}}}));
         let tid = r["created"][0].clone();

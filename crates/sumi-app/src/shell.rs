@@ -143,7 +143,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
                 ("cad/alter-rotate.svg", "Rotate", Tool(crate::tools::Tool::Do(crate::tools::Kind::Rotate))),
                 ("cad/alter-stretch.svg", "Stretch", Tool(crate::tools::Tool::Do(crate::tools::Kind::Stretch))),
                 ("cad/alter-scale.svg", "Scale", Tool(crate::tools::Tool::Do(crate::tools::Kind::Scale))),
-                ("cad/alter-array.svg", "Array: completes ARRAY in the command line (nx, ny, nz copies spaced dx, dy, dz; or ARRAYPOLAR n center)", Prefill("ARRAY nx=3 ny=1 nz=1 dx=1 dy=0 dz=0")),
+                ("cad/alter-array.svg", "Array: completes ARRAY in the command line (nx, ny, nz copies spaced dx, dy, dz; or ARRAYPOLAR n base)", Prefill("ARRAY nx=3 ny=1 nz=1 dx=1 dy=0 dz=0")),
                 ("cad/alter-mirror.svg", "Mirror", Tool(crate::tools::Tool::Do(crate::tools::Kind::Mirror))),
                 ("cad/finish-paint.svg", "Paint: give the selected meshes' faces a finish (completes PAINT in the command line; at = the face nearest a point)", Prefill("PAINT finish=Painted")),
             ],
