@@ -56,6 +56,7 @@ pub const LIST: &[(&str, &str)] = &[
     ("STRUCTURE", "The structural model: levels, materials, sections, nodes, members, slabs, footings"),
     ("BATHROOM", "A bathroom in a row against a wall: wall and along, or at; side, bidet, area"),
     ("TRACE", "The shortest way through the networks from ids (from) to to (ids, board, main) or all they reach; view"),
+    ("GRILLAGE", "A ribbed or waffle slab on four columns: ids or pts, type, direction, count or spacing, width, height, thickness, material"),
     ("LIST", "These commands"),
 ];
 
@@ -136,7 +137,7 @@ impl App {
             "WALLTYPE" | "CORETYPE" | "FLOORTYPE" | "OPENINGTYPE" | "OPENING" | "SECTION" | "MATERIAL" | "COAT" | "FINISH" | "DESTINATION" | "LEVEL" | "FLOOR" | "WIRING" | "CIRCUIT" => {
                 self.cmd_table(&name, args).unwrap_or_else(|| fail("?"))
             }
-            "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
+            "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
             "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
             _ => fail(format!("Unknown command {name}")),
         }
@@ -821,7 +822,21 @@ mod tests {
                 .max_by(|a, b| crate::tools::wall_frame(a).map(|f| f.2).unwrap_or(0.0).total_cmp(&crate::tools::wall_frame(b).map(|f| f.2).unwrap_or(0.0)))
                 .map(|e| e.id.clone())
                 .unwrap();
-            let chunk = text[at..].replacen("WALL_ID", &wall, 4);
+            let mut chunk = text[at..].replacen("WALL_ID", &wall, 4);
+            // four columns heading at one height, where the examples name COL1..COL4
+            if chunk[..chunk.find('\n').unwrap_or(chunk.len())].contains("COL1") {
+                let d = app.doc.as_ref().unwrap();
+                let heads: Vec<(String, i64)> = d.entities().iter().filter(|e| e.entity == "COLUMN" && !e.id.contains('~')).filter_map(|e| {
+                    let q: Vec<f64> = e.points().map(|p| p[1]).collect();
+                    Some((e.id.clone(), (q.iter().cloned().fold(f64::MIN, f64::max) * 100.0).round() as i64))
+                }).collect();
+                if let Some((_, y)) = heads.iter().find(|(_, y)| heads.iter().filter(|h| h.1 == *y).count() >= 4) {
+                    let four: Vec<&String> = heads.iter().filter(|h| h.1 == *y).map(|h| &h.0).take(4).collect();
+                    for (k, id) in four.iter().enumerate() {
+                        chunk = chunk.replacen(&format!("COL{}", k + 1), id, 1);
+                    }
+                }
+            }
             let Some(step) = serde_json::Deserializer::from_str(&chunk).into_iter::<Value>().next().and_then(Result::ok) else { continue };
             // the drawing solids of sumi-e are not in this version
             if step.to_string().contains("\"SPHERE\"") || step.to_string().contains("\"CILINDER\"") {

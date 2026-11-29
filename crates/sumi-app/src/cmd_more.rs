@@ -26,6 +26,7 @@ impl App {
             "STRUCTURE" => self.m_structure(args),
             "BATHROOM" => self.m_bathroom(args),
             "TRACE" => self.m_trace(args),
+            "GRILLAGE" => self.m_grillage(args),
             _ => return None,
         })
     }
@@ -461,6 +462,157 @@ impl App {
         if args["view"].as_bool() == Some(true) {
             let shown = self.ai_view_ids(&r["ids"], args);
             r["shown"] = json!(shown);
+        }
+        r
+    }
+
+    /// `GRILLAGE` (`Grillage.Build`): a ribbed or waffle slab on four columns or corners, as loose BEAMs (ribs of a
+    /// section N<b>x<h> <material>, created if missing) and a SLAB whose grid falls on them, in one ADD
+    fn m_grillage(&mut self, args: &Value) -> Value {
+        let d = self.doc.as_ref().unwrap();
+        let ents = d.entities();
+        let mut mat = String::new();
+        // the corners: pts, or the heads of four columns (ids or the selection)
+        let mut c: Vec<DVec3> = Vec::new();
+        if let Some(a) = args["pts"].as_array() {
+            let f: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
+            if f.len() != 12 {
+                return fail("pts must be the four corners: x,y,z x 4");
+            }
+            c = f.chunks(3).map(|q| DVec3::new(q[0], q[1], q[2])).collect();
+        } else {
+            let ids: Vec<String> = match args["ids"].as_array() {
+                Some(a) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+                None => self.selection.iter().filter_map(|&i| ents.get(i)).filter(|e| e.entity == "COLUMN").map(|e| e.id.clone()).collect(),
+            };
+            if ids.len() != 4 {
+                return fail(format!("Select four columns ({} given)", ids.len()));
+            }
+            for id in &ids {
+                let Some(e) = ents.iter().find(|e| e.id == *id) else { return fail(format!("Unknown entity {id}")) };
+                let Some(ElementData::Member(m)) = e.element().filter(|_| e.entity == "COLUMN") else { return fail(format!("{id} is not a COLUMN")) };
+                let q: Vec<DVec3> = e.points().map(DVec3::from).collect();
+                c.push(if q[1].y >= q[0].y { q[1] } else { q[0] });
+                if mat.is_empty() {
+                    mat = d.project.sections.iter().find(|s| s.name == m.section).map(|s| s.material.clone()).unwrap_or_default();
+                }
+            }
+        }
+        if c.iter().any(|q| (q.y - c[0].y).abs() > 0.005) {
+            return fail(format!("The four corners must be at the same height (they are at {:.2} and others)", c[0].y));
+        }
+        // in order around them, by the angle in plan
+        let (cx, cz) = (c.iter().map(|q| q.x).sum::<f64>() / 4.0, c.iter().map(|q| q.z).sum::<f64>() / 4.0);
+        c.sort_by(|a, b| (a.z - cz).atan2(a.x - cx).total_cmp(&(b.z - cz).atan2(b.x - cx)));
+        let mut sign = 0.0;
+        for k in 0..4 {
+            let (a, b, q) = (c[k], c[(k + 1) % 4], c[(k + 2) % 4]);
+            let cr = (b.x - a.x) * (q.z - b.z) - (b.z - a.z) * (q.x - b.x);
+            if cr.abs() < 1e-9 || (sign != 0.0 && cr.signum() != sign) {
+                return fail("The four corners don't make a convex panel");
+            }
+            sign = cr.signum();
+        }
+        let ty = args["type"].as_str().unwrap_or("one").to_lowercase();
+        if !["one", "central", "waffle"].contains(&ty.as_str()) {
+            return fail("type is one, central or waffle");
+        }
+        let dir = args["direction"].as_str().unwrap_or("x").to_lowercase();
+        if dir != "x" && dir != "z" {
+            return fail("direction is x or z");
+        }
+        if let Some(m) = args["material"].as_str().filter(|m| !m.is_empty()) {
+            mat = m.into();
+        }
+        if mat.is_empty() {
+            mat = "H21".into();
+        }
+        if !d.project.materials.iter().any(|m| m.name == mat) && !super::materials::library().materials.iter().any(|m| m.name == mat) {
+            return fail(format!("Unknown material {mat}"));
+        }
+        let (b, h, t) = (args["width"].as_f64().unwrap_or(0.0), args["height"].as_f64().unwrap_or(0.0), args["thickness"].as_f64().unwrap_or(0.0));
+        if b <= 0.0 {
+            return fail("width (of the ribs) must be over 0");
+        }
+        if t <= 0.0 {
+            return fail("thickness (of the compression layer) must be over 0");
+        }
+        if h <= t {
+            return fail("height (of the ribs, the whole depth with the layer) must be over the thickness");
+        }
+        let count = args["count"].as_i64().unwrap_or(0);
+        let spacing = args["spacing"].as_f64().unwrap_or(0.0);
+        if ty != "central" && count < 1 && spacing <= 0.0 {
+            return fail("Give count (ribs) or spacing (m)");
+        }
+        let l1 = c[0].distance(c[1]).max(c[3].distance(c[2]));
+        let l2 = c[0].distance(c[3]).max(c[1].distance(c[2]));
+        let fdx = (c[1].x - c[0].x + c[2].x - c[3].x).abs();
+        let fdz = (c[1].z - c[0].z + c[2].z - c[3].z).abs();
+        let along1 = (fdx >= fdz) == (dir == "x");
+        let (g, ba, bb) = if ty == "waffle" {
+            (if count > 0 { l1.max(l2) / (count + 1) as f64 } else { spacing }, true, true)
+        } else {
+            let fl = if along1 { l2 } else { l1 };
+            let ndiv = if ty == "central" {
+                2 * ((fl - 1e-9).ceil() as i64).max(1)
+            } else if count > 0 {
+                count + 1
+            } else {
+                ((fl / spacing - 1e-9).ceil() as i64).max(2)
+            };
+            (fl / ndiv as f64, along1, !along1)
+        };
+        let n = [((l1 / g - 1e-9).ceil() as usize).max(1), ((l2 / g - 1e-9).ceil() as usize).max(1)];
+        if (ba && n[1] < 2) || (bb && n[0] < 2) {
+            return fail("The spacing is too large for this panel: no rib fits");
+        }
+        let cm = |f: f64| {
+            let v = (f * 1000.0).round() / 10.0;
+            if v == v.trunc() { format!("{}", v as i64) } else { format!("{v}") }
+        };
+        let sec = format!("N{}x{} {mat}", cm(b), cm(h));
+        let gp = |i: usize, j: usize| {
+            let (s, t) = (i as f64 / n[0] as f64, j as f64 / n[1] as f64);
+            c[0] * ((1.0 - s) * (1.0 - t)) + c[1] * (s * (1.0 - t)) + c[2] * (s * t) + c[3] * ((1.0 - s) * t)
+        };
+        let mut list: Vec<Value> = Vec::new();
+        let mut rib = 0;
+        let mut add_rib = |p: DVec3, q: DVec3, list: &mut Vec<Value>| {
+            rib += 1;
+            list.push(json!({"entity": "BEAM", "pts": [p.x, p.y, p.z, q.x, q.y, q.z], "props": {"section": sec, "hang": true, "label": format!("N{rib}")}}));
+        };
+        if ba {
+            for k in 1..n[1] {
+                if ty == "central" && k != n[1] / 2 {
+                    continue;
+                }
+                add_rib(gp(0, k), gp(n[0], k), &mut list);
+            }
+        }
+        if bb {
+            for k in 1..n[0] {
+                if ty == "central" && k != n[0] / 2 {
+                    continue;
+                }
+                add_rib(gp(k, 0), gp(k, n[1]), &mut list);
+            }
+        }
+        let ribs = list.len();
+        let props = json!({"material": mat, "thickness": t, "grid": g, "lightened": 1.0, "hang": true});
+        list.push(json!({"entity": "SLAB", "pts": [c[0].x, c[0].y, c[0].z, c[1].x, c[1].y, c[1].z, c[2].x, c[2].y, c[2].z, c[3].x, c[3].y, c[3].z], "props": props}));
+        // its section, if missing
+        if !d.project.sections.iter().any(|s| s.name == sec) {
+            let r = self.cmd("SECTION", &json!({"name": sec, "create": true, "shape": "rect", "b": b, "h": h, "material": mat}));
+            if r["ok"] != json!(true) {
+                return r;
+            }
+        }
+        let mut r = self.cmd("ADD", &json!({"entities": list}));
+        if r["ok"] == json!(true) {
+            r["section"] = json!(sec);
+            r["grid"] = json!(g);
+            r["count"] = json!(ribs);
         }
         r
     }

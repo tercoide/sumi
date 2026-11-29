@@ -46,6 +46,10 @@ pub fn get(e: &Entity, name: &str) -> Option<Value> {
     if let Some(k) = d.slot.strip_prefix('p').and_then(|k| k.parse::<usize>().ok()) {
         return e.pts.get(k).map(|v| json!(v));
     }
+    if d.slot == "x" {
+        // Entity.Props: the entity's own named values, saved as "props"
+        return Some(e.extra.get("props").and_then(|p| p.get(d.name)).cloned().unwrap_or_else(|| json!(d.default)));
+    }
     None
 }
 
@@ -102,6 +106,14 @@ pub fn set(e: &mut Entity, name: &str, v: &Value, force: bool) -> Result<(), Str
         if let (Some(slot), Some(f)) = (e.pts.get_mut(k), val.as_f64()) {
             *slot = f;
         }
+        return Ok(());
+    }
+    if d.slot == "x" {
+        let props = e.extra.entry("props").or_insert_with(|| json!({}));
+        if !props.is_object() {
+            *props = json!({});
+        }
+        props[d.name] = val;
         return Ok(());
     }
     Err(format!("{} can't be set", d.name))
