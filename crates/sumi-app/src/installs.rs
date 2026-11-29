@@ -352,6 +352,7 @@ pub fn sync(d: &mut Doc) -> Vec<usize> {
     let mut changed = Vec::new();
     changed.extend(sync_plumbing(d));
     changed.extend(sync_electrical(d));
+    changed.extend(sync_air(d));
     changed.sort_unstable();
     changed.dedup();
     changed
@@ -737,6 +738,170 @@ fn sync_electrical(d: &mut Doc) -> Vec<usize> {
     out
 }
 
+/// Where two segments cross in plan: (t, u) along each, or None when parallel (`AirDucts.Cross2D`)
+fn cross2d(a: DVec3, b: DVec3, c: DVec3, d: DVec3) -> Option<(f64, f64)> {
+    let (rx, rz, sx, sz) = (b.x - a.x, b.z - a.z, d.x - c.x, d.z - c.z);
+    let den = rx * sz - rz * sx;
+    if den.abs() < 1e-9 {
+        return None;
+    }
+    Some((((c.x - a.x) * sz - (c.z - a.z) * sx) / den, ((c.x - a.x) * rz - (c.z - a.z) * rx) / den))
+}
+
+fn point_segment(p: DVec3, a: DVec3, b: DVec3) -> f64 {
+    let (pa, ab) = (DVec2::new(p.x - a.x, p.z - a.z), DVec2::new(b.x - a.x, b.z - a.z));
+    let l2 = ab.length_squared();
+    if l2 < 1e-12 {
+        return pa.length();
+    }
+    let t = (pa.dot(ab) / l2).clamp(0.0, 1.0);
+    (pa - ab * t).length()
+}
+
+/// What an air duct cuts (`AirDucts.Cuts`): walls, slabs, then beams and columns
+fn air_cuts(p: &Project, ents: &[Entity], holes: &sumi_geom::holes::Holes, e: &Entity, d: &sumi_file::data::AirDuctData) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let q = pts(e);
+    let size = if d.shape == "round" { [d.width, d.width] } else { [d.width, d.height] };
+    let hh = size[1] / 2.0;
+    let (mut all, mut beams, mut cols) = (Vec::new(), Vec::new(), Vec::new());
+    for o in ents {
+        if o.id.contains('~') {
+            continue;
+        }
+        let op = pts(o);
+        match o.entity.as_str() {
+            "WALL" => {
+                let Some((f, u, l)) = frame(o) else { continue };
+                let (w0, w1) = (f, DVec3::new(f.x + u.x * l, f.y, f.z + u.y * l));
+                let hit = q.windows(2).any(|s| {
+                    let (a, b) = (s[0], s[1]);
+                    let ls = DVec2::new(b.x - a.x, b.z - a.z).length();
+                    if ls < 1e-6 {
+                        return false;
+                    }
+                    let Some((t, k)) = cross2d(a, b, w0, w1) else { return false };
+                    if !(-1e-6..=1.0 + 1e-6).contains(&t) || !(-1e-6..=1.0 + 1e-6).contains(&k) {
+                        return false;
+                    }
+                    if (((b.x - a.x) * u.y - (b.z - a.z) * u.x) / ls).abs() < 0.05 {
+                        return false;
+                    }
+                    let y = a.y + (b.y - a.y) * t - f.y;
+                    y + hh > 0.0 && y < 20.0
+                });
+                if hit {
+                    all.push(o.id.clone());
+                }
+            }
+            "SLAB" => {
+                if op.len() < 4 {
+                    continue;
+                }
+                let quads = holes.of_slab_by_kind(&op).into_iter().find(|k| k.0 == 3).map(|k| k.1).unwrap_or_default();
+                let y = op[0].y;
+                let hit = quads.iter().any(|c| {
+                    let (cx, cz) = ((c[0].x + c[1].x) / 2.0, (c[0].y + c[2].y) / 2.0);
+                    q.windows(2).any(|s| {
+                        let (a, b) = (s[0], s[1]);
+                        if (b.y - a.y).abs() < 0.05 || (a.y - y) * (b.y - y) > 0.0 {
+                            return false;
+                        }
+                        let t = (y - a.y) / (b.y - a.y);
+                        (a.x + (b.x - a.x) * t - cx).abs() < 1e-6 && (a.z + (b.z - a.z) * t - cz).abs() < 1e-6
+                    })
+                });
+                if hit {
+                    all.push(o.id.clone());
+                }
+            }
+            "BEAM" | "COLUMN" => {
+                let Some(ElementData::Member(m)) = o.element() else { continue };
+                let Some(sc) = p.sections.iter().find(|x| x.name == m.section) else { continue };
+                if op.len() < 2 {
+                    continue;
+                }
+                for s in q.windows(2) {
+                    let (a, b) = (s[0], s[1]);
+                    if o.entity == "BEAM" {
+                        let Some((t, k)) = cross2d(a, b, op[0], op[1]) else { continue };
+                        if !(0.0..=1.0).contains(&t) || !(0.0..=1.0).contains(&k) {
+                            continue;
+                        }
+                        let y = a.y + (b.y - a.y) * t;
+                        let mut y1 = op[0].y + (op[1].y - op[0].y) * k;
+                        let y0 = if m.hang != 0 {
+                            y1 - sc.h
+                        } else {
+                            y1 += sc.h / 2.0;
+                            y1 - sc.h
+                        };
+                        if y + hh > y0 + 1e-6 && y - hh < y1 - 1e-6 && !beams.contains(&o.id) {
+                            beams.push(o.id.clone());
+                        }
+                    } else {
+                        if point_segment(op[0], a, b) >= sc.b.max(sc.h) / 2.0 + size[0] / 2.0 - 1e-6 {
+                            continue;
+                        }
+                        let (y0, y1) = (op[0].y.min(op[1].y), op[0].y.max(op[1].y));
+                        if a.y.max(b.y) + hh > y0 + 1e-6 && a.y.min(b.y) - hh < y1 - 1e-6 && !cols.contains(&o.id) {
+                            cols.push(o.id.clone());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (all, beams, cols)
+}
+
+/// The air ducts' counts, what they cut and their warning (`AirDucts.Sync`)
+fn sync_air(d: &mut Doc) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut todo = Vec::new();
+    {
+        let ents = d.entities();
+        if !ents.iter().any(|e| e.entity == "AIRDUCT") {
+            return out;
+        }
+        let holes = sumi_geom::holes::Holes::new(ents);
+        for (i, e) in ents.iter().enumerate() {
+            if e.entity != "AIRDUCT" || e.id.contains('~') {
+                continue;
+            }
+            let Some(ElementData::AirDuct(mut a)) = e.element() else { continue };
+            let q = pts(e);
+            if q.len() < 2 {
+                continue;
+            }
+            let old = a.clone();
+            let len = crate::route::length(&q);
+            let size = if a.shape == "round" { [a.width, a.width] } else { [a.width, a.height] };
+            a.length = (len * 1e4).round() / 1e4;
+            a.area = if a.shape == "round" { (std::f64::consts::PI * size[0] * len * 1e4).round() / 1e4 } else { (2.0 * (size[0] + size[1]) * len * 1e4).round() / 1e4 };
+            a.elbows = crate::route::curves(&q);
+            let (mut all, beams, cols) = air_cuts(&d.project, ents, &holes, e, &a);
+            a.problem = if !cols.is_empty() {
+                format!("It goes through column {}: move it", cols.join(", "))
+            } else if !beams.is_empty() {
+                format!("It cuts beam {}: check the hole with the structure", beams.join(", "))
+            } else {
+                String::new()
+            };
+            all.extend(beams);
+            all.extend(cols);
+            a.cuts = all.join(",");
+            if a != old {
+                todo.push((i, a));
+            }
+        }
+    }
+    for (i, a) in todo {
+        set(d, i, None, ElementData::AirDuct(a), &mut out);
+    }
+    out
+}
+
 /// `Wiring.FillProblem`: over 35% of the tube
 fn fill_problem(c: &ConduitData) -> String {
     const MAX_FILL: f64 = 35.0;
@@ -807,10 +972,11 @@ mod tests {
             v.push(std::path::PathBuf::from(h).join(".config/sumi-designer/base/base.designer-proj"));
         }
         v.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/hotel016-v48.designer-proj"));
+        v.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/air.designer-proj"));
         v.into_iter().filter(|p| p.exists()).collect()
     }
 
-    /// A file Gambas synced opens with its boxes, fixtures, ducts and conduits as Gambas left them: places,
+    /// A file Gambas synced opens with its boxes, fixtures, ducts, conduits and air ducts as Gambas left them: places,
     /// signatures, problems.
     #[test]
     fn opening_keeps_the_installations() {
@@ -820,7 +986,7 @@ mod tests {
             let d = Doc::from_project(p);
             let mut bad = Vec::new();
             for (a, b) in d.entities().iter().zip(&before) {
-                if !matches!(a.entity.as_str(), "ELECBOX" | "PLUMBFIX" | "DUCT" | "CONDUIT") {
+                if !matches!(a.entity.as_str(), "ELECBOX" | "PLUMBFIX" | "DUCT" | "CONDUIT" | "AIRDUCT") {
                     continue;
                 }
                 let same_pts = a.pts.len() == b.pts.len() && a.pts.iter().zip(&b.pts).all(|(x, y)| (x - y).abs() < 1e-9);

@@ -207,7 +207,7 @@ impl Doc {
         // the members and nodes that followed what changed
         let followed = crate::structure::sync(self);
         // the installations follow their hosts: only when a host or an installation changed
-        let hosts = |g: &str| matches!(g, "WALL" | "SLAB" | "BEAM" | "COLUMN" | "ELECBOX" | "PLUMBFIX" | "CONDUIT" | "DUCT");
+        let hosts = |g: &str| matches!(g, "WALL" | "SLAB" | "BEAM" | "COLUMN" | "ELECBOX" | "PLUMBFIX" | "CONDUIT" | "DUCT" | "AIRDUCT");
         let ents = &self.project.models[self.model].entities;
         let touched = which.iter().chain(&followed).any(|&i| ents.get(i).is_none_or(|e| hosts(&e.entity)));
         let installed = if touched { crate::installs::sync(self) } else { Vec::new() };
@@ -223,7 +223,15 @@ impl Doc {
                 || self.by_entity.get(i).copied().flatten().is_some_and(|k| structural(&self.items[k].gender))
         });
         let mut which = which.to_vec();
-        if touched_structure {
+        // what cuts walls and slabs (ducts, air ducts, stairs, lifts): their holes follow
+        let cutter = |g: &str| matches!(g, "DUCT" | "AIRDUCT" | "STAIR" | "LIFT");
+        let touched_holes = which.iter().any(|&i| {
+            ents.get(i).is_some_and(|e| cutter(&e.entity)) || self.by_entity.get(i).copied().flatten().is_some_and(|k| cutter(&self.items[k].gender))
+        });
+        if touched_holes {
+            which.extend(ents.iter().enumerate().filter(|(_, e)| e.entity == "SLAB").map(|(i, _)| i));
+        }
+        if touched_structure || touched_holes {
             which.extend(
                 ents.iter()
                     .enumerate()
