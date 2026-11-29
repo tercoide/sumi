@@ -179,6 +179,8 @@ struct Target {
     depth: wgpu::TextureView,
     /// What is shown: the scene with its ambient occlusion
     out: wgpu::TextureView,
+    /// Its texture, to read the image back (snapshots)
+    out_tex: wgpu::Texture,
     /// The occlusion before it is blurred
     ao_tex: wgpu::TextureView,
     ao_group: wgpu::BindGroup,
@@ -704,6 +706,18 @@ impl Renderer {
             return;
         }
         let device = &rs.device;
+        let texture = |format, samples, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("view"),
+                size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
         let tex = |format, samples, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -725,7 +739,8 @@ impl Renderer {
         let msaa = tex(COLOR, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
         let resolve = tex(COLOR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
         let depth = tex(DEPTH, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
-        let out = tex(COLOR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+        let out_tex = texture(COLOR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC);
+        let out = out_tex.create_view(&Default::default());
         let ao_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ao"),
             layout: &self.ao_layout,
@@ -746,7 +761,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&ao_tex) },
             ],
         });
-        let target = Target { size, msaa, resolve, depth, out, ao_tex, ao_group, comp_group };
+        let target = Target { size, msaa, resolve, depth, out, out_tex, ao_tex, ao_group, comp_group };
         let mut r = rs.renderer.write();
         match self.texture {
             Some(id) => r.update_egui_texture_from_wgpu_texture(
@@ -764,6 +779,48 @@ impl Renderer {
             }
         }
         self.target = Some(target);
+    }
+
+    /// The last image drawn, read back from the GPU: width, height and RGBA rows top down (BCF snapshots).
+    pub fn read_image(&self, rs: &egui_wgpu::RenderState) -> Option<(u32, u32, Vec<u8>)> {
+        let t = self.target.as_ref()?;
+        let [w, h] = t.size;
+        let row = (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let buf = rs.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("read"),
+            size: (row * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = rs.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("read") });
+        enc.copy_texture_to_buffer(
+            t.out_tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        rs.queue.submit([enc.finish()]);
+        let slice = buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        rs.device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+        rx.recv().ok()?.ok()?;
+        let data = slice.get_mapped_range().ok()?;
+        let mut px = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h as usize {
+            px.extend_from_slice(&data[y * row as usize..y * row as usize + w as usize * 4]);
+        }
+        drop(data);
+        buf.unmap();
+        // opaque: the composite may leave alpha below 1
+        for a in px.iter_mut().skip(3).step_by(4) {
+            *a = 255;
+        }
+        Some((w, h, px))
     }
 
     /// Draws the view: `u` for the scene, then the selection and the hovered element with their tints.

@@ -1414,6 +1414,8 @@ impl App {
                     );
                 }
             }
+            let ctx = ui.ctx().clone();
+            self.bcf_step(rs, &ctx);
         }
         self.overlay(ui);
         if self.inspector && self.tool == Tool::Select && !resp.dragged() {

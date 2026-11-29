@@ -298,7 +298,8 @@ fn xyz(tag: &str, p: [f64; 3]) -> String {
 }
 
 /// Writes the issues as a BCF 2.1 `.bcfzip`.
-pub fn export_bcf(path: &Path, project: &str, issues: &[&Issue]) -> std::io::Result<()> {
+/// `shots`: each issue's snapshot (PNG) by its guid, written beside its viewpoint.
+pub fn export_bcf(path: &Path, project: &str, issues: &[&Issue], shots: &HashMap<String, Vec<u8>>) -> std::io::Result<()> {
     let f = std::fs::File::create(path)?;
     let mut z = zip::ZipWriter::new(f);
     let opt = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -349,7 +350,15 @@ pub fn export_bcf(path: &Path, project: &str, issues: &[&Issue]) -> std::io::Res
                 xml(&c.text)
             );
         }
-        m += &format!("  <Viewpoints Guid=\"{vp}\">\n    <Viewpoint>viewpoint.bcfv</Viewpoint>\n  </Viewpoints>\n</Markup>\n");
+        let shot = shots.get(&i.guid);
+        m += &format!(
+            "  <Viewpoints Guid=\"{vp}\">\n    <Viewpoint>viewpoint.bcfv</Viewpoint>\n{}  </Viewpoints>\n</Markup>\n",
+            if shot.is_some() { "    <Snapshot>snapshot.png</Snapshot>\n" } else { "" }
+        );
+        if let Some(png) = shot {
+            z.start_file(format!("{}/snapshot.png", i.guid), zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).map_err(err)?;
+            z.write_all(png)?;
+        }
         z.start_file(format!("{}/markup.bcf", i.guid), opt).map_err(err)?;
         z.write_all(m.as_bytes())?;
         // the viewpoint: the camera on it, its elements selected
@@ -397,6 +406,29 @@ pub struct IssuesUi {
     pub show_closed: bool,
     pub comment: String,
     pub last: String,
+    /// An export taking each issue's snapshot, one issue every few frames
+    pub job: Option<BcfJob>,
+}
+
+/// An export in course: the file, the issues (indices in the design's list) and the snapshots taken.
+pub struct BcfJob {
+    path: std::path::PathBuf,
+    name: String,
+    ks: Vec<usize>,
+    next: usize,
+    /// Frames left before the shown issue is read back (its meshes go up and are drawn first)
+    wait: u8,
+    shots: HashMap<String, Vec<u8>>,
+}
+
+/// The frames an issue's view gets before its image is taken
+const SHOT_WAIT: u8 = 3;
+
+fn png(w: u32, h: u32, px: Vec<u8>) -> Option<Vec<u8>> {
+    let img = image::RgbaImage::from_raw(w, h, px)?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
 }
 
 impl App {
@@ -585,11 +617,65 @@ impl App {
         if let Some(dir) = d.path.as_ref().and_then(|p| p.parent()) {
             dlg = dlg.set_directory(dir);
         }
-        let Some(path) = dlg.save_file() else { return };
-        self.issues_ui.last = match export_bcf(&path, &name, &list) {
-            Ok(()) => tf("{0} issues written to {1}", &[&list.len().to_string(), &path.display().to_string()]),
-            Err(e) => tf("Could not write {0}: {1}", &[&path.display().to_string(), &e.to_string()]),
+        // SUMI_BCF_OUT: the file, without the dialog (testing under Xvfb)
+        let path = match std::env::var_os("SUMI_BCF_OUT") {
+            Some(p) => std::path::PathBuf::from(p),
+            None => {
+                let Some(p) = dlg.save_file() else { return };
+                p
+            }
         };
+        let ks: Vec<usize> = issues.iter().enumerate().filter(|(_, i)| self.issues_ui.show_closed || i.status != "Closed").map(|(k, _)| k).collect();
+        if ks.is_empty() {
+            self.issues_ui.last = match export_bcf(&path, &name, &list, &HashMap::new()) {
+                Ok(()) => tf("{0} issues written to {1}", &[&0, &path.display().to_string()]),
+                Err(e) => tf("Could not write {0}: {1}", &[&path.display().to_string(), &e.to_string()]),
+            };
+            return;
+        }
+        // each issue is shown in turn and its image taken (bcf_step, after the view is drawn)
+        let first = ks[0];
+        self.issues_ui.job = Some(BcfJob { path, name, ks, next: 0, wait: SHOT_WAIT, shots: HashMap::new() });
+        self.open_issue(first);
+    }
+
+    /// One step of an export with snapshots, after the 3D view is drawn: when the shown issue has had its frames,
+    /// its image is read back, and the next one is shown; after the last, the file is written.
+    pub(crate) fn bcf_step(&mut self, rs: &egui_wgpu::RenderState, ctx: &egui::Context) {
+        let Some(job) = &mut self.issues_ui.job else { return };
+        ctx.request_repaint();
+        self.hover = None;
+        if job.wait > 0 {
+            job.wait -= 1;
+            return;
+        }
+        let Some(d) = &self.doc else {
+            self.issues_ui.job = None;
+            return;
+        };
+        let issues = of(&d.project);
+        let k = job.ks[job.next];
+        if let (Some(i), Some((w, h, px))) = (issues.get(k), self.renderer.as_ref().and_then(|r| r.read_image(rs))) {
+            if let Some(p) = png(w, h, px) {
+                job.shots.insert(i.guid.clone(), p);
+            }
+        }
+        job.next += 1;
+        self.status = tf("Taking the issues' snapshots: {0} of {1}", &[&job.next.to_string(), &job.ks.len().to_string()]);
+        if job.next < job.ks.len() {
+            job.wait = SHOT_WAIT;
+            let k = job.ks[job.next];
+            self.open_issue(k);
+            return;
+        }
+        let job = self.issues_ui.job.take().unwrap();
+        let list: Vec<&Issue> = job.ks.iter().filter_map(|&k| issues.get(k)).collect();
+        self.issues_ui.last = match export_bcf(&job.path, &job.name, &list, &job.shots) {
+            Ok(()) => tf("{0} issues written to {1}, with their snapshots", &[&list.len().to_string(), &job.path.display().to_string()]),
+            Err(e) => tf("Could not write {0}: {1}", &[&job.path.display().to_string(), &e.to_string()]),
+        };
+        self.status = self.issues_ui.last.clone();
+        self.main_tab = super::shell::MAIN_TABS.iter().position(|t| *t == "Issues").unwrap_or(0);
     }
 }
 
@@ -627,7 +713,7 @@ mod tests {
         let n: usize = issues.iter().map(|i| i.components.len() - 1).sum();
         assert!(n <= cs.len());
         let out = std::env::var("SUMI_BCF_OUT").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir().join(format!("sumi-test-{}.bcfzip", std::process::id())));
-        export_bcf(&out, "base", &issues.iter().collect::<Vec<_>>()).unwrap();
+        export_bcf(&out, "base", &issues.iter().collect::<Vec<_>>(), &HashMap::new()).unwrap();
         let mut z = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
         assert_eq!(z.len(), 2 + 2 * issues.len());
         let mut markup = String::new();

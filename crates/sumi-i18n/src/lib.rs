@@ -655,6 +655,11 @@ static ES: &[(&str, &str)] = &[
     ("Usual", "Usual"),
     ("Click the fixture or duct the pipe starts from", "Haga clic en el artefacto o pleno donde empieza la cañería"),
     ("Click the fixture or duct where it ends (Esc ends)", "Haga clic en el artefacto o pleno donde termina (Esc termina)"),
+    ("diameter", "diámetro"),
+    ("from", "de"),
+    ("to", "a"),
+    ("Taking the issues' snapshots: {0} of {1}", "Tomando las imágenes de las observaciones: {0} de {1}"),
+    ("{0} issues written to {1}, with their snapshots", "{0} observaciones escritas en {1}, con sus imágenes"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),
