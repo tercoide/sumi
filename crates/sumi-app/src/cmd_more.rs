@@ -20,6 +20,8 @@ impl App {
         Some(match name {
             "PAINT" => self.m_paint(args),
             "PLANE" => self.m_plane(args),
+            "PUSHPULL" => self.m_pushpull(args),
+            "DIVIDE" | "BREAK" => self.m_divide(name == "BREAK", args),
             "REVOLVE" | "SWEEP" => self.m_sweep(name, args),
             "LAYER" => self.m_layer(args),
             "SUPPORT" => self.m_support(args),
@@ -32,6 +34,206 @@ impl App {
             "GRILLAGE" => self.m_grillage(args),
             _ => return None,
         })
+    }
+
+    /// `PUSHPULL` (`DoPushPull`)
+    fn m_pushpull(&mut self, args: &Value) -> Value {
+        let d = self.doc.as_ref().unwrap();
+        let id = args["id"].as_str().map(String::from).or_else(|| args["ids"].get(0).and_then(Value::as_str).map(String::from))
+            .or_else(|| self.selection.first().and_then(|&i| d.entities().get(i)).map(|e| e.id.clone()));
+        let Some(id) = id else { return fail("PUSHPULL needs id (or a selected MESH)") };
+        let Some(i) = d.entities().iter().position(|e| e.id == id) else { return fail(format!("Unknown id {id}")) };
+        if d.entities()[i].entity != "MESH" {
+            return fail("PUSHPULL works on a MESH");
+        }
+        let (Some(at), Some(dist)) = (point_of(&args["at"]), args["distance"].as_f64()) else {
+            return fail("PUSHPULL needs at (a point on the face) and distance");
+        };
+        let (faces, looks) = mesh_of(&d.entities()[i]);
+        let Some(f) = sumi_geom::imprint::face_near(&faces, at) else { return fail("The mesh has no faces") };
+        let mut m = sumi_geom::imprint::Mesh::new(&faces, &looks);
+        if let Err(why) = m.push_pull(f, dist) {
+            return fail(why);
+        }
+        let n = self.save_mesh(i, &mut m);
+        let mut r = ok();
+        r["modified"] = json!([id]);
+        r["faces"] = json!(n);
+        r
+    }
+
+    /// Writes an edited mesh back into the entity at i, one undo step; its number of faces
+    fn save_mesh(&mut self, i: usize, m: &mut sumi_geom::imprint::Mesh) -> usize {
+        let d = self.doc.as_mut().unwrap();
+        let e = d.entities()[i].clone();
+        let x = mesh_with(&e, m);
+        let n = x.extra["faces"].as_array().map_or(0, |a| a.len());
+        let step = vec![crate::tools::Change::Set { at: i, old: Box::new(e), new: Box::new(x) }];
+        crate::tools::apply(d, &step);
+        self.history.push(step);
+        self.mark_all();
+        n
+    }
+
+    /// `DIVIDE`, `BREAK` (`DoDivideBreak`) on curves lying on mesh faces, one undo step
+    fn m_divide(&mut self, brk: bool, args: &Value) -> Value {
+        let d = self.doc.as_ref().unwrap();
+        let mut ids: Vec<String> = args["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        if ids.is_empty() {
+            ids = self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect();
+        }
+        if ids.is_empty() {
+            return fail("Give ids: the curves on the faces");
+        }
+        let through = args["through"].as_bool() == Some(true);
+        let keep = args["keep"].as_bool() == Some(true);
+        let side = point_of(&args["side"]);
+        if !args["at"].is_null() {
+            return self.cut_curves(brk, &ids, &args["at"]);
+        }
+        let (mut skipped, mut reasons) = (Vec::<String>::new(), Vec::<String>::new());
+        let k0 = self.history.len();
+        let (mut modified, mut deleted) = (Vec::<String>::new(), Vec::<String>::new());
+        for id in ids {
+            let d = self.doc.as_ref().unwrap();
+            let Some(ci) = d.entities().iter().position(|e| e.id == id) else { skipped.push(id.clone()); reasons.push(format!("Unknown id {id}")); continue };
+            let (curve, closed) = match curve_points(&d.entities()[ci]) {
+                Some(c) => c,
+                None => {
+                    skipped.push(id.clone());
+                    reasons.push(format!("A {} is not a curve", d.entities()[ci].entity));
+                    continue;
+                }
+            };
+            // the face is looked for again each time (an earlier curve may have changed the faces)
+            let meshes: Vec<(usize, Vec<Vec<DVec3>>)> = d.entities().iter().enumerate().filter(|(_, e)| e.entity == "MESH").map(|(i, e)| (i, mesh_of(e).0)).collect();
+            let Some((mi, f)) = sumi_geom::imprint::find_face(meshes.iter().map(|(i, f)| (*i, f.as_slice())), &curve, closed) else {
+                skipped.push(id.clone());
+                reasons.push(format!("The curve is not on a face of a mesh{}", if brk { "; give at (two points) to break it" } else { "; give at (a point) to cut it" }));
+                continue;
+            };
+            if brk && !closed && side.is_none() {
+                skipped.push(id.clone());
+                reasons.push("Breaking a face with a line needs side: a point on the piece to remove".into());
+                continue;
+            }
+            let (faces, looks) = mesh_of(&d.entities()[mi]);
+            let mut m = sumi_geom::imprint::Mesh::new(&faces, &looks);
+            let done = m.imprint(f, &curve, closed).and_then(|new| {
+                if !brk {
+                    return Ok(());
+                }
+                if closed {
+                    if through { m.through(new[1], new[0]) } else {
+                        m.remove(new[0]);
+                        Ok(())
+                    }
+                } else {
+                    match m.side_of(&new, side.unwrap()) {
+                        Some(k) => {
+                            m.remove(k);
+                            Ok(())
+                        }
+                        None => Err("side is not on either piece of the face".into()),
+                    }
+                }
+            });
+            if let Err(why) = done {
+                skipped.push(id.clone());
+                reasons.push(why);
+                continue;
+            }
+            let mid = d.entities()[mi].id.clone();
+            self.save_mesh(mi, &mut m);
+            if !modified.contains(&mid) {
+                modified.push(mid);
+            }
+            if !keep {
+                let r = self.cmd("DELETE", &json!({"ids": [id]}));
+                if r["ok"] == json!(true) {
+                    deleted.push(id);
+                }
+            }
+        }
+        if self.history.len() > k0 {
+            self.history.merge_from(k0);
+        }
+        let mut r = ok();
+        r["skipped"] = json!(skipped);
+        r["reasons"] = json!(reasons);
+        r["modified"] = json!(modified);
+        r["deleted"] = json!(deleted);
+        if modified.is_empty() {
+            r["ok"] = json!(false);
+            r["error"] = json!(reasons.first().cloned().unwrap_or_default());
+        }
+        r
+    }
+
+    /// DIVIDE / BREAK with at: free LINEs and POLYLINEs cut at a point, or with what is between two points removed
+    fn cut_curves(&mut self, brk: bool, ids: &[String], at: &Value) -> Value {
+        let pts: Vec<DVec3> = at.as_array().map(|a| a.iter().flat_map(|v| v.as_array().map(|q| q.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| v.as_f64().into_iter().collect::<Vec<_>>())).collect::<Vec<_>>()).unwrap_or_default().chunks_exact(3).map(|c| DVec3::new(c[0], c[1], c[2])).collect();
+        if pts.len() < if brk { 2 } else { 1 } {
+            return fail(if brk { "at must be two points" } else { "at must be a point [x, y, z]" });
+        }
+        let d = self.doc.as_mut().unwrap();
+        let (mut step, mut new) = (Vec::new(), Vec::new());
+        let (mut modified, mut skipped, mut reasons) = (Vec::<String>::new(), Vec::<String>::new(), Vec::<String>::new());
+        for id in ids {
+            let Some(i) = d.entities().iter().position(|e| &e.id == id) else { continue };
+            let e = d.entities()[i].clone();
+            let closed = matches!(e.drawing(), Some(sumi_file::drawing::Drawing::Polyline { closed: true })) && e.pts.len() > 6;
+            let chain: Vec<DVec3> = e.points().map(DVec3::from).collect();
+            if !matches!(e.entity.as_str(), "LINE" | "POLYLINE") || chain.len() < 2 {
+                skipped.push(id.clone());
+                reasons.push(format!("A {} can't be {}", e.entity, if brk { "broken" } else { "divided" }));
+                continue;
+            }
+            let cut = if brk { sumi_geom::curvecut::break_between(&chain, closed, pts[0], pts[1]) } else { sumi_geom::curvecut::divide_at(&chain, closed, pts[0]) };
+            let (a1, a2) = match cut {
+                Ok(x) => x,
+                Err(why) => {
+                    skipped.push(id.clone());
+                    reasons.push(why);
+                    continue;
+                }
+            };
+            let set = |x: &mut sumi_file::Entity, a: &[DVec3]| {
+                let a: Vec<DVec3> = if x.entity == "LINE" { vec![a[0], a[a.len() - 1]] } else { a.to_vec() };
+                x.pts = a.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
+                if x.entity == "POLYLINE" {
+                    x.set_drawing(&sumi_file::drawing::Drawing::Polyline { closed: false });
+                }
+            };
+            let mut x = e.clone();
+            set(&mut x, &a1);
+            step.push(crate::tools::Change::Set { at: i, old: Box::new(e.clone()), new: Box::new(x.clone()) });
+            modified.push(id.clone());
+            if let Some(a2) = a2 {
+                let mut y = x.clone();
+                y.id = d.new_id();
+                set(&mut y, &a2);
+                new.push(y);
+            }
+        }
+        if step.is_empty() {
+            return fail(reasons.first().cloned().unwrap_or_else(|| "Nothing to cut".into()));
+        }
+        let k0 = self.history.len();
+        crate::tools::apply(d, &step);
+        self.history.push(step);
+        let created: Vec<String> = new.iter().map(|e| e.id.clone()).collect();
+        if !new.is_empty() {
+            crate::tools::append(d, &mut self.history, new);
+        }
+        self.history.merge_from(k0);
+        self.mark_all();
+        let mut r = ok();
+        r["modified"] = json!(modified);
+        r["created"] = json!(created);
+        r["skipped"] = json!(skipped);
+        r["reasons"] = json!(reasons);
+        r
     }
 
     /// `PLANE` (`DoPlane`)
@@ -850,6 +1052,54 @@ mod tests {
     }
 }
 
+/// A point given as [x, y, z] or [[x, y, z]]
+fn point_of(v: &Value) -> Option<DVec3> {
+    let a: Vec<f64> = v.as_array()?.iter().flat_map(|v| v.as_array().map(|q| q.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| v.as_f64().into_iter().collect::<Vec<_>>())).collect();
+    (a.len() >= 3).then(|| DVec3::new(a[0], a[1], a[2]))
+}
+
+/// A MESH's faces and each face's look (finish, texture)
+fn mesh_of(e: &sumi_file::Entity) -> (Vec<Vec<DVec3>>, Vec<sumi_geom::imprint::Look>) {
+    let faces: Vec<Vec<DVec3>> = e.extra.get("faces").and_then(Value::as_array).map(|a| a.iter().map(|f| f.as_array().map(|q| q.iter().filter_map(Value::as_f64).collect::<Vec<_>>()).unwrap_or_default().chunks_exact(3).map(|c| DVec3::new(c[0], c[1], c[2])).collect()).collect()).unwrap_or_default();
+    let name = |k: &str, i: usize| e.extra.get(k).and_then(|a| a.get(i)).and_then(Value::as_str).unwrap_or("").to_string();
+    let looks = (0..faces.len()).map(|i| (name("face_finishes", i), name("face_textures", i))).collect();
+    (faces, looks)
+}
+
+/// The entity with the mesh's faces and looks
+fn mesh_with(e: &sumi_file::Entity, m: &mut sumi_geom::imprint::Mesh) -> sumi_file::Entity {
+    let (faces, looks) = m.faces();
+    let mut x = e.clone();
+    x.extra.insert("faces".into(), json!(faces.iter().map(|f| f.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>()).collect::<Vec<_>>()));
+    for (k, pick) in [("face_finishes", 0), ("face_textures", 1)] {
+        let names: Vec<String> = looks.iter().map(|l| if pick == 0 { l.0.clone() } else { l.1.clone() }).collect();
+        if names.iter().any(|s| !s.is_empty()) {
+            x.extra.insert(k.into(), json!(names));
+        } else {
+            x.extra.remove(k);
+        }
+    }
+    x
+}
+
+/// A curve's points (a LINE, or a POLYLINE, or what becomes one) and whether it is closed (`CurvePoints`)
+fn curve_points(e: &sumi_file::Entity) -> Option<(Vec<DVec3>, bool)> {
+    if e.entity == "LINE" {
+        let p: Vec<DVec3> = e.points().take(2).map(DVec3::from).collect();
+        return (p.len() == 2).then_some((p, false));
+    }
+    let (mut a, mut closed) = sumi_geom::sweep::profile_points(e).ok()?;
+    if e.entity == "SPLINE" {
+        return None;
+    }
+    closed = closed && a.len() > 2;
+    if a.len() > 3 && (a[0] - a[a.len() - 1]).length() < 1e-4 {
+        a.pop();
+        closed = true;
+    }
+    Some((a, closed))
+}
+
 /// How far a point is from a flat face: to its plane when it falls inside, else to its nearest edge (`FaceNear`)
 fn face_distance(f: &[DVec3], p: DVec3) -> f64 {
     if f.len() < 3 {
@@ -916,5 +1166,83 @@ mod sweep_tests {
                 assert!(x.iter().zip(y).all(|(u, v)| (u - v).abs() < 0.005), "{t}: {x:?} / {y:?}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod imprint_tests {
+    use super::*;
+
+    /// PUSHPULL, DIVIDE and BREAK through make the faces Gambas makes (within 5 mm)
+    #[test]
+    fn imprint_as_gambas() {
+        let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/imprint-gambas.designer-proj");
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
+        eprintln!("imprint: comparing with {}", g.display());
+        let mut app = App::test_with(crate::doc::Doc::from_project(p));
+        let r = app.cmd("ADD", &json!({"entities": [
+            {"entity": "PARALLELEPIPED", "pts": [60,0,0, 62,0,0, 62,0,2, 60,0,2]},
+            {"entity": "POLYLINE", "pts": [60.5,1.5,0.5, 61.5,1.5,0.5, 61.5,1.5,1.5, 60.5,1.5,1.5], "props": {"closed": true}},
+            {"entity": "LINE", "pts": [60,0.4,2, 62,0.4,2]},
+            {"entity": "PARALLELEPIPED", "pts": [70,0,0, 72,0,0, 72,0,2, 70,0,2]},
+            {"entity": "CIRCLE", "pts": [71,1,1], "props": {"radius": 0.3}}]}));
+        let id: Vec<String> = r["created"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        for (cmd, a) in [
+            ("PUSHPULL", json!({"id": id[0], "at": [61,1,1], "distance": 0.5})),
+            ("DIVIDE", json!({"ids": [id[1]]})),
+            ("PUSHPULL", json!({"id": id[0], "at": [61,1.5,1], "distance": 0.3})),
+            ("DIVIDE", json!({"ids": [id[2]]})),
+            ("BREAK", json!({"ids": [id[4]], "through": true})),
+        ] {
+            let r = app.cmd(cmd, &a);
+            assert_eq!(r["ok"], json!(true), "{cmd} {r}");
+        }
+        let faces = |e: &sumi_file::Entity| -> Vec<Vec<f64>> { e.extra["faces"].as_array().unwrap().iter().map(|f| f.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect()).collect() };
+        for (m, t) in [(&id[0], "41AB"), (&id[3], "41B6")] {
+            let a = app.doc_ref().entities().iter().find(|e| &e.id == m).unwrap();
+            let b = gp.models[0].entities.iter().find(|e| e.id == t).unwrap();
+            let (fa, fb) = (faces(a), faces(b));
+            assert_eq!(fa.iter().map(|f| f.len() / 3).collect::<Vec<_>>(), fb.iter().map(|f| f.len() / 3).collect::<Vec<_>>(), "{t}");
+            for (x, y) in fa.iter().zip(&fb) {
+                assert!(x.iter().zip(y).all(|(u, v)| (u - v).abs() < 0.005), "{t}: {x:?} / {y:?}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod cut_tests {
+    use super::*;
+
+    /// DIVIDE and BREAK with at cut free curves as Gambas does
+    #[test]
+    fn cuts_as_gambas() {
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let Ok((p, _)) = sumi_file::load(&f) else { return };
+        let mut app = App::test_with(crate::doc::Doc::from_project(p));
+        let r = app.cmd("ADD", &json!({"entities": [
+            {"entity": "POLYLINE", "pts": [80,0,0, 82,0,0, 82,0,2]},
+            {"entity": "LINE", "pts": [80,0,5, 84,0,5]},
+            {"entity": "POLYLINE", "pts": [80,0,10, 81,0,10, 81,0,11, 80,0,11], "props": {"closed": true}},
+            {"entity": "POLYLINE", "pts": [90,0,10, 91,0,10, 91,0,11, 90,0,11], "props": {"closed": true}}]}));
+        let id: Vec<String> = r["created"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        let a = app.cmd("DIVIDE", &json!({"ids": [id[0]], "at": [82.0, 0, 1.0]}));
+        let b = app.cmd("BREAK", &json!({"ids": [id[1]], "at": [[81, 0, 5], [82.5, 0, 5]]}));
+        app.cmd("DIVIDE", &json!({"ids": [id[2]], "at": [80.5, 0, 10]}));
+        app.cmd("BREAK", &json!({"ids": [id[3]], "at": [[90.5, 0, 10], [91, 0, 10.5]]}));
+        fn pts_of(app: &App, i: &str) -> Vec<f64> {
+            app.doc_ref().entities().iter().find(|e| e.id == i).unwrap().pts.clone()
+        }
+        let pts = |i: &str| pts_of(&app, i);
+        assert_eq!(pts(&id[0]), vec![80.0, 0.0, 0.0, 82.0, 0.0, 0.0, 82.0, 0.0, 1.0]);
+        assert_eq!(pts(a["created"][0].as_str().unwrap()), vec![82.0, 0.0, 1.0, 82.0, 0.0, 2.0]);
+        assert_eq!(pts(&id[1]), vec![80.0, 0.0, 5.0, 81.0, 0.0, 5.0]);
+        assert_eq!(pts(b["created"][0].as_str().unwrap()), vec![82.5, 0.0, 5.0, 84.0, 0.0, 5.0]);
+        assert_eq!(pts(&id[2]), vec![80.5, 0.0, 10.0, 81.0, 0.0, 10.0, 81.0, 0.0, 11.0, 80.0, 0.0, 11.0, 80.0, 0.0, 10.0, 80.5, 0.0, 10.0]);
+        assert_eq!(pts(&id[3]), vec![91.0, 0.0, 10.5, 91.0, 0.0, 11.0, 90.0, 0.0, 11.0, 90.0, 0.0, 10.0, 90.5, 0.0, 10.0]);
+        // one undo step each: undoing the last restores the closed square
+        app.cmd("UNDO", &json!({}));
+        assert_eq!(pts_of(&app, &id[3]).len(), 12);
     }
 }

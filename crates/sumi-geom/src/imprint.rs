@@ -1,0 +1,685 @@
+//! Curves imprinted on the faces of a MESH, and push/pull (`MeshImprint`).
+//!
+//! A closed curve inside a face leaves the face inside it and the ring around, split in two by two bridges from
+//! vertices of the face, so neighbour faces gain no points on their edges and the mesh stays closed. An open curve
+//! from edge to edge splits the face in two; its ends are added to the neighbour face of each edge they touch, so
+//! there are no T joints. Break removes a piece: the inside (closed), or one side of the line; through, the same
+//! curve is imprinted on the parallel face on the other side, both insides go and the hole gets its walls.
+//! Push/pull moves a face along its outward normal: if every face touching its vertices is square to it (a box's
+//! top) they stretch, else it comes out with new walls (or goes in as a pocket).
+//!
+//! The faces keep their look (finish and texture, by index); new faces take the look of the face they came from.
+
+use glam::{DVec2, DVec3};
+use std::collections::HashMap;
+
+/// A point closer than this to a face is on it, m
+const TOL: f64 = 1e-4;
+
+/// A face's look: its finish and texture names ("" = none)
+pub type Look = (String, String);
+
+pub struct Mesh {
+    pos: Vec<DVec3>,
+    keys: HashMap<(i64, i64, i64), usize>,
+    pub idx: Vec<Vec<usize>>,
+    looks: Vec<Look>,
+    dead: Vec<bool>,
+    last_curve: Vec<usize>,
+}
+
+fn key(p: DVec3) -> (i64, i64, i64) {
+    ((p.x * 1e5).round() as i64, (p.y * 1e5).round() as i64, (p.z * 1e5).round() as i64)
+}
+
+/// The local axes of a normal (`puntos.EjesLocales`): x = Y x n (or +X when n is vertical), y = n x x
+pub fn axes(n: DVec3) -> (DVec3, DVec3) {
+    let n = n.normalize();
+    let x = DVec3::new(n.z, 0.0, -n.x);
+    let x = if x.length() < 1e-9 { DVec3::X } else { x.normalize() };
+    (x, n.cross(x))
+}
+
+/// Whether a point is inside a 2D contour (`Earcut.PointInContour`, even-odd)
+pub fn point_in(c: &[DVec2], p: DVec2) -> bool {
+    let mut inside = false;
+    let mut j = c.len() - 1;
+    for i in 0..c.len() {
+        if (c[i].y > p.y) != (c[j].y > p.y) && p.x < (c[j].x - c[i].x) * (p.y - c[i].y) / (c[j].y - c[i].y) + c[i].x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+fn area2(c: &[DVec2]) -> f64 {
+    let mut a = 0.0;
+    for i in 0..c.len() {
+        let (p, q) = (c[i], c[(i + 1) % c.len()]);
+        a += (q.x - p.x) * (q.y + p.y);
+    }
+    a
+}
+
+fn newell(p: &[DVec3]) -> DVec3 {
+    let mut n = DVec3::ZERO;
+    for i in 0..p.len() {
+        let (a, b) = (p[i], p[(i + 1) % p.len()]);
+        n += DVec3::new((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y));
+    }
+    n
+}
+
+fn border_distance(f: &[DVec2], p: DVec2) -> f64 {
+    let mut best = f64::MAX;
+    for i in 0..f.len() {
+        let (a, b) = (f[i], f[(i + 1) % f.len()]);
+        let l2 = (b - a).length_squared();
+        if l2 < 1e-24 {
+            continue;
+        }
+        let t = ((p - a).dot(b - a) / l2).clamp(0.0, 1.0);
+        best = best.min((p - a - (b - a) * t).length());
+    }
+    best
+}
+
+/// Whether segments ab and cd cross (touching at an end doesn't count)
+fn cross2(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> bool {
+    let d1 = (d.x - c.x) * (a.y - c.y) - (d.y - c.y) * (a.x - c.x);
+    let d2 = (d.x - c.x) * (b.y - c.y) - (d.y - c.y) * (b.x - c.x);
+    let d3 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let d4 = (b.x - a.x) * (d.y - a.y) - (b.y - a.y) * (d.x - a.x);
+    ((d1 > 1e-15 && d2 < -1e-15) || (d1 < -1e-15 && d2 > 1e-15)) && ((d3 > 1e-15 && d4 < -1e-15) || (d3 < -1e-15 && d4 > 1e-15))
+}
+
+fn ang180(mut a: f64) -> f64 {
+    let pi = std::f64::consts::PI;
+    while a > pi {
+        a -= 2.0 * pi;
+    }
+    while a < -pi {
+        a += 2.0 * pi;
+    }
+    a
+}
+
+/// Whether a curve lies on a face (its points): in its plane and inside (closed), or from edge to edge (open)
+pub fn curve_on_face(face: &[DVec3], curve: &[DVec3], closed: bool) -> bool {
+    if face.len() < 3 || curve.len() < 2 {
+        return false;
+    }
+    let Some(n) = newell(face).try_normalize() else { return false };
+    if curve.iter().any(|p| (*p - face[0]).dot(n).abs() > TOL) {
+        return false;
+    }
+    let (ax, ay) = axes(n);
+    let f2: Vec<DVec2> = face.iter().map(|p| DVec2::new(p.dot(ax), p.dot(ay))).collect();
+    for (i, p) in curve.iter().enumerate() {
+        let q = DVec2::new(p.dot(ax), p.dot(ay));
+        if !closed && (i == 0 || i == curve.len() - 1) {
+            if border_distance(&f2, q) > TOL {
+                return false;
+            }
+        } else if !point_in(&f2, q) || border_distance(&f2, q) <= TOL {
+            return false;
+        }
+    }
+    true
+}
+
+/// How far a point is from a flat face: to its plane when it falls inside, else to its nearest edge (`FaceNear`)
+pub fn face_distance(f: &[DVec3], p: DVec3) -> f64 {
+    if f.len() < 3 {
+        return f64::MAX;
+    }
+    let n = newell(f).normalize_or_zero();
+    let q = p - n * (p - f[0]).dot(n);
+    let side = |s: f64| (0..f.len()).all(|k| (f[(k + 1) % f.len()] - f[k]).cross(q - f[k]).dot(n) * s >= -1e-9);
+    if side(1.0) || side(-1.0) {
+        return (p - q).length();
+    }
+    (0..f.len())
+        .map(|k| {
+            let (a, b) = (f[k], f[(k + 1) % f.len()]);
+            let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-18)).clamp(0.0, 1.0);
+            (p - (a + (b - a) * t)).length()
+        })
+        .fold(f64::MAX, f64::min)
+}
+
+/// The index of the face nearest a point, if any
+pub fn face_near(faces: &[Vec<DVec3>], p: DVec3) -> Option<usize> {
+    (0..faces.len()).min_by(|a, b| face_distance(&faces[*a], p).total_cmp(&face_distance(&faces[*b], p)))
+}
+
+impl Mesh {
+    /// The mesh of these faces (`Begin`): vertices welded at 0.01 mm
+    pub fn new(faces: &[Vec<DVec3>], looks: &[Look]) -> Mesh {
+        let mut m = Mesh { pos: Vec::new(), keys: HashMap::new(), idx: Vec::new(), looks: Vec::new(), dead: Vec::new(), last_curve: Vec::new() };
+        for (i, f) in faces.iter().enumerate() {
+            let mut ix: Vec<usize> = Vec::new();
+            for p in f {
+                let k = m.add_pos(*p);
+                if ix.last() != Some(&k) {
+                    ix.push(k);
+                }
+            }
+            while ix.len() > 1 && ix.last() == ix.first() {
+                ix.pop();
+            }
+            // a degenerate face stays (not to shift the faces' indices)
+            m.dead.push(ix.len() < 3);
+            m.idx.push(ix);
+            m.looks.push(looks.get(i).cloned().unwrap_or_default());
+        }
+        m
+    }
+
+    fn add_pos(&mut self, p: DVec3) -> usize {
+        let k = key(p);
+        if let Some(&i) = self.keys.get(&k) {
+            return i;
+        }
+        self.pos.push(p);
+        self.keys.insert(k, self.pos.len() - 1);
+        self.pos.len() - 1
+    }
+
+    fn rebuild_keys(&mut self) {
+        self.keys = self.pos.iter().enumerate().map(|(i, p)| (key(*p), i)).collect();
+    }
+
+    fn pts(&self, f: usize) -> Vec<DVec3> {
+        self.idx[f].iter().map(|&k| self.pos[k]).collect()
+    }
+
+    fn normal(&self, ix: &[usize]) -> Option<DVec3> {
+        let p: Vec<DVec3> = ix.iter().map(|&k| self.pos[k]).collect();
+        let n = newell(&p);
+        (n.length() >= 1e-12).then(|| n.normalize())
+    }
+
+    fn centroid(&self, ix: &[usize]) -> DVec3 {
+        ix.iter().fold(DVec3::ZERO, |a, &k| a + self.pos[k]) / ix.len() as f64
+    }
+
+    fn to2d(&self, ix: &[usize], ax: DVec3, ay: DVec3) -> Vec<DVec2> {
+        ix.iter().map(|&k| DVec2::new(self.pos[k].dot(ax), self.pos[k].dot(ay))).collect()
+    }
+
+    fn inside_face(&self, ix: &[usize], p: DVec3, n: DVec3) -> bool {
+        let (ax, ay) = axes(n);
+        point_in(&self.to2d(ix, ax, ay), DVec2::new(p.dot(ax), p.dot(ay)))
+    }
+
+    fn push_face(&mut self, ix: Vec<usize>, look: Look) {
+        self.idx.push(ix);
+        self.looks.push(look);
+        self.dead.push(false);
+    }
+
+    /// The faces left, oriented (outward when closed), with their looks (`Save`)
+    pub fn faces(&mut self) -> (Vec<Vec<DVec3>>, Vec<Look>) {
+        self.orient();
+        let mut f = Vec::new();
+        let mut l = Vec::new();
+        for i in 0..self.idx.len() {
+            if !self.dead[i] {
+                f.push(self.pts(i));
+                l.push(self.looks[i].clone());
+            }
+        }
+        (f, l)
+    }
+
+    pub fn remove(&mut self, f: usize) {
+        if f < self.dead.len() {
+            self.dead[f] = true;
+        }
+    }
+
+    /// Imprints a curve on a face: closed [inside, ring 1, ring 2], open [side 1, side 2] (side 1 on the left of
+    /// the curve seen from the face's normal)
+    pub fn imprint(&mut self, f: usize, curve: &[DVec3], closed: bool) -> Result<Vec<usize>, String> {
+        if f >= self.idx.len() || self.dead[f] {
+            return Err("No such face".into());
+        }
+        if closed { self.imprint_closed(f, curve) } else { self.imprint_open(f, curve) }
+    }
+
+    fn imprint_closed(&mut self, f: usize, curve: &[DVec3]) -> Result<Vec<usize>, String> {
+        let outer = self.idx[f].clone();
+        let n = self.normal(&outer).ok_or("The face has no area")?;
+        if !curve_on_face(&self.pts(f), curve, true) {
+            return Err("The closed curve must lie inside the face".into());
+        }
+        let mut cidx: Vec<usize> = Vec::new();
+        for p in curve {
+            let j = self.add_pos(*p);
+            if cidx.last() != Some(&j) {
+                cidx.push(j);
+            }
+        }
+        if cidx.len() > 1 && cidx.last() == cidx.first() {
+            cidx.pop();
+        }
+        if cidx.len() < 3 {
+            return Err("The curve is too small".into());
+        }
+        self.last_curve = cidx.clone();
+        let (ax, ay) = axes(n);
+        let o2 = self.to2d(&outer, ax, ay);
+        let mut inner = cidx;
+        let mut i2 = self.to2d(&inner, ax, ay);
+        // the inside turns as the face does
+        if area2(&i2).signum() != area2(&o2).signum() {
+            inner.reverse();
+            i2 = self.to2d(&inner, ax, ay);
+        }
+        let (no, ni) = (outer.len(), inner.len());
+        let visible = |io: usize, j: usize, other: Option<(usize, usize)>| -> bool {
+            let (a, b) = (o2[io], i2[j]);
+            for k in 0..no {
+                if k == io || (k + 1) % no == io {
+                    continue;
+                }
+                if cross2(a, b, o2[k], o2[(k + 1) % no]) {
+                    return false;
+                }
+            }
+            for k in 0..ni {
+                if k == j || (k + 1) % ni == j {
+                    continue;
+                }
+                if cross2(a, b, i2[k], i2[(k + 1) % ni]) {
+                    return false;
+                }
+            }
+            if point_in(&i2, (a + b) / 2.0) {
+                return false;
+            }
+            if let Some((io2, j2)) = other {
+                if cross2(a, b, o2[io2], i2[j2]) {
+                    return false;
+                }
+            }
+            true
+        };
+        // the first bridge: the shortest visible pair
+        let mut best = f64::MAX;
+        let (mut i1, mut k1) = (usize::MAX, 0);
+        for io in 0..no {
+            for j in 0..ni {
+                let d = (o2[io] - i2[j]).length_squared();
+                if d >= best || !visible(io, j, None) {
+                    continue;
+                }
+                best = d;
+                i1 = io;
+                k1 = j;
+            }
+        }
+        if i1 == usize::MAX {
+            return Err("The curve can't be joined to the face".into());
+        }
+        // the second: from the face's vertex most opposite, by angle around the curve's center
+        let c = i2.iter().fold(DVec2::ZERO, |a, p| a + *p) / ni as f64;
+        let ang1 = (o2[i1].y - c.y).atan2(o2[i1].x - c.x);
+        let mut order: Vec<(f64, usize)> = (0..no).filter(|&io| io != i1).map(|io| (-ang180((o2[io].y - c.y).atan2(o2[io].x - c.x) - ang1).abs(), io)).collect();
+        // a stable insertion sort, as Gambas' SortBy
+        for i in 1..order.len() {
+            let mut j = i;
+            while j > 0 && order[j - 1].0 > order[j].0 {
+                order.swap(j - 1, j);
+                j -= 1;
+            }
+        }
+        let (mut i2b, mut k2) = (usize::MAX, 0);
+        for &(_, io) in &order {
+            let mut best = f64::MAX;
+            for j in 0..ni {
+                if j == k1 {
+                    continue;
+                }
+                let d = (o2[io] - i2[j]).length_squared();
+                if d >= best || !visible(io, j, Some((i1, k1))) {
+                    continue;
+                }
+                best = d;
+                i2b = io;
+                k2 = j;
+            }
+            if i2b != usize::MAX {
+                break;
+            }
+        }
+        if i2b == usize::MAX {
+            return Err("The curve can't be joined to the face".into());
+        }
+        let ring = |from: usize, to: usize, kf: usize, kt: usize| -> Vec<usize> {
+            let mut a = Vec::new();
+            let mut j = from;
+            while j != to {
+                a.push(outer[j]);
+                j = (j + 1) % no;
+            }
+            a.push(outer[to]);
+            let mut j = kf;
+            while j != kt {
+                a.push(inner[j]);
+                j = (j + ni - 1) % ni;
+            }
+            a.push(inner[kt]);
+            a
+        };
+        let ra = ring(i1, i2b, k2, k1);
+        let rb = ring(i2b, i1, k1, k2);
+        let look = self.looks[f].clone();
+        self.idx[f] = inner;
+        self.push_face(ra, look.clone());
+        self.push_face(rb, look);
+        let l = self.idx.len();
+        Ok(vec![f, l - 2, l - 1])
+    }
+
+    fn imprint_open(&mut self, f: usize, curve: &[DVec3]) -> Result<Vec<usize>, String> {
+        if curve.len() < 2 {
+            return Err("The curve needs two points".into());
+        }
+        let across = "The line must go across the face, from edge to edge";
+        if !curve_on_face(&self.pts(f), curve, false) {
+            return Err(across.into());
+        }
+        let s = self.on_border(f, curve[0]).ok_or(across)?;
+        let t = self.on_border(f, curve[curve.len() - 1]).ok_or(across)?;
+        if s == t {
+            return Err(across.into());
+        }
+        let mut cv = vec![s];
+        for p in &curve[1..curve.len() - 1] {
+            let j = self.add_pos(*p);
+            if cv.last() != Some(&j) {
+                cv.push(j);
+            }
+        }
+        cv.push(t);
+        let face = self.idx[f].clone();
+        let n = face.len();
+        let js = face.iter().position(|&k| k == s).unwrap();
+        let jt = face.iter().position(|&k| k == t).unwrap();
+        if cv.len() == 2 && ((js + 1) % n == jt || (jt + 1) % n == js) {
+            return Err("The line runs along an edge of the face".into());
+        }
+        self.last_curve = cv.clone();
+        let mut a = Vec::new();
+        let mut j = js;
+        while j != jt {
+            a.push(face[j]);
+            j = (j + 1) % n;
+        }
+        a.extend(cv[1..].iter().rev());
+        let mut b = Vec::new();
+        let mut j = jt;
+        while j != js {
+            b.push(face[j]);
+            j = (j + 1) % n;
+        }
+        b.extend(&cv[..cv.len() - 1]);
+        if a.len() < 3 || b.len() < 3 {
+            return Err("The line does not split the face".into());
+        }
+        let look = self.looks[f].clone();
+        self.idx[f] = a;
+        self.push_face(b, look);
+        Ok(vec![f, self.idx.len() - 1])
+    }
+
+    /// The face's vertex where p is: one there, or a new one on the edge it falls on (added also to the other
+    /// faces sharing that edge)
+    fn on_border(&mut self, f: usize, p: DVec3) -> Option<usize> {
+        let face = self.idx[f].clone();
+        if let Some(&k) = face.iter().find(|&&k| (self.pos[k] - p).length() < TOL) {
+            return Some(k);
+        }
+        for j in 0..face.len() {
+            let (a, b) = (face[j], face[(j + 1) % face.len()]);
+            let (pa, pb) = (self.pos[a], self.pos[b]);
+            let ab = pb - pa;
+            let l2 = ab.length_squared();
+            if l2 < 1e-18 {
+                continue;
+            }
+            let t = (p - pa).dot(ab) / l2;
+            if t <= 0.0 || t >= 1.0 || (p - (pa + ab * t)).length() > TOL {
+                continue;
+            }
+            let k = self.add_pos(pa + ab * t);
+            for g in 0..self.idx.len() {
+                if self.dead[g] {
+                    continue;
+                }
+                let m = self.idx[g].len();
+                if let Some(jg) = (0..m).find(|&jg| {
+                    let (x, y) = (self.idx[g][jg], self.idx[g][(jg + 1) % m]);
+                    (x == a && y == b) || (x == b && y == a)
+                }) {
+                    self.idx[g].insert(jg + 1, k);
+                }
+            }
+            return Some(k);
+        }
+        None
+    }
+
+    /// The hole through: `inner` is the inside of a closed curve just imprinted on `f`
+    pub fn through(&mut self, f: usize, inner: usize) -> Result<(), String> {
+        let cf = self.last_curve.clone();
+        self.orient();
+        let n = self.normal(&self.idx[inner]).ok_or("The face has no area")?;
+        let c = self.centroid(&self.idx[inner]);
+        let (mut tbest, mut ibest) = (f64::MAX, usize::MAX);
+        for g in 0..self.idx.len() {
+            if self.dead[g] || g == inner {
+                continue;
+            }
+            let Some(ng) = self.normal(&self.idx[g]) else { continue };
+            if ng.dot(n).abs() < 0.9999 {
+                continue;
+            }
+            let t = (self.pos[self.idx[g][0]] - c).dot(ng) / (-n.dot(ng));
+            if t <= TOL || t >= tbest {
+                continue;
+            }
+            if !self.inside_face(&self.idx[g], c - n * t, ng) {
+                continue;
+            }
+            tbest = t;
+            ibest = g;
+        }
+        if ibest == usize::MAX {
+            return Err("There is no parallel face on the other side to go through".into());
+        }
+        let ng = self.normal(&self.idx[ibest]).unwrap();
+        let o = self.pos[self.idx[ibest][0]];
+        let proj: Vec<DVec3> = cf.iter().map(|&k| {
+            let p = self.pos[k];
+            let t = (p - o).dot(ng) / n.dot(ng);
+            p - n * t
+        }).collect();
+        if !curve_on_face(&self.pts(ibest), &proj, true) {
+            return Err("The hole does not fit in the face on the other side".into());
+        }
+        let new = self.imprint_closed(ibest, &proj)?;
+        let cg = self.last_curve.clone();
+        self.dead[inner] = true;
+        self.dead[new[0]] = true;
+        let look = self.looks[f].clone();
+        for k in 0..cf.len() {
+            let b = (k + 1) % cf.len();
+            self.push_face(vec![cf[k], cf[b], cg[b], cg[k]], look.clone());
+        }
+        Ok(())
+    }
+
+    /// Which of the sides of an open imprint holds p
+    pub fn side_of(&self, sides: &[usize], p: DVec3) -> Option<usize> {
+        sides.iter().copied().find(|&i| self.normal(&self.idx[i]).is_some_and(|n| self.inside_face(&self.idx[i], p, n)))
+    }
+
+    /// Push or pull a face d meters along its outward normal
+    pub fn push_pull(&mut self, f: usize, d: f64) -> Result<(), String> {
+        if d == 0.0 {
+            return Err("The distance must not be zero".into());
+        }
+        if f >= self.idx.len() || self.dead[f] {
+            return Err("No such face".into());
+        }
+        self.orient();
+        let face = self.idx[f].clone();
+        let n = self.normal(&face).ok_or("The face has no area")?;
+        let verts: std::collections::HashSet<usize> = face.iter().copied().collect();
+        let mut stretch = true;
+        let mut fmin = f64::MIN;
+        for g in 0..self.idx.len() {
+            if self.dead[g] || g == f || !self.idx[g].iter().any(|k| verts.contains(k)) {
+                continue;
+            }
+            match self.normal(&self.idx[g]) {
+                Some(ng) if ng.dot(n).abs() <= 1e-6 => {}
+                _ => stretch = false,
+            }
+            for &j in &self.idx[g] {
+                if verts.contains(&j) {
+                    continue;
+                }
+                let s = (self.pos[j] - self.pos[face[0]]).dot(n);
+                if s < 0.0 {
+                    fmin = fmin.max(s);
+                }
+            }
+        }
+        let c = self.centroid(&face);
+        if stretch && d < 0.0 && d <= fmin + 1e-9 {
+            return Err("The face would go past the other side".into());
+        }
+        if d < 0.0 {
+            let mut tbest = f64::MAX;
+            for g in 0..self.idx.len() {
+                if self.dead[g] || g == f {
+                    continue;
+                }
+                let Some(ng) = self.normal(&self.idx[g]) else { continue };
+                if ng.dot(n).abs() < 1e-9 {
+                    continue;
+                }
+                let t = (self.pos[self.idx[g][0]] - c).dot(ng) / (-n.dot(ng));
+                if t <= 1e-9 || t >= tbest {
+                    continue;
+                }
+                if self.inside_face(&self.idx[g], c - n * t, ng) {
+                    tbest = t;
+                }
+            }
+            if -d >= tbest - 1e-9 {
+                return Err("The pocket would reach the other side (to make a hole, use BREAK through)".into());
+            }
+        }
+        if stretch {
+            for &k in &face {
+                self.pos[k] += n * d;
+            }
+            self.rebuild_keys();
+            return Ok(());
+        }
+        let new: Vec<usize> = face.iter().map(|&k| { let p = self.pos[k] + n * d; self.add_pos(p) }).collect();
+        let look = self.looks[f].clone();
+        for j in 0..face.len() {
+            let b = (j + 1) % face.len();
+            self.push_face(vec![face[j], face[b], new[b], new[j]], look.clone());
+        }
+        self.idx[f] = new;
+        Ok(())
+    }
+
+    /// Each piece oriented: every edge run opposite by its two faces; outward when closed (`Orient`)
+    fn orient(&mut self) {
+        let pair = |a: usize, b: usize| if a < b { (a, b) } else { (b, a) };
+        let mut edges: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        for f in 0..self.idx.len() {
+            if self.dead[f] {
+                continue;
+            }
+            let m = self.idx[f].len();
+            for j in 0..m {
+                edges.entry(pair(self.idx[f][j], self.idx[f][(j + 1) % m])).or_default().push(f);
+            }
+        }
+        let follows = |ix: &[usize], a: usize, b: usize| ix.iter().position(|&k| k == a).is_some_and(|j| ix[(j + 1) % ix.len()] == b);
+        let mut done = vec![false; self.idx.len()];
+        for f0 in 0..self.idx.len() {
+            if done[f0] || self.dead[f0] {
+                continue;
+            }
+            let mut queue = std::collections::VecDeque::from([f0]);
+            let mut piece = Vec::new();
+            done[f0] = true;
+            let (mut closed, mut bad) = (true, false);
+            while let Some(f) = queue.pop_front() {
+                piece.push(f);
+                let m = self.idx[f].len();
+                for j in 0..m {
+                    let (a, b) = (self.idx[f][j], self.idx[f][(j + 1) % m]);
+                    let fs = &edges[&pair(a, b)];
+                    if fs.len() != 2 {
+                        closed = false;
+                        continue;
+                    }
+                    let g = if fs[0] == f { fs[1] } else { fs[0] };
+                    if g == f {
+                        continue;
+                    }
+                    if follows(&self.idx[g], a, b) {
+                        if done[g] {
+                            bad = true;
+                        } else {
+                            self.idx[g].reverse();
+                        }
+                    }
+                    if !done[g] {
+                        done[g] = true;
+                        queue.push_back(g);
+                    }
+                }
+            }
+            if bad || !closed {
+                continue;
+            }
+            let mut vol = 0.0;
+            for &f in &piece {
+                let ix = &self.idx[f];
+                for j in 1..ix.len() - 1 {
+                    vol += self.pos[ix[0]].dot(self.pos[ix[j]].cross(self.pos[ix[j + 1]]));
+                }
+            }
+            if vol < 0.0 {
+                for &f in &piece {
+                    self.idx[f].reverse();
+                }
+            }
+        }
+    }
+}
+
+/// The MESH that holds a curve on one of its faces, and that face
+pub fn find_face<'a>(meshes: impl Iterator<Item = (usize, &'a [Vec<DVec3>])>, curve: &[DVec3], closed: bool) -> Option<(usize, usize)> {
+    for (i, faces) in meshes {
+        for (f, face) in faces.iter().enumerate() {
+            if curve_on_face(face, curve, closed) {
+                return Some((i, f));
+            }
+        }
+    }
+    None
+}

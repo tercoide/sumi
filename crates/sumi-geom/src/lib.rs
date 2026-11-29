@@ -5,6 +5,8 @@
 
 pub mod solids;
 pub mod sweep;
+pub mod imprint;
+pub mod curvecut;
 pub mod builder;
 pub mod clash;
 pub mod elements;

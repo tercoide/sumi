@@ -80,7 +80,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
                 ("cad/draw-solid.svg", "Mesh", None),
                 ("cad/alter-rotate.svg", "Revolve: turn the selected profiles around an axis (completes REVOLVE in the command line)", Prefill("REVOLVE base=0,0,0 angle=360")),
                 ("cad/draw-spline.svg", "Sweep: move the selected profiles along a path (completes SWEEP in the command line: path = its id)", Prefill("SWEEP path=")),
-                ("block.svg", "Push/pull: click a face of a mesh, then the distance", None),
+                ("block.svg", "Push/pull: a face of the selected mesh (completes PUSHPULL in the command line: at = a point on the face, distance)", Prefill("PUSHPULL at=0,0,0 distance=0.5")),
                 ("cad/alter-complex.svg", "NURBS from faces: pick faces of a mesh, then the density", None),
                 ("cad/bim-column.svg", "Column: on the current level, with the current section", Tool(crate::tools::Tool::Column)),
                 ("cad/bim-beam.svg", "Beams: from node to node, or on the current level, one after another", Tool(crate::tools::Tool::Beam)),

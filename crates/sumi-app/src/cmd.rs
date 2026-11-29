@@ -64,6 +64,9 @@ pub const LIST: &[(&str, &str)] = &[
     ("PLANE", "The drawing plane: plane XZ (the ground), XY or YZ"),
     ("REVOLVE", "Turns profiles (ids) around an axis: base, to or axis (default the plane's normal), angle (360), segments; a MESH each"),
     ("SWEEP", "Moves profiles (ids) along path (an id): base, align (yes); a MESH each"),
+    ("PUSHPULL", "Moves a face of a MESH (id; the face nearest at) distance m along its outward normal: stretching, or with new walls"),
+    ("DIVIDE", "Imprints curves (ids) on the mesh face they lie on: a closed one inside it, an open one from edge to edge; keep leaves the curve"),
+    ("BREAK", "As DIVIDE, then removes the inside (closed; through: a hole to the other side) or the side holding side=x,y,z"),
     ("LIST", "These commands"),
 ];
 
@@ -146,7 +149,7 @@ impl App {
             }
             "ARRAY" | "ARRAYPOLAR" => self.cmd_array(&name, args),
             "STRETCH" => self.cmd_stretch(args),
-            "PAINT" | "PLANE" | "REVOLVE" | "SWEEP" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
+            "PAINT" | "PLANE" | "REVOLVE" | "SWEEP" | "PUSHPULL" | "DIVIDE" | "BREAK" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
             "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
             _ => fail(format!("Unknown command {name}")),
         }
@@ -986,7 +989,7 @@ impl App {
         if LIST.iter().any(|c| c.0 == up) {
             let mut args = typed_args(rest);
             // ids default to the selection
-            if args.get("ids").is_none() && !self.selection.is_empty() && matches!(up.as_str(), "DELETE" | "MOVE" | "COPY" | "ROTATE" | "SCALE" | "MIRROR" | "SET" | "ARRAY" | "ARRAYPOLAR" | "PAINT" | "STRETCH" | "REVOLVE" | "SWEEP") {
+            if args.get("ids").is_none() && !self.selection.is_empty() && matches!(up.as_str(), "DELETE" | "MOVE" | "COPY" | "ROTATE" | "SCALE" | "MIRROR" | "SET" | "ARRAY" | "ARRAYPOLAR" | "PAINT" | "STRETCH" | "REVOLVE" | "SWEEP" | "PUSHPULL" | "DIVIDE" | "BREAK") {
                 if let Some(d) = &self.doc {
                     args["ids"] = json!(self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect::<Vec<_>>());
                 }

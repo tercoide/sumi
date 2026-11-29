@@ -797,6 +797,7 @@ static ES: &[(&str, &str)] = &[
     ("Paint: give the selected meshes' faces a finish (completes PAINT in the command line; at ", " the face nearest a point)=Pintar: da una terminación a las caras de las mallas elegidas (completa PAINT en la línea de comandos; at = la cara más cercana a un punto)"),
     ("Revolve: turn the selected profiles around an axis (completes REVOLVE in the command line)", "Revolución: gira los perfiles elegidos alrededor de un eje (completa REVOLVE en la línea de comandos)"),
     ("Sweep: move the selected profiles along a path (completes SWEEP in the command line: path ", " its id)=Barrido: mueve los perfiles elegidos a lo largo de un camino (completa SWEEP en la línea de comandos: path = su id)"),
+    ("Push/pull: a face of the selected mesh (completes PUSHPULL in the command line: at ", " a point on the face, distance)=Empujar/tirar: una cara de la malla elegida (completa PUSHPULL en la línea de comandos: at = un punto de la cara, distance)"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),
