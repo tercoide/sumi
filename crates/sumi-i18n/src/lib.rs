@@ -525,6 +525,8 @@ static ES: &[(&str, &str)] = &[
     ("New type", "Tipo nuevo"),
     ("Placed openings", "Aberturas colocadas"),
     ("The catalog gives kg/m2 and R directly: thickness x density and thickness / λ don't hold for holed bricks or steel frame. Typical values, check them.", "El catálogo da los kg/m2 y la R directamente: espesor x densidad y espesor / λ no valen para ladrillos huecos ni steel frame. Valores típicos, verificalos."),
+    ("Height changed to {0} m", "Altura cambiada a {0} m"),
+    ("height must be > 0", "la altura debe ser mayor que 0"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),

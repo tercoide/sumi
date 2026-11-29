@@ -564,6 +564,7 @@ impl App {
             return;
         }
         if name == "Building" {
+            let mut set_height: Option<(Vec<String>, f64)> = None;
             if let Some(d) = &self.doc {
                 ui.label(t("The floors of the building, the highest first. Each one goes from its elevation to the top of its columns, which hold the beams and the slab above. Click a cell to change it."));
                 ui.add_space(6.0);
@@ -574,22 +575,34 @@ impl App {
                         }
                         ui.end_row();
                         let p = &d.project;
-                        let mut floors: Vec<(String, String, usize, f64, f64)> = Vec::new();
+                        // (name, kind, storeys, height, elevation, its levels)
+                        let mut floors: Vec<(String, String, usize, f64, f64, Vec<String>)> = Vec::new();
                         for f in &p.floors {
                             let lv: Vec<&sumi_file::model::Level> = p.levels.iter().filter(|l| f.levels.contains(&l.name)).collect();
                             if let Some(first) = lv.iter().min_by(|a, b| a.elevation.total_cmp(&b.elevation)) {
-                                floors.push((f.name.clone(), f.kind.clone(), lv.len(), first.height, first.elevation));
+                                floors.push((f.name.clone(), f.kind.clone(), lv.len(), first.height, first.elevation, lv.iter().map(|l| l.name.clone()).collect()));
                             }
                         }
                         if floors.is_empty() {
-                            floors = p.levels.iter().map(|l| (l.name.clone(), "floor".into(), 1, l.height, l.elevation)).collect();
+                            floors = p.levels.iter().map(|l| (l.name.clone(), "floor".into(), 1, l.height, l.elevation, vec![l.name.clone()])).collect();
                         }
                         floors.sort_by(|a, b| b.4.total_cmp(&a.4));
-                        for (name, kind, n, h, e) in floors {
-                            ui.label(name);
+                        for (name, kind, n, h, e, levels) in floors {
+                            ui.label(&name);
                             ui.label(t(&kind));
                             ui.label(n.to_string());
-                            ui.label(fmt(h));
+                            // the height, down to the level below: edited as Gambas' (Floors.SetLevelHeight)
+                            let id = egui::Id::unique(("floor-h", &name));
+                            let mut v: f64 = ui.data(|x| x.get_temp(id)).unwrap_or(h);
+                            let r = ui.add(egui::DragValue::new(&mut v).speed(0.01).max_decimals(3).range(0.05..=100.0).suffix(" m"));
+                            if r.changed() {
+                                ui.data_mut(|x| x.insert_temp(id, v));
+                            }
+                            let done = (r.drag_stopped() || r.lost_focus()) && (v - h).abs() > 1e-9;
+                            if done || (!r.dragged() && !r.has_focus() && r.changed() && (v - h).abs() > 1e-9) {
+                                set_height = Some((levels.clone(), v));
+                                ui.data_mut(|x| x.remove::<f64>(id));
+                            }
                             ui.label(fmt(e));
                             ui.label(fmt(e - h));
                             ui.end_row();
@@ -612,6 +625,17 @@ impl App {
                         ui.add_enabled(false, b).on_disabled_hover_text(t("not in this version yet"));
                     }
                 });
+            }
+            if let (Some((levels, v)), Some(d)) = (set_height, self.doc.as_mut()) {
+                for l in &levels {
+                    if let Err(e) = crate::structure::set_level_height(d, l, v) {
+                        self.message = Some(e);
+                    }
+                }
+                self.scene_dirty = true;
+                self.status = tf("Height changed to {0} m", &[&fmt(v)]);
+            }
+            if self.doc.is_some() {
                 return;
             }
         }

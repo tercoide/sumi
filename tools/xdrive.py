@@ -71,7 +71,8 @@ for cmd in sys.argv[1].split(";"):
     elif c == "key": key(a[1])
     elif c == "ctrl": key("Control_L", True); key(a[1]); key("Control_L", False)
     elif c == "type":
-        for ch in " ".join(a[1:]): key(ch)
+        names = {'.': 'period', ',': 'comma', '-': 'minus', ' ': 'space', '/': 'slash', ';': 'semicolon', '_': 'underscore'}
+        for ch in " ".join(a[1:]): key(names.get(ch, ch))
     elif c == "focus": focus()
     elif c == "sleep": time.sleep(float(a[1]))
     elif c == "shot":
