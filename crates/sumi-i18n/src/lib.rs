@@ -731,6 +731,8 @@ static ES: &[(&str, &str)] = &[
     ("Pasted {0}", "Pegado: {0}"),
     ("Command", "Comando"),
     ("Unknown command or tool: {0}", "Comando o herramienta desconocida: {0}"),
+    ("Complete the command and press Enter", "Complete el comando y presione Enter"),
+    ("Array: completes ARRAY in the command line (nx, ny, nz copies spaced dx, dy, dz; or ARRAYPOLAR n center)", "Matriz: completa ARRAY en la línea de comandos (nx, ny, nz copias separadas dx, dy, dz; o ARRAYPOLAR n center)"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),

@@ -48,6 +48,8 @@ enum Act {
     Grid,
     /// The Props tab
     Props,
+    /// A command to complete in the command line
+    Prefill(&'static str),
     None,
 }
 
@@ -140,7 +142,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
                 ("cad/alter-rotate.svg", "Rotate", Tool(crate::tools::Tool::Do(crate::tools::Kind::Rotate))),
                 ("cad/alter-stretch.svg", "Stretch", None),
                 ("cad/alter-scale.svg", "Scale", Tool(crate::tools::Tool::Do(crate::tools::Kind::Scale))),
-                ("cad/alter-array.svg", "Array", None),
+                ("cad/alter-array.svg", "Array: completes ARRAY in the command line (nx, ny, nz copies spaced dx, dy, dz; or ARRAYPOLAR n center)", Prefill("ARRAY nx=3 ny=1 nz=1 dx=1 dy=0 dz=0")),
                 ("cad/alter-mirror.svg", "Mirror", Tool(crate::tools::Tool::Do(crate::tools::Kind::Mirror))),
                 ("cad/finish-paint.svg", "Paint: give faces a finish", None),
             ],
@@ -344,6 +346,7 @@ impl App {
                                 Act::Isolate => (!self.selection.is_empty(), false),
                                 Act::Grid => (has, self.grid_snap),
                                 Act::Props => (has, self.side_tab == 0),
+                                Act::Prefill(_) => (!self.selection.is_empty(), false),
                                 Act::None => (false, false),
                             };
                             if icon_button(ui, path, TOOL_ICON, tip, enabled, on).clicked() {
@@ -365,6 +368,10 @@ impl App {
                                     }
                                     Act::Grid => self.grid_snap = !self.grid_snap,
                                     Act::Props => self.side_tab = 0,
+                                    Act::Prefill(text) => {
+                                        self.command_line = text.to_string();
+                                        self.status = t("Complete the command and press Enter").to_string();
+                                    }
                                     Act::None => {}
                                 }
                             }
