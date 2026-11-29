@@ -1,0 +1,536 @@
+//! The AI companion (Gambas `fAI`, `AIClient`, `AssistantBridge`): the user asks in words, the model answers with a
+//! script `{message, steps: [{tool, input}], continue}` that the program runs; with `continue` the results go back
+//! for another round (at most six a request). Online it calls the API with the key of the settings (`AIApiKey`, else
+//! `ANTHROPIC_API_KEY`); offline (`AIOffline`) the request is written to `<settings>/ai` (`request.json`,
+//! `prompt.txt`) and the answer read from `reply.json`, as Gambas does, with `say.txt` for news meanwhile.
+//! What it can do here, for now: special views (as Gambas' VIEW), the room view, a point of view anywhere, plans,
+//! standard views and view modes. It changes nothing in the design.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
+
+use egui::{Color32, RichText, Vec2};
+use glam::DVec3;
+use serde_json::{json, Value};
+use sumi_file::ElementData;
+use sumi_i18n::{t, tf};
+
+use super::{config_dir, App, Focus, View};
+
+const API_URL: &str = "https://api.anthropic.com/v1/messages";
+const MAX_ROUNDS: usize = 6;
+const MAX_CHAT: usize = 20;
+
+/// The settings the assistant takes from sumi-designer's (Gambas') `config.json`.
+struct AiSettings {
+    model: String,
+    key: String,
+    effort: String,
+    offline: bool,
+}
+
+fn settings() -> AiSettings {
+    let j: Value = config_dir()
+        .and_then(|c| std::fs::read_to_string(c.join("config.json")).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null);
+    let s = |k: &str| j.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let key = Some(s("AIApiKey")).filter(|k| !k.is_empty()).or_else(|| std::env::var("ANTHROPIC_API_KEY").ok()).unwrap_or_default();
+    AiSettings {
+        model: Some(s("AIModel")).filter(|m| !m.is_empty()).unwrap_or_else(|| "claude-opus-5-5".into()),
+        effort: Some(s("AIEffort")).filter(|m| !m.is_empty()).unwrap_or_else(|| "medium".into()),
+        offline: j.get("AIOffline").and_then(Value::as_bool).unwrap_or(false) || key.is_empty(),
+        key,
+    }
+}
+
+fn offline_dir() -> Option<PathBuf> {
+    config_dir().map(|c| c.join("ai"))
+}
+
+enum Waiting {
+    Online(Receiver<Result<String, String>>),
+    Offline,
+}
+
+#[derive(Default)]
+pub struct Assistant {
+    pub open: bool,
+    input: String,
+    /// What the window shows: (who, text)
+    log: Vec<(bool, String)>,
+    /// The conversation as the model reads it (`AIClient.$aChat`)
+    chat: Vec<String>,
+    /// This request's rounds so far (`$aRounds`)
+    rounds: Vec<String>,
+    prompt: String,
+    waiting: Option<Waiting>,
+    since: Option<Instant>,
+    last_poll: Option<Instant>,
+}
+
+/// What the model is told (the Rust side's counterpart of `ai-api.md`).
+const API: &str = r#"# sumi-designer (Rust) assistant
+
+You help the user look at a building design in sumi-designer: a BIM modeler (structure, walls, floors, plumbing,
+electrical, low currents, HVAC). Meters, Y up, plans seen from above with +X to the right and -Z up. This version of the
+program can show things; it changes nothing in the design.
+
+Answer ONLY with one JSON object, no other text:
+{"message": "what you tell the user, short", "steps": [{"tool": "...", "input": {...}}], "continue": false}
+Steps run in order. With "continue": true their results come back to you for another round (at most 6 a request);
+use it when you need what a step returns. Without steps, just answer.
+
+The design context (levels, rooms, parts, how many of each type, the view) comes with every request.
+
+## Tools
+
+- special_view: show a special view of anything the user asks to see, in its own View tab: the entities of ids plus
+  every entity fitting all the filters given. types (WALL, COLUMN, BEAM, SLAB, CONDUIT, PIPE, ELECBOX, PLUMBFIX,
+  DUCT, AIRDUCT...), levels (level names), rooms (room names), parts (part layers like Electrical/Conduits or a whole
+  discipline like Electrical), where ({"kind": "light"}, {"system": ["cold", "hot"]}: the elements' data, by the
+  names the context gives). ghost: true also draws everything else on the same levels see-through (the usual way to
+  show an installation inside the building). mode: wireframe, hidden, xray, colours, textures. title: the tab's name,
+  short. close: true closes it. It returns how many it shows.
+- room_view: {"room": name}: the room seen from inside, the eye 1.6 m over its floor in its middle, looking at its
+  farthest wall. The user walks with the wheel and the arrows and looks around by dragging.
+- look_from: {"eye": [x, y, z], "at": [x, y, z]}: a point of view anywhere (y is the height: a level's elevation
+  + 1.6 to stand on it), looking toward at.
+- show: {"view": "3D" | a level name (its plan) | "top" | "front" | "back" | "left" | "right" | "iso", "mode": as above}.
+- find: {"types", "levels", "rooms", "parts", "where"} as in special_view: returns the ids (up to 200) and how many,
+  without showing them.
+"#;
+
+fn tool_schemas() -> Value {
+    let list = |d: &str| json!({"type": "array", "items": {"type": "string"}, "description": d});
+    let filters = json!({
+        "ids": list("Entities to show."),
+        "types": list("Entity types."),
+        "levels": list("Level names."),
+        "rooms": list("Room names."),
+        "parts": list("Part layers or whole disciplines."),
+        "where": {"type": "object", "description": "Data field -> value or list of values."}
+    });
+    let mut sv = filters.clone();
+    sv["ghost"] = json!({"type": "boolean"});
+    sv["mode"] = json!({"type": "string", "enum": ["wireframe", "hidden", "xray", "colours", "textures"]});
+    sv["title"] = json!({"type": "string"});
+    sv["close"] = json!({"type": "boolean"});
+    json!([
+        {"name": "special_view", "input_schema": {"type": "object", "properties": sv}},
+        {"name": "room_view", "input_schema": {"type": "object", "properties": {"room": {"type": "string"}}, "required": ["room"]}},
+        {"name": "look_from", "input_schema": {"type": "object", "properties": {"eye": {"type": "array", "items": {"type": "number"}}, "at": {"type": "array", "items": {"type": "number"}}}, "required": ["eye"]}},
+        {"name": "show", "input_schema": {"type": "object", "properties": {"view": {"type": "string"}, "mode": {"type": "string"}}}},
+        {"name": "find", "input_schema": {"type": "object", "properties": filters}}
+    ])
+}
+
+impl App {
+    fn system_prompt(&self) -> String {
+        let mut s = API.to_string();
+        if sumi_i18n::get() == sumi_i18n::Lang::Es {
+            s.push_str("\n\n## Language\n\nThe user works in Spanish, as spoken in Argentina: write your `message` in Argentine Spanish. Tool names, entity types and data names stay as this document gives them.");
+        }
+        s.push_str("\n\n## Tool schemas\n\n");
+        s.push_str(&tool_schemas().to_string());
+        s
+    }
+
+    /// What the model knows of the design (`AssistantBridge.ContextJson`, for viewing).
+    fn context_json(&self) -> Value {
+        let Some(d) = &self.doc else { return json!({"open": false}) };
+        let mut types: std::collections::BTreeMap<&str, usize> = Default::default();
+        let mut parts: std::collections::BTreeMap<&str, usize> = Default::default();
+        for it in &d.items {
+            *types.entry(it.gender.as_str()).or_default() += 1;
+            *parts.entry(it.layer.as_str()).or_default() += 1;
+        }
+        let (lo, hi) = d.bounds(|i| !i.is_2d).unwrap_or((DVec3::ZERO, DVec3::ZERO));
+        let view = match (self.view, &self.walk) {
+            (View::Plan(l), _) => json!({"plan": d.levels.get(l).map(|x| x.name.clone())}),
+            (View::Model, Some((w, room))) => json!({"inside": room, "eye": [w.eye.x, w.eye.y, w.eye.z]}),
+            (View::Model, None) => json!("3D"),
+        };
+        json!({
+            "file": d.path.as_ref().map(|p| p.display().to_string()),
+            "levels": d.levels.iter().map(|l| json!({"name": l.name, "elevation": l.elevation})).collect::<Vec<_>>(),
+            "rooms": d.project.rooms.iter().map(|r| json!({"name": r.name, "use": r.usage, "apartment": r.area})).collect::<Vec<_>>(),
+            "types": types,
+            "parts": parts,
+            "bounds": {"min": [lo.x, lo.y, lo.z], "max": [hi.x, hi.y, hi.z]},
+            "view": view,
+            "special_view": self.focus.as_ref().map(|f| f.title.clone()),
+            "selection": self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect::<Vec<_>>(),
+            "data_names": "ELECBOX: kind (outlet, switch, light, junction, secondary, main, meter, storey...), system (power, alarm, fire, cctv, data, intercom, tv, audio, access, automation, low), area, label; CONDUIT: system, tube, diameter, from_id, to_id; PIPE: system (cold, hot, drain), diameter; PLUMBFIX: kind (toilet, basin, shower, sink, heater, tank..., or HVAC units split, condenser...); WALL: type_name, exterior; SLAB: floor_type, destination; COLUMN/BEAM: section"
+        })
+    }
+
+    fn user_content(&self) -> String {
+        let mut s = String::new();
+        if !self.ai.chat.is_empty() {
+            s.push_str("Conversation so far:\n");
+            s.push_str(&self.ai.chat.join("\n"));
+            s.push_str("\n\n");
+        }
+        s.push_str("Design context (JSON):\n");
+        s.push_str(&self.context_json().to_string());
+        s.push_str("\n\nUser request:\n");
+        s.push_str(&self.ai.prompt);
+        if !self.ai.rounds.is_empty() {
+            s.push_str("\n\nYour work on this request so far (these steps already ran, do not repeat them):\n");
+            s.push_str(&self.ai.rounds.join("\n"));
+            if self.ai.rounds.len() >= MAX_ROUNDS - 1 {
+                s.push_str("\n\nThis is your last round: finish now, without continue.");
+            }
+        }
+        s
+    }
+
+    /// Sends a round: to the API, or to the offline folder.
+    fn ai_send(&mut self) {
+        let set = settings();
+        let body = json!({
+            "model": set.model,
+            "max_tokens": 16000,
+            "system": self.system_prompt(),
+            "output_config": {"effort": set.effort},
+            "messages": [{"role": "user", "content": self.user_content()}],
+        });
+        self.ai.since = Some(Instant::now());
+        if set.offline {
+            let Some(dir) = offline_dir() else { return };
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::remove_file(dir.join("reply.json"));
+            let _ = std::fs::write(dir.join("request.json"), serde_json::to_string_pretty(&body).unwrap_or_default());
+            let _ = std::fs::write(dir.join("prompt.txt"), self.user_content());
+            self.ai.waiting = Some(Waiting::Offline);
+            return;
+        }
+        let (tx, rx) = channel();
+        let key = set.key.clone();
+        std::thread::spawn(move || {
+            let r = ureq::post(API_URL)
+                .set("x-api-key", &key)
+                .set("anthropic-version", "2023-06-01")
+                .set("content-type", "application/json")
+                .timeout(Duration::from_secs(600))
+                .send_json(body);
+            let out = match r {
+                Ok(resp) => resp.into_string().map_err(|e| e.to_string()),
+                Err(ureq::Error::Status(code, resp)) => {
+                    let text = resp.into_string().unwrap_or_default();
+                    let msg = serde_json::from_str::<Value>(&text)
+                        .ok()
+                        .and_then(|v| v["error"]["message"].as_str().map(String::from))
+                        .unwrap_or_else(|| format!("HTTP {code}"));
+                    Err(msg)
+                }
+                Err(e) => Err(e.to_string()),
+            };
+            let _ = tx.send(out);
+        });
+        self.ai.waiting = Some(Waiting::Online(rx));
+    }
+
+    /// Checks for the answer (called every frame while waiting).
+    pub(super) fn ai_poll(&mut self, ctx: &egui::Context) {
+        let Some(w) = &self.ai.waiting else { return };
+        ctx.request_repaint_after(Duration::from_millis(400));
+        let reply: Option<Result<Value, String>> = match w {
+            Waiting::Online(rx) => rx.try_recv().ok().map(|r| r.and_then(|body| parse_api(&body))),
+            Waiting::Offline => {
+                if self.ai.last_poll.is_some_and(|t| t.elapsed() < Duration::from_millis(400)) {
+                    return;
+                }
+                self.ai.last_poll = Some(Instant::now());
+                let dir = offline_dir().unwrap_or_default();
+                // news while it works
+                if let Ok(say) = std::fs::read_to_string(dir.join("say.txt")) {
+                    let _ = std::fs::remove_file(dir.join("say.txt"));
+                    let say = say.trim().to_string();
+                    if !say.is_empty() {
+                        self.ai.chat.push(format!("Assistant: {say}"));
+                        self.ai.log.push((false, say));
+                    }
+                }
+                let f = dir.join("reply.json");
+                match std::fs::read_to_string(&f) {
+                    Ok(text) => {
+                        let _ = std::fs::remove_file(dir.join("reply.done.json"));
+                        let _ = std::fs::rename(&f, dir.join("reply.done.json"));
+                        let v: Option<Value> = serde_json::from_str(&text).ok();
+                        Some(if v.as_ref().and_then(|v| v["type"].as_str()) == Some("message") { parse_api(&text) } else { script_from_text(&text) })
+                    }
+                    Err(_) => None,
+                }
+            }
+        };
+        let Some(reply) = reply else { return };
+        self.ai.waiting = None;
+        match reply {
+            Err(e) => {
+                self.ai.log.push((false, format!("{}: {e}", t("Error"))));
+            }
+            Ok(script) => {
+                let message = script["message"].as_str().unwrap_or("").to_string();
+                let steps: Vec<Value> = script["steps"].as_array().cloned().unwrap_or_default();
+                let mut results = Vec::new();
+                for s in &steps {
+                    let tool = s["tool"].as_str().unwrap_or("");
+                    let r = self.ai_run(tool, &s["input"]);
+                    results.push(format!("{tool}: {r}"));
+                }
+                if !message.is_empty() {
+                    self.ai.log.push((false, message.clone()));
+                }
+                let more = script["continue"].as_bool().unwrap_or(false) && self.ai.rounds.len() + 1 < MAX_ROUNDS;
+                if more {
+                    self.ai.rounds.push(format!("Round {}: {message}\n  {}", self.ai.rounds.len() + 1, results.join("\n  ")));
+                    self.ai_send();
+                } else {
+                    let mut turn = format!("User: {}\nAssistant: {message}", self.ai.prompt);
+                    if !results.is_empty() {
+                        turn.push_str("\n  ");
+                        turn.push_str(&results.join("\n  "));
+                    }
+                    self.ai.chat.push(turn);
+                    if self.ai.chat.len() > MAX_CHAT {
+                        self.ai.chat.remove(0);
+                    }
+                    self.ai.rounds.clear();
+                }
+            }
+        }
+    }
+
+    /// One step; what it returns to the model.
+    fn ai_run(&mut self, tool: &str, input: &Value) -> String {
+        let mode = input["mode"].as_str().map(String::from);
+        let out = match tool {
+            "special_view" => {
+                if input["close"].as_bool() == Some(true) {
+                    self.focus = None;
+                    self.scene_dirty = true;
+                    "closed".to_string()
+                } else {
+                    let ids = self.ai_find(input);
+                    let n = ids.len();
+                    let ghost = input["ghost"].as_bool().unwrap_or(false);
+                    let title = input["title"].as_str().unwrap_or("View").to_string();
+                    let Some(d) = &self.doc else { return "no design open".into() };
+                    let f = Focus::new(d, ids.into_iter().collect(), ghost, title);
+                    self.open_focus(f);
+                    if ghost && mode.is_none() {
+                        // its own look: the rest see-through is enough, the set keeps its colours
+                        self.set_mode("colours");
+                    }
+                    format!("{{\"shown\": {n}}}")
+                }
+            }
+            "room_view" => {
+                let room = input["room"].as_str().unwrap_or("");
+                if self.doc.as_ref().is_some_and(|d| d.project.rooms.iter().any(|r| r.name == room)) {
+                    self.room_view(room);
+                    "ok".into()
+                } else {
+                    format!("no room {room}")
+                }
+            }
+            "look_from" => {
+                let v = |k: &str| -> Option<DVec3> {
+                    let a = input[k].as_array()?;
+                    Some(DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?))
+                };
+                match v("eye") {
+                    Some(eye) => {
+                        let at = v("at").unwrap_or(eye + DVec3::NEG_Z);
+                        self.set_view(View::Model);
+                        self.walk = Some((crate::camera::Walk::looking(eye, at), format!("{:.2}; {:.2}; {:.2}", eye.x, eye.y, eye.z)));
+                        self.scene_dirty = true;
+                        "ok".into()
+                    }
+                    None => "eye: [x, y, z] needed".into(),
+                }
+            }
+            "show" => {
+                let v = input["view"].as_str().unwrap_or("");
+                let level = self.doc.as_ref().and_then(|d| d.levels.iter().position(|l| l.name == v));
+                match (v, level) {
+                    (_, Some(l)) => self.set_view(View::Plan(l)),
+                    ("3D" | "3d" | "", None) => self.set_view(View::Model),
+                    (k, None) => {
+                        self.set_view(View::Model);
+                        self.standard_view(k);
+                    }
+                }
+                "ok".into()
+            }
+            "find" => {
+                let ids = self.ai_find(input);
+                let d = self.doc.as_ref().unwrap();
+                let names: Vec<&str> = ids.iter().take(200).filter_map(|&i| d.entities().get(i).map(|e| e.id.as_str())).collect();
+                json!({"count": ids.len(), "ids": names}).to_string()
+            }
+            _ => format!("unknown tool {tool}"),
+        };
+        if let Some(m) = mode {
+            self.set_mode(&m);
+            self.scene_dirty = true;
+        }
+        out
+    }
+
+    /// The entities of ids plus those fitting all the filters (`Views.module`).
+    fn ai_find(&self, input: &Value) -> Vec<usize> {
+        let Some(d) = &self.doc else { return vec![] };
+        let strs = |k: &str| -> Option<Vec<String>> { input[k].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()) };
+        let ids = strs("ids").unwrap_or_default();
+        let (types, levels, rooms, parts) = (strs("types"), strs("levels"), strs("rooms"), strs("parts"));
+        let filtered = types.is_some() || levels.is_some() || rooms.is_some() || parts.is_some() || input["where"].is_object();
+        let room_members: Option<std::collections::HashSet<&str>> = rooms.as_ref().map(|names| {
+            d.project.rooms.iter().filter(|r| names.contains(&r.name)).flat_map(|r| r.members.iter().map(|m| m.as_str())).collect()
+        });
+        let level_ix: Option<Vec<usize>> = levels.as_ref().map(|names| names.iter().filter_map(|n| d.levels.iter().position(|l| &l.name == n)).collect());
+        let mut out = Vec::new();
+        for it in &d.items {
+            let Some(e) = d.entities().get(it.entity) else { continue };
+            if ids.iter().any(|x| *x == e.id) {
+                out.push(it.entity);
+                continue;
+            }
+            if !filtered {
+                continue;
+            }
+            if types.as_ref().is_some_and(|t| !t.iter().any(|x| x.eq_ignore_ascii_case(&e.entity))) {
+                continue;
+            }
+            if level_ix.as_ref().is_some_and(|l| !it.level.is_some_and(|x| l.contains(&x))) {
+                continue;
+            }
+            if room_members.as_ref().is_some_and(|m| !m.contains(e.id.split('~').next().unwrap_or(""))) {
+                continue;
+            }
+            if parts.as_ref().is_some_and(|p| !p.iter().any(|x| it.layer == *x || it.layer.starts_with(&format!("{x}/")))) {
+                continue;
+            }
+            if let Some(w) = input["where"].as_object() {
+                let data = e.element().map(|x| x.to_json()).unwrap_or_default();
+                let fits = w.iter().all(|(k, want)| {
+                    // by the data's name in the file (Kind) or as the props name it (kind)
+                    let have = data.iter().find(|(dk, _)| dk.eq_ignore_ascii_case(k) || dk.replace('_', "").eq_ignore_ascii_case(&k.replace('_', ""))).map(|x| x.1);
+                    let same = |v: &Value| have.is_some_and(|h| h == v || h.as_str().zip(v.as_str()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)));
+                    match want {
+                        Value::Array(a) => a.iter().any(same),
+                        v => same(v),
+                    }
+                });
+                if !fits {
+                    continue;
+                }
+            }
+            let _ = ElementData::has_data(&e.entity);
+            out.push(it.entity);
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// The companion's window (`fAI`).
+    pub(super) fn ai_window(&mut self, ctx: &egui::Context) {
+        if !self.ai.open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new(t("AI assistant"))
+            .open(&mut open)
+            .default_size(Vec2::new(420.0, 520.0))
+            .default_pos(ctx.content_rect().right_top() + Vec2::new(-460.0, 90.0))
+            .show(ctx, |ui| {
+                let set = settings();
+                ui.label(
+                    RichText::new(if set.offline {
+                        tf("Offline: the request is written to {0}, the answer read from reply.json", &[&offline_dir().unwrap_or_default().display()])
+                    } else {
+                        tf("Model {0}", &[&set.model])
+                    })
+                    .small()
+                    .weak(),
+                );
+                egui::ScrollArea::vertical().max_height(360.0).stick_to_bottom(true).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for (user, text) in &self.ai.log {
+                        let col = if *user { Color32::from_rgb(240, 170, 120) } else { ui.visuals().text_color() };
+                        ui.label(RichText::new(text).color(col));
+                        ui.add_space(4.0);
+                    }
+                    if let Some(s) = self.ai.since.filter(|_| self.ai.waiting.is_some()) {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(tf("Waiting for the assistant… {0} s", &[&s.elapsed().as_secs()]));
+                        });
+                    }
+                });
+                ui.separator();
+                let busy = self.ai.waiting.is_some();
+                let r = ui.add_enabled(
+                    !busy,
+                    egui::TextEdit::multiline(&mut self.ai.input)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY)
+                        .hint_text(t("What would you like to see? (Ctrl+Enter sends)")),
+                );
+                let send_keys = r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.command);
+                ui.horizontal(|ui| {
+                    if (ui.add_enabled(!busy && !self.ai.input.trim().is_empty(), egui::Button::new(t("Send"))).clicked() || send_keys) && !self.ai.input.trim().is_empty() {
+                        self.ai.prompt = self.ai.input.trim().to_string();
+                        self.ai.log.push((true, self.ai.prompt.clone()));
+                        self.ai.input.clear();
+                        self.ai.rounds.clear();
+                        self.ai_send();
+                    }
+                    if busy && ui.button(t("Cancel")).clicked() {
+                        self.ai.waiting = None;
+                        self.ai.rounds.clear();
+                    }
+                    if ui.button(t("New chat")).clicked() {
+                        self.ai.chat.clear();
+                        self.ai.log.clear();
+                    }
+                });
+            });
+        self.ai.open = open;
+    }
+}
+
+/// The script in a full API answer (`AIClient.ParseResponse`).
+fn parse_api(body: &str) -> Result<Value, String> {
+    let v: Value = serde_json::from_str(body).map_err(|_| t("Unexpected answer from the server").to_string())?;
+    if v["type"] == "error" {
+        return Err(v["error"]["message"].as_str().unwrap_or("error").to_string());
+    }
+    if v["stop_reason"] == "refusal" {
+        return Err(t("The model declined this request.").into());
+    }
+    if v["stop_reason"] == "max_tokens" {
+        return Err(t("The answer was cut off (too long). Try a smaller request.").into());
+    }
+    let text: String = v["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect();
+    script_from_text(&text)
+}
+
+/// The JSON between the first { and the last } (`ScriptFromText`).
+fn script_from_text(text: &str) -> Result<Value, String> {
+    let (Some(a), Some(b)) = (text.find('{'), text.rfind('}')) else {
+        return Err(format!("{}: {}", t("The answer has no script"), text.chars().take(300).collect::<String>()));
+    };
+    if b < a {
+        return Err(t("The answer has no script").into());
+    }
+    let v: Value = serde_json::from_str(&text[a..=b]).map_err(|_| format!("{}: {}", t("The script is not valid JSON"), text.chars().take(300).collect::<String>()))?;
+    if !v["steps"].is_null() && !v["steps"].is_array() {
+        return Err(t("The script steps are not a list").into());
+    }
+    Ok(v)
+}

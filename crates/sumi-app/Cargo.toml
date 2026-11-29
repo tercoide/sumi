@@ -11,6 +11,7 @@ name = "sumi-designer"
 path = "src/main.rs"
 
 [dependencies]
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 sumi-file = { path = "../sumi-file" }
 sumi-geom = { path = "../sumi-geom" }

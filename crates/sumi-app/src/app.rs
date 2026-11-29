@@ -51,6 +51,8 @@ pub struct App {
     /// A special view (`Views.module`, Cmd VIEW): what it shows, solid; with ghost, the rest of its storeys
     /// see-through
     focus: Option<Focus>,
+    /// The AI companion
+    ai: ai::Assistant,
     /// Seen from inside (the room view): the eye, and the name of the room
     walk: Option<(Walk, String)>,
     /// The wall editor, while open
@@ -105,6 +107,8 @@ mod wall_edit;
 mod materials;
 #[path = "walls_tab.rs"]
 mod walls_tab;
+#[path = "ai.rs"]
+mod ai;
 pub use shell::ORANGE;
 
 impl App {
@@ -129,6 +133,7 @@ impl App {
             wall_edit: None,
             walk: None,
             focus: None,
+            ai: Default::default(),
             mat_sel: None,
             room_sel: None,
             walls_dialog: 0,
@@ -1283,6 +1288,8 @@ impl eframe::App for App {
             self.modals(&ctx);
             self.wall_editor(&ctx);
             self.walls_dialogs(&ctx);
+            self.ai_poll(&ctx);
+            self.ai_window(&ctx);
             return;
         }
         egui::Panel::left("tools")
@@ -1301,6 +1308,8 @@ impl eframe::App for App {
         self.modals(&ctx);
         self.wall_editor(&ctx);
         self.walls_dialogs(&ctx);
+        self.ai_poll(&ctx);
+        self.ai_window(&ctx);
     }
 }
 

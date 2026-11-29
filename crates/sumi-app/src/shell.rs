@@ -274,6 +274,13 @@ impl App {
             ui.add_enabled(false, egui::Button::new("standard").min_size(Vec2::new(110.0, 0.0)));
             icon_button(ui, "cad/set-dim.svg", ICON, "Dimension styles", false, false);
             ui.separator();
+            // the AI companion (fMain.tbtAI): special views and points of view are asked to it
+            let ai = egui::Button::new(RichText::new("AI").strong().color(if self.ai.open { Color32::WHITE } else { Color32::from_rgb(90, 150, 230) }))
+                .selected(self.ai.open)
+                .min_size(Vec2::new(ICON + 8.0, ICON + 4.0));
+            if ui.add(ai).on_hover_text(t("AI assistant")).clicked() {
+                self.ai.open = !self.ai.open;
+            }
             icon_button(ui, "cad/bim-column.svg", ICON, "Sections", false, false);
             icon_button(ui, "actions/help-about.svg", ICON, "About this program", false, false);
             icon_button(ui, "actions/bug-report.svg", ICON, "Report a problem", false, false);
