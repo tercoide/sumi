@@ -64,6 +64,8 @@ pub struct Assistant {
     chat: Vec<String>,
     /// This request's rounds so far (`$aRounds`)
     rounds: Vec<String>,
+    /// The undo history's length when this request began: its rounds become one undo step
+    undo_mark: Option<usize>,
     prompt: String,
     waiting: Option<Waiting>,
     since: Option<Instant>,
@@ -324,6 +326,9 @@ impl App {
             Ok(script) => {
                 let message = script["message"].as_str().unwrap_or("").to_string();
                 let steps: Vec<Value> = script["steps"].as_array().cloned().unwrap_or_default();
+                if self.ai.rounds.is_empty() || self.ai.undo_mark.is_none() {
+                    self.ai.undo_mark = Some(self.history.len());
+                }
                 let mut results = Vec::new();
                 for s in &steps {
                     let tool = s["tool"].as_str().unwrap_or("");
@@ -344,6 +349,10 @@ impl App {
                         turn.push_str(&results.join("\n  "));
                     }
                     self.ai.chat.push(turn);
+                    // all the rounds of a request together are a single undo step
+                    if let Some(k) = self.ai.undo_mark.take() {
+                        self.history.merge_from(k);
+                    }
                     if self.ai.chat.len() > MAX_CHAT {
                         self.ai.chat.remove(0);
                     }

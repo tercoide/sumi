@@ -94,6 +94,18 @@ pub struct History {
 }
 
 impl History {
+    pub fn len(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// The steps from the k-th on become one (an assistant's request)
+    pub fn merge_from(&mut self, k: usize) {
+        if self.undo.len() > k + 1 {
+            let merged: Vec<Change> = self.undo.drain(k..).flatten().collect();
+            self.undo.push(merged);
+        }
+    }
+
     pub fn push(&mut self, step: Vec<Change>) {
         if !step.is_empty() {
             self.undo.push(step);

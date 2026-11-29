@@ -894,6 +894,15 @@ mod tests {
         // a box by a wall finds its wall; a conduit joins two boxes
         let r = app.cmd("ELECTRICAL", &json!({}));
         assert_eq!(r["ok"], json!(true));
+        // two commands merged into one step (an assistant's request) undo together
+        let n0 = app.doc.as_ref().unwrap().entities().len();
+        let k = app.history.len();
+        app.cmd("ADD", &json!({"entity": {"entity": "NODE", "pts": [30.0, 0.0, 0.0]}}));
+        app.cmd("ADD", &json!({"entity": {"entity": "NODE", "pts": [31.0, 0.0, 0.0]}}));
+        app.history.merge_from(k);
+        assert_eq!(app.doc.as_ref().unwrap().entities().len(), n0 + 2);
+        app.cmd("UNDO", &json!({}));
+        assert_eq!(app.doc.as_ref().unwrap().entities().len(), n0);
         for c in ["PLUMBING", "HVAC", "LOADS", "QUANTITIES", "INFO", "LAYERS", "ROOM"] {
             assert_eq!(app.cmd(c, &json!({}))["ok"], json!(true), "{c}");
         }
