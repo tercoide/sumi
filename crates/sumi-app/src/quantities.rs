@@ -672,19 +672,29 @@ pub fn build(d: &Doc, level: &str) -> Bill {
             }
         }
     }
-    // the wiring: each circuit's cable (its conductors and the PE) and breaker, on its board's level
-    let by_id: HashMap<&str, &Entity> = ents.iter().map(|e| (e.id.as_str(), e)).collect();
-    for c in &p.circuits {
-        if !level.is_empty() {
-            let Some(b) = c["Board"].as_str().and_then(|b| by_id.get(b)) else { continue };
-            if b.pts.len() < 3 || !in_level(b.pts[1]) {
+    // the wiring (computed again, as Gambas' Wiring.Info): each circuit's cable (its conductors and the PE) and
+    // breaker, on its board's level; then the feeders, on the level of what they feed
+    if !p.circuits.is_empty() {
+        let by_id: HashMap<&str, &Entity> = ents.iter().map(|e| (e.id.as_str(), e)).collect();
+        let on_level = |id: &str| by_id.get(id).is_some_and(|b| b.pts.len() >= 3 && in_level(b.pts[1]));
+        let sized = super::wiring::size(p, ents);
+        let row = |acc: &mut Acc, section: f64, cable: f64, breaker: f64, phases: i64| {
+            let n = if phases == 3 { 4.0 } else { 2.0 };
+            acc.add("Wiring", &format!("Cable {} mm2", gstr(section)), "m", cable * (n + 1.0), 0.0, 0.0, 0.0);
+            acc.add("Wiring", &format!("Breaker {} A {}", gstr(breaker), if phases == 3 { "3P+N" } else { "1P+N" }), "u", 1.0, 0.0, 0.0, 0.0);
+        };
+        for c in &sized.circuits {
+            if !level.is_empty() && !on_level(&c.board) {
                 continue;
             }
+            row(&mut acc, c.section, c.cable, c.breaker, c.phases);
         }
-        let phases = c["Phases"].as_i64().unwrap_or(1);
-        let n = if phases == 3 { 4.0 } else { 2.0 };
-        acc.add("Wiring", &format!("Cable {} mm2", gstr(f(c, "Section"))), "m", f(c, "Cable") * (n + 1.0), 0.0, 0.0, 0.0);
-        acc.add("Wiring", &format!("Breaker {} A {}", gstr(f(c, "Breaker")), if phases == 3 { "3P+N" } else { "1P+N" }), "u", 1.0, 0.0, 0.0, 0.0);
+        for fd in &sized.feeders {
+            if !level.is_empty() && !on_level(&fd.to) {
+                continue;
+            }
+            row(&mut acc, fd.section, fd.length, fd.breaker, fd.phases);
+        }
     }
 
     // earthworks: the whole building or the lowest level
@@ -875,7 +885,7 @@ impl super::App {
 mod tests {
     use super::*;
 
-    /// The base project's bill against what Gambas saved: every row but the feeders' (not ported yet).
+    /// The base project's bill against what Gambas saved, row by row.
     #[test]
     fn bill_as_gambas() {
         let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
@@ -910,11 +920,8 @@ mod tests {
                 bad.push(format!("extra {k} {:.4}", r.qty));
             }
         }
-        // the feeders (the main line and the one to the secondary board) wait for the wiring's port
-        let feeders = ["Wiring|Cable 2.5 mm2", "missing Wiring|Cable 6 mm2", "missing Wiring|Breaker 20 A 1P+N", "missing Wiring|Breaker 25 A 3P+N"];
-        bad.retain(|b| !feeders.iter().any(|f| b.starts_with(f)));
         println!("{} rows computed, {} saved, total {:.1} kg", b.rows.len(), saved.len(), b.total_kg);
-        assert!(b.rows.len() >= saved.len() - 3);
+        assert_eq!(b.rows.len(), saved.len());
         assert!(bad.is_empty(), "\n{}", bad.join("\n"));
     }
 }

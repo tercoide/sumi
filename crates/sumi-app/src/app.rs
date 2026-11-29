@@ -87,6 +87,8 @@ pub struct App {
     profiles_ui: profiles::ProfilesUi,
     /// The Quantities tab's state
     qty_ui: quantities::QtyUi,
+    /// The Wiring tab's state
+    wiring_ui: wiring::WiringUi,
     /// The last click in the view (when, where), for double clicks
     last_click: Option<(std::time::Instant, egui::Pos2)>,
     inspector: bool,
@@ -133,6 +135,9 @@ mod terrain_tab;
 
 #[path = "quantities.rs"]
 pub(crate) mod quantities;
+
+#[path = "wiring.rs"]
+pub(crate) mod wiring;
 pub use shell::ORANGE;
 
 impl App {
@@ -161,6 +166,7 @@ impl App {
             issues_ui: Default::default(),
             profiles_ui: Default::default(),
             qty_ui: Default::default(),
+            wiring_ui: Default::default(),
             focus: None,
             ai: Default::default(),
             mat_sel: None,

@@ -84,7 +84,10 @@ impl App {
                     ("Lines and air ducts.", lines),
                 ]
             }
-            "Wiring" => vec![("The circuits, by AEA 90364: typical values, check them against your code.", circuits_table(d))],
+            "Wiring" => {
+                self.wiring_tab(ui);
+                return true;
+            }
             "Sections" => {
                 self.sections_tab(ui);
                 return true;
@@ -1257,47 +1260,6 @@ fn hvac_tables(app: &App) -> (Table, Table) {
 }
 
 /// The Wiring tab (`fWiring`): the circuits, as `Wiring.Build` and the user left them.
-fn circuits_table(d: &crate::doc::Doc) -> Table {
-    let ents = d.entities();
-    let board = |id: &str| match ents.iter().find(|e| e.id == id).and_then(|e| e.element()) {
-        Some(ElementData::ElecBox(b)) if !b.label.is_empty() => format!("{} ({id})", b.label),
-        _ => id.to_string(),
-    };
-    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let f = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
-    let rows = Some(&d.project.circuits)
-        .map(|a| {
-            a.iter()
-                .map(|c| {
-                    let three = f(c, "Phases") >= 3.0;
-                    let sec = f(c, "Section");
-                    let wires = if sec > 0.0 { format!("{}x{} + PE {}", if three { 4 } else { 2 }, sec, sec) } else { String::new() };
-                    let by = if c.get("Auto").and_then(|x| x.as_bool()).unwrap_or(false) { t("program") } else { t("you") };
-                    (
-                        None,
-                        vec![
-                            s(c, "Name"),
-                            s(c, "Kind"),
-                            board(&s(c, "Board")),
-                            c.get("Members").and_then(|m| m.as_array()).map(|m| m.len()).unwrap_or(0).to_string(),
-                            format!("{:.0}", f(c, "Demand")),
-                            format!("{:.1}", f(c, "Current")),
-                            format!("{:.0}", f(c, "Breaker")),
-                            wires,
-                            format!("{:.1}", f(c, "Length")),
-                            format!("{:.2}", f(c, "Drop")),
-                            s(c, "Phase"),
-                            by.to_string(),
-                            s(c, "Problem"),
-                        ],
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    Table { headers: vec!["Circuit", "Kind", "Board", "Feeds", "VA", "A", "Breaker A", "Wires", "Length m", "Drop %", "Phase", "By", "Problem"], rows }
-}
-
 impl App {
     /// The room seen from inside (`fModels.ShowRoom`): the eye at `Rooms.Eye` (the median of its walls' midpoints,
     /// which a long shared facade wall doesn't pull out of the room; its level + 1.6 m) looking at `EyeTarget` (its
