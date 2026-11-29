@@ -32,13 +32,17 @@ impl App {
     /// The tab's page; false if this tab has none here.
     pub(super) fn data_tab(&mut self, ui: &mut egui::Ui, name: &str) -> bool {
         let Some(d) = &self.doc else { return false };
+        let _ = d;
         let tables: Vec<(&str, Table)> = match name {
             "Walls" => vec![("The walls of this building. Double click one to edit it.", self.walls_table())],
             "Slabs" => {
                 self.slabs_tab(ui);
                 return true;
             }
-            "Rooms" => vec![("The rooms: what each one holds.", rooms_table(d))],
+            "Rooms" => {
+                self.rooms_tab(ui);
+                return true;
+            }
             "Electrical" => {
                 let (boxes, conduits) = elec_tables(self, false);
                 vec![
@@ -267,17 +271,6 @@ impl App {
 }
 
 
-fn rooms_table(d: &crate::doc::Doc) -> Table {
-    Table {
-        headers: vec!["Room", "Use", "Apartment", "Entities"],
-        rows: d
-            .project
-            .rooms
-            .iter()
-            .map(|r| (None, vec![r.name.clone(), t(&r.usage).to_string(), r.area.clone(), r.members.len().to_string()]))
-            .collect(),
-    }
-}
 
 /// Boxes and conduits of power (or of the low-current systems).
 fn elec_tables(app: &App, low: bool) -> (Table, Table) {
@@ -872,5 +865,144 @@ impl App {
         if let Some(i) = show {
             self.show_in_model(i);
         }
+    }
+}
+
+impl App {
+    /// The Rooms tab (`fRooms`): the rooms, and what the chosen one holds (double click: see it in the model).
+    pub(super) fn rooms_tab(&mut self, ui: &mut egui::Ui) {
+        let Some(d) = &self.doc else { return };
+        let ents = d.entities();
+        let index: std::collections::HashMap<&str, usize> = ents.iter().enumerate().map(|(i, e)| (e.id.as_str(), i)).collect();
+        let level_name = |i: usize| self.level_of(i);
+        let level_index = |i: usize| d.by_entity.get(i).copied().flatten().and_then(|k| d.items[k].level);
+        let mut rooms = Vec::new();
+        for r in &d.project.rooms {
+            let members: Vec<usize> = r.members.iter().filter_map(|id| index.get(id.as_str()).copied()).collect();
+            let low = members.iter().filter_map(|&i| level_index(i)).min();
+            // its copies on a repeated floor: the storeys its first member was copied to
+            let copies = r
+                .members
+                .first()
+                .map(|m| ents.iter().filter(|e| e.id.strip_prefix(m.as_str()).is_some_and(|x| x.starts_with('~'))).count())
+                .unwrap_or(0);
+            let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+            for &i in &members {
+                *kinds.entry(gender_title(&ents[i].entity).to_string()).or_default() += 1;
+            }
+            let holds = kinds.iter().map(|(k, n)| format!("{n} {k}")).collect::<Vec<_>>().join(", ");
+            rooms.push((
+                None::<usize>,
+                vec![
+                    r.name.clone(),
+                    use_title(&r.usage),
+                    r.area.clone(),
+                    low.and_then(|l| d.levels.get(l)).map(|l| l.name.clone()).unwrap_or_default(),
+                    copies.to_string(),
+                    members.len().to_string(),
+                    holds,
+                ],
+            ));
+        }
+        let names: Vec<String> = d.project.rooms.iter().map(|r| r.name.clone()).collect();
+        let chosen = self.room_sel.clone().filter(|n| names.contains(n)).or_else(|| names.first().cloned());
+        let mut members = Vec::new();
+        if let Some(r) = d.project.rooms.iter().find(|r| Some(&r.name) == chosen.as_ref()) {
+            for id in &r.members {
+                let Some(&i) = index.get(id.as_str()) else { continue };
+                let also: Vec<&str> = d
+                    .project
+                    .rooms
+                    .iter()
+                    .filter(|o| o.name != r.name && o.members.contains(id))
+                    .map(|o| o.name.as_str())
+                    .collect();
+                members.push((Some(i), vec![id.clone(), gender_title(&ents[i].entity).to_string(), level_name(i), also.join(", ")]));
+            }
+        }
+        ui.label(RichText::new(t("The rooms: what each one holds.")).strong());
+        // the rooms: a click chooses one
+        let mut pick = None;
+        ui.allocate_ui(Vec2::new(ui.available_width(), (ui.available_height() * 0.45).max(120.0)), |ui| {
+            TableBuilder::new(ui)
+                .striped(true)
+                .resizable(true)
+                .auto_shrink([false, false])
+                .sense(egui::Sense::click())
+                .columns(Column::initial(110.0).clip(true), 6)
+                .column(Column::remainder())
+                .header(22.0, |mut h| {
+                    for c in ["Room", "Use", "Apartment", "Level", "Copies", "Entities", "Holds"] {
+                        h.col(|ui| {
+                            ui.strong(t(c));
+                        });
+                    }
+                })
+                .body(|body| {
+                    body.rows(20.0, rooms.len(), |mut row| {
+                        let k = row.index();
+                        row.set_selected(chosen.as_deref() == Some(names[k].as_str()));
+                        for c in &rooms[k].1 {
+                            row.col(|ui| {
+                                ui.add(egui::Label::new(c).truncate().selectable(false));
+                            });
+                        }
+                        if row.response().clicked() {
+                            pick = Some(names[k].clone());
+                        }
+                    });
+                });
+        });
+        if let Some(n) = pick {
+            self.room_sel = Some(n);
+        }
+        ui.add_space(6.0);
+        ui.label(RichText::new(tf_room(chosen.as_deref())).strong());
+        let table = Table { headers: vec!["Entity", "What", "Level", "Also in"], rows: members };
+        if let Some(i) = self.table(ui, &table) {
+            self.show_in_model(i);
+        }
+    }
+}
+
+/// An entity type's title (the Gambas class's name), translated.
+pub fn gender_title(g: &str) -> &'static str {
+    t(match g {
+        "WALL" => "Wall",
+        "COLUMN" => "Column",
+        "BEAM" => "Beam",
+        "SLAB" => "Slab",
+        "NODE" => "Node",
+        "FOOTING" => "Footing",
+        "SHEARWALL" => "Shear wall",
+        "STRIPFOOTING" => "Strip footing",
+        "STAIR" => "Stair",
+        "LIFT" => "Lift",
+        "TERRAIN" => "Terrain",
+        "PLUMBFIX" => "Fixture",
+        "DUCT" => "Duct",
+        "PIPE" => "Pipe",
+        "CONDUIT" => "Conduit",
+        "ELECBOX" => "Box",
+        "AIRDUCT" => "Air duct",
+        "LINE" => "Line",
+        "POLYLINE" | "LWPOLYLINE" => "Polyline",
+        "CIRCLE" => "Circle",
+        "MESH" => "Mesh",
+        _ => "Entity",
+    })
+}
+
+/// A room use's title: the key capitalized, translated (`Rooms.Uses`).
+fn use_title(u: &str) -> String {
+    let mut c = u.chars();
+    let cap = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+    t(&cap).to_string()
+}
+
+fn tf_room(name: Option<&str>) -> String {
+    match name {
+        Some(n) => sumi_i18n::tf("What {0} holds. Double click one to see it in the model.", &[&n]),
+        None => t("No rooms yet").to_string(),
     }
 }

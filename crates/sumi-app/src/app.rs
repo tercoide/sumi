@@ -52,6 +52,8 @@ pub struct App {
     wall_edit: Option<wall_edit::WallEdit>,
     /// The Materials tab: what is chosen, the library (read once), the texture thumbnails
     mat_sel: Option<materials::MatSel>,
+    /// The room chosen in the Rooms tab
+    room_sel: Option<String>,
     library: Option<materials::Library>,
     thumbs: materials::Thumbs,
     /// A selection window being drawn: where its first click was (screen).
@@ -117,6 +119,7 @@ impl App {
             side_tab: 2,
             wall_edit: None,
             mat_sel: None,
+            room_sel: None,
             library: None,
             thumbs: Default::default(),
             window: None,
