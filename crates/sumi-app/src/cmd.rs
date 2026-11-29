@@ -304,7 +304,8 @@ impl App {
             }
             // any other: its type, points and properties (the defaults for those not given)
             let Some(el) = sumi_file::data::ElementData::new(&g) else {
-                if !sumi_file::entity::is_2d_class(&g) && !matches!(g.as_str(), "MESH" | "3DFACE" | "TEXT") {
+                let drawing = ["LINE", "POLYLINE", "LWPOLYLINE", "CIRCLE", "ARC", "ELLIPSE", "SPLINE", "POINT", "TEXT", "RECTANGLE", "POLYGON", "3DFACE", "MESH"];
+                if !sumi_file::entity::is_2d_class(&g) && !drawing.contains(&g.as_str()) {
                     return fail(format!("Unknown entity type {g}"));
                 }
                 // a drawing entity: as given

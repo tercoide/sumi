@@ -1,0 +1,249 @@
+//! The tools made of points in a plan and a command (`cad*` tools of Gambas): structural and installation elements,
+//! drawing entities, the transforms and the measures. Each one collects its points and runs Cmd, so it gets ADD's
+//! checks and the syncs.
+
+use glam::{DVec2, DVec3};
+use serde_json::json;
+use sumi_i18n::{t, tf};
+
+use super::App;
+use crate::tools::{Kind, Tool};
+
+impl App {
+    /// A click of a `Do` tool at p, on the plan of `level`
+    pub(super) fn do_click(&mut self, k: Kind, level: usize, p: DVec3) {
+        self.tool_points.push(p);
+        let n = k.points();
+        if n == 0 {
+            // until Enter: the ruler reports as it goes
+            if k == Kind::Ruler && self.tool_points.len() >= 2 {
+                let q = &self.tool_points;
+                let last = q[q.len() - 2].distance(q[q.len() - 1]);
+                let total: f64 = q.windows(2).map(|w| w[0].distance(w[1])).sum();
+                self.status = tf("Distance {0} m, total {1} m", &[&format!("{last:.3}"), &format!("{total:.3}")]);
+            }
+            return;
+        }
+        if self.tool_points.len() < n {
+            self.status = t(Tool::Do(k).prompt(self.tool_points.len())).to_string();
+            return;
+        }
+        let pts = std::mem::take(&mut self.tool_points);
+        self.do_run(k, level, &pts);
+        // tools that go on from their last point
+        match k {
+            Kind::Line => self.tool_points = vec![pts[1]],
+            Kind::Copy => self.tool_points = vec![pts[0]],
+            _ => {}
+        }
+    }
+
+    /// Enter: a multi-point tool ends
+    pub(super) fn do_finish(&mut self) {
+        let Tool::Do(k) = self.tool else { return };
+        if k.points() != 0 {
+            return;
+        }
+        let View::Plan(level) = self.view else { return };
+        let pts = std::mem::take(&mut self.tool_points);
+        self.do_run(k, level, &pts);
+    }
+
+    fn do_run(&mut self, k: Kind, level: usize, pts: &[DVec3]) {
+        let Some(d) = self.doc.as_ref() else { return };
+        let lv = d.levels.get(level).cloned();
+        let lname = lv.as_ref().map(|l| l.name.clone()).unwrap_or_default();
+        let ids: Vec<String> = self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect();
+        let flat = |v: &[DVec3]| -> Vec<f64> { v.iter().flat_map(|p| [p.x, p.y, p.z]).collect() };
+        let r = match k {
+            Kind::Node => self.cmd("ADD", &json!({"entity": {"entity": "NODE", "pts": flat(&pts[..1])}})),
+            Kind::Point => self.cmd("ADD", &json!({"entity": {"entity": "POINT", "pts": flat(&pts[..1])}})),
+            Kind::Duct => self.cmd("ADD", &json!({"entity": {"entity": "DUCT", "pts": flat(&[pts[0], pts[0]])}})),
+            Kind::Footing => {
+                // the node nearest the click in plan (0.5 m)
+                let node = d
+                    .entities()
+                    .iter()
+                    .filter(|e| e.entity == "NODE")
+                    .filter_map(|e| {
+                        let q = DVec3::from(e.points().next()?);
+                        let dd = DVec2::new(q.x - pts[0].x, q.z - pts[0].z).length();
+                        (dd <= 0.5).then(|| (dd, e.id.clone(), q))
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                match node {
+                    Some((_, id, q)) => self.cmd("ADD", &json!({"entity": {"entity": "FOOTING", "pts": flat(&[q]), "props": {"node": id}}})),
+                    None => json!({"ok": false, "error": "Click a node: the footing goes under it"}),
+                }
+            }
+            Kind::StripFooting => {
+                let wall = d
+                    .entities()
+                    .iter()
+                    .filter(|e| e.entity == "SHEARWALL")
+                    .filter_map(|e| {
+                        let q: Vec<DVec3> = e.points().map(DVec3::from).collect();
+                        let (a, b) = (DVec2::new(q[0].x, q[0].z), DVec2::new(q[1].x, q[1].z));
+                        let c = DVec2::new(pts[0].x, pts[0].z);
+                        let ab = b - a;
+                        let t = ((c - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0);
+                        let dd = (a + ab * t).distance(c);
+                        (dd <= 0.5).then(|| (dd, e.id.clone()))
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                match wall {
+                    Some((_, id)) => self.cmd("ADD", &json!({"entity": {"entity": "STRIPFOOTING", "props": {"wall": id}}})),
+                    None => json!({"ok": false, "error": "Click a shear wall: the strip footing goes under its base"}),
+                }
+            }
+            Kind::ShearWall => self.cmd("ADD", &json!({"entity": {"entity": "SHEARWALL", "pts": flat(pts), "props": {"level": lname}}})),
+            Kind::Lift | Kind::Stair => {
+                let dir = DVec2::new(pts[1].x - pts[0].x, pts[1].z - pts[0].z);
+                // the heading: 0 looks to +Z, 90 to +X
+                let rot = dir.x.atan2(dir.y).to_degrees();
+                if k == Kind::Lift {
+                    let top = d.levels.last().map(|l| l.name.clone()).unwrap_or_default();
+                    self.cmd("ADD", &json!({"entity": {"entity": "LIFT", "pts": flat(&pts[..1]), "props": {"bottom": lname, "top": top, "rotation": rot}}}))
+                } else {
+                    self.cmd("ADD", &json!({"entity": {"entity": "STAIR", "pts": flat(&pts[..1]), "props": {"bottom": lname, "rotation": rot}}}))
+                }
+            }
+            Kind::AirDuct => {
+                if pts.len() < 2 {
+                    return;
+                }
+                // it hangs under the slab above: the next level less a drop
+                let (w, h) = (0.3, 0.2);
+                let next = lv.as_ref().and_then(|l| d.levels.iter().find(|x| x.elevation > l.elevation + 0.01)).map(|x| x.elevation);
+                let y = match next {
+                    Some(n) => n - 0.3 - h / 2.0,
+                    None => pts[0].y + 2.4,
+                };
+                let at: Vec<DVec3> = pts.iter().map(|p| DVec3::new(p.x, y, p.z)).collect();
+                self.cmd("ADD", &json!({"entity": {"entity": "AIRDUCT", "pts": flat(&at), "props": {"width": w, "height": h}}}))
+            }
+            Kind::Line => self.cmd("ADD", &json!({"entity": {"entity": "LINE", "pts": flat(pts)}})),
+            Kind::Polyline => {
+                if pts.len() < 2 {
+                    return;
+                }
+                self.cmd("ADD", &json!({"entity": {"entity": "POLYLINE", "pts": flat(pts)}}))
+            }
+            Kind::Rectangle => {
+                let (a, b) = (pts[0], pts[1]);
+                let q = [a, DVec3::new(b.x, a.y, a.z), DVec3::new(b.x, a.y, b.z), DVec3::new(a.x, a.y, b.z)];
+                self.cmd("ADD", &json!({"entity": {"entity": "POLYLINE", "pts": flat(&q), "iparam": [1]}}))
+            }
+            Kind::Circle => {
+                let r = DVec2::new(pts[1].x - pts[0].x, pts[1].z - pts[0].z).length();
+                self.cmd("ADD", &json!({"entity": {"entity": "CIRCLE", "pts": flat(&pts[..1]), "fparam": [r]}}))
+            }
+            Kind::Copy => self.cmd("COPY", &json!({"ids": ids, "delta": [pts[1].x - pts[0].x, pts[1].y - pts[0].y, pts[1].z - pts[0].z]})),
+            Kind::Rotate => {
+                let a = (-(pts[1].z - pts[0].z)).atan2(pts[1].x - pts[0].x).to_degrees();
+                self.cmd("ROTATE", &json!({"ids": ids, "center": flat(&pts[..1]), "angle": a}))
+            }
+            Kind::Scale => {
+                let (r0, r1) = (pts[1].distance(pts[0]), pts[2].distance(pts[0]));
+                if r0 < 1e-6 {
+                    return;
+                }
+                self.cmd("SCALE", &json!({"ids": ids, "center": flat(&pts[..1]), "factor": r1 / r0}))
+            }
+            Kind::Mirror => self.cmd("MIRROR", &json!({"ids": ids, "p1": flat(&pts[..1]), "p2": flat(&pts[1..2])})),
+            Kind::Ruler => {
+                let total: f64 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
+                let delta = pts.last().copied().unwrap_or_default() - pts.first().copied().unwrap_or_default();
+                self.status = tf("Total {0} m (dx {1}, dy {2}, dz {3})", &[&format!("{total:.3}"), &format!("{:.3}", delta.x), &format!("{:.3}", delta.y), &format!("{:.3}", delta.z)]);
+                return;
+            }
+            Kind::Area => {
+                if pts.len() < 3 {
+                    return;
+                }
+                let n = pts.len();
+                let a: f64 = (0..n).map(|i| pts[i].x * pts[(i + 1) % n].z - pts[(i + 1) % n].x * pts[i].z).sum::<f64>().abs() / 2.0;
+                let per: f64 = (0..n).map(|i| pts[i].distance(pts[(i + 1) % n])).sum();
+                self.status = tf("Area {0} m2, perimeter {1} m", &[&format!("{a:.3}"), &format!("{per:.3}")]);
+                return;
+            }
+        };
+        if r["ok"] == json!(true) {
+            let created = r["created"].as_array().map(|a| a.len()).unwrap_or(0);
+            let mut msg = if created > 0 { tf("Added {0}", &[&created.to_string()]) } else { t("Done").to_string() };
+            if let Some(w) = r["warnings"].as_array() {
+                for x in w.iter().filter_map(|x| x.as_str()) {
+                    msg.push_str("; ");
+                    msg.push_str(x);
+                }
+            }
+            self.status = msg;
+            // the transforms end with what they made selected
+            if matches!(k, Kind::Rotate | Kind::Scale | Kind::Mirror) {
+                self.tool = Tool::Select;
+            }
+        } else {
+            self.status = r["error"].as_str().unwrap_or("").to_string();
+        }
+    }
+}
+
+use super::View;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each tool, by clicks on the base project's ground plan
+    #[test]
+    fn tools_by_clicks() {
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let Ok((p, _)) = sumi_file::load(&f) else { return };
+        let mut app = App::test_with(crate::doc::Doc::from_project(p));
+        app.view = View::Plan(0);
+        let count = |app: &App, g: &str| app.doc_ref().entities().iter().filter(|e| e.entity == g).count();
+        let click = |app: &mut App, k: Kind, pts: &[[f64; 3]]| {
+            app.tool = Tool::Do(k);
+            app.tool_points.clear();
+            for q in pts {
+                app.do_click(k, 0, DVec3::from(*q));
+            }
+            if k.points() == 0 {
+                app.do_finish();
+            }
+            app.status.clone()
+        };
+        for (k, g, pts) in [
+            (Kind::Node, "NODE", vec![[30.0, 0.0, 0.0]]),
+            (Kind::Duct, "DUCT", vec![[30.0, 0.0, 5.0]]),
+            (Kind::ShearWall, "SHEARWALL", vec![[30.0, 0.0, 10.0], [33.0, 0.0, 10.0]]),
+            (Kind::Lift, "LIFT", vec![[40.0, 0.0, 0.0], [40.0, 0.0, 2.0]]),
+            (Kind::Stair, "STAIR", vec![[50.0, 0.0, 0.0], [50.0, 0.0, 3.0]]),
+            (Kind::Line, "LINE", vec![[0.0, 0.0, 20.0], [5.0, 0.0, 20.0]]),
+            (Kind::Polyline, "POLYLINE", vec![[0.0, 0.0, 22.0], [5.0, 0.0, 22.0], [5.0, 0.0, 25.0]]),
+            (Kind::Circle, "CIRCLE", vec![[0.0, 0.0, 30.0], [2.0, 0.0, 30.0]]),
+            (Kind::AirDuct, "AIRDUCT", vec![[60.0, 0.0, 0.0], [64.0, 0.0, 0.0]]),
+        ] {
+            let before = count(&app, g);
+            let s = click(&mut app, k, &pts);
+            assert!(count(&app, g) > before, "{k:?}: {s}");
+        }
+        // a footing under the node made above, a strip footing under the shear wall
+        let before = count(&app, "FOOTING");
+        let s = click(&mut app, Kind::Footing, &[[30.1, 0.0, 0.1]]);
+        assert_eq!(count(&app, "FOOTING"), before + 1, "{s}");
+        let s = click(&mut app, Kind::StripFooting, &[[31.5, 0.0, 10.1]]);
+        assert!(count(&app, "STRIPFOOTING") > 0, "{s}");
+        // the lift built its core
+        assert!(app.doc_ref().entities().iter().filter(|e| e.entity == "SHEARWALL").count() > 4);
+        // the measures
+        assert!(click(&mut app, Kind::Ruler, &[[0.0, 0.0, 0.0], [3.0, 0.0, 4.0]]).contains("5.000"));
+        assert!(click(&mut app, Kind::Area, &[[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, 3.0], [0.0, 0.0, 3.0]]).contains("6.000"));
+        // copy and mirror the line
+        let line = app.doc_ref().entities().iter().position(|e| e.entity == "LINE").unwrap();
+        app.selection = vec![line];
+        let n = count(&app, "LINE");
+        click(&mut app, Kind::Copy, &[[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
+        assert_eq!(count(&app, "LINE"), n + 1);
+    }
+}

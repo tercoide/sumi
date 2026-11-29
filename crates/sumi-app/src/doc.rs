@@ -6,6 +6,7 @@ use glam::DVec3;
 use sumi_file::{Entity, Project};
 use sumi_geom::{Ctx, Item};
 
+#[derive(Clone)]
 pub struct Level {
     pub name: String,
     pub elevation: f64,

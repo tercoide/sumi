@@ -27,6 +27,44 @@ pub enum Tool {
     Conduit,
     /// A pipe between two fixtures or ducts
     Pipe,
+    /// The other tools, each made of points in a plan and a command (tools_more.rs)
+    Do(Kind),
+}
+
+/// The tools made of points and a command
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Node,
+    Footing,
+    ShearWall,
+    StripFooting,
+    Lift,
+    Stair,
+    Duct,
+    AirDuct,
+    Line,
+    Polyline,
+    Rectangle,
+    Circle,
+    Point,
+    Copy,
+    Rotate,
+    Scale,
+    Mirror,
+    Ruler,
+    Area,
+}
+
+impl Kind {
+    /// How many points it takes (0: until Enter)
+    pub fn points(self) -> usize {
+        match self {
+            Kind::Node | Kind::Footing | Kind::StripFooting | Kind::Duct | Kind::Point => 1,
+            Kind::ShearWall | Kind::Lift | Kind::Stair | Kind::Line | Kind::Rectangle | Kind::Circle | Kind::Copy | Kind::Rotate | Kind::Mirror => 2,
+            Kind::Scale => 3,
+            Kind::AirDuct | Kind::Polyline | Kind::Ruler | Kind::Area => 0,
+        }
+    }
 }
 
 impl Tool {
@@ -43,6 +81,27 @@ impl Tool {
             Tool::Fixture => "Fixture",
             Tool::Conduit => "Conduit",
             Tool::Pipe => "Pipe",
+            Tool::Do(k) => match k {
+                Kind::Node => "Node",
+                Kind::Footing => "Footing",
+                Kind::ShearWall => "Shear wall",
+                Kind::StripFooting => "Strip footing",
+                Kind::Lift => "Lift",
+                Kind::Stair => "Stair",
+                Kind::Duct => "Duct",
+                Kind::AirDuct => "Air duct",
+                Kind::Line => "Line",
+                Kind::Polyline => "Polyline",
+                Kind::Rectangle => "Rectangle",
+                Kind::Circle => "Circle",
+                Kind::Point => "Point",
+                Kind::Copy => "Copy",
+                Kind::Rotate => "Rotate",
+                Kind::Scale => "Scale",
+                Kind::Mirror => "Mirror",
+                Kind::Ruler => "Distance measure",
+                Kind::Area => "Area measure",
+            },
         }
     }
 
@@ -65,6 +124,38 @@ impl Tool {
             (Tool::Pipe, 0) => "Click the fixture or duct the pipe starts from",
             (Tool::Pipe, _) => "Click the fixture or duct where it ends (Esc ends)",
             (Tool::Select, _) => "",
+            (Tool::Do(k), n) => match (k, n) {
+                (Kind::Node, _) => "Click where the node goes",
+                (Kind::Footing, _) => "Click a node: the footing goes under it",
+                (Kind::ShearWall, 0) => "Click the start of the shear wall",
+                (Kind::ShearWall, _) => "Click its end",
+                (Kind::StripFooting, _) => "Click a shear wall: the strip footing goes under its base",
+                (Kind::Lift, 0) => "Click the center of the lift's shaft",
+                (Kind::Lift, _) => "Click where its door faces",
+                (Kind::Stair, 0) => "Click the foot of its first riser",
+                (Kind::Stair, _) => "Click where it climbs to",
+                (Kind::Duct, _) => "Click where the duct goes",
+                (Kind::AirDuct, _) => "Click the points of its axis, Enter to end",
+                (Kind::Line, 0) => "Click the start of the line",
+                (Kind::Line, _) => "Click its end (Esc ends)",
+                (Kind::Polyline, _) => "Click its points, Enter to end",
+                (Kind::Rectangle, 0) => "Click a corner",
+                (Kind::Rectangle, _) => "Click the opposite corner",
+                (Kind::Circle, 0) => "Click the center",
+                (Kind::Circle, _) => "Click a point of the circle",
+                (Kind::Point, _) => "Click where the point goes",
+                (Kind::Copy, 0) => "Click the base point",
+                (Kind::Copy, _) => "Click where a copy goes (Esc ends)",
+                (Kind::Rotate, 0) => "Click the center of the turn",
+                (Kind::Rotate, _) => "Click the direction its +X turns to",
+                (Kind::Scale, 0) => "Click the center",
+                (Kind::Scale, 1) => "Click a reference point",
+                (Kind::Scale, _) => "Click where the reference goes",
+                (Kind::Mirror, 0) => "Click a point of the mirror line",
+                (Kind::Mirror, _) => "Click another point of it",
+                (Kind::Ruler, _) => "Click points: the distances are measured; Enter reports, Esc ends",
+                (Kind::Area, _) => "Click the corners of the area, Enter to measure",
+            },
         }
     }
 }

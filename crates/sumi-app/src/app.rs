@@ -139,6 +139,8 @@ pub(crate) mod cmd;
 mod cmd_tables;
 #[path = "cmd_more.rs"]
 mod cmd_more;
+#[path = "tools_more.rs"]
+mod tools_more;
 
 #[path = "issues.rs"]
 mod issues;
@@ -870,6 +872,10 @@ impl App {
 
     fn tool_click(&mut self, p: DVec3) {
         let View::Plan(level) = self.view else { return };
+        if let Tool::Do(k) = self.tool {
+            self.do_click(k, level, p);
+            return;
+        }
         let Some(d) = &mut self.doc else { return };
         let new = match self.tool {
             Tool::Wall | Tool::Beam => {
@@ -990,7 +996,7 @@ impl App {
                     }
                 }
             }
-            Tool::Select => return,
+            Tool::Select | Tool::Do(_) => return,
         };
         if new.is_empty() {
             return;
@@ -1508,6 +1514,10 @@ impl App {
         }
         let Some(cs) = self.to_screen(c) else { return };
         painter.circle_stroke(cs, 4.0, stroke);
+        let taken: Vec<egui::Pos2> = self.tool_points.iter().filter_map(|q| self.to_screen(*q)).collect();
+        if taken.len() >= 2 {
+            painter.add(egui::Shape::line(taken, stroke));
+        }
         if let Some(&a) = self.tool_points.last() {
             let Some(asn) = self.to_screen(a) else { return };
             if self.tool == Tool::Slab {
@@ -1676,6 +1686,9 @@ impl App {
         }
         if del {
             self.delete_selection();
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && matches!(self.tool, Tool::Do(_)) {
+            self.do_finish();
         }
         if z {
             self.undo(false);
