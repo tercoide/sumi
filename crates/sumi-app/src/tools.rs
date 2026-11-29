@@ -61,6 +61,8 @@ pub enum Kind {
     DimVertical,
     DimAligned,
     Text,
+    Stretch,
+    SelectPolygon,
 }
 
 impl Kind {
@@ -73,6 +75,8 @@ impl Kind {
             Kind::Polygon => 2,
             Kind::DimHorizontal | Kind::DimVertical | Kind::DimAligned => 3,
             Kind::Text => 1,
+            Kind::Stretch => 4,
+            Kind::SelectPolygon => 0,
             Kind::AirDuct | Kind::Polyline | Kind::Ruler | Kind::Area | Kind::Spline => 0,
         }
     }
@@ -120,6 +124,8 @@ impl Tool {
                 Kind::DimVertical => "Vertical dimension",
                 Kind::DimAligned => "Aligned dimension",
                 Kind::Text => "3D text",
+                Kind::Stretch => "Stretch",
+                Kind::SelectPolygon => "Select with polyline",
             },
         }
     }
@@ -187,6 +193,11 @@ impl Tool {
                 (Kind::DimHorizontal | Kind::DimVertical | Kind::DimAligned, 1) => "Click the second point",
                 (Kind::DimHorizontal | Kind::DimVertical | Kind::DimAligned, _) => "Click where the dimension line goes",
                 (Kind::Text, _) => "Type the text in the command line, then click where it goes",
+                (Kind::Stretch, 0) => "Click a corner of the window: the points inside it move",
+                (Kind::Stretch, 1) => "Click its opposite corner",
+                (Kind::Stretch, 2) => "Click the base point",
+                (Kind::Stretch, _) => "Click where it goes",
+                (Kind::SelectPolygon, _) => "Click the corners of the area, Enter selects what is inside",
             },
         }
     }

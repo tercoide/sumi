@@ -61,7 +61,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
             "",
             vec![
                 ("cad/select.svg", "New Selection", Tool(crate::tools::Tool::Select)),
-                ("cad/select-polyline.svg", "Select with polyline", None),
+                ("cad/select-polyline.svg", "Select with polyline", Tool(crate::tools::Tool::Do(crate::tools::Kind::SelectPolygon))),
                 ("cad/locks-grid.svg", "Toggle Grid", Grid),
             ],
         ),
@@ -140,7 +140,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
                 ("cad/alter-move.svg", "Move", Tool(crate::tools::Tool::Move)),
                 ("cad/alter-delete.svg", "Delete", Delete),
                 ("cad/alter-rotate.svg", "Rotate", Tool(crate::tools::Tool::Do(crate::tools::Kind::Rotate))),
-                ("cad/alter-stretch.svg", "Stretch", None),
+                ("cad/alter-stretch.svg", "Stretch", Tool(crate::tools::Tool::Do(crate::tools::Kind::Stretch))),
                 ("cad/alter-scale.svg", "Scale", Tool(crate::tools::Tool::Do(crate::tools::Kind::Scale))),
                 ("cad/alter-array.svg", "Array: completes ARRAY in the command line (nx, ny, nz copies spaced dx, dy, dz; or ARRAYPOLAR n center)", Prefill("ARRAY nx=3 ny=1 nz=1 dx=1 dy=0 dz=0")),
                 ("cad/alter-mirror.svg", "Mirror", Tool(crate::tools::Tool::Do(crate::tools::Kind::Mirror))),

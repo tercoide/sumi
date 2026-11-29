@@ -227,6 +227,36 @@ impl App {
                 let text = if text.trim().is_empty() { t("Text").to_string() } else { text.trim().to_string() };
                 self.cmd("ADD", &json!({"entity": {"entity": "TEXT", "pts": flat(&pts[..1]), "fparam": [0.3, 0, 0, 1, 0, 0, 0, 1], "sparam": [text, ""]}}))
             }
+            Kind::Stretch => self.cmd("STRETCH", &json!({"ids": ids, "window": [pts[0].x, pts[0].z, pts[1].x, pts[1].z], "delta": [pts[3].x - pts[2].x, pts[3].y - pts[2].y, pts[3].z - pts[2].z]})),
+            Kind::SelectPolygon => {
+                if pts.len() < 3 {
+                    return;
+                }
+                let poly: Vec<DVec2> = pts.iter().map(|p| DVec2::new(p.x, p.z)).collect();
+                let inside = |x: f64, z: f64| {
+                    let mut b = false;
+                    let mut j = poly.len() - 1;
+                    for i in 0..poly.len() {
+                        if (poly[i].y > z) != (poly[j].y > z) && x < (poly[j].x - poly[i].x) * (z - poly[i].y) / (poly[j].y - poly[i].y) + poly[i].x {
+                            b = !b;
+                        }
+                        j = i;
+                    }
+                    b
+                };
+                let d = self.doc.as_ref().unwrap();
+                let sel: Vec<usize> = d
+                    .items
+                    .iter()
+                    .filter(|it| self.shown(it))
+                    .filter(|it| d.entities().get(it.entity).is_some_and(|e| e.points().next().is_some() && e.points().all(|q| inside(q[0], q[2]))))
+                    .map(|it| it.entity)
+                    .collect();
+                self.status = tf("{0} selected", &[&sel.len()]);
+                self.selection = sel;
+                self.selection_dirty = true;
+                return;
+            }
             Kind::Area => {
                 if pts.len() < 3 {
                     return;
@@ -333,6 +363,17 @@ mod tests {
         app.command_line = "Hola".into();
         click(&mut app, Kind::Text, &[[0.0, 0.0, 80.0]]);
         assert_eq!(app.doc_ref().entities().iter().rfind(|e| e.entity == "TEXT").unwrap().sparam(0), "Hola");
+        // stretch: the line's end inside the window moves 1 m along X, its start stays
+        app.selection.clear();
+        let li = app.doc_ref().entities().iter().position(|e| e.entity == "LINE").unwrap();
+        let before = app.doc_ref().entities()[li].pts.clone();
+        click(&mut app, Kind::Stretch, &[[4.0, 0.0, 19.0], [6.0, 0.0, 21.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
+        let after = app.doc_ref().entities()[li].pts.clone();
+        assert_eq!((after[0], after[3]), (before[0], before[3] + 1.0));
+        // a polygon around the circle selects it alone
+        click(&mut app, Kind::SelectPolygon, &[[-3.0, 0.0, 27.0], [3.0, 0.0, 27.0], [3.0, 0.0, 33.0], [-3.0, 0.0, 33.0]]);
+        let sel: Vec<&str> = app.selection.iter().map(|&i| app.doc_ref().entities()[i].entity.as_str()).collect();
+        assert_eq!(sel, vec!["CIRCLE"]);
         // copy and mirror the line
         let line = app.doc_ref().entities().iter().position(|e| e.entity == "LINE").unwrap();
         app.selection = vec![line];

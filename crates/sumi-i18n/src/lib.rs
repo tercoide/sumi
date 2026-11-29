@@ -770,6 +770,9 @@ static ES: &[(&str, &str)] = &[
     ("Click where the dimension line goes", "Haga clic donde va la línea de cota"),
     ("Type the text in the command line, then click where it goes", "Escriba el texto en la línea de comandos y haga clic donde va"),
     ("Text", "Texto"),
+    ("Click a corner of the window: the points inside it move", "Haga clic en una esquina de la ventana: se mueven los puntos que quedan adentro"),
+    ("Click its opposite corner", "Haga clic en la esquina opuesta"),
+    ("Click the corners of the area, Enter selects what is inside", "Haga clic en las esquinas del área, Enter elige lo que queda adentro"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),
