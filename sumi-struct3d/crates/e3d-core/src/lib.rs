@@ -11,6 +11,7 @@ pub mod mesh;
 pub mod loads;
 pub mod materials;
 pub mod model;
+pub mod regions;
 pub mod units;
 
 pub use materials::{Material, MaterialLibrary};

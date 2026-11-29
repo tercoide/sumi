@@ -448,3 +448,101 @@ fn plate_clamped_timoshenko() {
     eprintln!("TIMO cl e {edge} {e_th}");
     assert!((edge - e_th).abs() < 0.05 * e_th.abs(), "edge {edge} vs {e_th}");
 }
+
+/// A square slab handed as a region (`Model::mesh_regions`), simply supported on its edges: Timoshenko's
+/// deflection, and with a hole the reactions equal the load on the net area.
+fn region_plate(a: f64, t: f64, spacing: f64, hole: Option<[f64; 4]>) -> Model {
+    let mut m = Model { structure_type: 4, ..Model::default() };
+    let rect = |x0: f64, z0: f64, x1: f64, z1: f64| vec![[x0, 0.0, z0], [x1, 0.0, z0], [x1, 0.0, z1], [x0, 0.0, z1]];
+    let r = e3d_core::regions::Region {
+        handle: "S".into(),
+        outline: rect(0.0, 0.0, a, a),
+        holes: hole.map(|h| vec![rect(h[0], h[1], h[2], h[3])]).unwrap_or_default(),
+        thickness: t,
+        material: "Unitario".into(),
+        loads: vec![e3d_core::PlateLoad { qy: -1.0, state: 1, ..Default::default() }],
+        spacing,
+    };
+    let rep = m.mesh_regions(&[r]);
+    assert!(rep[0].skipped.is_empty());
+    let on_edge = |v: f64| v.abs() < 1e-9 || (v - a).abs() < 1e-9;
+    for nd in &mut m.nodes {
+        if on_edge(nd.x) || on_edge(nd.z) {
+            let mut s = Support { ry: 1, ..Default::default() };
+            if nd.x.abs() < 1e-9 && nd.z.abs() < 1e-9 {
+                (s.rx, s.rz) = (1, 1);
+            }
+            if (nd.x - a).abs() < 1e-9 && nd.z.abs() < 1e-9 {
+                s.rz = 1;
+            }
+            nd.support = Some(s);
+        }
+    }
+    m
+}
+
+#[test]
+fn region_plate_simply_supported_timoshenko() {
+    let (a, t) = (4.0, 0.04);
+    let m = region_plate(a, t, 0.25, None);
+    let lib = MaterialLibrary::builtin();
+    let p = prepare(&m, &lib, &unit_opts()).unwrap();
+    let r = solve(&p, 1, &unit_opts()).unwrap();
+    let nu = p.plates[0].props.nu;
+    let d = t.powi(3) / (12.0 * (1.0 - nu * nu));
+    let centre = m.nodes.iter().position(|n| (n.x - a / 2.0).abs() < 1e-9 && (n.z - a / 2.0).abs() < 1e-9).unwrap();
+    let w = -r.displacements[centre][1];
+    let w_th = 0.00406 * a.powi(4) / d;
+    assert!((w - w_th).abs() < 0.01 * w_th, "w {w} vs {w_th}");
+    let ry: f64 = r.reactions.iter().map(|x| x.1[1]).sum();
+    assert!((ry - a * a).abs() < 1e-6 * a * a, "{ry}");
+}
+
+#[test]
+fn region_plate_with_a_hole_carries_the_net_load() {
+    let (a, t) = (4.0, 0.12);
+    let m = region_plate(a, t, 0.25, Some([1.0, 1.5, 1.6, 1.9]));
+    let lib = MaterialLibrary::builtin();
+    let p = prepare(&m, &lib, &unit_opts()).unwrap();
+    let r = solve(&p, 1, &unit_opts()).unwrap();
+    let ry: f64 = r.reactions.iter().map(|x| x.1[1]).sum();
+    let net = a * a - 0.6 * 0.4;
+    assert!((ry - net).abs() < 1e-6 * net, "{ry} vs {net}");
+}
+
+#[test]
+fn region_plate_with_a_skewed_side_solves() {
+    // a trapezoid (triangles along the skewed side), simply supported on its edges
+    let mut m = Model { structure_type: 4, ..Model::default() };
+    let r = e3d_core::regions::Region {
+        handle: "S".into(),
+        outline: vec![[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [5.3, 0.0, 3.7], [0.0, 0.0, 3.7]],
+        thickness: 0.12,
+        material: "Unitario".into(),
+        loads: vec![e3d_core::PlateLoad { qy: -1.0, state: 1, ..Default::default() }],
+        spacing: 0.5,
+        ..Default::default()
+    };
+    let rep = m.mesh_regions(&[r]);
+    assert!(rep[0].triangles > 0);
+    let skew = |x: f64, z: f64| ((x - 4.0) * 3.7 - z * 1.3).abs() < 1e-6;
+    for nd in &mut m.nodes {
+        if nd.x.abs() < 1e-9 || nd.z.abs() < 1e-9 || (nd.z - 3.7).abs() < 1e-9 || skew(nd.x, nd.z) {
+            let mut s = Support { ry: 1, ..Default::default() };
+            if nd.x.abs() < 1e-9 && nd.z.abs() < 1e-9 {
+                (s.rx, s.rz) = (1, 1);
+            }
+            if (nd.x - 4.0).abs() < 1e-9 && nd.z.abs() < 1e-9 {
+                s.rz = 1;
+            }
+            nd.support = Some(s);
+        }
+    }
+    let lib = MaterialLibrary::builtin();
+    let p = prepare(&m, &lib, &unit_opts()).unwrap();
+    let r = solve(&p, 1, &unit_opts()).unwrap();
+    let ry: f64 = r.reactions.iter().map(|x| x.1[1]).sum();
+    let area = (4.0 + 5.3) / 2.0 * 3.7;
+    assert!((ry - area).abs() < 1e-6 * area, "{ry} vs {area}");
+    assert!(r.displacements.iter().all(|d| d.iter().all(|v| v.is_finite())));
+}

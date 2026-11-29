@@ -532,7 +532,7 @@ impl Model {
         self.bars.retain(|b| b.ni != b.nf);
     }
 
-    fn handles_in_use(&self) -> HashSet<String> {
+    pub(crate) fn handles_in_use(&self) -> HashSet<String> {
         let mut s: HashSet<String> = HashSet::new();
         s.extend(self.nodes.iter().map(|n| n.handle.clone()));
         s.extend(self.bars.iter().map(|b| b.handle.clone()));
@@ -1010,7 +1010,7 @@ impl Model {
 
     /// Splits the bars at the given nodes lying inside them (other than
     /// their ends). Triangular loads cannot be split: such bars stay whole.
-    fn split_bars_at_nodes(&mut self, created: &[String]) {
+    pub(crate) fn split_bars_at_nodes(&mut self, created: &[String]) {
         if created.is_empty() {
             return;
         }
