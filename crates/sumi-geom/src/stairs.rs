@@ -171,6 +171,28 @@ fn clean(f: Vec<DVec2>) -> Vec<DVec2> {
         .collect()
 }
 
+/// The stair's concrete (`Stairs.Volume`): each flight's profile across its width, landings and a spiral's wedges.
+pub fn volume(p: DVec3, d: &StairData) -> f64 {
+    let n = crate::holes::stair_count(d);
+    if d.height <= 0.0 || n < 1 {
+        return 0.0;
+    }
+    let r = d.height / n as f64;
+    let tread = BLONDEL - 2.0 * r;
+    let area = |q: &[DVec2]| {
+        let m = q.len();
+        ((0..m).map(|i| q[i].perp_dot(q[(i + 1) % m])).sum::<f64>() / 2.0).abs()
+    };
+    pieces(p, d)
+        .iter()
+        .map(|pc| match pc {
+            Piece::Flight { y, n, after, on_landing, .. } => d.width * area(&flight_profile(*n, tread, r, d.waist, *y, *after, *on_landing).0),
+            Piece::Landing { quad, .. } => area(quad) * d.waist,
+            Piece::Wedge { poly, .. } => area(poly) * (r + d.waist),
+        })
+        .sum()
+}
+
 /// The stair's mesh (`cadStair.BuildGeometry`).
 pub fn build(g: &mut Geo, p: DVec3, d: &StairData, colour: [f32; 4]) -> bool {
     let n = crate::holes::stair_count(d);

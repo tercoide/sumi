@@ -36,6 +36,8 @@ pub struct Doc {
     pub texture_ids: std::collections::HashMap<String, u32>,
     /// What the structure's last sync saw (`Structure.Sync`)
     pub sync: crate::structure::SyncState,
+    /// Goes up at every rebuild: what is computed from the design (the bill) is kept for one revision
+    pub revision: u64,
 }
 
 impl Doc {
@@ -141,6 +143,7 @@ impl Doc {
             looks: Vec::new(),
             texture_ids: Default::default(),
             sync: Default::default(),
+            revision: 0,
         };
         d.rebuild_all();
         d
@@ -191,6 +194,7 @@ impl Doc {
     }
 
     pub fn rebuild_all(&mut self) {
+        self.revision += 1;
         crate::structure::sync(self);
         let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
         let ents = &self.project.models[self.model].entities;
@@ -209,6 +213,7 @@ impl Doc {
     /// Rebuilds the items of some entities (changed in place or appended).
     /// Walls are rebuilt too when a beam, slab, column or wall changed: their steps and cuts follow them.
     pub fn rebuild_some(&mut self, which: &[usize]) {
+        self.revision += 1;
         // the members and nodes that followed what changed
         let followed = crate::structure::sync(self);
         let which: Vec<usize> = which.iter().copied().chain(followed).collect();

@@ -84,7 +84,7 @@ impl FloorRects {
 }
 
 /// `FloorLayers.WallRect`: the band the wall covers, its whole thickness, from its first piece to its last.
-fn wall_rect(ctx: &Ctx, id: &str, pts: &[DVec3], d: &sumi_file::data::WallData) -> Option<(f64, u8, Vec<DVec2>)> {
+pub fn wall_rect(ctx: &Ctx, id: &str, pts: &[DVec3], d: &sumi_file::data::WallData) -> Option<(f64, u8, Vec<DVec2>)> {
     let t = ctx.wall_types.iter().find(|t| t.name == d.type_name)?;
     let (core, side_a, side_b) = crate::walls::type_thickness(ctx, &d.type_name)?;
     let a = crate::walls::analyze(ctx, id, pts[0], pts[1], d);
@@ -102,6 +102,38 @@ fn wall_rect(ctx: &Ctx, id: &str, pts: &[DVec3], d: &sumi_file::data::WallData) 
     ))
 }
 
+/// A slab's areas for the bill (`FloorLayers.Stats`): its own, what the subfloor covers (less brick walls, ducts,
+/// stairs) and what the finish covers (less every wall).
+pub fn stats(ctx: &Ctx, quad: &[DVec3]) -> (f64, f64, f64) {
+    if quad.len() < 4 {
+        return (0.0, 0.0, 0.0);
+    }
+    let n = (quad[2] - quad[0]).cross(quad[3] - quad[1]).normalize_or_zero();
+    let n = if n.y < 0.0 { -n } else { n };
+    let (u, v) = crate::builder::plane_axes(n);
+    let o = quad[0];
+    let flat = |p: DVec3| DVec2::new((p - o).dot(u), (p - o).dot(v));
+    let q = ccw(quad[..4].iter().map(|p| flat(*p)).collect());
+    let level = quad.iter().all(|p| (p.y - o.y).abs() <= TOL);
+    let (lo, hi) = quad.iter().fold((DVec3::MAX, DVec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+    let rects = |which: &dyn Fn(u8) -> bool| -> Vec<Vec<DVec2>> {
+        if !level {
+            return vec![];
+        }
+        ctx.floor_rects
+            .at(o.y)
+            .filter(|r| which(r.1))
+            .filter(|r| {
+                let (a, b) = r.2.iter().fold((DVec2::MAX, DVec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+                !(b.x < lo.x - 0.001 || a.x > hi.x + 0.001 || b.y < lo.z - 0.001 || a.y > hi.z + 0.001)
+            })
+            .map(|r| ccw(r.2.iter().map(|p| flat(DVec3::new(p.x, o.y, p.y))).collect()))
+            .collect()
+    };
+    let sum = |rs: &[Vec<DVec2>]| pieces(&q, rs).iter().map(|p| area2(p)).sum::<f64>();
+    (area2(&q).abs(), sum(&rects(&|f| f != 0)), sum(&rects(&|_| true)))
+}
+
 /// The thickness of a slab's subfloor (`SubfloorOf`): the leading layers of its top finish that are screed,
 /// membrane or insulation.
 pub fn subfloor_of(ctx: &Ctx, floor_type: &str) -> f64 {
@@ -116,11 +148,11 @@ pub fn subfloor_of(ctx: &Ctx, floor_type: &str) -> f64 {
         .sum()
 }
 
-fn layers_of(ctx: &Ctx, finish: &str) -> Vec<String> {
+pub fn layers_of(ctx: &Ctx, finish: &str) -> Vec<String> {
     ctx.finishes.get(finish).map(|f| f.layers.clone()).unwrap_or_default()
 }
 
-fn subfloor_count(ctx: &Ctx, names: &[String]) -> usize {
+pub fn subfloor_count(ctx: &Ctx, names: &[String]) -> usize {
     names
         .iter()
         .position(|n| {
@@ -204,11 +236,11 @@ fn solid(g: &mut Geo, q: &[DVec2], rects: &[Vec<DVec2>], h0: f64, h1: f64, c: [f
     }
 }
 
-fn area2(p: &[DVec2]) -> f64 {
+pub fn area2(p: &[DVec2]) -> f64 {
     (0..p.len()).map(|i| p[i].perp_dot(p[(i + 1) % p.len()])).sum::<f64>() / 2.0
 }
 
-fn ccw(mut p: Vec<DVec2>) -> Vec<DVec2> {
+pub fn ccw(mut p: Vec<DVec2>) -> Vec<DVec2> {
     if area2(&p) < 0.0 {
         p.reverse();
     }
@@ -239,7 +271,7 @@ fn clip_half(p: &[DVec2], a: DVec2, b: DVec2, left: bool) -> Vec<DVec2> {
 }
 
 /// p (convex) minus the convex q: convex pieces.
-fn subtract(p: &[DVec2], q: &[DVec2]) -> Vec<Vec<DVec2>> {
+pub fn subtract(p: &[DVec2], q: &[DVec2]) -> Vec<Vec<DVec2>> {
     let mut a = Vec::new();
     let mut cur = p.to_vec();
     let n = q.len();
@@ -257,7 +289,7 @@ fn subtract(p: &[DVec2], q: &[DVec2]) -> Vec<Vec<DVec2>> {
     a
 }
 
-fn pieces(q: &[DVec2], rects: &[Vec<DVec2>]) -> Vec<Vec<DVec2>> {
+pub fn pieces(q: &[DVec2], rects: &[Vec<DVec2>]) -> Vec<Vec<DVec2>> {
     let mut a = vec![q.to_vec()];
     for r in rects {
         a = a.iter().flat_map(|p| subtract(p, r)).collect();

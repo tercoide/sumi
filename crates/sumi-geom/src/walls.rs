@@ -300,12 +300,12 @@ pub fn type_thickness(ctx: &Ctx, name: &str) -> Option<(f64, f64, f64)> {
     Some((t.thickness, side(&t.finish_a), side(&t.finish_b)))
 }
 
-fn total(ctx: &Ctx, name: &str) -> f64 {
+pub fn total(ctx: &Ctx, name: &str) -> f64 {
     type_thickness(ctx, name).map(|(c, a, b)| c + a + b).unwrap_or(0.0)
 }
 
 /// Whether wall a runs on and wall b is cut (`Walls.Prevails`): the exterior one, else the thicker, else the first drawn.
-fn prevails(ctx: &Ctx, a: (&str, &str, bool), b: (&str, &str, bool)) -> bool {
+pub fn prevails(ctx: &Ctx, a: (&str, &str, bool), b: (&str, &str, bool)) -> bool {
     let (ida, ta, ea) = a;
     let (idb, tb, eb) = b;
     if ea != eb {

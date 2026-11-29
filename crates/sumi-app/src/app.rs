@@ -85,6 +85,8 @@ pub struct App {
     issues_ui: issues::IssuesUi,
     /// The Iron profiles tab's state
     profiles_ui: profiles::ProfilesUi,
+    /// The Quantities tab's state
+    qty_ui: quantities::QtyUi,
     /// The last click in the view (when, where), for double clicks
     last_click: Option<(std::time::Instant, egui::Pos2)>,
     inspector: bool,
@@ -110,7 +112,7 @@ pub struct App {
 #[path = "shell.rs"]
 mod shell;
 #[path = "tabs.rs"]
-mod tabs;
+pub(crate) mod tabs;
 #[path = "wall_edit.rs"]
 mod wall_edit;
 #[path = "materials.rs"]
@@ -128,6 +130,9 @@ mod profiles;
 
 #[path = "terrain_tab.rs"]
 mod terrain_tab;
+
+#[path = "quantities.rs"]
+pub(crate) mod quantities;
 pub use shell::ORANGE;
 
 impl App {
@@ -155,6 +160,7 @@ impl App {
             last_click: None,
             issues_ui: Default::default(),
             profiles_ui: Default::default(),
+            qty_ui: Default::default(),
             focus: None,
             ai: Default::default(),
             mat_sel: None,

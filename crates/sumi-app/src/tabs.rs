@@ -33,12 +33,10 @@ impl App {
     pub(super) fn data_tab(&mut self, ui: &mut egui::Ui, name: &str) -> bool {
         let Some(d) = &self.doc else { return false };
         let _ = d;
-        let qty;
         let tables: Vec<(&str, Table)> = match name {
             "Quantities" => {
-                let (title, table) = quantities_table(d);
-                qty = title;
-                vec![(qty.as_str(), table)]
+                self.quantities_tab(ui);
+                return true;
             }
             "Walls" => {
                 self.walls_tab(ui);
@@ -1298,42 +1296,6 @@ fn circuits_table(d: &crate::doc::Doc) -> Table {
         })
         .unwrap_or_default();
     Table { headers: vec!["Circuit", "Kind", "Board", "Feeds", "VA", "A", "Breaker A", "Wires", "Length m", "Drop %", "Phase", "By", "Problem"], rows }
-}
-
-/// The Quantities tab: the bill Gambas wrote at its last save (`JsonFile.QuantitiesJson`, for sumi-sheets); not
-/// computed here yet.
-fn quantities_table(d: &crate::doc::Doc) -> (String, Table) {
-    let q = d.project.quantities.as_ref();
-    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let f = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
-    let rows: Vec<(Option<usize>, Vec<String>)> = q
-        .and_then(|q| q.get("rows"))
-        .and_then(|r| r.as_array())
-        .map(|a| {
-            a.iter()
-                .map(|r| {
-                    (
-                        None,
-                        vec![
-                            t(&s(r, "group")).to_string(),
-                            s(r, "item"),
-                            s(r, "unit"),
-                            format!("{:.2}", f(r, "qty")),
-                            if f(r, "kg") > 0.0 { format!("{:.0}", f(r, "kg")) } else { String::new() },
-                        ],
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let title = match q {
-        Some(q) => sumi_i18n::tf(
-            "The quantities as sumi-designer (Gambas) computed them on {0}, for {1}: {2} kg in all. They are not computed here yet.",
-            &[&s(q, "date"), &s(q, "model"), &format!("{:.0}", f(q, "total_kg"))],
-        ),
-        None => t("This file has no quantities yet: save it once with sumi-designer (Gambas).").to_string(),
-    };
-    (title, Table { headers: vec!["Group", "Item", "Unit", "Quantity", "kg"], rows })
 }
 
 impl App {
