@@ -538,13 +538,18 @@ impl App {
     }
 
     fn cmd_set(&mut self, args: &Value) -> Value {
-        let ids = ids_of(args);
+        let mut ids = ids_of(args);
+        if ids.is_empty() {
+            if let Some(d) = &self.doc {
+                ids = self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect();
+            }
+        }
         if ids.is_empty() {
             return fail("SET needs ids");
         }
         let props = args["props"].as_object().cloned();
-        if props.is_none() && args["layer"].is_null() && args["color"].is_null() {
-            return fail("SET needs layer, color or props");
+        if props.is_none() && args["layer"].is_null() && args["color"].is_null() && args["linetype"].is_null() && args["linewidth"].is_null() {
+            return fail("SET needs layer, color, linetype, linewidth or props");
         }
         let d = self.doc.as_mut().unwrap();
         if let Some(l) = args["layer"].as_str() {
@@ -565,6 +570,12 @@ impl App {
             }
             if let Some(c) = args["color"].as_i64() {
                 e.color = c;
+            }
+            if let Some(t) = args["linetype"].as_str() {
+                e.linetype = t.to_string();
+            }
+            if let Some(w) = args["linewidth"].as_f64() {
+                e.linewidth = w as i64;
             }
             if let Some(ps) = &props {
                 for (k, v) in ps {

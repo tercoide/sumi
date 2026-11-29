@@ -271,6 +271,9 @@ impl App {
         if args["current"].as_bool() == Some(true) {
             d.project.current.section = e.entry["Name"].as_str().unwrap_or("").into();
         }
+        if args["current_beam"].as_bool() == Some(true) {
+            d.project.current.beam_section = e.entry["Name"].as_str().unwrap_or("").into();
+        }
         // its area and inertias (Section.Update)
         if !e.deleted {
             let ctx = sumi_geom::Ctx::new(&d.project);

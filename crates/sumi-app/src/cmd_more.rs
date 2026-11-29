@@ -453,6 +453,13 @@ impl App {
         if let Some(v) = args["locked"].as_bool() {
             l.locked = v;
         }
+        // kept in the layer's own JSON, as Gambas writes it
+        if let Some(t) = args["linetype"].as_str() {
+            l.extra.insert("LineType".into(), json!(t));
+        }
+        if let Some(w) = args["linewidth"].as_f64() {
+            l.extra.insert("LineWt".into(), json!(w as i64));
+        }
         let out = json!({"name": l.name, "color": l.colour, "visible": l.visible, "frozen": l.frozen, "locked": l.locked});
         if args["current"].as_bool() == Some(true) {
             d.project.current.layer = name.into();
