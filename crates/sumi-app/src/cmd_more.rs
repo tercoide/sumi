@@ -19,6 +19,7 @@ impl App {
     pub(super) fn cmd_more(&mut self, name: &str, args: &Value) -> Option<Value> {
         Some(match name {
             "PAINT" => self.m_paint(args),
+            "CUT" => self.m_cut(args),
             "DISTANCE" | "ANGLE" | "AREA" => self.m_measure(name, args),
             "PLANE" => self.m_plane(args),
             "PUSHPULL" => self.m_pushpull(args),
@@ -342,6 +343,141 @@ impl App {
                 r["message"] = json!(format!("Area = {total:.3}"));
             }
         }
+        r
+    }
+
+    /// `CUT` (`DoCut`, `MeshCut`): what the plane crosses is cut; with both kept, a copy takes the front; what is
+    /// wholly on the side removed goes; one undo step
+    fn m_cut(&mut self, args: &Value) -> Value {
+        use sumi_geom::meshcut::Plane;
+        let d = self.doc.as_ref().unwrap();
+        let mut ids: Vec<String> = args["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        if ids.is_empty() {
+            ids = self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect();
+        }
+        if ids.is_empty() {
+            return fail("CUT needs ids (or a selection)");
+        }
+        let (Some(base), Some(normal)) = (point_of(&args["base"]), point_of(&args["normal"])) else {
+            return fail("CUT needs base and normal: a point of the plane and its normal [x, y, z]");
+        };
+        let Some(normal) = normal.try_normalize() else { return fail("The normal must not be zero") };
+        let keep: i32 = if let Some(sp) = point_of(&args["side"]) {
+            let k = (sp - base).dot(normal);
+            if k == 0.0 {
+                return fail("The side point is on the plane");
+            }
+            k.signum() as i32
+        } else {
+            match args["keep"].as_str().unwrap_or("both").to_lowercase().as_str() {
+                "both" => 0,
+                "front" => 1,
+                "back" => -1,
+                _ => return fail("keep must be both, front or back"),
+            }
+        };
+        let probe = Plane::new(base, normal, 1).unwrap();
+        let (mut cut, mut delete, mut skipped, mut reasons) = (Vec::new(), Vec::new(), Vec::<String>::new(), Vec::<String>::new());
+        for id in &ids {
+            let Some(i) = d.entities().iter().position(|e| &e.id == id) else { continue };
+            let e = &d.entities()[i];
+            let (faces, _) = mesh_of(e);
+            let pts: Vec<DVec3> = if faces.is_empty() { e.points().map(DVec3::from).collect() } else { faces.concat() };
+            let side = probe.side_of(&pts);
+            if side == 0 {
+                if matches!(e.entity.as_str(), "MESH" | "LINE" | "POLYLINE") {
+                    cut.push(i);
+                } else {
+                    skipped.push(id.clone());
+                    reasons.push(format!("A {} crossed by the plane can't be cut", e.entity));
+                }
+            } else if keep != 0 && side == -keep {
+                delete.push(id.clone());
+            }
+        }
+        if cut.is_empty() && delete.is_empty() {
+            let mut r = fail(reasons.first().cloned().unwrap_or_else(|| "The plane does not cut anything".into()));
+            r["skipped"] = json!(skipped);
+            r["reasons"] = json!(reasons);
+            return r;
+        }
+        // each entity cut to one side: the entity's new form and the new pieces
+        let one = |e: &sumi_file::Entity, side: i32, open: &mut bool| -> (sumi_file::Entity, Vec<sumi_file::Entity>) {
+            let pl = Plane::new(base, normal, side).unwrap();
+            let mut x = e.clone();
+            let mut more = Vec::new();
+            match e.entity.as_str() {
+                "MESH" => {
+                    let (faces, looks) = mesh_of(e);
+                    let cap: sumi_geom::imprint::Look = (String::new(), e.extra.get("texture").and_then(Value::as_str).unwrap_or("").to_string());
+                    let (f, l, op) = sumi_geom::meshcut::cut_mesh(&pl, &faces, &looks, &cap);
+                    *open |= op;
+                    let mut m = sumi_geom::imprint::Mesh::new(&f, &l);
+                    let mut y = mesh_with(e, &mut m);
+                    // the faces as cut, not re-oriented
+                    y.extra.insert("faces".into(), json!(f.iter().map(|q| q.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>()).collect::<Vec<_>>()));
+                    x = y;
+                }
+                "LINE" => {
+                    let p: Vec<DVec3> = e.points().map(DVec3::from).collect();
+                    let q = pl.cut_line(p[0], p[1]);
+                    x.pts = q.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
+                }
+                _ => {
+                    let p: Vec<DVec3> = e.points().map(DVec3::from).collect();
+                    let closed = matches!(e.drawing(), Some(sumi_file::drawing::Drawing::Polyline { closed: true }));
+                    let runs = pl.cut_polyline(&p, closed);
+                    for (k, r) in runs.iter().enumerate() {
+                        let mut y = e.clone();
+                        y.pts = r.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
+                        y.set_drawing(&sumi_file::drawing::Drawing::Polyline { closed: false });
+                        if k == 0 { x = y } else { more.push(y) }
+                    }
+                }
+            }
+            (x, more)
+        };
+        let d = self.doc.as_mut().unwrap();
+        let k0 = self.history.len();
+        let (mut step, mut new, mut modified, mut open) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for &i in &cut {
+            let e = d.entities()[i].clone();
+            let mut op = false;
+            if keep == 0 {
+                // both sides: the original keeps the back, a copy the front
+                let (mut front, more) = one(&e, 1, &mut op);
+                front.id = d.new_id();
+                new.push(front);
+                for mut m in more {
+                    m.id = d.new_id();
+                    new.push(m);
+                }
+            }
+            let (x, more) = one(&e, if keep == 0 { -1 } else { keep }, &mut op);
+            for mut m in more {
+                m.id = d.new_id();
+                new.push(m);
+            }
+            if op {
+                open.push(e.id.clone());
+            }
+            modified.push(e.id.clone());
+            step.push(crate::tools::Change::Set { at: i, old: Box::new(e), new: Box::new(x) });
+        }
+        crate::tools::apply(d, &step);
+        self.history.push(step);
+        let created: Vec<String> = new.iter().map(|e| e.id.clone()).collect();
+        if !new.is_empty() {
+            crate::tools::append(d, &mut self.history, new);
+        }
+        let mut r = if delete.is_empty() { ok() } else { self.cmd("DELETE", &json!({"ids": delete})) };
+        self.history.merge_from(k0);
+        self.mark_all();
+        r["created"] = json!(created);
+        r["modified"] = json!(modified);
+        r["skipped"] = json!(skipped);
+        r["reasons"] = json!(reasons);
+        r["open"] = json!(open);
         r
     }
 
@@ -1585,3 +1721,61 @@ mod measure_tests {
     }
 }
 
+
+#[cfg(test)]
+mod cut_plane_tests {
+    use super::*;
+
+    /// CUT gives Gambas' faces and points (a box both ways, a ring's capped halves, a polyline, a line, keep front)
+    #[test]
+    fn cut_as_gambas() {
+        let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/cut3-gambas.designer-proj");
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
+        eprintln!("cut: comparing with {}", g.display());
+        let mut app = App::test_with(crate::doc::Doc::from_project(p));
+        let r = app.cmd("ADD", &json!({"entities": [
+            {"entity": "PARALLELEPIPED", "pts": [60,0,0, 62,0,0, 62,0,2, 60,0,2]},
+            {"entity": "POLYLINE", "pts": [70.5,0,0, 71,0,0, 71,1,0, 70.5,1,0], "props": {"closed": true}},
+            {"entity": "POLYLINE", "pts": [59,0.5,-1, 63,0.5,-1, 63,0.5,3, 59,0.5,3], "props": {"closed": true}},
+            {"entity": "LINE", "pts": [59,0.2,1, 63,0.8,1]},
+            {"entity": "PARALLELEPIPED", "pts": [60,0,10, 61,0,10, 61,0,11, 60,0,11]}]}));
+        let id: Vec<String> = r["created"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        let ring = app.cmd("REVOLVE", &json!({"ids": [id[1]], "base": [70,0,0], "angle": 360, "segments": 8}))["created"][0].as_str().unwrap().to_string();
+        let a = app.cmd("CUT", &json!({"ids": [id[0], id[2], id[3]], "base": [61,0.5,1], "normal": [1,0.6,0.2]}));
+        let b = app.cmd("CUT", &json!({"ids": [ring], "base": [70,0.5,0], "normal": [0.1,1,0]}));
+        let c = app.cmd("CUT", &json!({"ids": [id[4]], "base": [60,0,10.5], "normal": [0,0,1], "keep": "front"}));
+        assert_eq!((a["created"].as_array().unwrap().len(), b["created"].as_array().unwrap().len(), c["modified"].clone()), (3, 1, json!([id[4]])));
+        let pairs = [
+            (id[0].clone(), "41AB"), (id[2].clone(), "41B5"), (id[3].clone(), "41B6"), (id[4].clone(), "41B7"), (ring.clone(), "41C0"),
+            (a["created"][0].as_str().unwrap().into(), "41C1"), (a["created"][1].as_str().unwrap().into(), "41C2"), (a["created"][2].as_str().unwrap().into(), "41C3"),
+            (b["created"][0].as_str().unwrap().into(), "41C4"),
+        ];
+        let flat = |e: &sumi_file::Entity| -> Vec<Vec<f64>> {
+            match e.extra.get("faces").and_then(Value::as_array) {
+                Some(f) => f.iter().map(|q| q.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect()).collect(),
+                None => vec![e.pts.clone()],
+            }
+        };
+        // a cap with holes: the same area over the same corners
+        let key = |f: &Vec<f64>| { let mut v: Vec<(i64, i64, i64)> = f.chunks(3).map(|q| ((q[0] * 1e3).round() as i64, (q[1] * 1e3).round() as i64, (q[2] * 1e3).round() as i64)).collect(); v.sort(); v };
+        for (m, t) in pairs {
+            let x = app.doc_ref().entities().iter().find(|e| e.id == m).unwrap();
+            let y = gp.models[0].entities.iter().find(|e| e.id == t).unwrap();
+            let (mut fx, mut fy) = (flat(x), flat(y));
+            if fx.iter().any(|f| f.len() == 9) {
+                // the same corners (earcut's bridges may differ from Gambas' port: the same region, other diagonals)
+                let corners = |v: &Vec<Vec<f64>>| { let mut c: Vec<_> = v.iter().filter(|f| f.len() == 9).flat_map(key).collect(); c.sort(); c.dedup(); c };
+                assert_eq!(corners(&fx), corners(&fy), "{t}");
+                let area = |v: &Vec<Vec<f64>>| -> f64 { v.iter().filter(|f| f.len() == 9).map(|f| { let p: Vec<DVec3> = f.chunks(3).map(|q| DVec3::new(q[0], q[1], q[2])).collect(); sumi_geom::imprint::polygon_area(&p) }).sum() };
+                assert!((area(&fx) - area(&fy)).abs() < 1e-6, "{t}: cap area {} / {}", area(&fx), area(&fy));
+                fx.retain(|f| f.len() != 9);
+                fy.retain(|f| f.len() != 9);
+            }
+            assert_eq!(fx.iter().map(Vec::len).collect::<Vec<_>>(), fy.iter().map(Vec::len).collect::<Vec<_>>(), "{t}");
+            for (u, v) in fx.iter().zip(&fy) {
+                assert!(u.iter().zip(v).all(|(a, b)| (a - b).abs() < 0.005), "{t}: {u:?} / {v:?}");
+            }
+        }
+    }
+}
