@@ -329,8 +329,26 @@ impl App {
                 d.dirty = false;
                 self.settings.add_recent(&path);
                 self.status = tf("Saved {0}", &[&path.display()]);
+                if self.settings.glb_on_save {
+                    if let Err(e) = crate::glb::export(d, &path) {
+                        self.status = tf("Could not write the .glb: {0}", &[&e]);
+                    }
+                }
             }
             Err(e) => self.message = Some(tf("Could not save {0}: {1}", &[&path.display(), &e])),
+        }
+    }
+
+    /// Writes the .glb for sumi-e next to the project (`file_exportglb`)
+    pub(super) fn export_glb(&mut self) {
+        let Some(d) = &self.doc else { return };
+        let Some(path) = d.path.clone() else {
+            self.message = Some(t("Save the project first: the .glb goes next to it").to_string());
+            return;
+        };
+        match crate::glb::export(d, &path) {
+            Ok(n) => self.status = tf("{0} elements written to {1}", &[&n, &path.with_extension("glb").display()]),
+            Err(e) => self.message = Some(tf("Could not write the .glb: {0}", &[&e])),
         }
     }
 
@@ -1979,6 +1997,9 @@ struct Settings {
     language: String,
     #[serde(default)]
     recent: Vec<PathBuf>,
+    /// Write the .glb for sumi-e with every Save (`Config.GlbOnSave`)
+    #[serde(default)]
+    glb_on_save: bool,
 }
 
 impl Settings {

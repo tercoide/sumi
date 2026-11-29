@@ -721,6 +721,13 @@ static ES: &[(&str, &str)] = &[
     ("Copies", "Copias"),
     ("What", "Qué"),
     ("Also in", "También en"),
+    (".glb for sumi-e", ".glb para sumi-e"),
+    ("Issues as BCF…", "Observaciones como BCF…"),
+    ("Estru3D .ce5 (the calculation is not in this version yet)", ".ce5 de Estru3D (el cálculo todavía no está en esta versión)"),
+    ("Write the .glb for sumi-e with every Save", "Escribir el .glb para sumi-e al guardar"),
+    ("Save the project first: the .glb goes next to it", "Primero guarde el proyecto: el .glb va al lado"),
+    ("{0} elements written to {1}", "{0} elementos escritos en {1}"),
+    ("Could not write the .glb: {0}", "No se pudo escribir el .glb: {0}"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),

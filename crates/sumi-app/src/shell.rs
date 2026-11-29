@@ -242,7 +242,16 @@ impl App {
                     self.save(Some(p));
                 }
             }
-            icon_button(ui, "actions/document-export.svg", ICON, "Export", false, false);
+            let ex = icon_button(ui, "actions/document-export.svg", ICON, "Export", has, false);
+            egui::Popup::menu(&ex).show(|ui| {
+                if ui.button(t(".glb for sumi-e")).clicked() {
+                    self.export_glb();
+                }
+                if ui.button(t("Issues as BCF…")).clicked() {
+                    self.main_tab = MAIN_TABS.iter().position(|x| *x == "Issues").unwrap_or(0);
+                }
+                ui.add_enabled(false, egui::Button::new(t("Estru3D .ce5 (the calculation is not in this version yet)")));
+            });
             ui.separator();
             // Preferences: here the language and the hover inspector
             let cfg = icon_button(ui, "actions/configure.svg", ICON, "Preferences", true, false);
@@ -260,6 +269,9 @@ impl App {
                 }
                 ui.separator();
                 ui.checkbox(&mut self.inspector, t("Hover inspector"));
+                if ui.checkbox(&mut self.settings.glb_on_save, t("Write the .glb for sumi-e with every Save")).changed() {
+                    self.settings.save();
+                }
             });
             ui.separator();
             if icon_button(ui, "actions/zoom-fit-drawing.svg", ICON, "Zoom to view all drawing", has, false).clicked() {
