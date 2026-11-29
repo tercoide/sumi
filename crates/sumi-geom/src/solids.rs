@@ -1,13 +1,64 @@
 //! sumi-e's solids as Gambas builds them (`cadParallelepiped`, `cadCilinder`, `cadSphere`, `cadTorus`): once built
-//! each is a plain MESH, its faces flat polygons turned outward. Built on the ground plane (XZ, Y up), whose local
-//! axes are x = +X, y = -Z, axis = +Y.
+//! each is a plain MESH, its faces flat polygons turned outward. Built in the drawing plane (`Plane`; the ground,
+//! XZ, by default).
 
 use glam::DVec3;
 
-const AX: [DVec3; 3] = [DVec3::X, DVec3::NEG_Z, DVec3::Y];
+/// The drawing plane (`Model.Plane2D`): what solids, circles and revolve's default axis are built in
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Plane {
+    /// The ground, the default
+    #[default]
+    XZ,
+    /// Vertical, facing +Z
+    XY,
+    /// Vertical, facing +X
+    YZ,
+}
 
-fn at(c: DVec3, x: f64, y: f64, z: f64) -> DVec3 {
-    c + AX[0] * x + AX[1] * y + AX[2] * z
+impl Plane {
+    pub fn parse(s: &str) -> Option<Plane> {
+        match s.trim().to_uppercase().as_str() {
+            "XZ" => Some(Plane::XZ),
+            "XY" => Some(Plane::XY),
+            "YZ" => Some(Plane::YZ),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Plane::XZ => "XZ",
+            Plane::XY => "XY",
+            Plane::YZ => "YZ",
+        }
+    }
+
+    pub fn normal(self) -> DVec3 {
+        self.axes()[2]
+    }
+
+    /// Its local axes x, y and the normal (`WorkAxes`, `puntos.EjesLocales`)
+    pub fn axes(self) -> [DVec3; 3] {
+        match self {
+            Plane::XZ => [DVec3::X, DVec3::NEG_Z, DVec3::Y],
+            Plane::XY => [DVec3::X, DVec3::Y, DVec3::Z],
+            Plane::YZ => [DVec3::NEG_Z, DVec3::Y, DVec3::X],
+        }
+    }
+
+    /// A point of the plane by its 2D coordinates from c (`glx.XYZ`)
+    pub fn xyz(self, c: DVec3, x: f64, y: f64) -> DVec3 {
+        c + match self {
+            Plane::XZ => DVec3::new(x, 0.0, -y),
+            Plane::XY => DVec3::new(x, y, 0.0),
+            Plane::YZ => DVec3::new(0.0, y, -x),
+        }
+    }
+}
+
+fn at(ax: &[DVec3; 3], c: DVec3, x: f64, y: f64, z: f64) -> DVec3 {
+    c + ax[0] * x + ax[1] * y + ax[2] * z
 }
 
 fn signed_volume(faces: &[Vec<DVec3>]) -> f64 {
@@ -52,7 +103,7 @@ pub fn prism(base: &[DVec3], d: DVec3, top: f64) -> Vec<Vec<DVec3>> {
 }
 
 /// A cylinder's base circle: as many sides as the radius takes at 0.1 m each, 18 if under 6, at most 64
-pub fn cylinder(c: DVec3, r: f64, d: DVec3, top: f64) -> Vec<Vec<DVec3>> {
+pub fn cylinder(plane: Plane, c: DVec3, r: f64, d: DVec3, top: f64) -> Vec<Vec<DVec3>> {
     let mut n = (r * 2.0 * std::f64::consts::PI / 0.1) as usize;
     if n < 6 {
         n = 18;
@@ -60,24 +111,25 @@ pub fn cylinder(c: DVec3, r: f64, d: DVec3, top: f64) -> Vec<Vec<DVec3>> {
     n = n.min(64);
     let base: Vec<DVec3> = (0..n).map(|i| {
         let t = i as f64 * 2.0 * std::f64::consts::PI / n as f64;
-        c + DVec3::new(r * t.cos(), 0.0, -r * t.sin())
+        plane.xyz(c, r * t.cos(), r * t.sin())
     }).collect();
     prism(&base, d, top)
 }
 
-pub fn sphere(c: DVec3, r: f64, segments: usize) -> Vec<Vec<DVec3>> {
+pub fn sphere(plane: Plane, c: DVec3, r: f64, segments: usize) -> Vec<Vec<DVec3>> {
     if r <= 0.0 {
         return vec![];
     }
     let pi = std::f64::consts::PI;
     let n = segments.max(6);
     let lat = (n / 2).max(2);
-    let (north, south) = (at(c, 0.0, 0.0, r), at(c, 0.0, 0.0, -r));
+    let ax = plane.axes();
+    let (north, south) = (at(&ax, c, 0.0, 0.0, r), at(&ax, c, 0.0, 0.0, -r));
     let rings: Vec<Vec<DVec3>> = (1..lat).map(|k| {
         let phi = pi * k as f64 / lat as f64;
         (0..n).map(|i| {
             let t = 2.0 * pi * i as f64 / n as f64;
-            at(c, r * phi.sin() * t.cos(), r * phi.sin() * t.sin(), r * phi.cos())
+            at(&ax, c, r * phi.sin() * t.cos(), r * phi.sin() * t.sin(), r * phi.cos())
         }).collect()
     }).collect();
     let mut f = Vec::new();
@@ -93,17 +145,18 @@ pub fn sphere(c: DVec3, r: f64, segments: usize) -> Vec<Vec<DVec3>> {
     f
 }
 
-pub fn torus(c: DVec3, major: f64, tube: f64, segments: usize) -> Vec<Vec<DVec3>> {
+pub fn torus(plane: Plane, c: DVec3, major: f64, tube: f64, segments: usize) -> Vec<Vec<DVec3>> {
     if major <= 0.0 || tube <= 0.0 {
         return vec![];
     }
     let pi = std::f64::consts::PI;
     let nu = segments.max(6);
     let nv = (nu / 2).max(3);
+    let ax = plane.axes();
     let v = |i: usize, j: usize| {
         let (t, p) = (2.0 * pi * i as f64 / nu as f64, 2.0 * pi * j as f64 / nv as f64);
         let rho = major + tube * p.cos();
-        at(c, rho * t.cos(), rho * t.sin(), tube * p.sin())
+        at(&ax, c, rho * t.cos(), rho * t.sin(), tube * p.sin())
     };
     let mut f = Vec::new();
     for i in 0..nu {
@@ -120,23 +173,23 @@ pub fn torus(c: DVec3, major: f64, tube: f64, segments: usize) -> Vec<Vec<DVec3>
 pub enum Solid {
     /// A prism on a flat base (its corners), its top's center moved by `offset` and scaled by `top`
     Prism { base: Vec<DVec3>, offset: DVec3, top: f64 },
-    Cylinder { center: DVec3, radius: f64, offset: DVec3, top: f64 },
-    Sphere { center: DVec3, radius: f64, segments: usize },
-    Torus { center: DVec3, radius: f64, tube: f64, segments: usize },
+    Cylinder { plane: Plane, center: DVec3, radius: f64, offset: DVec3, top: f64 },
+    Sphere { plane: Plane, center: DVec3, radius: f64, segments: usize },
+    Torus { plane: Plane, center: DVec3, radius: f64, tube: f64, segments: usize },
 }
 
 impl Solid {
     /// From ADD's entity: its type, points and named values (`dx`, `dy`, `dz`, `topScale`, `radius`, `tube`,
     /// `segments`; Gambas' names and defaults)
-    pub fn from_json(gender: &str, pts: &[DVec3], props: &serde_json::Map<String, serde_json::Value>) -> Option<Solid> {
+    pub fn from_json(gender: &str, pts: &[DVec3], props: &serde_json::Map<String, serde_json::Value>, plane: Plane) -> Option<Solid> {
         let f = |k: &str, d: f64| props.get(k).and_then(|v| v.as_f64()).unwrap_or(d);
         let offset = DVec3::new(f("dx", 0.0), f("dy", 1.0), f("dz", 0.0));
         let center = *pts.first()?;
         Some(match gender {
             "PARALLELEPIPED" => Solid::Prism { base: pts.to_vec(), offset, top: f("topScale", 1.0) },
-            "CILINDER" => Solid::Cylinder { center, radius: f("radius", 1.0), offset, top: f("topScale", 1.0) },
-            "SPHERE" => Solid::Sphere { center, radius: f("radius", 1.0), segments: f("segments", 24.0) as usize },
-            "TORUS" => Solid::Torus { center, radius: f("radius", 2.0), tube: f("tube", 0.5), segments: f("segments", 24.0) as usize },
+            "CILINDER" => Solid::Cylinder { plane, center, radius: f("radius", 1.0), offset, top: f("topScale", 1.0) },
+            "SPHERE" => Solid::Sphere { plane, center, radius: f("radius", 1.0), segments: f("segments", 24.0) as usize },
+            "TORUS" => Solid::Torus { plane, center, radius: f("radius", 2.0), tube: f("tube", 0.5), segments: f("segments", 24.0) as usize },
             _ => return None,
         })
     }
@@ -144,9 +197,9 @@ impl Solid {
     pub fn faces(&self) -> Vec<Vec<DVec3>> {
         match self {
             Solid::Prism { base, offset, top } => prism(base, *offset, *top),
-            Solid::Cylinder { center, radius, offset, top } => cylinder(*center, *radius, *offset, *top),
-            Solid::Sphere { center, radius, segments } => sphere(*center, *radius, *segments),
-            Solid::Torus { center, radius, tube, segments } => torus(*center, *radius, *tube, *segments),
+            Solid::Cylinder { plane, center, radius, offset, top } => cylinder(*plane, *center, *radius, *offset, *top),
+            Solid::Sphere { plane, center, radius, segments } => sphere(*plane, *center, *radius, *segments),
+            Solid::Torus { plane, center, radius, tube, segments } => torus(*plane, *center, *radius, *tube, *segments),
         }
     }
 }

@@ -4,6 +4,7 @@
 //! beams and at joins or the slabs' holes (they need the sync code), see the plan.
 
 pub mod solids;
+pub mod sweep;
 pub mod builder;
 pub mod clash;
 pub mod elements;

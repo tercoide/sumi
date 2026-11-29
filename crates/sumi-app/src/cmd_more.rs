@@ -19,6 +19,8 @@ impl App {
     pub(super) fn cmd_more(&mut self, name: &str, args: &Value) -> Option<Value> {
         Some(match name {
             "PAINT" => self.m_paint(args),
+            "PLANE" => self.m_plane(args),
+            "REVOLVE" | "SWEEP" => self.m_sweep(name, args),
             "LAYER" => self.m_layer(args),
             "SUPPORT" => self.m_support(args),
             "STAIRS" => self.m_stairs(),
@@ -30,6 +32,93 @@ impl App {
             "GRILLAGE" => self.m_grillage(args),
             _ => return None,
         })
+    }
+
+    /// `PLANE` (`DoPlane`)
+    fn m_plane(&mut self, args: &Value) -> Value {
+        let mut r = ok();
+        if let Some(p) = args.get("plane").filter(|v| !v.is_null()) {
+            let Some(pl) = p.as_str().and_then(sumi_geom::solids::Plane::parse) else {
+                return fail("plane must be XY, XZ (the ground, the default) or YZ");
+            };
+            self.plane = pl;
+            r["changed"] = json!(true);
+        }
+        r["plane"] = json!(self.plane.name());
+        r["normal"] = json!(self.plane.normal().to_array());
+        r["message"] = json!(format!("Drawing plane {}", self.plane.name()));
+        r
+    }
+
+    /// `REVOLVE`, `SWEEP` (`MeshSweep`): a MESH per profile, on its layer and in its colour, one undo step
+    fn m_sweep(&mut self, name: &str, args: &Value) -> Value {
+        let d = self.doc.as_ref().unwrap();
+        let mut ids: Vec<String> = args["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        if ids.is_empty() {
+            ids = self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect();
+        }
+        let pt = |k: &str| -> Option<DVec3> {
+            let a: Vec<f64> = args[k].as_array()?.iter().flat_map(|v| v.as_array().map(|q| q.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| v.as_f64().into_iter().collect::<Vec<_>>())).collect();
+            (a.len() >= 3).then(|| DVec3::new(a[0], a[1], a[2]))
+        };
+        let path = if name == "SWEEP" {
+            let Some(pid) = args["path"].as_str().map(String::from).or_else(|| args["path"].as_f64().map(|f| format!("{f}"))) else {
+                return fail("SWEEP needs path: the id of a line, polyline or spline");
+            };
+            let Some(pe) = d.entities().iter().find(|e| e.id == pid) else { return fail(format!("No entity {pid}")) };
+            ids.retain(|i| *i != pid);
+            if ids.is_empty() {
+                return fail("SWEEP needs a profile besides the path");
+            }
+            match sumi_geom::sweep::profile_points(pe) {
+                Ok(p) => Some(p),
+                Err(why) => return fail(why),
+            }
+        } else {
+            None
+        };
+        if ids.is_empty() {
+            return fail(format!("{name} needs ids (or a selection)"));
+        }
+        let base = pt("base");
+        if name == "REVOLVE" && base.is_none() {
+            return fail("REVOLVE needs base: a point of the axis");
+        }
+        let axis = match (pt("to"), pt("axis")) {
+            (Some(to), _) => to - base.unwrap_or_default(),
+            (None, Some(a)) => a,
+            _ => self.plane.normal(),
+        };
+        let angle = args["angle"].as_f64().unwrap_or(360.0);
+        let segs = args["segments"].as_f64().unwrap_or(0.0);
+        if segs < 0.0 || segs.fract() != 0.0 {
+            return fail("segments must be an integer >= 1 (or none: from the curve tolerance)");
+        }
+        let align = args["align"].as_bool().unwrap_or(true);
+        // all first, so nothing is left half done
+        let mut out: Vec<(Vec<Vec<DVec3>>, String, i64)> = Vec::new();
+        let mut closed = Vec::new();
+        for id in &ids {
+            let Some(e) = d.entities().iter().find(|e| &e.id == id) else { return fail(format!("Unknown id {id}")) };
+            let made = sumi_geom::sweep::profile_points(e).and_then(|(prof, c)| match &path {
+                Some((pp, pc)) => sumi_geom::sweep::sweep(&prof, c, pp, *pc, base, align),
+                None => sumi_geom::sweep::revolve(&prof, c, base.unwrap(), axis, angle, segs as usize),
+            });
+            match made {
+                Ok((faces, solid)) => {
+                    out.push((faces, e.layer.clone(), e.color));
+                    closed.push(solid);
+                }
+                Err(why) => return fail(format!("{id}: {why}")),
+            }
+        }
+        let ents: Vec<Value> = out
+            .into_iter()
+            .map(|(faces, layer, color)| json!({"entity": "MESH", "layer": layer, "color": color, "faces": faces.iter().map(|f| f.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>()).collect::<Vec<_>>()}))
+            .collect();
+        let mut r = self.cmd("ADD", &json!({"entities": ents}));
+        r["closed"] = json!(closed);
+        r
     }
 
     /// `PAINT` (`DoPaint`): faces of meshes take a finish (from the library if the design lacks it)
@@ -785,4 +874,47 @@ fn face_distance(f: &[DVec3], p: DVec3) -> f64 {
             (p - (a + (b - a) * t)).length()
         })
         .fold(f64::MAX, f64::min)
+}
+
+#[cfg(test)]
+mod sweep_tests {
+    use super::*;
+
+    /// REVOLVE and SWEEP make the MESHes Gambas makes (the same faces within 5 mm)
+    #[test]
+    fn sweep_as_gambas() {
+        let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/sweep-gambas.designer-proj");
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
+        eprintln!("sweep: comparing with {}", g.display());
+        let mut app = App::test_with(crate::doc::Doc::from_project(p));
+        let r = app.cmd("ADD", &json!({"entities": [
+            {"entity": "POLYLINE", "pts": [41,0,0, 41.5,0,0, 41.5,1,0, 41,1,0], "props": {"closed": true}},
+            {"entity": "POLYLINE", "pts": [40,0,5, 40.5,0.3,5, 40.4,1,5, 40,1.2,5]},
+            {"entity": "CIRCLE", "pts": [50,0,0], "props": {"radius": 0.1}},
+            {"entity": "POLYLINE", "pts": [50,0,0, 53,0,0, 53,0,4]}]}));
+        let id: Vec<String> = r["created"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        let mut made = Vec::new();
+        for (cmd, a) in [
+            ("REVOLVE", json!({"ids": [id[0]], "base": [40,0,0], "angle": 360})),
+            ("REVOLVE", json!({"ids": [id[1]], "base": [40,0,5], "angle": 360})),
+            ("REVOLVE", json!({"ids": [id[0]], "base": [40,0,0], "angle": 90, "segments": 4})),
+            ("SWEEP", json!({"ids": [id[2]], "path": id[3]})),
+        ] {
+            let r = app.cmd(cmd, &a);
+            assert_eq!(r["closed"], json!([true]), "{cmd} {r}");
+            made.push(r["created"][0].as_str().unwrap().to_string());
+        }
+        let faces = |e: &sumi_file::Entity| -> Vec<Vec<f64>> { e.extra["faces"].as_array().unwrap().iter().map(|f| f.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect()).collect() };
+        for (m, t) in made.iter().zip(["41AF", "41B0", "41B1", "41B2"]) {
+            let a = app.doc_ref().entities().iter().find(|e| &e.id == m).unwrap();
+            let b = gp.models[0].entities.iter().find(|e| e.id == t).unwrap();
+            let (fa, fb) = (faces(a), faces(b));
+            assert_eq!(fa.len(), fb.len(), "{t}");
+            for (x, y) in fa.iter().zip(&fb) {
+                assert_eq!(x.len(), y.len(), "{t}");
+                assert!(x.iter().zip(y).all(|(u, v)| (u - v).abs() < 0.005), "{t}: {x:?} / {y:?}");
+            }
+        }
+    }
 }

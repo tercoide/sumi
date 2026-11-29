@@ -68,6 +68,8 @@ pub struct App {
     /// The command line under the help
     command_line: String,
     settings_win: settings_win::SettingsWin,
+    /// The drawing plane (Cmd PLANE): solids and revolve's default axis
+    plane: sumi_geom::solids::Plane,
     /// The Walls tab's dialog: 1 wall types, 2 openings
     walls_dialog: u8,
     library: Option<materials::Library>,
@@ -228,6 +230,7 @@ impl App {
             room_name: String::new(),
             command_line: String::new(),
             settings_win: Default::default(),
+            plane: Default::default(),
             walls_dialog: 0,
             library: None,
             thumbs: Default::default(),

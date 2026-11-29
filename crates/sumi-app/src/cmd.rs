@@ -61,6 +61,9 @@ pub const LIST: &[(&str, &str)] = &[
     ("ARRAYPOLAR", "Copies ids around the vertical through center: n items, angle between them (default 360/n), rotate"),
     ("STRETCH", "Moves the points of ids inside window [x0, z0, x1, z1] (in plan) by delta; one undo step"),
     ("PAINT", "Gives faces of meshes a finish: ids, finish (empty removes it), at (the face nearest each point; default all faces) or faces [[id, index], ...]; one undo step"),
+    ("PLANE", "The drawing plane: plane XZ (the ground), XY or YZ"),
+    ("REVOLVE", "Turns profiles (ids) around an axis: base, to or axis (default the plane's normal), angle (360), segments; a MESH each"),
+    ("SWEEP", "Moves profiles (ids) along path (an id): base, align (yes); a MESH each"),
     ("LIST", "These commands"),
 ];
 
@@ -143,7 +146,7 @@ impl App {
             }
             "ARRAY" | "ARRAYPOLAR" => self.cmd_array(&name, args),
             "STRETCH" => self.cmd_stretch(args),
-            "PAINT" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
+            "PAINT" | "PLANE" | "REVOLVE" | "SWEEP" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
             "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
             _ => fail(format!("Unknown command {name}")),
         }
@@ -311,7 +314,7 @@ impl App {
             // any other: its type, points and properties (the defaults for those not given)
             // sumi-e's solids: built from their values, then a plain MESH of faces (nothing else is kept)
             let pts_in: Vec<DVec3> = c["pts"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect::<Vec<_>>()).unwrap_or_default().chunks_exact(3).map(|q| DVec3::new(q[0], q[1], q[2])).collect();
-            if let Some(solid) = sumi_geom::solids::Solid::from_json(&g, &pts_in, &props) {
+            if let Some(solid) = sumi_geom::solids::Solid::from_json(&g, &pts_in, &props, self.plane) {
                 let faces = solid.faces();
                 if faces.is_empty() {
                     return fail(format!("{g}: no solid with these values"));
@@ -983,7 +986,7 @@ impl App {
         if LIST.iter().any(|c| c.0 == up) {
             let mut args = typed_args(rest);
             // ids default to the selection
-            if args.get("ids").is_none() && !self.selection.is_empty() && matches!(up.as_str(), "DELETE" | "MOVE" | "COPY" | "ROTATE" | "SCALE" | "MIRROR" | "SET" | "ARRAY" | "ARRAYPOLAR" | "PAINT" | "STRETCH") {
+            if args.get("ids").is_none() && !self.selection.is_empty() && matches!(up.as_str(), "DELETE" | "MOVE" | "COPY" | "ROTATE" | "SCALE" | "MIRROR" | "SET" | "ARRAY" | "ARRAYPOLAR" | "PAINT" | "STRETCH" | "REVOLVE" | "SWEEP") {
                 if let Some(d) = &self.doc {
                     args["ids"] = json!(self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect::<Vec<_>>());
                 }
