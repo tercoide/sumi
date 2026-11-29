@@ -118,6 +118,10 @@ impl App {
             });
             ui.add_space(6.0);
         }
+        if matches!(name, "Electrical" | "Low currents" | "HVAC") {
+            self.row_editor(ui, name);
+        }
+        self.pick_clicked(ui, name);
         if let Some(i) = show {
             // a wall opens its editor (fWalls), the rest are shown in the model
             let wall = self.doc.as_ref().and_then(|d| d.entities().get(i)).is_some_and(|e| e.entity == "WALL");
@@ -163,6 +167,8 @@ impl App {
                     }
                     if row.response().double_clicked() {
                         hit = *e;
+                    } else if row.response().clicked() {
+                        self.tab_click.set(*e);
                     }
                 });
             });
@@ -1255,6 +1261,8 @@ impl App {
                 });
             });
         }
+        self.row_editor(ui, "Plumbing");
+        self.pick_clicked(ui, "Plumbing");
         self.consumption(ui);
         if let Some(i) = show {
             self.show_in_model(i);
@@ -1546,6 +1554,73 @@ impl App {
 
     /// What an installation still lacks and what is wrong with it (`Plumbing.Check`, `Hvac.Check`,
     /// `Electrical.Missing`), as a short list; an id at its start is a link to the element.
+    /// A row clicked in a table: picked into the selection (Shift adds), the tab stays; the edit bar takes its values
+    fn pick_clicked(&mut self, ui: &egui::Ui, name: &str) {
+        let Some(i) = self.tab_click.take() else { return };
+        if ui.input(|i| i.modifiers.shift) {
+            if !self.selection.contains(&i) {
+                self.selection.push(i);
+            }
+        } else {
+            self.selection = vec![i];
+        }
+        self.selection_dirty = true;
+        if let Some(e) = self.doc.as_ref().and_then(|d| d.entities().get(i)) {
+            let get = |k: &str| crate::props::get(e, k).map(|v| super::show_full(&v)).unwrap_or_default();
+            self.row_edit = if name == "HVAC" { [get("label"), get("power"), get("cooling"), get("heating")] } else { [get("label"), get("area"), get("height"), String::new()] };
+        }
+    }
+
+    /// Under the tables (`fElec`, `fHvac`): the picked rows' values, Apply (Cmd SET, one undo step), Show, Delete
+    fn row_editor(&mut self, ui: &mut egui::Ui, name: &str) {
+        let n = self.selection.len();
+        ui.horizontal(|ui| {
+            ui.label(sumi_i18n::tf("{0} picked", &[&n]));
+            let fields: [&str; 4] = match name {
+                "HVAC" => ["Label", "W", "Cooling kW", "Heating kW"],
+                "Plumbing" => ["Label", "Apartment", "", ""],
+                _ => ["Label", "Apartment", "Height", ""],
+            };
+            for (k, f) in fields.iter().enumerate() {
+                if f.is_empty() {
+                    continue;
+                }
+                ui.label(t(f));
+                ui.add(egui::TextEdit::singleline(&mut self.row_edit[k]).desired_width(if k == 0 { 90.0 } else { 70.0 }));
+            }
+            let ok = n > 0;
+            if ui.add_enabled(ok, egui::Button::new(t("Apply"))).clicked() {
+                let d = self.doc.as_ref().unwrap();
+                let ids: Vec<String> = self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect();
+                let keys: [&str; 4] = match name {
+                    "HVAC" => ["label", "power", "cooling", "heating"],
+                    "Plumbing" => ["label", "area", "", ""],
+                    _ => ["label", "area", "height", ""],
+                };
+                let mut props = serde_json::Map::new();
+                for (k, key) in keys.iter().enumerate() {
+                    let v = self.row_edit[k].trim();
+                    // empty leaves it as it is (several picked keep their own)
+                    if key.is_empty() || v.is_empty() {
+                        continue;
+                    }
+                    props.insert(key.to_string(), v.parse::<f64>().map(serde_json::Value::from).unwrap_or_else(|_| serde_json::Value::from(v)));
+                }
+                if !props.is_empty() {
+                    let r = self.cmd("SET", &serde_json::json!({"ids": ids, "props": props}));
+                    self.status = if r["ok"] == serde_json::json!(true) { t("Done").to_string() } else { r["error"].as_str().unwrap_or("").to_string() };
+                }
+            }
+            if ui.add_enabled(n == 1, egui::Button::new(t("Show in model"))).clicked() {
+                let i = self.selection[0];
+                self.show_in_model(i);
+            }
+            if ui.add_enabled(ok, egui::Button::new(t("Delete"))).clicked() {
+                self.delete_selection();
+            }
+        });
+    }
+
     fn missing_list(&mut self, ui: &mut egui::Ui, name: &str) {
         let Some(d) = &self.doc else { return };
         if self.checks.as_ref().is_none_or(|c| c.0 != d.revision) {

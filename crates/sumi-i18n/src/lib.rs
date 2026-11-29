@@ -800,6 +800,10 @@ static ES: &[(&str, &str)] = &[
     ("Push/pull: a face of the selected mesh (completes PUSHPULL in the command line: at ", " a point on the face, distance)=Empujar/tirar: una cara de la malla elegida (completa PUSHPULL en la línea de comandos: at = un punto de la cara, distance)"),
     ("created", "creadas"),
     ("NURBS from faces: the selected mesh (completes NURBSFIT in the command line: density, at ", " faces nearest points, replace)=NURBS desde caras: la malla elegida (completa NURBSFIT en la línea de comandos: density, at = las caras más cercanas a puntos, replace)"),
+    ("Show in model", "Mostrar en el modelo"),
+    ("{0} picked", "{0} elegidos"),
+    ("Cooling kW", "Frío kW"),
+    ("Heating kW", "Calor kW"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),

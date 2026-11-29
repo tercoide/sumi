@@ -65,6 +65,10 @@ pub struct App {
     room_sel: Option<String>,
     /// The Rooms tab's name field (create, rename)
     room_name: String,
+    /// A row clicked in a tab's table (the tab picks it into the selection)
+    tab_click: std::cell::Cell<Option<usize>>,
+    /// The installation tabs' edit bar: label, apartment, height / power, cooling, heating
+    row_edit: [String; 4],
     /// The command line under the help
     command_line: String,
     settings_win: settings_win::SettingsWin,
@@ -232,6 +236,8 @@ impl App {
             mat_sel: None,
             room_sel: None,
             room_name: String::new(),
+            tab_click: Default::default(),
+            row_edit: Default::default(),
             command_line: String::new(),
             settings_win: Default::default(),
             plane: Default::default(),
@@ -2022,7 +2028,7 @@ fn entity_grid(ui: &mut egui::Ui, d: &Doc, e: &sumi_file::Entity, max: usize) {
 /// The sync's bookkeeping: not the user's to edit.
 const HIDDEN_FIELDS: [&str; 7] = ["Sign", "Under", "Over", "Start", "EndAt", "Ducts", "Cuts"];
 
-fn show_full(v: &serde_json::Value) -> String {
+pub(super) fn show_full(v: &serde_json::Value) -> String {
     match v {
         serde_json::Value::String(s) => s.clone(),
         other => other.to_string(),
