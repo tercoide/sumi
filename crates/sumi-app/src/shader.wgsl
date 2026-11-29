@@ -10,8 +10,10 @@ struct U {
     tint: vec4<f32>,
     // xyz the eye, w the light it carries (inside views)
     eye: vec4<f32>,
-    // x the haze's density
+    // x the haze's density, y 1 = the sun's shadows
     look: vec4<f32>,
+    // the sun's view-projection (its shadow map)
+    shadow_vp: mat4x4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -26,6 +28,32 @@ struct TexParams {
 @group(1) @binding(0) var maps: texture_2d_array<f32>;
 @group(1) @binding(1) var samp: sampler;
 @group(1) @binding(2) var<uniform> tex: array<TexParams, 128>;
+@group(1) @binding(3) var shadow_map: texture_depth_2d;
+@group(1) @binding(4) var shadow_samp: sampler_comparison;
+
+// The shadow map's pass: depth only, from the sun
+@vertex
+fn vs_shadow(v: VI) -> @builtin(position) vec4<f32> {
+    return u.vp * vec4<f32>(v.pos, 1.0);
+}
+
+// How much of the sun reaches w: 1 lit, 0 in shadow (3 x 3 filtered)
+fn sunlit(w: vec3<f32>, n: vec3<f32>) -> f32 {
+    let p = u.shadow_vp * vec4<f32>(w + n * 0.02, 1.0);
+    let q = p.xyz / p.w;
+    let uv = vec2<f32>(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || q.z > 1.0) {
+        return 1.0;
+    }
+    let texel = 1.0 / 4096.0;
+    var s = 0.0;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            s += textureSampleCompareLevel(shadow_map, shadow_samp, uv + vec2<f32>(f32(dx), f32(dy)) * texel, q.z);
+        }
+    }
+    return s / 9.0;
+}
 
 struct VI {
     @location(0) pos: vec3<f32>,
@@ -98,7 +126,10 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
             n = -n;
         }
         // the sun, fixed in the world (from the north-west, ~50 degrees up)
-        let sun = max(dot(n, u.light.xyz), 0.0);
+        var sun = max(dot(n, u.light.xyz), 0.0);
+        if (u.look.y > 0.5 && sun > 0.0) {
+            sun = sun * sunlit(i.w, n);
+        }
         // the sky and the ground: bluish from above, warm from below
         let hemi = mix(vec3<f32>(0.30, 0.27, 0.24), vec3<f32>(0.58, 0.64, 0.74), n.y * 0.5 + 0.5);
         // a weaker, cooler fill from the other side (south-east, low): faces in the shade still read as planes

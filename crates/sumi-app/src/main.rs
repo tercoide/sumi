@@ -1,6 +1,6 @@
 //! sumi-designer, the Rust port: `sumi-designer [project]`.
 //! Options: `--plan <n>` opens in the n-th plan (bottom up, from 0), `--view top|front|back|left|right|iso`
-//! sets the 3D view, `--mode shaded|wireframe|xray`, `--focus Electrical` (one installation solid, the rest see-through), `--en` / `--es` the language (else `SUMI_LANG`, Spanish by default).
+//! sets the 3D view, `--mode shaded|wireframe|xray`, `--focus Electrical` (one installation solid, the rest see-through), `--eye x,y,z --at x,y,z` (a point of view), `--en` / `--es` the language (else `SUMI_LANG`, Spanish by default).
 
 mod app;
 mod camera;
@@ -31,6 +31,8 @@ fn main() -> eframe::Result {
     let view = take("--view");
     let mode = take("--mode");
     let focus = take("--focus");
+    let eye = take("--eye");
+    let at = take("--at");
     if take("--en").is_some() {
         sumi_i18n::set(sumi_i18n::Lang::En);
     }
@@ -64,6 +66,14 @@ fn main() -> eframe::Result {
             }
             if let Some(f) = focus {
                 app.set_focus(&f);
+            }
+            // a point of view: --eye x,y,z [--at x,y,z]
+            let v3 = |s: &str| -> Option<glam::DVec3> {
+                let v: Vec<f64> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                (v.len() == 3).then(|| glam::DVec3::new(v[0], v[1], v[2]))
+            };
+            if let Some(e) = eye.as_deref().and_then(v3) {
+                app.look_from(e, at.as_deref().and_then(v3).unwrap_or(e + glam::DVec3::NEG_Z));
             }
             Ok(Box::new(app))
         }),

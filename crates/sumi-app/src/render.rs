@@ -12,6 +12,8 @@ const SAMPLES: u32 = 4;
 // egui shows a native texture as it is: the shader writes sRGB values itself
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// The sun's shadow map, px a side (Gambas: 4096 over the model's bounds)
+const SHADOW_SIZE: u32 = 4096;
 
 /// How the 3D view draws faces (`fModels.ViewModes`; plans always shaded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +21,8 @@ pub enum Mode {
     /// Each surface with its texture (projected from the three axes, as Gambas' default mode), else its colour
     Textured,
     Shaded,
+    /// Colours and the sun's shadows (Gambas' shadows mode)
+    Shadows,
     /// Edges, the faces in the background colour hiding what is behind them
     Hidden,
     Wireframe,
@@ -57,8 +61,10 @@ pub struct Uniforms {
     pub tint: [f32; 4],
     /// The eye (xyz) and how much light it carries (w: the inside views)
     pub eye: [f32; 4],
-    /// x: the haze's density (per meter), yzw: unused
+    /// x: the haze's density (per meter), y: 1 = the sun's shadows, zw: unused
     pub look: [f32; 4],
+    /// The sun's view-projection (its shadow map)
+    pub shadow_vp: [[f32; 4]; 4],
 }
 
 impl Uniforms {
@@ -66,6 +72,15 @@ impl Uniforms {
     pub fn with_eye(mut self, eye: [f32; 3], headlight: f32, haze: f32) -> Self {
         self.eye = [eye[0], eye[1], eye[2], headlight];
         self.look[0] = haze;
+        self
+    }
+
+    /// Shades with the sun's shadow map (its view-projection).
+    pub fn with_shadows(mut self, vp: Option<Mat4>) -> Self {
+        if let Some(vp) = vp {
+            self.look[1] = 1.0;
+            self.shadow_vp = vp.to_cols_array_2d();
+        }
         self
     }
 
@@ -104,6 +119,7 @@ impl Uniforms {
             tint,
             eye: [0.0, 0.0, 0.0, 0.0],
             look: [0.0; 4],
+            shadow_vp: Mat4::IDENTITY.to_cols_array_2d(),
         }
     }
 }
@@ -167,6 +183,13 @@ pub struct Renderer {
     tri: wgpu::RenderPipeline,
     xray: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
+    shadow_map: wgpu::TextureView,
+    shadow_sampler: wgpu::Sampler,
+    shadow_pipeline: wgpu::RenderPipeline,
+    shadow_uniform: wgpu::Buffer,
+    shadow_group: wgpu::BindGroup,
+    /// The shadow map is drawn again before the next frame (the scene changed)
+    pub shadow_dirty: bool,
     uniforms: [wgpu::Buffer; 4],
     groups: [wgpu::BindGroup; 4],
     tex_layout: wgpu::BindGroupLayout,
@@ -231,6 +254,22 @@ impl Renderer {
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
             ],
@@ -338,8 +377,63 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let tex_group = Self::texture_group(device, &tex_layout, &sampler, &tex_params, None, &[]);
+        // the sun's shadow map: drawn again only when the scene changes (Gambas' PrepareShadows)
+        let shadow_map = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("shadow map"),
+                size: wgpu::Extent3d { width: SHADOW_SIZE, height: SHADOW_SIZE, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("shadow"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("shadow"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("shadow"),
+            layout: Some(&shadow_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_shadow"),
+                compilation_options: Default::default(),
+                buffers: std::slice::from_ref(&vbl),
+            },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: wgpu::DepthBiasState { constant: 3, slope_scale: 2.5, clamp: 0.0 },
+            }),
+            multisample: Default::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        });
+        let shadow_uniform = mk();
+        let shadow_group = group(&shadow_uniform);
+        let tex_group = Self::texture_group(device, &tex_layout, &sampler, &tex_params, None, &[], &shadow_map, &shadow_sampler);
         Renderer {
+            shadow_map,
+            shadow_sampler,
+            shadow_pipeline,
+            shadow_uniform,
+            shadow_group,
+            shadow_dirty: true,
             tri,
             xray,
             line,
@@ -375,6 +469,8 @@ impl Renderer {
             &self.tex_params,
             Some(queue),
             images,
+            &self.shadow_map,
+            &self.shadow_sampler,
         );
     }
 
@@ -386,6 +482,8 @@ impl Renderer {
         params: &wgpu::Buffer,
         queue: Option<&wgpu::Queue>,
         images: &[TexImage],
+        shadow_map: &wgpu::TextureView,
+        shadow_sampler: &wgpu::Sampler,
     ) -> wgpu::BindGroup {
         let layers = images.len().max(1) as u32;
         let mips = TEX_SIZE.ilog2() + 1;
@@ -443,6 +541,8 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
                 wgpu::BindGroupEntry { binding: 2, resource: params.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(shadow_map) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(shadow_sampler) },
             ],
         })
     }
@@ -520,6 +620,32 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("view"),
             });
+        // the sun's shadow map, when shadows are on and the scene changed
+        if u[0].look[1] > 0.5 && self.shadow_dirty {
+            let mut su = u[0];
+            su.vp = su.shadow_vp;
+            rs.queue.write_buffer(&self.shadow_uniform, 0, bytemuck::bytes_of(&su));
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_map,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if let Some(b) = &self.scene.tris {
+                pass.set_pipeline(&self.shadow_pipeline);
+                pass.set_bind_group(0, &self.shadow_group, &[]);
+                pass.set_vertex_buffer(0, b.slice(..));
+                pass.draw(0..self.scene.n_tris, 0..1);
+            }
+            drop(pass);
+            self.shadow_dirty = false;
+        }
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("view"),
@@ -586,7 +712,7 @@ impl Renderer {
                     continue;
                 }
                 // the scene's faces as the mode says; the selection and hover always solid
-                let faces = if k == 0 || mode == Mode::Textured { mode } else { Mode::Shaded };
+                let faces = if k == 0 || mode == Mode::Textured || mode == Mode::Shadows { mode } else { Mode::Shaded };
                 if let (Some(b), true) = (&m.tris, faces != Mode::Wireframe) {
                     pass.set_pipeline(if faces == Mode::XRay {
                         &self.xray

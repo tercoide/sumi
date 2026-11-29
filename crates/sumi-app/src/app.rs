@@ -304,6 +304,7 @@ impl App {
             "xray" => Mode::XRay,
             "hidden" => Mode::Hidden,
             "shaded" | "colours" => Mode::Shaded,
+            "shadows" => Mode::Shadows,
             _ => Mode::Textured,
         };
     }
@@ -363,6 +364,13 @@ impl App {
         let Some(d) = &self.doc else { return };
         let ids = d.items.iter().filter(|i| i.layer.starts_with(discipline)).map(|i| i.entity).collect();
         self.open_focus(Focus::new(d, ids, true, discipline.to_string()));
+    }
+
+    /// A point of view: the eye somewhere, looking at a point (walked and turned as the room view).
+    pub fn look_from(&mut self, eye: DVec3, at: DVec3) {
+        self.set_view(View::Model);
+        self.walk = Some((Walk::looking(eye, at), format!("{:.2}; {:.2}; {:.2}", eye.x, eye.y, eye.z)));
+        self.scene_dirty = true;
     }
 
     /// Opens a special view (it replaces the one open).
@@ -525,6 +533,7 @@ impl App {
         let Some(r) = &mut self.renderer else { return };
         if let Some((n, (tris, lines), (gtris, glines))) = scene {
             r.scene.upload(&rs.device, &tris, &lines);
+            r.shadow_dirty = true;
             r.ghost.upload(&rs.device, &gtris, &glines);
             self.shown_count = n;
             // 3D: the dot grid and the axes; a plan: the level below in grey (part Structure/Level below)
@@ -1141,7 +1150,15 @@ impl App {
             let mode = if plan { Mode::Shaded } else { self.mode };
             let alpha = if mode == Mode::XRay { 0.22 } else { 1.0 };
             let tx = mode == Mode::Textured;
-            let scene_u = Uniforms::new(vp, light, c, plan, [0.0; 4], alpha).with_textures(tx).with_eye(eye_f, headlight, haze);
+            // the sun's shadows: its view over the model's bounds (Gambas' PrepareShadows)
+            let shadow_vp = (mode == Mode::Shadows).then(|| {
+                let (lo, hi) = self.doc.as_ref().and_then(|d| d.bounds(|i| !i.is_2d)).unwrap_or((DVec3::splat(-10.0), DVec3::splat(10.0)));
+                let (c0, r) = ((lo + hi) / 2.0, ((hi - lo).length() / 2.0).max(1.0));
+                let l = DVec3::new(light[0] as f64, light[1] as f64, light[2] as f64);
+                let view = DMat4::look_at_rh(c0 + l * (r * 2.0), c0, DVec3::Y);
+                camera::to_f32(DMat4::orthographic_rh(-r, r, -r, r, r * 0.5, r * 3.5) * view)
+            });
+            let scene_u = Uniforms::new(vp, light, c, plan, [0.0; 4], alpha).with_textures(tx).with_eye(eye_f, headlight, haze).with_shadows(shadow_vp);
             let scene_u = match mode {
                 Mode::Hidden => scene_u.with_lines(Some(BACKGROUND)),
                 Mode::Wireframe => scene_u.with_lines(None),
