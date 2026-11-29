@@ -20,6 +20,7 @@ impl App {
         Some(match name {
             "PAINT" => self.m_paint(args),
             "CUT" => self.m_cut(args),
+            "OFFSET" => self.m_offset(args),
             "DISTANCE" | "ANGLE" | "AREA" => self.m_measure(name, args),
             "PLANE" => self.m_plane(args),
             "PUSHPULL" => self.m_pushpull(args),
@@ -343,6 +344,101 @@ impl App {
                 r["message"] = json!(format!("Area = {total:.3}"));
             }
         }
+        r
+    }
+
+    /// `OFFSET` (`DoOffset`, `MeshOffset`): a copy grown or shrunk, or with shell the MESH made hollow in place; what
+    /// can't be is skipped with its reason; one undo step
+    fn m_offset(&mut self, args: &Value) -> Value {
+        let d = self.doc.as_ref().unwrap();
+        let mut ids: Vec<String> = args["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        if ids.is_empty() {
+            ids = self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect();
+        }
+        if ids.is_empty() {
+            return fail("OFFSET needs ids (or a selection)");
+        }
+        let Some(dist) = args["distance"].as_f64() else { return fail("OFFSET needs distance") };
+        if dist == 0.0 {
+            return fail("The distance must not be zero");
+        }
+        let shell = args["shell"].as_bool() == Some(true);
+        let side = point_of(&args["side"]);
+        let (mut done, mut skipped, mut reasons) = (Vec::new(), Vec::<String>::new(), Vec::<String>::new());
+        for id in &ids {
+            let Some(i) = d.entities().iter().position(|e| &e.id == id) else { continue };
+            let e = &d.entities()[i];
+            let mut x = e.clone();
+            let res: Result<(), String> = match e.entity.as_str() {
+                "MESH" => {
+                    let (faces, looks) = mesh_of(e);
+                    let strip: sumi_geom::imprint::Look = (String::new(), e.extra.get("texture").and_then(Value::as_str).unwrap_or("").to_string());
+                    sumi_geom::offset::offset_mesh(&faces, &looks, dist, shell, &strip).map(|(f, l)| {
+                        x.extra.insert("faces".into(), json!(f.iter().map(|q| q.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>()).collect::<Vec<_>>()));
+                        for (k, pick) in [("face_finishes", 0), ("face_textures", 1)] {
+                            let names: Vec<String> = l.iter().map(|lk| if pick == 0 { lk.0.clone() } else { lk.1.clone() }).collect();
+                            if names.iter().any(|s| !s.is_empty()) {
+                                x.extra.insert(k.into(), json!(names));
+                            } else {
+                                x.extra.remove(k);
+                            }
+                        }
+                    })
+                }
+                _ if shell && matches!(e.entity.as_str(), "LINE" | "POLYLINE" | "CIRCLE" | "ARC" | "RECTANGLE" | "POLYGON") => Err("Only a MESH can be made a shell".into()),
+                "LINE" | "POLYLINE" | "CIRCLE" | "ARC" | "RECTANGLE" | "POLYGON" => {
+                    // a curve becomes the polyline of its points (the original stays)
+                    let (p, closed) = if e.entity == "LINE" {
+                        (e.points().map(DVec3::from).collect::<Vec<_>>(), false)
+                    } else {
+                        sumi_geom::sweep::profile_points(e).unwrap_or_default()
+                    };
+                    let ext = e.extrusion.map(DVec3::from).filter(|_| e.entity != "LINE");
+                    match sumi_geom::offset::curve_plane(&p, ext, self.plane.normal()) {
+                        None => Err("The curve is not flat".into()),
+                        Some(n) => sumi_geom::offset::offset_curve(&p, closed, n, dist, side).map(|q| {
+                            x.pts = q.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
+                            if e.entity != "LINE" {
+                                x.entity = "POLYLINE".into();
+                                x.fparam = None;
+                                x.sparam = None;
+                                x.iparam = None;
+                                x.set_drawing(&sumi_file::drawing::Drawing::Polyline { closed });
+                            }
+                        }),
+                    }
+                }
+                g => Err(format!("A {g} can't be offset")),
+            };
+            match res {
+                Ok(()) => done.push((i, x)),
+                Err(why) => {
+                    skipped.push(id.clone());
+                    reasons.push(why);
+                }
+            }
+        }
+        if done.is_empty() {
+            let mut r = fail(reasons.first().cloned().unwrap_or_default());
+            r["skipped"] = json!(skipped);
+            r["reasons"] = json!(reasons);
+            return r;
+        }
+        let d = self.doc.as_mut().unwrap();
+        let mut r = ok();
+        if shell {
+            let step: Vec<_> = done.into_iter().map(|(i, x)| crate::tools::Change::Set { at: i, old: Box::new(d.entities()[i].clone()), new: Box::new(x) }).collect();
+            r["modified"] = json!(step.iter().map(|c| match c { crate::tools::Change::Set { new, .. } => new.id.clone(), _ => String::new() }).collect::<Vec<_>>());
+            crate::tools::apply(d, &step);
+            self.history.push(step);
+        } else {
+            let new: Vec<sumi_file::Entity> = done.into_iter().map(|(_, mut x)| { x.id = d.new_id(); x }).collect();
+            r["created"] = json!(new.iter().map(|e| e.id.clone()).collect::<Vec<_>>());
+            crate::tools::append(d, &mut self.history, new);
+        }
+        self.mark_all();
+        r["skipped"] = json!(skipped);
+        r["reasons"] = json!(reasons);
         r
     }
 
@@ -1772,6 +1868,51 @@ mod cut_plane_tests {
                 fx.retain(|f| f.len() != 9);
                 fy.retain(|f| f.len() != 9);
             }
+            assert_eq!(fx.iter().map(Vec::len).collect::<Vec<_>>(), fy.iter().map(Vec::len).collect::<Vec<_>>(), "{t}");
+            for (u, v) in fx.iter().zip(&fy) {
+                assert!(u.iter().zip(v).all(|(a, b)| (a - b).abs() < 0.005), "{t}: {u:?} / {v:?}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod offset_tests {
+    use super::*;
+
+    /// OFFSET gives Gambas' faces and points: a box grown and shrunk, closed and open polylines, a circle, a frustum shell
+    #[test]
+    fn offset_as_gambas() {
+        let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/off-gambas.designer-proj");
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
+        eprintln!("offset: comparing with {}", g.display());
+        let mut app = App::test_with(crate::doc::Doc::from_project(p));
+        let r = app.cmd("ADD", &json!({"entities": [
+            {"entity": "PARALLELEPIPED", "pts": [60,0,0, 62,0,0, 62,0,2, 60,0,2]},
+            {"entity": "POLYLINE", "pts": [70,0,0, 73,0,0, 73,0,2, 71,0,3, 70,0,2], "props": {"closed": true}},
+            {"entity": "POLYLINE", "pts": [80,0,0, 83,0,0, 84,0,2]},
+            {"entity": "CIRCLE", "pts": [90,0,0], "props": {"radius": 1}},
+            {"entity": "PARALLELEPIPED", "pts": [60,0,10, 62,0,10, 62,0,12], "props": {"dy": 1.5, "topScale": 0.5}}]}));
+        let id: Vec<String> = r["created"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        let a = app.cmd("OFFSET", &json!({"ids": [id[0], id[1], id[2], id[3]], "distance": 0.2}));
+        let b = app.cmd("OFFSET", &json!({"ids": [id[2]], "distance": 0.3, "side": [81,0,-2]}));
+        let c = app.cmd("OFFSET", &json!({"ids": [id[4]], "distance": -0.1, "shell": true}));
+        let e = app.cmd("OFFSET", &json!({"ids": [id[0]], "distance": -0.15}));
+        assert_eq!(c["modified"], json!([id[4]]));
+        let s = |v: &Value, k: usize| v["created"][k].as_str().unwrap().to_string();
+        let pairs = [(s(&a, 0), "41BE"), (s(&a, 1), "41BF"), (s(&a, 2), "41C0"), (s(&a, 3), "41C1"), (s(&b, 0), "41C2"), (id[4].clone(), "41B7"), (s(&e, 0), "41C4")];
+        let flat = |e: &sumi_file::Entity| -> Vec<Vec<f64>> {
+            match e.extra.get("faces").and_then(Value::as_array) {
+                Some(f) => f.iter().map(|q| q.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect()).collect(),
+                None => vec![e.pts.clone()],
+            }
+        };
+        for (m, t) in pairs {
+            let x = app.doc_ref().entities().iter().find(|e| e.id == m).unwrap();
+            let y = gp.models[0].entities.iter().find(|e| e.id == t).unwrap();
+            assert_eq!(x.entity, y.entity, "{t}");
+            let (fx, fy) = (flat(x), flat(y));
             assert_eq!(fx.iter().map(Vec::len).collect::<Vec<_>>(), fy.iter().map(Vec::len).collect::<Vec<_>>(), "{t}");
             for (u, v) in fx.iter().zip(&fy) {
                 assert!(u.iter().zip(v).all(|(a, b)| (a - b).abs() < 0.005), "{t}: {u:?} / {v:?}");

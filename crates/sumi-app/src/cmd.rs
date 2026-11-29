@@ -73,6 +73,7 @@ pub const LIST: &[(&str, &str)] = &[
     ("VIEW", "A view of anything: ids and filters (types, levels, rooms, parts, where), ghost, title, mode; close"),
     ("ARRAYPATH", "Copies ids along path (an id: line, polyline, circle, arc): n items, distance apart (default spread over it), base, align"),
     ("CUT", "Cuts ids by the plane through base with normal: meshes (capped), lines, polylines; keep both, front or back, or side=x,y,z"),
+    ("OFFSET", "A copy of ids grown by distance (negative shrinks): meshes, flat lines and polylines (circles become polylines); shell hollows a MESH; side for curves"),
     ("LIST", "These commands"),
 ];
 
@@ -162,7 +163,7 @@ impl App {
                 r["message"] = json!(out);
                 r
             }
-            "CUT" | "DISTANCE" | "ANGLE" | "AREA" | "PAINT" | "PLANE" | "REVOLVE" | "SWEEP" | "PUSHPULL" | "DIVIDE" | "BREAK" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
+            "OFFSET" | "CUT" | "DISTANCE" | "ANGLE" | "AREA" | "PAINT" | "PLANE" | "REVOLVE" | "SWEEP" | "PUSHPULL" | "DIVIDE" | "BREAK" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
             "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
             _ => fail(format!("Unknown command {name}")),
         }

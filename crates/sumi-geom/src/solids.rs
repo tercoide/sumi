@@ -77,7 +77,9 @@ pub fn prism(base: &[DVec3], d: DVec3, top: f64) -> Vec<Vec<DVec3>> {
     if base.len() < 3 {
         return vec![];
     }
-    let cg = base.iter().fold(DVec3::ZERO, |a, p| a + *p) / base.len() as f64;
+    // the base's centre is its box's (`puntos.CenterGravity3dP`)
+    let (lo, hi) = base.iter().fold((DVec3::MAX, DVec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+    let cg = (lo + hi) / 2.0;
     let cg2 = cg + d;
     let lid: Vec<DVec3> = base.iter().map(|p| if top == 0.0 { cg2 } else { cg2 + (*p - cg) * top }).collect();
     let mut faces = vec![base.to_vec()];

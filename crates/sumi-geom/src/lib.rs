@@ -9,6 +9,7 @@ pub mod imprint;
 pub mod curvecut;
 pub mod survey;
 pub mod meshcut;
+pub mod offset;
 pub mod builder;
 pub mod clash;
 pub mod elements;
