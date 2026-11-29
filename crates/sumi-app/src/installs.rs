@@ -384,7 +384,7 @@ fn sync_plumbing(d: &mut Doc) -> Vec<usize> {
         if (q[0].y - y0).abs() > 1e-9 || (q[1].y - y1).abs() > 1e-9 || (q[1].x - q[0].x).abs() > 1e-9 || (q[1].z - q[0].z).abs() > 1e-9 {
             np = Some(vec![DVec3::new(q[0].x, y0, q[0].z), DVec3::new(q[0].x, y1, q[0].z)]);
         }
-        let crossed = lv.iter().filter(|l| l.1 >= y0 - 0.01 && l.1 <= y1 + 0.01).count();
+        let crossed = lv.iter().filter(|l| l.1 >= y0 - NODE_TOL && l.1 <= y1 + NODE_TOL).count();
         let n = (crossed / ACCESS_EVERY) as i64;
         let old = dd.clone();
         dd.accesses = n;
@@ -508,6 +508,10 @@ fn fix_problem(router: &Router, ents: &[Entity], index: &std::collections::HashM
     let e = &ents[i];
     let a = fix_size(f);
     let hvac = crate::app::tabs::is_hvac_kind(&f.kind);
+    let why = crate::checks::outdoor_problem(ents, f);
+    if !why.is_empty() {
+        return why;
+    }
     if let Some(w) = wall_of(ents, index, f) {
         if f.side != "A" && f.side != "B" {
             return "Against a wall its side is A or B".into();

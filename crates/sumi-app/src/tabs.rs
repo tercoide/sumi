@@ -101,6 +101,9 @@ impl App {
         if matches!(name, "Electrical" | "Low currents" | "Plumbing" | "HVAC") {
             self.place_controls(ui, name);
         }
+        if matches!(name, "Electrical" | "HVAC") {
+            self.missing_list(ui, name);
+        }
         let n = tables.len();
         let each = ((ui.available_height() - 40.0 * n as f32) / n as f32).max(120.0);
         let mut show: Option<usize> = None;
@@ -1113,6 +1116,7 @@ impl App {
             d.dirty = true;
         }
         self.place_controls(ui, "Plumbing");
+        self.missing_list(ui, "Plumbing");
         let (fix, ducts, pipes) = plumb_tables(self);
         // the consumption below takes about 230 px
         let h = ((ui.available_height() - 230.0 - 3.0 * 26.0) / 3.0).max(70.0);
@@ -1421,6 +1425,51 @@ impl App {
         } else {
             sumi_i18n::tf("{0} pipes laid; skipped: {1}", &[&n.to_string(), &skipped.join("; ")])
         };
+    }
+
+    /// What an installation still lacks and what is wrong with it (`Plumbing.Check`, `Hvac.Check`,
+    /// `Electrical.Missing`), as a short list; an id at its start is a link to the element.
+    fn missing_list(&mut self, ui: &mut egui::Ui, name: &str) {
+        let Some(d) = &self.doc else { return };
+        if self.checks.as_ref().is_none_or(|c| c.0 != d.revision) {
+            let (p, ents) = (&d.project, d.entities());
+            self.checks = Some((d.revision, crate::checks::plumbing(p, ents), crate::checks::hvac(ents), crate::checks::electrical(p, ents)));
+        }
+        let c = self.checks.as_ref().unwrap();
+        let list: Vec<String> = match name {
+            "Plumbing" => c.1.clone(),
+            "HVAC" => c.2.clone(),
+            _ => c.3.iter().filter(|x| !x.2.is_empty()).map(|x| x.2.clone()).collect::<Vec<_>>().into_iter().fold(Vec::new(), |mut v, s| {
+                if !v.contains(&s) {
+                    v.push(s);
+                }
+                v
+            }),
+        };
+        let title = if list.is_empty() { t("Nothing is missing").to_string() } else { sumi_i18n::tf("What is missing ({0})", &[&list.len().to_string()]) };
+        let mut show = None;
+        egui::CollapsingHeader::new(RichText::new(title).strong()).id_salt(("missing", name)).default_open(!list.is_empty() && list.len() <= 6).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt(("missing-scroll", name)).max_height(120.0).show(ui, |ui| {
+                for s in &list {
+                    // "<id>: problem" or a sentence naming an element
+                    let target = self.doc.as_ref().and_then(|d| {
+                        s.split([':', ' ', '(', ')', ','])
+                            .filter(|w| w.len() >= 3 && w.chars().all(|c| c.is_ascii_hexdigit() || c == '~'))
+                            .find_map(|w| d.entities().iter().position(|e| e.id == w))
+                    });
+                    if let Some(i) = target {
+                        if ui.link(s).on_hover_text(t("Double click to see it in the model")).double_clicked() {
+                            show = Some(i);
+                        }
+                    } else {
+                        ui.label(s);
+                    }
+                }
+            });
+        });
+        if let Some(i) = show {
+            self.show_in_model(i);
+        }
     }
 
     /// A tool started from a tab: the Models tab, the current level's plan

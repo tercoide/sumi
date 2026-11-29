@@ -87,6 +87,8 @@ pub struct App {
     profiles_ui: profiles::ProfilesUi,
     /// Where the open issue is pinned
     pub(crate) issue_pin: Option<(DVec3, DVec3)>,
+    /// What the installations lack, computed once per revision: (revision, plumbing, HVAC, electrical)
+    pub(crate) checks: Option<(u64, Vec<String>, Vec<String>, Vec<(String, String, String)>)>,
     /// The Quantities tab's state
     qty_ui: quantities::QtyUi,
     /// The Wiring tab's state
@@ -175,6 +177,7 @@ impl App {
             issues_ui: Default::default(),
             profiles_ui: Default::default(),
             issue_pin: None,
+            checks: None,
             qty_ui: Default::default(),
             wiring_ui: Default::default(),
             building_ui: Default::default(),

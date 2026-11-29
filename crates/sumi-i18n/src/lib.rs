@@ -660,6 +660,9 @@ static ES: &[(&str, &str)] = &[
     ("to", "a"),
     ("Taking the issues' snapshots: {0} of {1}", "Tomando las imágenes de las observaciones: {0} de {1}"),
     ("{0} issues written to {1}, with their snapshots", "{0} observaciones escritas en {1}, con sus imágenes"),
+    ("What is missing ({0})", "Lo que falta ({0})"),
+    ("Nothing is missing", "No falta nada"),
+    ("Double click to see it in the model", "Doble clic para verlo en el modelo"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),

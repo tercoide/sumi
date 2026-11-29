@@ -14,6 +14,7 @@ mod copies;
 mod route;
 mod pipes;
 mod installs;
+mod checks;
 mod tools;
 
 use std::path::PathBuf;
