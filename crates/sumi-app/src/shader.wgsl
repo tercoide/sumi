@@ -162,3 +162,114 @@ fn fs_line(i: VO) -> @location(0) vec4<f32> {
     let a = select(1.0, min(1.0, u.clip.w * 2.2), u.clip.w < 0.99);
     return vec4<f32>(mix(c, u.tint.rgb, u.tint.a), a);
 }
+
+// ---- ambient occlusion: from the scene's depth, after it is drawn ----
+
+struct AoParams {
+    // P00, P11, P22, P32 of the perspective projection
+    proj: vec4<f32>,
+    // strength, radius (m)
+    look: vec4<f32>,
+};
+
+@group(0) @binding(0) var ao_depth: texture_depth_multisampled_2d;
+@group(0) @binding(1) var ao_color: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> ao: AoParams;
+@group(0) @binding(3) var ao_raw: texture_2d<f32>;
+
+@vertex
+fn vs_full(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+// The point of the view at pixel q (eye space: x right, y up, looking down -z)
+fn eye_at(q: vec2<i32>, size: vec2<f32>) -> vec3<f32> {
+    let d = textureLoad(ao_depth, q, 0);
+    let lin = ao.proj.w / (d + ao.proj.z);
+    let ndc = vec2<f32>((f32(q.x) + 0.5) / size.x * 2.0 - 1.0, 1.0 - (f32(q.y) + 0.5) / size.y * 2.0);
+    return vec3<f32>(ndc.x * lin / ao.proj.x, ndc.y * lin / ao.proj.y, -lin);
+}
+
+@fragment
+fn fs_ao(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let q = vec2<i32>(pos.xy);
+    let d = textureLoad(ao_depth, q, 0);
+    if (ao.look.x <= 0.0 || d >= 1.0) {
+        return vec4<f32>(1.0);
+    }
+    let dims = vec2<i32>(textureDimensions(ao_depth));
+    let size = vec2<f32>(dims);
+    let p = eye_at(q, size);
+    // the normal from the neighbours (the nearer one each way, so edges don't bleed)
+    let px = eye_at(min(q + vec2<i32>(1, 0), dims - 1), size);
+    let nx = eye_at(max(q - vec2<i32>(1, 0), vec2<i32>(0)), size);
+    let py = eye_at(min(q + vec2<i32>(0, 1), dims - 1), size);
+    let ny = eye_at(max(q - vec2<i32>(0, 1), vec2<i32>(0)), size);
+    let dx = select(p - nx, px - p, abs(px.z - p.z) < abs(p.z - nx.z));
+    let dy = select(p - ny, py - p, abs(py.z - p.z) < abs(p.z - ny.z));
+    var n = normalize(cross(dy, dx));
+    if (dot(n, -p) < 0.0) {
+        n = -n;
+    }
+    // samples in the hemisphere over the point, turned per pixel (interleaved gradient noise)
+    // a 4 x 4 pattern, which the blur after averages away
+    let noise = (f32((q.x & 3) * 4 + (q.y & 3)) + 0.5) / 16.0;
+    let r = ao.look.y;
+    var occ = 0.0;
+    let count = 16;
+    for (var k = 0; k < count; k++) {
+        let fk = f32(k);
+        let a = (fk + noise) * 2.39996;
+        let h = (fk + 0.5) / f32(count);
+        let rr = sqrt(1.0 - h * h);
+        var dir = vec3<f32>(cos(a) * rr, sin(a) * rr, h);
+        // to the hemisphere around n
+        let t = normalize(select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(n.x) > 0.9) - n * dot(n, select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(n.x) > 0.9)));
+        let b = cross(n, t);
+        let scale = mix(0.15, 1.0, fract((fk + noise) * 0.618));
+        let s = p + (t * dir.x + b * dir.y + n * dir.z) * r * scale;
+        // where it falls on the screen, and what the view has there
+        let ndc = vec2<f32>(s.x * ao.proj.x / -s.z, s.y * ao.proj.y / -s.z);
+        let sq = vec2<i32>(i32((ndc.x * 0.5 + 0.5) * size.x), i32((0.5 - ndc.y * 0.5) * size.y));
+        if (sq.x < 0 || sq.y < 0 || sq.x >= dims.x || sq.y >= dims.y) {
+            continue;
+        }
+        let sd = textureLoad(ao_depth, sq, 0);
+        if (sd >= 1.0) {
+            continue;
+        }
+        let scene = -(ao.proj.w / (sd + ao.proj.z));
+        // occluded: something nearer the eye than the sample, within the radius
+        let range = smoothstep(0.0, 1.0, r / max(abs(p.z - scene), 1e-4));
+        occ += select(0.0, 1.0, scene >= s.z + 0.02) * range;
+    }
+    return vec4<f32>(vec3<f32>(1.0 - occ / f32(count)), 1.0);
+}
+
+// The occlusion averaged over 4 x 4 pixels of about the same depth, laid on the scene
+@fragment
+fn fs_comp(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let q = vec2<i32>(pos.xy);
+    let c = textureLoad(ao_color, q, 0);
+    let d = textureLoad(ao_depth, q, 0);
+    if (ao.look.x <= 0.0 || d >= 1.0) {
+        return c;
+    }
+    let dims = vec2<i32>(textureDimensions(ao_raw));
+    let lin = ao.proj.w / (d + ao.proj.z);
+    var sum = 0.0;
+    var w = 0.0;
+    for (var j = -2; j < 2; j++) {
+        for (var i = -2; i < 2; i++) {
+            let s = clamp(q + vec2<i32>(i, j), vec2<i32>(0), dims - 1);
+            let sd = textureLoad(ao_depth, s, 0);
+            let sl = ao.proj.w / (sd + ao.proj.z);
+            let k = select(0.0, 1.0, abs(sl - lin) < 0.05 * lin + 0.02);
+            sum += textureLoad(ao_raw, s, 0).r * k;
+            w += k;
+        }
+    }
+    let a = select(1.0, sum / w, w > 0.0);
+    return vec4<f32>(c.rgb * mix(1.0, a, ao.look.x), c.a);
+}

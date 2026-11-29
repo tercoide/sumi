@@ -1280,9 +1280,23 @@ impl App {
                 // the see-through rest: pale faces, edges half faded
                 Uniforms::new(vp, light, c, plan, [0.55, 0.6, 0.68, 0.4], 0.055).with_eye(eye_f, headlight, haze),
             ];
+            // ambient occlusion: 3D, lit modes; inside a small radius, from afar one that grows with distance
+            let mut ao_params = crate::render::AoParams::default();
+            if self.view == View::Model && matches!(mode, Mode::Textured | Mode::Shaded | Mode::Shadows) {
+                let ext = self.doc.as_ref().and_then(|d| d.bounds(|_| true)).map(|(lo, hi)| (hi - lo).length()).unwrap_or(50.0);
+                let aspect = self.aspect();
+                let (pm, radius, strength) = match &self.walk {
+                    Some((w, _)) => (w.proj(aspect, ext), 0.5, 0.85),
+                    None => (self.orbit.proj(aspect, ext), (self.orbit.distance * 0.02).clamp(0.3, 4.0), 0.7),
+                };
+                let c = pm.to_cols_array_2d();
+                ao_params.proj = [c[0][0] as f32, c[1][1] as f32, c[2][2] as f32, c[3][2] as f32];
+                ao_params.look = [strength, radius as f32, 0.0, 0.0];
+            }
             if let Some(r) = &mut self.renderer {
                 // seen from inside, a sky behind the windows instead of the black of the model space
                 let bg = if self.walk.is_some() && !matches!(mode, Mode::Hidden | Mode::Wireframe) { SKY } else { BACKGROUND };
+                r.ao = ao_params;
                 let _t = Profile::new("draw");
                 r.draw(rs, mode, size, bg, u, true);
                 drop(_t);
