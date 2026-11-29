@@ -34,6 +34,20 @@ pub const LIST: &[(&str, &str)] = &[
     ("PIPE", "One pipe: from, to, system, diameter"),
     ("PIPES", "Every pipe the plumbing still needs"),
     ("CONDUIT", "One conduit or HVAC line: from, to, system, tube, diameter"),
+    ("LEVEL", "A level: name, create, elevation, height, current, rename, delete"),
+    ("FLOOR", "A floor: name, create, kind, storeys, height, elevation, above, rename, delete, explode"),
+    ("WALLTYPE", "A wall type: name, create, kind, material, thickness, finisha, finishb, color, rename, delete"),
+    ("CORETYPE", "A wall core: name, create, kind, material, thickness, mass, r, rename, delete"),
+    ("FLOORTYPE", "A floor type: name, create, top, bottom, rename, delete"),
+    ("OPENINGTYPE", "An opening type: name, create, kind, width, height, sill, material, u, mass, rename, delete"),
+    ("OPENING", "An opening of a wall: id, type, at, sill, index, remove"),
+    ("SECTION", "A section: name, create, shape, b, h, tw, tf, points, material, current, rename, delete"),
+    ("MATERIAL", "A material: name, create, category, density, conductivity, specificheat, texture, color, e, g, strength"),
+    ("COAT", "A coat: name, create, kind, material, thickness, texture, color, rename, delete"),
+    ("FINISH", "A finish: name, create, layers, rename, delete"),
+    ("DESTINATION", "A destination: name, create, p, rename, delete"),
+    ("WIRING", "The power wiring: circuits, boards, feeders, dwellings, building, cable; build, fit"),
+    ("CIRCUIT", "A circuit: name, create, kind, board, add, remove, breaker, section, delete"),
     ("LIST", "These commands"),
 ];
 
@@ -111,6 +125,9 @@ impl App {
                 r
             }
             "CONDUIT" => self.cmd_conduit(args),
+            "WALLTYPE" | "CORETYPE" | "FLOORTYPE" | "OPENINGTYPE" | "OPENING" | "SECTION" | "MATERIAL" | "COAT" | "FINISH" | "DESTINATION" | "LEVEL" | "FLOOR" | "WIRING" | "CIRCUIT" => {
+                self.cmd_table(&name, args).unwrap_or_else(|| fail("?"))
+            }
             "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
             _ => fail(format!("Unknown command {name}")),
         }
@@ -803,6 +820,7 @@ mod tests {
                 bad.push(format!("{tool} {}: {}", step["input"].to_string().chars().take(120).collect::<String>(), r["error"]));
             }
         }
+        eprintln!("api examples: {ran} ran");
         assert!(ran > 5 && bad.is_empty(), "{ran} ran\n{}", bad.join("\n"));
     }
 

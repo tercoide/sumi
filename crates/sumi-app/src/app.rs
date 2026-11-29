@@ -135,6 +135,8 @@ mod walls_tab;
 mod ai;
 #[path = "cmd.rs"]
 pub(crate) mod cmd;
+#[path = "cmd_tables.rs"]
+mod cmd_tables;
 
 #[path = "issues.rs"]
 mod issues;

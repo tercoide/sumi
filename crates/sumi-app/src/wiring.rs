@@ -334,7 +334,7 @@ fn drop_of(t: &Circuit, section: f64) -> f64 {
 }
 
 /// A board's figures after balancing (`Balance`)
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Board {
     pub board: String,
     pub area: String,
@@ -348,7 +348,7 @@ pub struct Board {
 }
 
 /// A feeder or a main line (`LineInfo`)
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Feeder {
     pub kind: &'static str,
     pub from: String,
@@ -369,7 +369,7 @@ impl Feeder {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Dwelling {
     pub area: String,
     pub floor_area: f64,
@@ -385,7 +385,7 @@ pub struct Dwelling {
     pub circuits_problem: String,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Building {
     pub dwellings: usize,
     pub coefficient: f64,
