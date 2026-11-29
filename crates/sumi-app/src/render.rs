@@ -190,6 +190,10 @@ pub struct Renderer {
     shadow_group: wgpu::BindGroup,
     /// The shadow map is drawn again before the next frame (the scene changed)
     pub shadow_dirty: bool,
+    /// A mesh or texture changed since the last image: draw again even if the camera didn't move
+    pub fresh: bool,
+    /// What the last image was drawn with (uniforms, size, mode...): the same again reuses it
+    last: Vec<u8>,
     uniforms: [wgpu::Buffer; 4],
     groups: [wgpu::BindGroup; 4],
     tex_layout: wgpu::BindGroupLayout,
@@ -436,6 +440,8 @@ impl Renderer {
             shadow_uniform,
             shadow_group,
             shadow_dirty: true,
+            fresh: true,
+            last: Vec::new(),
             tri,
             xray,
             line,
@@ -459,6 +465,7 @@ impl Renderer {
 
     /// Uploads the textures: texture id k (1..) is `images[k - 1]`.
     pub fn set_textures(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, images: &[TexImage]) {
+        self.fresh = true;
         let images = &images[..images.len().min(MAX_TEXTURES)];
         let mut params = vec![TexParams::default(); MAX_TEXTURES];
         for (p, i) in params.iter_mut().zip(images) {
@@ -613,6 +620,17 @@ impl Renderer {
         show_helpers: bool,
     ) {
         let size = [size[0].max(1), size[1].max(1)];
+        // nothing changed: the last image stands (a big model costs a whole draw on every mouse move otherwise)
+        let mut key: Vec<u8> = bytemuck::cast_slice(&u).to_vec();
+        key.extend_from_slice(bytemuck::cast_slice(&size));
+        key.extend_from_slice(bytemuck::cast_slice(&background));
+        key.push(mode as u8);
+        key.push(show_helpers as u8);
+        if !self.fresh && self.target.is_some() && key == self.last {
+            return;
+        }
+        self.fresh = false;
+        self.last = key;
         self.ensure_target(rs, size);
         let Some(t) = &self.target else { return };
         for (b, u) in self.uniforms.iter().zip(u.iter()) {

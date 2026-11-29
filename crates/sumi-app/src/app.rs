@@ -81,6 +81,8 @@ pub struct App {
     ortho: bool,
     /// The Go to boxes being typed (x, y, z), None = showing the cursor's coordinates
     pub(crate) goto: Option<[String; 3]>,
+    /// The last click in the view (when, where), for double clicks
+    last_click: Option<(std::time::Instant, egui::Pos2)>,
     inspector: bool,
     slab_material: String,
     slab_thickness: f64,
@@ -137,6 +139,7 @@ impl App {
             wall_edit: None,
             walk: None,
             goto: None,
+            last_click: None,
             focus: None,
             ai: Default::default(),
             mat_sel: None,
@@ -531,6 +534,7 @@ impl App {
     // ------------------------------------------------------------------ GPU
 
     fn upload(&mut self, rs: &egui_wgpu::RenderState) {
+        let _t = Profile::new("upload");
         let Some(d) = &self.doc else { return };
         fn collect<'a>(
             items: impl Iterator<Item = &'a sumi_geom::Item>,
@@ -590,6 +594,7 @@ impl App {
             .hover_dirty
             .then(|| collect(self.hover.filter(|_| !walking).and_then(item_of).into_iter()));
         let Some(r) = &mut self.renderer else { return };
+        r.fresh |= scene.is_some() || sel.is_some() || hov.is_some();
         if let Some((n, (tris, lines), (gtris, glines), glass)) = scene {
             r.scene.upload(&rs.device, &tris, &lines);
             r.glass.upload(&rs.device, &glass, &[]);
@@ -639,6 +644,7 @@ impl App {
 
     /// The entity under the cursor.
     fn pick(&self, pos: egui::Pos2) -> Option<usize> {
+        let _t = Profile::new("pick");
         let d = self.doc.as_ref()?;
         let (nx, ny) = self.ndc(pos);
         let (o, dir) = camera::ray(self.vp, nx, ny);
@@ -1137,8 +1143,18 @@ impl App {
                 self.hover_dirty = true;
             }
         }
-        // a double click in 3D stands there (a point of view at eye height, looking the same way)
-        if resp.double_clicked() && self.view == View::Model {
+        // a double click in 3D stands there (a point of view at eye height, looking the same way). Counted here with
+        // real time too: egui times clicks by frame, and on a big model the first click's frame can be long
+        let mut double = resp.double_clicked();
+        if resp.clicked() {
+            let now = std::time::Instant::now();
+            let at = ui.input(|i| i.pointer.interact_pos());
+            if let (Some((t, p)), Some(q)) = (self.last_click, at) {
+                double |= now.duration_since(t).as_secs_f64() < 0.7 && p.distance(q) < 6.0;
+            }
+            self.last_click = if double { None } else { at.map(|q| (now, q)) };
+        }
+        if double && self.view == View::Model {
             if let Some(p) = ui.input(|i| i.pointer.interact_pos()).and_then(|q| self.pick_point(q)) {
                 self.stand_at(p);
             }
@@ -1240,7 +1256,9 @@ impl App {
             if let Some(r) = &mut self.renderer {
                 // seen from inside, a sky behind the windows instead of the black of the model space
                 let bg = if self.walk.is_some() && !matches!(mode, Mode::Hidden | Mode::Wireframe) { SKY } else { BACKGROUND };
+                let _t = Profile::new("draw");
                 r.draw(rs, mode, size, bg, u, true);
+                drop(_t);
                 if let Some(tex) = r.texture {
                     ui.painter().image(
                         tex,
@@ -1261,6 +1279,7 @@ impl App {
 
     /// The point of the model under the cursor (zoom and 3D picks).
     fn pick_point(&self, pos: egui::Pos2) -> Option<DVec3> {
+        let _t = Profile::new("pick_point");
         let d = self.doc.as_ref()?;
         let (nx, ny) = self.ndc(pos);
         let (o, dir) = camera::ray(self.vp, nx, ny);
@@ -1357,6 +1376,7 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let _frame_t = Profile::new("frame");
         let ctx = ui.ctx().clone();
         if ctx.input(|i| i.viewport().close_requested())
             && !self.allow_close
@@ -1927,5 +1947,21 @@ impl Focus {
     pub fn new(d: &Doc, ids: std::collections::HashSet<usize>, ghost: bool, title: String) -> Focus {
         let levels = ids.iter().filter_map(|&i| d.by_entity.get(i).copied().flatten().and_then(|k| d.items[k].level)).collect();
         Focus { active: true, ids, ghost, levels, title }
+    }
+}
+
+/// SUMI_PROFILE=1 prints what takes over 30 ms.
+pub(crate) struct Profile(&'static str, std::time::Instant);
+impl Profile {
+    pub(crate) fn new(what: &'static str) -> Self {
+        Profile(what, std::time::Instant::now())
+    }
+}
+impl Drop for Profile {
+    fn drop(&mut self) {
+        let ms = self.1.elapsed().as_secs_f64() * 1000.0;
+        if ms > 30.0 && std::env::var_os("SUMI_PROFILE").is_some() {
+            eprintln!("{}: {:.0} ms", self.0, ms);
+        }
     }
 }
