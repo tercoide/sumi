@@ -74,6 +74,8 @@ pub const LIST: &[(&str, &str)] = &[
     ("ARRAYPATH", "Copies ids along path (an id: line, polyline, circle, arc): n items, distance apart (default spread over it), base, align"),
     ("CUT", "Cuts ids by the plane through base with normal: meshes (capped), lines, polylines; keep both, front or back, or side=x,y,z"),
     ("OFFSET", "A copy of ids grown by distance (negative shrinks): meshes, flat lines and polylines (circles become polylines); shell hollows a MESH; side for curves"),
+    ("FILLET", "Rounds an edge of a MESH (id): radius, and the edge a and b, or at (the nearest edge), or corner (its three edges and a sphere)"),
+    ("CHAMFER", "Bevels an edge of a MESH as FILLET, with distance"),
     ("LIST", "These commands"),
 ];
 
@@ -163,7 +165,7 @@ impl App {
                 r["message"] = json!(out);
                 r
             }
-            "OFFSET" | "CUT" | "DISTANCE" | "ANGLE" | "AREA" | "PAINT" | "PLANE" | "REVOLVE" | "SWEEP" | "PUSHPULL" | "DIVIDE" | "BREAK" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
+            "FILLET" | "CHAMFER" | "OFFSET" | "CUT" | "DISTANCE" | "ANGLE" | "AREA" | "PAINT" | "PLANE" | "REVOLVE" | "SWEEP" | "PUSHPULL" | "DIVIDE" | "BREAK" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
             "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
             _ => fail(format!("Unknown command {name}")),
         }

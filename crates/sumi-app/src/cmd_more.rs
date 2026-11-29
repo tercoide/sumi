@@ -22,6 +22,7 @@ impl App {
             "CUT" => self.m_cut(args),
             "OFFSET" => self.m_offset(args),
             "STRETCH" => self.m_stretch(args),
+            "FILLET" | "CHAMFER" => self.m_fillet(name == "CHAMFER", args),
             "DISTANCE" | "ANGLE" | "AREA" => self.m_measure(name, args),
             "PLANE" => self.m_plane(args),
             "PUSHPULL" => self.m_pushpull(args),
@@ -345,6 +346,71 @@ impl App {
                 r["message"] = json!(format!("Area = {total:.3}"));
             }
         }
+        r
+    }
+
+    /// `FILLET`, `CHAMFER` (`DoFillet`, `MeshFillet`): one edge or corner of a MESH, one undo step
+    fn m_fillet(&mut self, chamfer: bool, args: &Value) -> Value {
+        let (word, size_key) = if chamfer { ("CHAMFER", "distance") } else { ("FILLET", "radius") };
+        let d = self.doc.as_ref().unwrap();
+        let id = args["id"].as_str().map(String::from).or_else(|| args["ids"].get(0).and_then(Value::as_str).map(String::from));
+        let i = match id {
+            Some(id) => match d.entities().iter().position(|e| e.id == id) {
+                Some(i) => Some(i),
+                None => return fail(format!("No entity {id}")),
+            },
+            None => self.selection.iter().copied().find(|&i| d.entities().get(i).is_some_and(|e| e.entity == "MESH")),
+        };
+        let Some(i) = i.filter(|&i| d.entities()[i].entity == "MESH") else { return fail(format!("{word} needs a MESH: id, or select one")) };
+        let size = args[size_key].as_f64().unwrap_or(0.0);
+        if size <= 0.0 {
+            return fail(format!("{word} needs {size_key} > 0"));
+        }
+        let e = &d.entities()[i];
+        let (faces, looks) = mesh_of(e);
+        let mut f = sumi_geom::fillet::Fillet::new(&faces, chamfer);
+        let mut r = ok();
+        let res = if let Some(c) = point_of(&args["corner"]) {
+            r["corner"] = json!([c.x, c.y, c.z]);
+            f.corner_fillet(c, size, chamfer)
+        } else {
+            let edge = if let Some(at) = point_of(&args["at"]) {
+                match f.nearest_edge(at) {
+                    Some(e) => e,
+                    None => return fail("The mesh has no edge between two faces"),
+                }
+            } else {
+                match (point_of(&args["a"]), point_of(&args["b"])) {
+                    (Some(a), Some(b)) => [a, b],
+                    _ => return fail(format!("{word} needs the edge: a and b, at, or corner")),
+                }
+            };
+            r["edge"] = json!([[edge[0].x, edge[0].y, edge[0].z], [edge[1].x, edge[1].y, edge[1].z]]);
+            f.edge_fillet(edge[0], edge[1], size, chamfer)
+        };
+        if let Err(why) = res {
+            return fail(why);
+        }
+        // the faces in place keep their looks; the new ones take none
+        let out = f.faces();
+        let mut x = e.clone();
+        x.extra.insert("faces".into(), json!(out.iter().map(|q| q.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>()).collect::<Vec<_>>()));
+        for (k, pick) in [("face_finishes", 0), ("face_textures", 1)] {
+            let names: Vec<String> = (0..out.len()).map(|j| looks.get(j).map(|l| if pick == 0 { l.0.clone() } else { l.1.clone() }).unwrap_or_default()).collect();
+            if names.iter().any(|s| !s.is_empty()) {
+                x.extra.insert(k.into(), json!(names));
+            } else {
+                x.extra.remove(k);
+            }
+        }
+        let n = out.len();
+        let d = self.doc.as_mut().unwrap();
+        let step = vec![crate::tools::Change::Set { at: i, old: Box::new(d.entities()[i].clone()), new: Box::new(x.clone()) }];
+        crate::tools::apply(d, &step);
+        self.history.push(step);
+        self.mark_all();
+        r["modified"] = json!([x.id]);
+        r["faces"] = json!(n);
         r
     }
 
@@ -2072,6 +2138,43 @@ mod stretch_tests {
             assert_eq!(fx.iter().map(Vec::len).collect::<Vec<_>>(), fy.iter().map(Vec::len).collect::<Vec<_>>(), "{t}");
             for (u, v) in fx.iter().zip(&fy) {
                 assert!(u.iter().zip(v).all(|(a, b)| (a - b).abs() < 0.005), "{t}: {u:?} / {v:?}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod fillet_tests {
+    use super::*;
+
+    /// FILLET and CHAMFER give Gambas' faces: an edge by its ends, an edge by a point, a rounded and a bevelled corner
+    #[test]
+    fn fillet_as_gambas() {
+        let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/fil-gambas.designer-proj");
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
+        eprintln!("fillet: comparing with {}", g.display());
+        let mut app = App::test_with(crate::doc::Doc::from_project(p));
+        let boxes: Vec<Value> = [60.0, 70.0, 80.0, 90.0].iter().map(|x| json!({"entity": "PARALLELEPIPED", "pts": [x, 0, 0, x + 2.0, 0, 0, x + 2.0, 0, 2, x, 0, 2]})).collect();
+        let r = app.cmd("ADD", &json!({"entities": boxes}));
+        let id: Vec<String> = r["created"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        for (c, a, n) in [
+            ("FILLET", json!({"id": id[0], "radius": 0.3, "a": [60,1,0], "b": [62,1,0]}), 16),
+            ("CHAMFER", json!({"id": id[1], "distance": 0.25, "at": [72,0.5,1.1]}), 7),
+            ("FILLET", json!({"id": id[2], "radius": 0.2, "corner": [82,1,2]}), 94),
+            ("CHAMFER", json!({"id": id[3], "distance": 0.3, "corner": [90,0,0]}), 10),
+        ] {
+            let r = app.cmd(c, &a);
+            assert_eq!(r["faces"], json!(n), "{c} {r}");
+        }
+        for (m, t) in id.iter().zip(["41AB", "41B4", "41BD", "41C6"]) {
+            let x = app.doc_ref().entities().iter().find(|e| &e.id == m).unwrap();
+            let y = gp.models[0].entities.iter().find(|e| e.id == t).unwrap();
+            let (fx, _) = mesh_of(x);
+            let (fy, _) = mesh_of(y);
+            assert_eq!(fx.iter().map(Vec::len).collect::<Vec<_>>(), fy.iter().map(Vec::len).collect::<Vec<_>>(), "{t}");
+            for (u, v) in fx.iter().zip(&fy) {
+                assert!(u.iter().zip(v).all(|(a, b)| a.distance(*b) < 0.005), "{t}: {u:?} / {v:?}");
             }
         }
     }
