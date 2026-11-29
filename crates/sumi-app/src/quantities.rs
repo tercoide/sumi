@@ -334,7 +334,7 @@ fn f(v: &Value, k: &str) -> f64 {
 }
 
 /// `Coats.MassOf`: its own mass, else material x thickness, else typical of its kind (kg/m2)
-fn coat_mass(p: &sumi_file::Project, c: &Value) -> f64 {
+pub(crate) fn coat_mass(p: &sumi_file::Project, c: &Value) -> f64 {
     if f(c, "Mass") > 0.0 {
         return f(c, "Mass");
     }

@@ -15,8 +15,9 @@ pub enum Piece {
     /// The middle of the foot of its first riser, where it climbs to, where it starts, its risers, what it has
     /// of landing ahead (0: it reaches a level), whether it starts from a landing
     Flight { o: DVec2, dir: DVec2, y: f64, n: usize, after: f64, on_landing: bool },
-    /// Corners (x, z), its top
-    Landing { quad: Vec<DVec2>, y: f64 },
+    /// Corners (x, z), its top, and its parts for the calculation's plates (a U landing has three: under each
+    /// flight and the gap between them)
+    Landing { quad: Vec<DVec2>, y: f64, parts: Vec<Vec<DVec2>> },
     /// A spiral's step: its outline, its top
     Wedge { poly: Vec<DVec2>, y: f64 },
 }
@@ -80,18 +81,22 @@ pub fn pieces(p: DVec3, d: &StairData) -> Vec<Piece> {
         }
         "straight" if n2 > 0 => vec![
             flight(o, u, y0, n1, l, false),
-            Piece::Landing { quad: quad(s1, -w / 2.0, w / 2.0, 0.0, l), y: ly },
+            Piece::Landing { quad: quad(s1, -w / 2.0, w / 2.0, 0.0, l), y: ly, parts: vec![quad(s1, -w / 2.0, w / 2.0, 0.0, l)] },
             flight(s1 + u * l, u, ly, n2, 0.0, true),
         ],
         "straight" => vec![flight(o, u, y0, n1, 0.0, false)],
         "L" => vec![
             flight(o, u, y0, n1, w, false),
-            Piece::Landing { quad: quad(s1, -w / 2.0, w / 2.0, 0.0, w), y: ly },
+            Piece::Landing { quad: quad(s1, -w / 2.0, w / 2.0, 0.0, w), y: ly, parts: vec![quad(s1, -w / 2.0, w / 2.0, 0.0, w)] },
             flight(s1 + u * (w / 2.0) + rr * (w / 2.0), rr, ly, n2, 0.0, true),
         ],
         _ => vec![
             flight(o, u, y0, n1, l, false),
-            Piece::Landing { quad: quad(s1, -w / 2.0, 1.5 * w + d.gap, 0.0, l), y: ly },
+            Piece::Landing {
+                quad: quad(s1, -w / 2.0, 1.5 * w + d.gap, 0.0, l),
+                y: ly,
+                parts: [(-w / 2.0, w / 2.0), (w / 2.0, w / 2.0 + d.gap), (w / 2.0 + d.gap, 1.5 * w + d.gap)].iter().map(|&(a, b)| quad(s1, a, b, 0.0, l)).collect(),
+            },
             flight(s1 + rr * (w + d.gap), -u, ly, n2, 0.0, true),
         ],
     }
@@ -227,7 +232,7 @@ pub fn build(g: &mut Geo, p: DVec3, d: &StairData, colour: [f32; 4]) -> bool {
                     g.line(at(a, 0.0), at(a, w), edge);
                 }
             }
-            Piece::Landing { quad, y } => g.plate(&quad, &[], y - waist, y, colour, edge),
+            Piece::Landing { quad, y, .. } => g.plate(&quad, &[], y - waist, y, colour, edge),
             Piece::Wedge { poly, y } => g.plate(&poly, &[], y - r - waist, y, colour, edge),
         }
     }

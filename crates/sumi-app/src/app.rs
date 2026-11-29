@@ -122,9 +122,9 @@ mod shell;
 #[path = "tabs.rs"]
 pub(crate) mod tabs;
 #[path = "wall_edit.rs"]
-mod wall_edit;
+pub(crate) mod wall_edit;
 #[path = "materials.rs"]
-mod materials;
+pub(crate) mod materials;
 #[path = "walls_tab.rs"]
 mod walls_tab;
 #[path = "ai.rs"]

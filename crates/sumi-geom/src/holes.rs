@@ -14,8 +14,8 @@ pub struct Holes {
     ducts: Vec<(f64, f64, Vec<DVec2>)>,
     /// Stairs: the height they arrive at, their outline
     stairs: Vec<(f64, Vec<DVec2>)>,
-    /// Lifts: the slabs from y to y (the top less the overhead), the shaft's inside
-    lifts: Vec<(f64, f64, Vec<DVec2>)>,
+    /// Lifts: the slabs from y to y (the top less the overhead), the shaft's inside, and out to its walls' axes
+    lifts: Vec<(f64, f64, Vec<DVec2>, Vec<DVec2>)>,
     /// Air ducts: their axis and size across (width, height)
     air: Vec<(Vec<DVec3>, f64, f64)>,
 }
@@ -48,7 +48,7 @@ impl Holes {
                     h.air.push((pts.clone(), d.width, hh));
                 }
                 Some(ElementData::Lift(d)) if pts.len() >= 2 => {
-                    h.lifts.push((pts[0].y, pts[1].y - d.overhead, lift_shaft(pts[0], &d, 0.0)));
+                    h.lifts.push((pts[0].y, pts[1].y - d.overhead, lift_shaft(pts[0], &d, 0.0), lift_shaft(pts[0], &d, d.wall / 2.0)));
                 }
                 _ => {}
             }
@@ -64,12 +64,7 @@ impl Holes {
     /// The same as (kind, holes) with kind 0 ducts, 3 air ducts, 1 stairs, 2 lifts, in that order
     /// (`Plumbing.HolesSign`).
     pub fn of_slab_by_kind(&self, quad: &[DVec3]) -> Vec<(u8, Vec<Vec<DVec2>>)> {
-        let mut by = vec![(0u8, Vec::new()), (3, Vec::new()), (1, Vec::new()), (2, Vec::new())];
-        for f in self.holes_in(quad) {
-            let k = [0, 2, 3, 1][f.0 as usize];
-            by[k].1.push(f.1);
-        }
-        by
+        self.of_slab_kinds(quad, false)
     }
 
     /// The holes air ducts make in a wall from a to b (`AirDucts.WallHoles`): from, to along it, bottom, top
@@ -117,7 +112,22 @@ impl Holes {
         out
     }
 
-    fn holes_in(&self, quad: &[DVec3]) -> Vec<(u8, Vec<DVec2>)> {
+    /// The holes for the calculation (`Plumbing.SlabHoles(s, ax, True)`): ducts, air ducts, stairs and lifts in that
+    /// order, a lift's shaft out to its walls' axes when that still falls inside the slab.
+    pub fn of_slab_calc(&self, quad: &[DVec3]) -> Vec<Vec<DVec2>> {
+        self.of_slab_kinds(quad, true).into_iter().flat_map(|(_, f)| f).collect()
+    }
+
+    fn of_slab_kinds(&self, quad: &[DVec3], calc: bool) -> Vec<(u8, Vec<Vec<DVec2>>)> {
+        let mut by = vec![(0u8, Vec::new()), (3, Vec::new()), (1, Vec::new()), (2, Vec::new())];
+        for f in self.holes_in_as(quad, calc) {
+            let k = [0, 2, 3, 1][f.0 as usize];
+            by[k].1.push(f.1);
+        }
+        by
+    }
+
+    fn holes_in_as(&self, quad: &[DVec3], calc: bool) -> Vec<(u8, Vec<DVec2>)> {
         let mut out = Vec::new();
         if quad.len() < 4 || quad.iter().any(|p| (p.y - quad[0].y).abs() > TOL) {
             return out;
@@ -158,12 +168,12 @@ impl Holes {
                 out.push((1, f.clone()));
             }
         }
-        for (y0, y1, f) in &self.lifts {
+        for (y0, y1, f, axes) in &self.lifts {
             if y < y0 - 0.01 || y > y1 + 0.01 {
                 continue;
             }
             if f.iter().all(|p| in_quad(&q, *p)) {
-                out.push((2, f.clone()));
+                out.push((2, if calc && axes.iter().all(|p| in_quad(&q, *p)) { axes.clone() } else { f.clone() }));
             }
         }
         out

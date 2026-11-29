@@ -62,51 +62,12 @@ impl App {
         let ents = d.entities();
         let Some(e) = ents.get(i) else { return };
         let Some(ElementData::Wall(w)) = e.element() else { return };
-        let p = &d.project;
-        let Some(ty) = p.wall_types.iter().find(|x| x.name == w.type_name) else {
+        if !d.project.wall_types.iter().any(|x| x.name == w.type_name) {
             self.message = Some(tf("Unknown wall type {0}", &[&w.type_name]));
             return;
-        };
-        let pts: Vec<DVec3> = e.points().map(DVec3::from).collect();
-        if pts.len() < 2 {
-            return;
         }
-        let ctx = sumi_geom::Ctx::with_entities(p, ents);
-        let an = sumi_geom::walls::analyze(&ctx, &e.id, pts[0], pts[1], &w);
-        let lift = sumi_geom::walls::lift(&ctx, &w, &an);
-        let layers = |fin: &str| p.finishes.iter().find(|x| x.name == fin).map(|x| x.layers.clone()).unwrap_or_default();
-        let open = w
-            .openings
-            .split('|')
-            .filter_map(|o| {
-                let v: Vec<&str> = o.split(';').collect();
-                (v.len() >= 3).then(|| (v[0].to_string(), v[1].parse().unwrap_or(0.0), v[2].parse().unwrap_or(0.0)))
-            })
-            .collect();
-        self.wall_edit = Some(WallEdit {
-            entity: i,
-            id: e.id.clone(),
-            type_orig: ty.name.clone(),
-            core: ty.extra.get("Core").and_then(Value::as_str).unwrap_or("").to_string(),
-            kind: ty.kind.clone(),
-            material: ty.material.clone(),
-            thickness: ty.thickness,
-            a: layers(&ty.finish_a),
-            b: layers(&ty.finish_b),
-            exterior: if w.exterior == "A" || w.exterior == "B" { w.exterior.clone() } else { "interior".into() },
-            open,
-            pieces: an.pieces,
-            lift,
-            sel_a: None,
-            sel_b: None,
-            sel_open: None,
-            coat_pick: p.coats.first().map(|c| s(c, "Name")).unwrap_or_default(),
-            open_pick: p.opening_types.first().map(|c| s(c, "Name")).unwrap_or_default(),
-            placing: false,
-            dragging: None,
-            asking: None,
-            error: None,
-        });
+        let ctx = sumi_geom::Ctx::with_entities(&d.project, ents);
+        self.wall_edit = edit_of(&d.project, &ctx, i, e);
     }
 
     /// The editor's window, while it is open.
@@ -515,6 +476,59 @@ fn coat_mass(p: &sumi_file::Project, c: &Value) -> f64 {
 
 fn conductivity(m: &sumi_file::model::Material) -> f64 {
     m.extra.get("Conductivity").and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+/// A wall as the editor (and `Walls.StatsOf`) sees it: its type's core and layers, its openings, its pieces and lift.
+fn edit_of(p: &sumi_file::Project, ctx: &sumi_geom::Ctx, i: usize, e: &sumi_file::Entity) -> Option<WallEdit> {
+    let Some(ElementData::Wall(w)) = e.element() else { return None };
+    let ty = p.wall_types.iter().find(|x| x.name == w.type_name)?;
+    let pts: Vec<DVec3> = e.points().map(DVec3::from).collect();
+    if pts.len() < 2 {
+        return None;
+    }
+    let an = sumi_geom::walls::analyze(ctx, &e.id, pts[0], pts[1], &w);
+    let lift = sumi_geom::walls::lift(ctx, &w, &an);
+    let layers = |fin: &str| p.finishes.iter().find(|x| x.name == fin).map(|x| x.layers.clone()).unwrap_or_default();
+    let open = w
+        .openings
+        .split('|')
+        .filter_map(|o| {
+            let v: Vec<&str> = o.split(';').collect();
+            (v.len() >= 3).then(|| (v[0].to_string(), v[1].parse().unwrap_or(0.0), v[2].parse().unwrap_or(0.0)))
+        })
+        .collect();
+    Some(WallEdit {
+        entity: i,
+        id: e.id.clone(),
+        type_orig: ty.name.clone(),
+        core: ty.extra.get("Core").and_then(Value::as_str).unwrap_or("").to_string(),
+        kind: ty.kind.clone(),
+        material: ty.material.clone(),
+        thickness: ty.thickness,
+        a: layers(&ty.finish_a),
+        b: layers(&ty.finish_b),
+        exterior: if w.exterior == "A" || w.exterior == "B" { w.exterior.clone() } else { "interior".into() },
+        open,
+        pieces: an.pieces,
+        lift,
+        sel_a: None,
+        sel_b: None,
+        sel_open: None,
+        coat_pick: p.coats.first().map(|c| s(c, "Name")).unwrap_or_default(),
+        open_pick: p.opening_types.first().map(|c| s(c, "Name")).unwrap_or_default(),
+        placing: false,
+        dragging: None,
+        asking: None,
+        error: None,
+    })
+}
+
+/// What a wall weighs, kg, and its pieces (from, to, head) (`Walls.StatsOf`): None without a known type.
+#[allow(dead_code)] // for the slab plates (slab-plates.md, stage 3)
+pub(crate) fn wall_weight(p: &sumi_file::Project, ctx: &sumi_geom::Ctx, e: &sumi_file::Entity) -> Option<(f64, Vec<(f64, f64, f64)>)> {
+    let w = edit_of(p, ctx, 0, e)?;
+    let kg = stats(p, &w).kg;
+    Some((kg, w.pieces))
 }
 
 /// `Walls.Stats`: Rsi 0.13 and Rse 0.04 (IRAM 11601, horizontal flow), or 0.13 both sides for an interior wall.
