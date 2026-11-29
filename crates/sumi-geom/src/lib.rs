@@ -6,6 +6,7 @@
 pub mod builder;
 pub mod elements;
 pub mod floors;
+pub mod fixtures;
 pub mod holes;
 pub mod stairs;
 pub mod walls;

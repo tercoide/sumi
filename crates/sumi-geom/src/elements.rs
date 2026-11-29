@@ -768,86 +768,10 @@ fn heading(rotation: f64) -> (DVec3, DVec3) {
     (f, DVec3::new(c, 0.0, -s))
 }
 
-/// `Plumbing.KindValues` / `Hvac.KindValues`: width, depth, height.
-fn fixture_size(kind: &str) -> (f64, f64, f64) {
-    match kind {
-        "bidet" => (0.38, 0.58, 0.4),
-        "basin" => (0.55, 0.45, 0.85),
-        "shower" => (0.9, 0.9, 2.1),
-        "bathtub" => (1.7, 0.7, 0.55),
-        "sink" => (1.2, 0.6, 0.9),
-        "laundry" => (0.6, 0.5, 0.85),
-        "washer" => (0.6, 0.6, 0.85),
-        "heater" => (0.45, 0.45, 1.0),
-        "boiler" => (0.7, 0.7, 1.7),
-        "tank" => (1.1, 1.1, 1.25),
-        "cistern" => (1.5, 1.0, 1.2),
-        "pump" => (0.45, 0.25, 0.3),
-        "biodigester" => (1.1, 1.1, 1.6),
-        "bed" => (2.0, 6.0, 0.6),
-        "network" => (0.4, 0.4, 0.1),
-        "chamber" => (0.6, 0.6, 0.6),
-        "condenser" => (0.85, 0.35, 0.65),
-        "chiller" => (2.2, 1.0, 1.8),
-        "heatboiler" => (0.45, 0.35, 0.75),
-        "cassette" => (0.6, 0.6, 0.28),
-        "ducted" => (1.0, 0.7, 0.27),
-        "fancoil" => (0.9, 0.22, 0.55),
-        "radiator" => (1.0, 0.1, 0.6),
-        "manifold" => (0.6, 0.12, 0.5),
-        "extractor" => (0.25, 0.25, 0.25),
-        "ahu" => (1.2, 0.7, 0.6),
-        "grille" => (0.4, 0.05, 0.2),
-        "diffuser" => (0.6, 0.6, 0.1),
-        "split" => (0.85, 0.22, 0.3),
-        _ => (0.4, 0.65, 0.78),
-    }
-}
-
-fn is_hvac(kind: &str) -> bool {
-    matches!(
-        kind,
-        "condenser"
-            | "chiller"
-            | "heatboiler"
-            | "split"
-            | "cassette"
-            | "ducted"
-            | "fancoil"
-            | "radiator"
-            | "manifold"
-            | "extractor"
-            | "ahu"
-            | "grille"
-            | "diffuser"
-    )
-}
-
 fn plumb_fix(g: &mut Geo, pts: &[DVec3], d: &PlumbFixData) {
-    let Some(&p) = pts.first() else { return };
-    let (w0, d0, h0) = fixture_size(&d.kind);
-    let (w, dp, h) = (
-        pos_or(d.width, w0),
-        pos_or(d.depth, d0),
-        pos_or(d.height, h0),
-    );
-    let (f, side) = heading(d.rotation);
-    let colour = if is_hvac(&d.kind) {
-        [0.55, 0.85, 0.9, 1.0]
-    } else if matches!(d.kind.as_str(), "tank" | "cistern" | "biodigester") {
-        [0.25, 0.3, 0.35, 1.0]
-    } else {
-        [0.95, 0.95, 0.97, 1.0]
-    };
-    let o = p - side * (w / 2.0);
-    g.boxed(
-        o,
-        side * w,
-        f * dp,
-        DVec3::Y * h,
-        colour,
-        Some([0.3, 0.35, 0.45, 1.0]),
-    );
+    if let Some(&p) = pts.first() {
+        crate::fixtures::build(g, p, d);
+    }
 }
 
 fn pos_or(v: f64, d: f64) -> f64 {
@@ -880,46 +804,64 @@ fn elec_box(g: &mut Geo, pts: &[DVec3], d: &ElecBoxData) {
     let Some(&p) = pts.first() else { return };
     let (w0, t0, d0) = box_size(&d.kind);
     let (w, t, dp) = (pos_or(d.width, w0), pos_or(d.tall, t0), pos_or(d.depth, d0));
-    let colour = conduit_colour(if d.system.is_empty() {
-        "power"
+    let system = if d.system.is_empty() { "power" } else { d.system.as_str() };
+    let sys = conduit_colour(system);
+    // what shows: a white plate for power's small boxes, a grey door for boards, the system's colour for the rest
+    let small = matches!(d.kind.as_str(), "outlet" | "special" | "single" | "switch" | "junction" | "light");
+    let face = if system == "power" && small {
+        [0.96, 0.96, 0.95, 1.0]
+    } else if system == "power" {
+        [0.78, 0.79, 0.80, 1.0]
     } else {
-        &d.system
-    });
+        sys
+    };
+    let dark = [0.12, 0.12, 0.13, 1.0];
     if d.side == "bottom" || d.side == "top" {
-        // on a slab: flat, under the ceiling or on the floor
-        let o = p
-            - DVec3::new(w / 2.0, 0.0, w / 2.0)
-            - if d.side == "bottom" {
-                DVec3::ZERO
-            } else {
-                DVec3::Y * dp
-            };
-        let o = if d.side == "bottom" {
-            o
-        } else {
-            o + DVec3::Y * dp
-        };
-        g.boxed(
-            o,
-            DVec3::X * w,
-            DVec3::Z * w,
-            DVec3::Y * if d.side == "bottom" { -dp } else { dp },
-            colour,
-            Some(darker(colour)),
-        );
+        // on a slab: under the ceiling (a light: a round fitting and its bulb) or on the floor
+        let down = d.side == "bottom";
+        let y = if down { -1.0 } else { 1.0 };
+        if d.kind == "light" {
+            let r = w.max(0.09) * 1.3;
+            g.round_tube(&[p, p + DVec3::Y * (y * 0.04)], r, face);
+            g.ball(p + DVec3::Y * (y * 0.07), 0.045, [1.0, 0.97, 0.85, 1.0]);
+            return;
+        }
+        let o = p - DVec3::new(w / 2.0, 0.0, w / 2.0);
+        g.boxed(o, DVec3::X * w, DVec3::Z * w, DVec3::Y * (y * dp.min(0.05)), face, Some(sys));
         return;
     }
     let (f, side) = heading(d.rotation);
-    // P is the middle of its front: the box goes back into the wall
-    let o = p - side * (w / 2.0) - DVec3::Y * (t / 2.0) - f * dp;
-    g.boxed(
-        o,
-        side * w,
-        f * dp,
-        DVec3::Y * t,
-        colour,
-        Some(darker(colour)),
-    );
+    // the box itself is in the wall: what shows is its plate on the face, a little larger
+    let (pw, pt, pd) = if small { (w + 0.025, t + 0.025, 0.008) } else { (w, t, dp.min(0.04)) };
+    let o = p - side * (pw / 2.0) - DVec3::Y * (pt / 2.0);
+    g.boxed(o, side * pw, f * pd, DVec3::Y * pt, face, Some(sys));
+    // its face (local: x across, y up, at the plate's front)
+    let at = |x: f64, y: f64| p + side * x + DVec3::Y * y + f * (pd + 0.001);
+    let rect = |g: &mut Geo, x0: f64, x1: f64, y0: f64, y1: f64, c: [f32; 4]| g.quad(at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1), c);
+    match d.kind.as_str() {
+        "outlet" | "special" | "single" => {
+            // two round pins and the earth (Argentine IRAM: three flat pins in a Y; drawn as three dots)
+            for (x, y) in [(-0.009, 0.006), (0.009, 0.006), (0.0, -0.01)] {
+                rect(g, x - 0.0025, x + 0.0025, y - 0.004, y + 0.004, dark);
+            }
+            if d.kind != "outlet" {
+                rect(g, -pw / 2.0 + 0.004, pw / 2.0 - 0.004, pt / 2.0 - 0.01, pt / 2.0 - 0.006, sys);
+            }
+        }
+        "switch" => {
+            rect(g, -0.014, 0.014, -0.022, 0.022, [0.88, 0.88, 0.87, 1.0]);
+            g.line(at(-0.014, 0.0), at(0.014, 0.0), [0.6, 0.6, 0.6, 1.0]);
+        }
+        "main" | "secondary" | "storey" | "meter" => {
+            // a door with its handle; a meter, its window
+            g.polyline(&[at(-pw / 2.0 + 0.015, -pt / 2.0 + 0.015), at(pw / 2.0 - 0.015, -pt / 2.0 + 0.015), at(pw / 2.0 - 0.015, pt / 2.0 - 0.015), at(-pw / 2.0 + 0.015, pt / 2.0 - 0.015)], true, [0.45, 0.46, 0.48, 1.0]);
+            rect(g, pw / 2.0 - 0.05, pw / 2.0 - 0.035, -0.03, 0.03, dark);
+            if d.kind == "meter" {
+                rect(g, -0.08, 0.08, 0.04, 0.14, [0.55, 0.68, 0.75, 1.0]);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn duct(g: &mut Geo, pts: &[DVec3], d: &DuctData) {
