@@ -319,6 +319,170 @@ pub fn electrical(p: &Project, ents: &[Entity]) -> Vec<(String, String, String)>
     out
 }
 
+/// The low-current systems (`LowCurrent.Systems`), the shared boxes' last
+pub const LOW_SYSTEMS: [&str; 10] = ["alarm", "fire", "cctv", "data", "intercom", "tv", "audio", "access", "automation", "low"];
+
+pub fn low_title(s: &str) -> &str {
+    match s {
+        "alarm" => "Alarm",
+        "fire" => "Fire detection",
+        "cctv" => "CCTV",
+        "data" => "Data / internet",
+        "intercom" => "Intercom",
+        "tv" => "TV",
+        "audio" => "Audio",
+        "access" => "Access control",
+        "automation" => "Home automation",
+        "low" => "Shared boxes",
+        "power" => "Power",
+        _ => s,
+    }
+}
+
+/// A box's or unit's system (`Electrical.SystemOf`): its own, "" being power; an HVAC unit's "hvac"
+pub fn system_of(e: &Entity) -> String {
+    match e.element() {
+        Some(ElementData::ElecBox(b)) => if b.system.is_empty() { "power".into() } else { b.system },
+        Some(ElementData::PlumbFix(_)) => "hvac".into(),
+        _ => String::new(),
+    }
+}
+
+/// A system's head end (`LowCurrent.HeadKind`): its first kind; none for power and the shared boxes
+pub fn head_kind(s: &str) -> &'static str {
+    if s == "low" || !LOW_SYSTEMS.contains(&s) {
+        return "";
+    }
+    crate::tools::low_kinds(s).first().copied().unwrap_or("")
+}
+
+/// `LowCurrent.JoinProblem`: whether a conduit may join these two
+pub fn join_problem(a: &Entity, b: &Entity) -> String {
+    let (sa, sb) = (system_of(a), system_of(b));
+    if sa == "hvac" || sb == "hvac" {
+        if sa != sb {
+            return "A conduit joins electrical boxes; an HVAC line joins units: not one with the other".into();
+        }
+        let unit = |e: &Entity| matches!(e.element(), Some(ElementData::PlumbFix(f)) if crate::app::tabs::is_hvac_kind(&f.kind));
+        if !unit(a) && !unit(b) {
+            return "A line starts or ends on an HVAC unit".into();
+        }
+        return String::new();
+    }
+    if sa == sb {
+        return String::new();
+    }
+    if sa == "power" || sb == "power" {
+        return format!("Power and low currents never share a conduit: {} is {} and {} is {}", a.id, low_title(&sa).to_lowercase(), b.id, low_title(&sb).to_lowercase());
+    }
+    if sa == "fire" || sb == "fire" {
+        return "Fire detection goes in its own conduits and boxes: use a pass box of the fire system".into();
+    }
+    if sa == "low" || sb == "low" {
+        return String::new();
+    }
+    format!("{} and {} are different systems: join them through a shared pass box (system low, kind pass)", low_title(&sa), low_title(&sb))
+}
+
+/// One low-current system in use (`LowCurrent.Report`)
+pub struct LowSystem {
+    pub system: String,
+    pub devices: usize,
+    pub head: String,
+    pub has_head: bool,
+    pub not_reached: Vec<String>,
+    pub missing: String,
+    pub conduits: usize,
+    pub length: f64,
+}
+
+/// The systems in use: devices, head end, the devices that don't reach it through conduits and boxes (shared ones
+/// carry), conduits and their length
+pub fn low_report(ents: &[Entity]) -> Vec<LowSystem> {
+    let boxes: Vec<(&Entity, String, String)> = ents
+        .iter()
+        .filter_map(|e| match e.element() {
+            Some(ElementData::ElecBox(b)) if e.entity == "ELECBOX" && e.points().next().is_some() => Some((e, if b.system.is_empty() { "power".to_string() } else { b.system }, b.kind)),
+            _ => None,
+        })
+        .collect();
+    let conduits: Vec<(&Entity, sumi_file::data::ConduitData)> = ents
+        .iter()
+        .filter_map(|e| match e.element() {
+            Some(ElementData::Conduit(c)) if e.entity == "CONDUIT" => Some((e, c)),
+            _ => None,
+        })
+        .collect();
+    let sys_of: std::collections::HashMap<&str, &str> = boxes.iter().map(|(e, s, _)| (e.id.as_str(), s.as_str())).collect();
+    let mut next: std::collections::HashMap<&str, Vec<&str>> = Default::default();
+    for (e, c) in &conduits {
+        if e.id.contains('~') {
+            continue;
+        }
+        next.entry(c.from_id.as_str()).or_default().push(c.to_id.as_str());
+        next.entry(c.to_id.as_str()).or_default().push(c.from_id.as_str());
+    }
+    let mut out = Vec::new();
+    for s in LOW_SYSTEMS {
+        let head = head_kind(s);
+        let n = boxes.iter().filter(|b| b.1 == s).count();
+        let heads = boxes.iter().filter(|b| b.1 == s && !head.is_empty() && b.2 == head).count();
+        let mine: Vec<&(&Entity, sumi_file::data::ConduitData)> = conduits.iter().filter(|(_, c)| c.system == s).collect();
+        if n == 0 && mine.is_empty() {
+            continue;
+        }
+        // LowCurrent.NotReached: from the head ends through conduits and boxes of the system or shared ones
+        let mut not = Vec::new();
+        if !head.is_empty() {
+            let mut seen: std::collections::HashSet<&str> = Default::default();
+            let mut todo: Vec<&str> = Vec::new();
+            for (e, bs, k) in &boxes {
+                if !e.id.contains('~') && bs == s && k == head {
+                    seen.insert(e.id.as_str());
+                    todo.push(e.id.as_str());
+                }
+            }
+            while let Some(id) = todo.pop() {
+                for o in next.get(id).into_iter().flatten() {
+                    if seen.contains(o) {
+                        continue;
+                    }
+                    let Some(os) = sys_of.get(o) else { continue };
+                    if *os != s && *os != "low" {
+                        continue;
+                    }
+                    seen.insert(o);
+                    todo.push(o);
+                }
+            }
+            for (e, bs, k) in &boxes {
+                if !e.id.contains('~') && bs == s && k != head && !seen.contains(e.id.as_str()) {
+                    not.push(e.id.clone());
+                }
+            }
+        }
+        let head_title = crate::app::tabs::kind_title(head, s).to_lowercase();
+        let missing = if !head.is_empty() && heads == 0 {
+            format!("{} has no {head_title} yet: place it before its conduits", low_title(s))
+        } else if !not.is_empty() {
+            format!("{}: {} device(s) don't reach the {head_title} by conduits", low_title(s), not.len())
+        } else {
+            String::new()
+        };
+        out.push(LowSystem {
+            system: s.into(),
+            devices: n,
+            head: head.into(),
+            has_head: head.is_empty() || heads > 0,
+            not_reached: not,
+            missing,
+            conduits: mine.len(),
+            length: (mine.iter().map(|(_, c)| c.length).sum::<f64>() * 1e4).round() / 1e4,
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,6 +520,11 @@ mod tests {
             }
             if let Some(v) = g.get(format!("{name} HVAC")).and_then(|x| x.get("missing")) {
                 cmp("hvac", hvac(ents), strs(v), &mut bad);
+            }
+            if let Some(v) = g.get(format!("{name} ELECTRICAL")).and_then(|x| x.get("systems")) {
+                let theirs: Vec<String> = v.as_array().unwrap().iter().map(|a| format!("{}|{}|{}|{}|{}|{}", a["system"].as_str().unwrap(), a["devices"], a["has_head"], a["not_reached"].as_array().unwrap().len(), norm(a["missing"].as_str().unwrap_or("")), a["conduits"])).collect();
+                let mine: Vec<String> = low_report(ents).iter().map(|x| format!("{}|{}|{}|{}|{}|{}", x.system, x.devices, x.has_head, x.not_reached.len(), x.missing, x.conduits)).collect();
+                cmp("low currents", mine, theirs, &mut bad);
             }
             if let Some(v) = g.get(format!("{name} ELECTRICAL")).and_then(|x| x.get("areas")) {
                 let theirs: Vec<String> = v.as_array().unwrap().iter().map(|a| format!("{}|{}|{}", a["area"].as_str().unwrap_or(""), a["level"].as_str().unwrap_or(""), a["missing"].as_str().unwrap_or(""))).collect();

@@ -88,7 +88,7 @@ pub struct App {
     /// Where the open issue is pinned
     pub(crate) issue_pin: Option<(DVec3, DVec3)>,
     /// What the installations lack, computed once per revision: (revision, plumbing, HVAC, electrical)
-    pub(crate) checks: Option<(u64, Vec<String>, Vec<String>, Vec<(String, String, String)>)>,
+    pub(crate) checks: Option<(u64, Vec<String>, Vec<String>, Vec<(String, String, String)>, Vec<String>)>,
     /// The rooms' loads (`Loads.Info`), computed once per revision
     pub(crate) loads: Option<(u64, std::rc::Rc<crate::loads::Info>)>,
     /// The Quantities tab's state

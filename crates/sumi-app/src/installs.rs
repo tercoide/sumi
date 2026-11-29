@@ -716,6 +716,11 @@ fn sync_electrical(d: &mut Doc) -> Vec<usize> {
                 (a, _) => problem = format!("Its box is gone ({})", if a.is_some() { &c.to_id } else { &c.from_id }),
             }
             crate::route::derive(&mut c, &path);
+            if problem.is_empty() {
+                if let (Some(a), Some(b)) = (end(&c.from_id), end(&c.to_id)) {
+                    problem = crate::checks::join_problem(a, b);
+                }
+            }
             if problem.is_empty() && !is_hvac_line(&c.system) {
                 let low = !c.system.is_empty() && c.system != "power";
                 let what = if low { "a pass box" } else { "a distribution box" };

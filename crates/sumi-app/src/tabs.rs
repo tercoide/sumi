@@ -101,7 +101,7 @@ impl App {
         if matches!(name, "Electrical" | "Low currents" | "Plumbing" | "HVAC") {
             self.place_controls(ui, name);
         }
-        if matches!(name, "Electrical" | "HVAC") {
+        if matches!(name, "Electrical" | "HVAC" | "Low currents") {
             self.missing_list(ui, name);
         }
         let n = tables.len();
@@ -1493,12 +1493,24 @@ impl App {
         let Some(d) = &self.doc else { return };
         if self.checks.as_ref().is_none_or(|c| c.0 != d.revision) {
             let (p, ents) = (&d.project, d.entities());
-            self.checks = Some((d.revision, crate::checks::plumbing(p, ents), crate::checks::hvac(ents), crate::checks::electrical(p, ents)));
+            let low: Vec<String> = crate::checks::low_report(ents)
+                .into_iter()
+                .flat_map(|x| {
+                    let mut v: Vec<String> = Vec::new();
+                    if !x.missing.is_empty() {
+                        v.push(x.missing.clone());
+                    }
+                    v.extend(x.not_reached.iter().map(|id| format!("{id}: {}", "it doesn't reach its head end by conduits")));
+                    v
+                })
+                .collect();
+            self.checks = Some((d.revision, crate::checks::plumbing(p, ents), crate::checks::hvac(ents), crate::checks::electrical(p, ents), low));
         }
         let c = self.checks.as_ref().unwrap();
         let list: Vec<String> = match name {
             "Plumbing" => c.1.clone(),
             "HVAC" => c.2.clone(),
+            "Low currents" => c.4.clone(),
             _ => c.3.iter().filter(|x| !x.2.is_empty()).map(|x| x.2.clone()).collect::<Vec<_>>().into_iter().fold(Vec::new(), |mut v, s| {
                 if !v.contains(&s) {
                     v.push(s);
