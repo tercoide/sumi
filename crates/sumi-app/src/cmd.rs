@@ -67,6 +67,9 @@ pub const LIST: &[(&str, &str)] = &[
     ("PUSHPULL", "Moves a face of a MESH (id; the face nearest at) distance m along its outward normal: stretching, or with new walls"),
     ("DIVIDE", "Imprints curves (ids) on the mesh face they lie on: a closed one inside it, an open one from edge to edge; keep leaves the curve"),
     ("BREAK", "As DIVIDE, then removes the inside (closed; through: a hole to the other side) or the side holding side=x,y,z"),
+    ("DISTANCE", "The length of each segment between points, the total and the delta; changes nothing"),
+    ("ANGLE", "The angle at the vertex of three points, or between the faces of two ids nearest the points at; changes nothing"),
+    ("AREA", "The surface of each id (or the face nearest its point in at), and the total; changes nothing"),
     ("LIST", "These commands"),
 ];
 
@@ -149,7 +152,7 @@ impl App {
             }
             "ARRAY" | "ARRAYPOLAR" => self.cmd_array(&name, args),
             "STRETCH" => self.cmd_stretch(args),
-            "PAINT" | "PLANE" | "REVOLVE" | "SWEEP" | "PUSHPULL" | "DIVIDE" | "BREAK" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
+            "DISTANCE" | "ANGLE" | "AREA" | "PAINT" | "PLANE" | "REVOLVE" | "SWEEP" | "PUSHPULL" | "DIVIDE" | "BREAK" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
             "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
             _ => fail(format!("Unknown command {name}")),
         }

@@ -19,9 +19,17 @@ pub struct Geo {
     pub lines: Vec<Vertex>,
     /// The texture the triangles added now get.
     pub tex: u32,
+    /// Where the triangles drawn only for looks start (a wall's frames and glass: Gambas has none, so measures and
+    /// quantities stop there); None = all are the element's
+    pub own_tris: Option<usize>,
 }
 
 impl Geo {
+    /// The element's own triangles (what is measured)
+    pub fn own(&self) -> &[Vertex] {
+        &self.tris[..self.own_tris.unwrap_or(self.tris.len()).min(self.tris.len())]
+    }
+
     pub fn is_empty(&self) -> bool {
         self.tris.is_empty() && self.lines.is_empty()
     }

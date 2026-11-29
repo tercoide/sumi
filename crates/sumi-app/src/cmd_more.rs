@@ -19,6 +19,7 @@ impl App {
     pub(super) fn cmd_more(&mut self, name: &str, args: &Value) -> Option<Value> {
         Some(match name {
             "PAINT" => self.m_paint(args),
+            "DISTANCE" | "ANGLE" | "AREA" => self.m_measure(name, args),
             "PLANE" => self.m_plane(args),
             "PUSHPULL" => self.m_pushpull(args),
             "DIVIDE" | "BREAK" => self.m_divide(name == "BREAK", args),
@@ -236,6 +237,114 @@ impl App {
         r
     }
 
+    /// `DISTANCE`, `ANGLE`, `AREA` (`Measure`): they change nothing
+    fn m_measure(&mut self, name: &str, args: &Value) -> Value {
+        use sumi_geom::imprint::{face_near, face_normal, planes_angle, polygon_area};
+        let list = |k: &str| -> Vec<DVec3> {
+            args[k].as_array().map(|a| a.iter().flat_map(|v| v.as_array().map(|q| q.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| v.as_f64().into_iter().collect::<Vec<_>>())).collect::<Vec<_>>()).unwrap_or_default().chunks_exact(3).map(|c| DVec3::new(c[0], c[1], c[2])).collect()
+        };
+        let d = self.doc.as_ref().unwrap();
+        let mut ids: Vec<String> = args["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        let mut r = ok();
+        match name {
+            "DISTANCE" => {
+                let p = list("points");
+                if p.len() < 2 {
+                    return fail("points: two or more [x, y, z]");
+                }
+                let seg: Vec<f64> = p.windows(2).map(|w| w[0].distance(w[1])).collect();
+                let total: f64 = seg.iter().sum();
+                let dl = p[p.len() - 1] - p[0];
+                r["segments"] = json!(seg);
+                r["total"] = json!(total);
+                r["delta"] = json!([dl.x, dl.y, dl.z]);
+                r["message"] = json!(format!("Total length = {total:.3}"));
+            }
+            "ANGLE" if !args["ids"].is_null() => {
+                if ids.len() != 2 {
+                    return fail("ANGLE between faces needs two ids");
+                }
+                let at = list("at");
+                if at.len() < 2 {
+                    return fail("at: two points");
+                }
+                let face = |id: &str, p: DVec3| d.entities().iter().find(|e| e.id == id).and_then(|e| {
+                    let (faces, _) = mesh_of(e);
+                    face_near(&faces, p).map(|k| faces[k].clone())
+                });
+                let (Some(f1), Some(f2)) = (face(&ids[0], at[0]), face(&ids[1], at[1])) else { return fail("Both entities must have faces") };
+                let (Some(n1), Some(n2)) = (face_normal(&f1), face_normal(&f2)) else { return fail("A face has no plane") };
+                let a = planes_angle(n1, n2).unwrap_or(0.0);
+                r["angle"] = json!(a);
+                r["other"] = json!(180.0 - a);
+                r["message"] = json!(format!("Angle = {a:.3}° ({:.3}°)", 180.0 - a));
+            }
+            "ANGLE" => {
+                let p = list("points");
+                if p.len() != 3 {
+                    return fail("ANGLE needs three points: a, vertex, b");
+                }
+                let (Some(u), Some(v)) = ((p[0] - p[1]).try_normalize(), (p[2] - p[1]).try_normalize()) else { return fail("The points must differ from the vertex") };
+                let a = u.dot(v).clamp(-1.0, 1.0).acos().to_degrees();
+                r["angle"] = json!(a);
+                r["message"] = json!(format!("Angle = {a:.3}°"));
+            }
+            _ => {
+                if ids.is_empty() {
+                    ids = self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect();
+                }
+                if ids.is_empty() {
+                    return fail("AREA needs ids (or a selection)");
+                }
+                let at = list("at");
+                if !args["at"].is_null() && at.len() != ids.len() {
+                    return fail("AREA needs one point in at for each id");
+                }
+                let (mut items, mut skipped, mut total) = (Vec::new(), Vec::new(), 0.0);
+                for (i, id) in ids.iter().enumerate() {
+                    let Some(k) = d.entities().iter().position(|e| &e.id == id) else { skipped.push(id.clone()); continue };
+                    let e = &d.entities()[k];
+                    let closed = matches!(e.drawing(), Some(sumi_file::drawing::Drawing::Polyline { closed: true })) && e.pts.len() >= 9;
+                    let poly = || -> f64 {
+                        let p: Vec<DVec3> = sumi_geom::sweep::profile_points(e).map(|x| x.0).unwrap_or_default();
+                        polygon_area(&p)
+                    };
+                    let (faces, _) = mesh_of(e);
+                    let a = if !at.is_empty() {
+                        if closed { poly() } else { face_near(&faces, at[i]).map(|f| polygon_area(&faces[f])).unwrap_or(-1.0) }
+                    } else if !faces.is_empty() {
+                        faces.iter().map(|f| polygon_area(f)).sum()
+                    } else if let Some(it) = d.items.iter().find(|it| it.entity == k).filter(|it| !it.geo.own().is_empty()) {
+                        it.geo.own().chunks_exact(3).map(|t| {
+                            let q: Vec<DVec3> = t.iter().map(|v| DVec3::new(v.pos[0] as f64, v.pos[1] as f64, v.pos[2] as f64)).collect();
+                            polygon_area(&q)
+                        }).sum()
+                    } else if closed || matches!(e.drawing(), Some(sumi_file::drawing::Drawing::Circle { .. })) {
+                        poly()
+                    } else {
+                        -1.0
+                    };
+                    if a < 0.0 {
+                        skipped.push(id.clone());
+                        continue;
+                    }
+                    items.push(json!({"id": id, "area": a}));
+                    total += a;
+                }
+                if items.is_empty() {
+                    let mut f = fail("No surface to measure");
+                    f["skipped"] = json!(skipped);
+                    return f;
+                }
+                r["area"] = json!(total);
+                r["items"] = json!(items);
+                r["skipped"] = json!(skipped);
+                r["message"] = json!(format!("Area = {total:.3}"));
+            }
+        }
+        r
+    }
+
     /// `PLANE` (`DoPlane`)
     fn m_plane(&mut self, args: &Value) -> Value {
         let mut r = ok();
@@ -382,7 +491,7 @@ impl App {
                         if ids.len() > 1 && j != n {
                             continue;
                         }
-                        if let Some(k) = (0..faces.len()).min_by(|a, b| face_distance(&faces[*a], *p).total_cmp(&face_distance(&faces[*b], *p))) {
+                        if let Some(k) = sumi_geom::imprint::face_near(&faces, *p) {
                             if !want.contains(&(i, k)) {
                                 want.push((i, k));
                             }
@@ -1286,31 +1395,6 @@ fn curve_points(e: &sumi_file::Entity) -> Option<(Vec<DVec3>, bool)> {
     Some((a, closed))
 }
 
-/// How far a point is from a flat face: to its plane when it falls inside, else to its nearest edge (`FaceNear`)
-fn face_distance(f: &[DVec3], p: DVec3) -> f64 {
-    if f.len() < 3 {
-        return f64::MAX;
-    }
-    let n = (1..f.len() - 1).fold(DVec3::ZERO, |a, k| a + (f[k] - f[0]).cross(f[k + 1] - f[0])).normalize_or_zero();
-    let q = p - n * (p - f[0]).dot(n);
-    let inside = (0..f.len()).all(|k| {
-        let (a, b) = (f[k], f[(k + 1) % f.len()]);
-        (b - a).cross(q - a).dot(n) >= -1e-9
-    }) || (0..f.len()).all(|k| {
-        let (a, b) = (f[k], f[(k + 1) % f.len()]);
-        (b - a).cross(q - a).dot(n) <= 1e-9
-    });
-    if inside {
-        return (p - q).length();
-    }
-    (0..f.len())
-        .map(|k| {
-            let (a, b) = (f[k], f[(k + 1) % f.len()]);
-            let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-18)).clamp(0.0, 1.0);
-            (p - (a + (b - a) * t)).length()
-        })
-        .fold(f64::MAX, f64::min)
-}
 
 #[cfg(test)]
 mod sweep_tests {
@@ -1457,3 +1541,47 @@ mod terrain_tests {
         near(&r, "area", 318.0);
     }
 }
+
+#[cfg(test)]
+mod measure_tests {
+    use super::*;
+
+    /// AREA, ANGLE and DISTANCE give Gambas' numbers
+    #[test]
+    fn measures_as_gambas() {
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let Ok((p, _)) = sumi_file::load(&f) else { return };
+        let mut app = App::test_with(crate::doc::Doc::from_project(p));
+        let r = app.cmd("ADD", &json!({"entities": [
+            {"entity": "PARALLELEPIPED", "pts": [60,0,0, 62,0,0, 62,0,2, 60,0,2]},
+            {"entity": "POLYLINE", "pts": [70,0,0, 73,0,0, 73,0,2, 70,0,2], "props": {"closed": true}},
+            {"entity": "CIRCLE", "pts": [80,0,0], "props": {"radius": 1.5}},
+            {"entity": "PARALLELEPIPED", "pts": [90,0,0, 92,0,0, 91,0,2], "props": {"dx": 0.5}}]}));
+        let id: Vec<String> = r["created"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        let mut bad = Vec::new();
+        for (args, key, want) in [
+            (json!({"ids": ["4066"]}), "area", 4.8),
+            (json!({"ids": ["4068"]}), "area", 1.38),
+            (json!({"ids": ["4096"]}), "area", 5.8),
+            (json!({"ids": ["40A1"]}), "area", 115.71268),
+            (json!({"ids": ["40BC"]}), "area", 80.0480000000001),
+            (json!({"ids": ["40D3"]}), "area", 21.4311986914311),
+            (json!({"ids": [id[0], id[1], id[2]]}), "area", 29.0624403489853),
+            (json!({"ids": [id[0]], "at": [[61, 1, 1]]}), "area", 4.0),
+        ] {
+            let r = app.cmd("AREA", &args);
+            let got = r[key].as_f64().unwrap_or(f64::NAN);
+            if (got - want).abs() > 0.005 {
+                bad.push(format!("AREA {args}: {got} / {want}"));
+            }
+        }
+        let r = app.cmd("ANGLE", &json!({"ids": [id[0], id[3]], "at": [[61, 0.5, 0], [91, 0.5, 1.5]]}));
+        assert!((r["angle"].as_f64().unwrap() - 65.9051574478893).abs() < 1e-6, "{r}");
+        let r = app.cmd("DISTANCE", &json!({"points": [[0,0,0],[3,4,0],[3,4,12]]}));
+        assert_eq!((r["total"].clone(), r["segments"].clone()), (json!(17.0), json!([5.0, 12.0])));
+        let r = app.cmd("ANGLE", &json!({"points": [[1,0,0],[0,0,0],[0,1,1]]}));
+        assert!((r["angle"].as_f64().unwrap() - 90.0).abs() < 1e-9);
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+}
+

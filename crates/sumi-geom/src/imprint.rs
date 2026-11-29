@@ -129,29 +129,63 @@ pub fn curve_on_face(face: &[DVec3], curve: &[DVec3], closed: bool) -> bool {
     true
 }
 
-/// How far a point is from a flat face: to its plane when it falls inside, else to its nearest edge (`FaceNear`)
-pub fn face_distance(f: &[DVec3], p: DVec3) -> f64 {
-    if f.len() < 3 {
-        return f64::MAX;
+/// The face nearest a point (`Measure.FaceNear`): the least distance to its plane; between faces as near (a face
+/// divided), one whose plane is the same as the best's wins if the point falls inside it, else the nearer centre
+pub fn face_near(faces: &[Vec<DVec3>], p: DVec3) -> Option<usize> {
+    let (mut best, mut dbest, mut dcbest, mut in_best, mut nbest) = (None, f64::MAX, f64::MAX, false, DVec3::ZERO);
+    for (i, f) in faces.iter().enumerate() {
+        if f.is_empty() {
+            continue;
+        }
+        let nn = newell(f);
+        if nn.length() < 1e-9 {
+            continue;
+        }
+        let n = nn.normalize();
+        let s = n.dot(p - f[0]);
+        let d = s.abs();
+        let pc = f.iter().fold(DVec3::ZERO, |a, q| a + *q) / f.len() as f64;
+        let dc = (p - pc).length();
+        let mut inside = false;
+        if d <= dbest + 1e-6 {
+            // a ray from 1 m out along the normal, back through the plane
+            let (ax, ay) = axes(n);
+            let f2: Vec<DVec2> = f.iter().map(|q| DVec2::new(q.dot(ax), q.dot(ay))).collect();
+            inside = s + 1.0 >= 0.0 && point_in(&f2, DVec2::new(p.dot(ax), p.dot(ay)));
+        }
+        let mut better = d < dbest - 1e-6;
+        if !better && (d - dbest).abs() <= 1e-6 {
+            better = dc < dcbest;
+            if n.dot(nbest).abs() > 0.9999 {
+                better = (inside && !in_best) || (inside == in_best && dc < dcbest);
+            }
+        }
+        if better {
+            best = Some(i);
+            dbest = d;
+            dcbest = dc;
+            in_best = inside;
+            nbest = n;
+        }
     }
-    let n = newell(f).normalize_or_zero();
-    let q = p - n * (p - f[0]).dot(n);
-    let side = |s: f64| (0..f.len()).all(|k| (f[(k + 1) % f.len()] - f[k]).cross(q - f[k]).dot(n) * s >= -1e-9);
-    if side(1.0) || side(-1.0) {
-        return (p - q).length();
-    }
-    (0..f.len())
-        .map(|k| {
-            let (a, b) = (f[k], f[(k + 1) % f.len()]);
-            let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-18)).clamp(0.0, 1.0);
-            (p - (a + (b - a) * t)).length()
-        })
-        .fold(f64::MAX, f64::min)
+    best
 }
 
-/// The index of the face nearest a point, if any
-pub fn face_near(faces: &[Vec<DVec3>], p: DVec3) -> Option<usize> {
-    (0..faces.len()).min_by(|a, b| face_distance(&faces[*a], p).total_cmp(&face_distance(&faces[*b], p)))
+/// The area of a flat 3D polygon (half its Newell normal's length)
+pub fn polygon_area(p: &[DVec3]) -> f64 {
+    if p.len() < 3 { 0.0 } else { newell(p).length() / 2.0 }
+}
+
+/// The angle between two planes by their normals, 0 to 90 degrees (`PlanesAngle`: a face's winding isn't reliable)
+pub fn planes_angle(a: DVec3, b: DVec3) -> Option<f64> {
+    let (a, b) = (a.try_normalize()?, b.try_normalize()?);
+    Some(a.dot(b).abs().clamp(0.0, 1.0).acos().to_degrees())
+}
+
+/// A face's normal (Newell), if it has a plane
+pub fn face_normal(f: &[DVec3]) -> Option<DVec3> {
+    let n = newell(f);
+    (n.length() >= 1e-9).then(|| n.normalize())
 }
 
 impl Mesh {

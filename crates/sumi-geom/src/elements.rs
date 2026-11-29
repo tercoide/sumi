@@ -586,6 +586,7 @@ fn wall(ctx: &Ctx, g: &mut Geo, id: &str, pts: &[DVec3], d: &WallData) {
         off += t;
     }
     wall_edges(g, &grid, &at, start_n, start_n + total);
+    g.own_tris = Some(g.tris.len());
     opening_frames(ctx, g, d, &at, core_t);
 }
 
