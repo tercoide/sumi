@@ -71,6 +71,25 @@ pub fn files(p: &Project, project_dir: Option<&Path>, places: &Places) -> BTreeM
             put(&mut c, &format!("textures/{folder}/{rel}"), path);
         }
     }
+    // the fixtures' real models (the kinds' and each fixture's own), kept under the project
+    if let Some(d) = project_dir {
+        let mut refs: Vec<String> = p.extra.get("fixture_models").and_then(Value::as_object).map(|m| m.values().filter_map(model_file).collect()).unwrap_or_default();
+        for m in &p.models {
+            refs.extend(m.entities.iter().filter_map(|e| e.extra.get("model")).filter_map(model_file));
+        }
+        refs.sort();
+        refs.dedup();
+        for f in refs {
+            let path = if Path::new(&f).is_absolute() { PathBuf::from(&f) } else { d.join(&f) };
+            if !path.is_file() || !safe(&f) {
+                continue;
+            }
+            let rel_dir = f.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
+            for (k, v) in model_files(&path, &rel_dir) {
+                put(&mut c, &k, v);
+            }
+        }
+    }
     for a in &p.assets {
         let s = |k: &str| a.extra.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let (source, source_name) = (s("Source"), s("SourceName"));
@@ -90,6 +109,14 @@ pub fn files(p: &Project, project_dir: Option<&Path>, places: &Places) -> BTreeM
         companions(&mut c, &path, &rel_dir);
     }
     c
+}
+
+fn model_file(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) if s != "none" && !s.is_empty() => Some(s.clone()),
+        Value::Object(o) => o.get("file").and_then(Value::as_str).map(String::from),
+        _ => None,
+    }
 }
 
 /// `Texture.FolderName`: the name with anything but letters, digits, - and _ as _.
@@ -156,6 +183,15 @@ fn find_source(source: &str, source_name: &str, project_dir: Option<&Path>, plac
         add(d);
     }
     tries.into_iter().find(|p| p.is_file())
+}
+
+/// A model file and what it reads beside it: package path (under `rel_dir`) -> the file
+pub fn model_files(path: &Path, rel_dir: &str) -> BTreeMap<String, PathBuf> {
+    let mut c = BTreeMap::new();
+    let join = if rel_dir.is_empty() { file_name(path) } else { format!("{rel_dir}/{}", file_name(path)) };
+    put(&mut c, &join, path.to_path_buf());
+    companions(&mut c, path, rel_dir);
+    c
 }
 
 /// What an `.obj` (its `.mtl` and the images that names) or a `.gltf` (buffers, images) reads beside it.

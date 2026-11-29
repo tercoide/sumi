@@ -550,8 +550,15 @@ impl App {
     /// Opens a special view (it replaces the one open).
     pub fn open_focus(&mut self, f: Focus) {
         self.status = tf("View: {0}", &[&f.title]);
+        // framed on what it shows (Gambas' isolated tab fits its camera the first time)
+        let frame = self.doc.as_ref().and_then(|d| d.bounds(|i| f.ids.contains(&i.entity) && !i.is_2d));
         self.focus = Some(f);
         self.set_view(View::Model);
+        if let Some((lo, hi)) = frame {
+            self.walk = None;
+            self.orbit.fit(lo, hi);
+            self.needs_fit = false;
+        }
         self.scene_dirty = true;
         self.selection_dirty = true;
     }

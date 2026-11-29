@@ -54,7 +54,7 @@ pub fn kind_values(kind: &str) -> (f64, f64, f64, f64) {
     }
 }
 
-fn is_hvac(kind: &str) -> bool {
+pub fn is_hvac(kind: &str) -> bool {
     matches!(
         kind,
         "condenser" | "chiller" | "heatboiler" | "cassette" | "ducted" | "fancoil" | "radiator" | "manifold" | "extractor"
@@ -156,6 +156,20 @@ impl Frame {
 }
 
 /// The fixture's mesh (`cadPlumbFix.BuildGeometry` / `Shape`).
+/// A real product model in the fixture's place: its footprint centred on P, its bottom at the fixture's base, its
+/// front (glTF's +Z) facing the fixture's front, at its real size (times `scale`, for files in other units)
+pub fn model(g: &mut Geo, p: DVec3, d: &PlumbFixData, m: &crate::model3d::Model3d, scale: f64) {
+    let kind = d.kind.as_str();
+    let b = if is_hvac(kind) { base_of(d) } else { kind_values(kind).3 };
+    let (s, c) = d.rotation.to_radians().sin_cos();
+    let (u, n) = (DVec3::new(c, 0.0, -s), DVec3::new(s, 0.0, c));
+    let mid = (m.lo + m.hi) / 2.0;
+    let at = |q: DVec3| p + u * ((q.x - mid.x) * scale) + DVec3::Y * ((q.y - m.lo.y) * scale + b) + n * ((q.z - mid.z) * scale);
+    for (t, col) in &m.tris {
+        g.tri(at(t[0]), at(t[1]), at(t[2]), *col);
+    }
+}
+
 pub fn build(g: &mut Geo, p: DVec3, d: &PlumbFixData) {
     let kind = d.kind.as_str();
     let (vw, vd, vh, vb) = kind_values(kind);

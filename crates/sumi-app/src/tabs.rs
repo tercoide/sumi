@@ -121,6 +121,9 @@ impl App {
         if matches!(name, "Electrical" | "Low currents" | "HVAC") {
             self.row_editor(ui, name);
         }
+        if name == "HVAC" {
+            self.fixture_models_ui(ui, true);
+        }
         self.pick_clicked(ui, name);
         if let Some(i) = show {
             // a wall opens its editor (fWalls), the rest are shown in the model
@@ -1263,6 +1266,7 @@ impl App {
         }
         self.row_editor(ui, "Plumbing");
         self.pick_clicked(ui, "Plumbing");
+        self.fixture_models_ui(ui, false);
         self.consumption(ui);
         if let Some(i) = show {
             self.show_in_model(i);
@@ -1554,6 +1558,66 @@ impl App {
 
     /// What an installation still lacks and what is wrong with it (`Plumbing.Check`, `Hvac.Check`,
     /// `Electrical.Missing`), as a short list; an id at its start is a link to the element.
+    /// The real models (Cmd FIXTUREMODEL): each kind in the design with its model or the standard shape; Choose…
+    /// (a .glb, .gltf or .obj, copied into the project), Standard; and a model for the picked fixtures only
+    fn fixture_models_ui(&mut self, ui: &mut egui::Ui, hvac: bool) {
+        let Some(d) = &self.doc else { return };
+        let mut kinds: Vec<String> = d
+            .entities()
+            .iter()
+            .filter_map(|e| match e.element() {
+                Some(sumi_file::data::ElementData::PlumbFix(f)) if sumi_geom::fixtures::is_hvac(&f.kind) == hvac => Some(f.kind),
+                _ => None,
+            })
+            .collect();
+        kinds.sort();
+        kinds.dedup();
+        let table: Vec<(String, Option<(String, f64)>)> = {
+            let ctx = sumi_geom::Ctx::new(&d.project);
+            kinds.iter().map(|k| (k.clone(), ctx.fixture_models.get(k).cloned())).collect()
+        };
+        let picked: Vec<String> = self.selection.iter().filter_map(|&i| d.entities().get(i)).filter(|e| e.entity == "PLUMBFIX").map(|e| e.id.clone()).collect();
+        let choose = || rfd::FileDialog::new().add_filter("glTF, OBJ", &["glb", "gltf", "obj"]).pick_file();
+        let mut run: Option<serde_json::Value> = None;
+        egui::CollapsingHeader::new(RichText::new(t("Real models")).strong()).default_open(true).show(ui, |ui| {
+            ui.label(t("Each kind's product model (glTF or OBJ, in meters, Y up, front +Z): the fixtures take its real size; the file is kept in the project's assets folder."));
+            egui::Grid::new(("fixture-models", hvac)).striped(true).show(ui, |ui| {
+                for (k, m) in &table {
+                    ui.label(t(kind_title(k, "")));
+                    ui.label(m.as_ref().map(|x| x.0.clone()).unwrap_or_else(|| t("Standard shape").to_string()));
+                    if ui.button(t("Choose…")).clicked() {
+                        if let Some(f) = choose() {
+                            run = Some(serde_json::json!({"kind": k, "file": f.display().to_string()}));
+                        }
+                    }
+                    if ui.add_enabled(m.is_some(), egui::Button::new(t("Standard"))).clicked() {
+                        run = Some(serde_json::json!({"kind": k, "file": "none"}));
+                    }
+                    ui.end_row();
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(sumi_i18n::tf("Picked fixtures: {0}", &[&picked.len()]));
+                let on = !picked.is_empty();
+                if ui.add_enabled(on, egui::Button::new(t("Their own model…"))).clicked() {
+                    if let Some(f) = choose() {
+                        run = Some(serde_json::json!({"ids": picked, "file": f.display().to_string()}));
+                    }
+                }
+                if ui.add_enabled(on, egui::Button::new(t("Their kind's"))).clicked() {
+                    run = Some(serde_json::json!({"ids": picked, "file": "kind"}));
+                }
+                if ui.add_enabled(on, egui::Button::new(t("Standard shape"))).clicked() {
+                    run = Some(serde_json::json!({"ids": picked, "file": "none"}));
+                }
+            });
+        });
+        if let Some(a) = run {
+            let r = self.cmd("FIXTUREMODEL", &a);
+            self.status = if r["ok"] == serde_json::json!(true) { t("Done").to_string() } else { r["error"].as_str().unwrap_or("").to_string() };
+        }
+    }
+
     /// A row clicked in a table: picked into the selection (Shift adds), the tab stays; the edit bar takes its values
     fn pick_clicked(&mut self, ui: &egui::Ui, name: &str) {
         let Some(i) = self.tab_click.take() else { return };

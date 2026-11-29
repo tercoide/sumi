@@ -397,6 +397,29 @@ fn sync_plumbing(d: &mut Doc) -> Vec<usize> {
     if fixes.is_empty() {
         return out;
     }
+    // a fixture with a real model takes the model's size (the user's choice: plans, clashes and fits see the product)
+    let sized: Vec<(usize, PlumbFixData)> = {
+        let mut ctx = sumi_geom::Ctx::new(&d.project);
+        ctx.project_dir = d.path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf());
+        fixes
+            .iter()
+            .filter_map(|&i| {
+                let e = &d.entities()[i];
+                let Some(ElementData::PlumbFix(mut f)) = e.element() else { return None };
+                let (m, scale) = ctx.fixture_model(e, &f.kind)?;
+                let z = m.size() * scale;
+                let same = |a: f64, b: f64| (a - b).abs() < 1e-6;
+                if same(f.width, z.x) && same(f.depth, z.z) && same(f.height, z.y) {
+                    return None;
+                }
+                (f.width, f.depth, f.height) = (z.x, z.z, z.y);
+                Some((i, f))
+            })
+            .collect()
+    };
+    for (i, f) in sized {
+        set(d, i, None, ElementData::PlumbFix(f), &mut out);
+    }
     let ctx0 = Types::new(&d.project);
     let pre = Pre::new(d.entities());
     let index = &pre.index;

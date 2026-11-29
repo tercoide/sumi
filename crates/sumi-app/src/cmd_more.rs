@@ -24,6 +24,7 @@ impl App {
             "STRETCH" => self.m_stretch(args),
             "FILLET" | "CHAMFER" => self.m_fillet(name == "CHAMFER", args),
             "NURBSFIT" => self.m_nurbsfit(args),
+            "FIXTUREMODEL" => self.m_fixture_model(args),
             "DISTANCE" | "ANGLE" | "AREA" => self.m_measure(name, args),
             "PLANE" => self.m_plane(args),
             "PUSHPULL" => self.m_pushpull(args),
@@ -347,6 +348,132 @@ impl App {
                 r["message"] = json!(format!("Area = {total:.3}"));
             }
         }
+        r
+    }
+
+    /// `FIXTUREMODEL`: a real product model in place of a fixture kind's standard shape, or of some fixtures' (the
+    /// fixture stays the same element: kind, wall, pipes, consumption); copied into the project, so the team gets it
+    fn m_fixture_model(&mut self, args: &Value) -> Value {
+        let d = self.doc.as_ref().unwrap();
+        let dir = d.path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf());
+        let file = args["file"].as_str().map(String::from);
+        let scale = args["scale"].as_f64().unwrap_or(1.0);
+        if scale <= 0.0 {
+            return fail("scale must be over 0");
+        }
+        // the file brought into the project's assets folder: its path there
+        let bring = |src: &str| -> Result<String, String> {
+            let Some(dir) = &dir else { return Err("Save the project first: its models are kept in its folder".into()) };
+            let path = std::path::PathBuf::from(src);
+            let path = if path.is_absolute() { path } else { dir.join(&path) };
+            sumi_geom::model3d::load(&path)?;
+            if path.starts_with(dir) {
+                return Ok(path.strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/"));
+            }
+            let files = sumi_file::pack::model_files(&path, "assets");
+            for (rel, from) in &files {
+                let to = dir.join(rel);
+                if let Some(parent) = to.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                std::fs::copy(from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+            }
+            Ok(format!("assets/{}", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()))
+        };
+        let kind = args["kind"].as_str().map(String::from);
+        let ids: Vec<String> = args["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        let mut r = ok();
+        match (kind, ids.is_empty(), file) {
+            (Some(k), _, Some(f)) => {
+                let d = self.doc.as_mut().unwrap();
+                let table = d.project.extra.entry("fixture_models").or_insert(json!({}));
+                if f == "none" {
+                    table.as_object_mut().map(|m| m.remove(&k));
+                } else {
+                    let rel = match bring(&f) {
+                        Ok(r) => r,
+                        Err(why) => return fail(why),
+                    };
+                    let d = self.doc.as_mut().unwrap();
+                    d.project.extra.entry("fixture_models").or_insert(json!({}))[&k] = json!({"file": rel, "scale": scale});
+                    r["file"] = json!(rel);
+                }
+                // back to the standard shape: the kind's own sizes
+                if f == "none" {
+                    let d = self.doc.as_mut().unwrap();
+                    for e in d.entities_mut().iter_mut().filter(|e| e.entity == "PLUMBFIX" && e.extra.get("model").is_none()) {
+                        if let Some(ElementData::PlumbFix(mut x)) = e.element() {
+                            if x.kind == k {
+                                let v = sumi_geom::fixtures::kind_values(&k);
+                                (x.width, x.depth, x.height) = (v.0, v.1, v.2);
+                                e.set_element(&ElementData::PlumbFix(x));
+                            }
+                        }
+                    }
+                }
+            }
+            (None, false, Some(f)) => {
+                let val = match f.as_str() {
+                    "kind" => Value::Null,
+                    "none" => json!("none"),
+                    _ => match bring(&f) {
+                        Ok(rel) => {
+                            r["file"] = json!(rel);
+                            json!({"file": rel, "scale": scale})
+                        }
+                        Err(why) => return fail(why),
+                    },
+                };
+                let d = self.doc.as_mut().unwrap();
+                let mut step = Vec::new();
+                for (i, e) in d.entities().iter().enumerate() {
+                    if !ids.contains(&e.id) || e.entity != "PLUMBFIX" {
+                        continue;
+                    }
+                    let mut x = e.clone();
+                    if val.is_null() {
+                        x.extra.remove("model");
+                    } else {
+                        x.extra.insert("model".into(), val.clone());
+                    }
+                    if val == json!("none") || val.is_null() {
+                        if let Some(ElementData::PlumbFix(mut f)) = x.element() {
+                            let v = sumi_geom::fixtures::kind_values(&f.kind);
+                            (f.width, f.depth, f.height) = (v.0, v.1, v.2);
+                            x.set_element(&ElementData::PlumbFix(f));
+                        }
+                    }
+                    step.push(crate::tools::Change::Set { at: i, old: Box::new(e.clone()), new: Box::new(x) });
+                }
+                if step.is_empty() {
+                    return fail("ids must be fixtures (PLUMBFIX)");
+                }
+                r["modified"] = json!(ids);
+                crate::tools::apply(d, &step);
+                self.history.push(step);
+            }
+            (_, _, None) => {}
+            _ => return fail("FIXTUREMODEL needs kind or ids, with file"),
+        }
+        let d = self.doc.as_mut().unwrap();
+        d.dirty = true;
+        d.rebuild_all();
+        self.mark_all();
+        // the list: each kind's model, and the fixtures with their own
+        let d = self.doc.as_ref().unwrap();
+        let mut ctx = sumi_geom::Ctx::new(&d.project);
+        ctx.project_dir = d.path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf());
+        let kinds: Vec<Value> = ctx
+            .fixture_models
+            .iter()
+            .map(|(k, (f, sc))| {
+                let size = ctx.project_dir.as_ref().and_then(|dd| sumi_geom::model3d::load(&dd.join(f)).ok()).map(|m| (m.size() * *sc).to_array());
+                json!({"kind": k, "file": f, "scale": sc, "size": size, "fixtures": d.entities().iter().filter(|e| e.entity == "PLUMBFIX" && matches!(e.element(), Some(ElementData::PlumbFix(x)) if x.kind == *k)).count()})
+            })
+            .collect();
+        let own: Vec<Value> = d.entities().iter().filter(|e| e.entity == "PLUMBFIX").filter_map(|e| e.extra.get("model").map(|m| json!({"id": e.id, "model": m}))).collect();
+        r["kinds"] = json!(kinds);
+        r["fixtures"] = json!(own);
         r
     }
 
@@ -2282,5 +2409,84 @@ mod nurbs_tests {
         assert_eq!((a.count_u, a.count_v, &a.knots_u, &a.knots_v), (b.count_u, b.count_v, &b.knots_u, &b.knots_v));
         assert!(a.control_points.iter().zip(&b.control_points).all(|(x, y)| (x - y).abs() < 1e-6));
         assert!(!sumi_geom::elements::build(&sumi_geom::Ctx::new(&app.doc_ref().project), mine).tris.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod fixture_model_tests {
+    use super::*;
+
+    fn obj_box(w: f64, h: f64, d: f64) -> String {
+        let mut s = String::from("mtllib toilet.mtl\nusemtl white\n");
+        for (x, y, z) in [(0.0, 0.0, 0.0), (w, 0.0, 0.0), (w, h, 0.0), (0.0, h, 0.0), (0.0, 0.0, d), (w, 0.0, d), (w, h, d), (0.0, h, d)] {
+            s += &format!("v {x} {y} {z}\n");
+        }
+        s += "f 1 2 3 4\nf 5 8 7 6\nf 1 5 6 2\nf 2 6 7 3\nf 3 7 8 4\nf 4 8 5 1\n";
+        s
+    }
+
+    /// Real models for a kind and for one fixture: copied into the project, drawn, the fixtures at the model's size,
+    /// packed with the project; back to the standard shape
+    #[test]
+    fn fixture_models() {
+        let base = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let Ok((p, _)) = sumi_file::load(&base) else { return };
+        let tmp = std::env::temp_dir().join(format!("sumi-models-{}", std::process::id()));
+        let src = std::env::temp_dir().join(format!("sumi-catalog-{}", std::process::id()));
+        std::fs::create_dir_all(&src).unwrap();
+        // a toilet 0.36 wide, 0.80 tall, 0.68 deep in OBJ (its colour in the .mtl), a basin in glTF with an embedded buffer
+        std::fs::write(src.join("toilet.obj"), obj_box(0.36, 0.80, 0.68)).unwrap();
+        std::fs::write(src.join("toilet.mtl"), "newmtl white\nKd 0.9 0.9 0.9\n").unwrap();
+        let pos: Vec<f32> = vec![0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.5, 0.9, 0.4];
+        let bytes: Vec<u8> = pos.iter().flat_map(|f| f.to_le_bytes()).collect();
+        let b64 = {
+            const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let mut o = String::new();
+            for c in bytes.chunks(3) {
+                let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+                for k in 0..4 {
+                    o.push(if k <= c.len() { T[(n >> (18 - 6 * k) & 63) as usize] as char } else { '=' });
+                }
+            }
+            o
+        };
+        let gltf = json!({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "material": 0}]}], "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1]}}],
+            "buffers": [{"byteLength": 36, "uri": format!("data:application/octet-stream;base64,{b64}")}],
+            "bufferViews": [{"buffer": 0, "byteLength": 36}], "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}]});
+        std::fs::write(src.join("basin.gltf"), gltf.to_string()).unwrap();
+        let mut doc = crate::doc::Doc::from_project(p);
+        doc.path = Some(tmp.join("house.designer-proj"));
+        let mut app = App::test_with(doc);
+        let toilet = app.doc_ref().entities().iter().find(|e| matches!(e.element(), Some(ElementData::PlumbFix(f)) if f.kind == "toilet")).unwrap().id.clone();
+        let r = app.cmd("FIXTUREMODEL", &json!({"kind": "toilet", "file": src.join("toilet.obj").display().to_string()}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        assert!(tmp.join("assets/toilet.obj").is_file() && tmp.join("assets/toilet.mtl").is_file());
+        let fix = |app: &App| -> (sumi_file::data::PlumbFixData, usize) {
+            let d = app.doc_ref();
+            let i = d.entities().iter().position(|e| e.id == toilet).unwrap();
+            let Some(ElementData::PlumbFix(f)) = d.entities()[i].element() else { panic!() };
+            let n = d.items.iter().find(|it| it.entity == i).map_or(0, |it| it.geo.tris.len() / 3);
+            (f, n)
+        };
+        let (f, n) = fix(&app);
+        assert!((f.width - 0.36).abs() < 1e-6 && (f.height - 0.80).abs() < 1e-6 && (f.depth - 0.68).abs() < 1e-6, "{f:?}");
+        assert_eq!(n, 12, "the box model's 12 triangles");
+        // its own model for one fixture, then the standard shape for it
+        let r = app.cmd("FIXTUREMODEL", &json!({"ids": [toilet], "file": src.join("basin.gltf").display().to_string()}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        assert_eq!(fix(&app).1, 1);
+        assert!((fix(&app).0.width - 0.5).abs() < 1e-6);
+        // the packed project carries both models
+        let files = sumi_file::pack::files(&app.doc_ref().project, Some(&tmp), &sumi_file::pack::Places::default());
+        assert!(files.contains_key("assets/toilet.obj") && files.contains_key("assets/toilet.mtl") && files.contains_key("assets/basin.gltf"), "{:?}", files.keys());
+        app.cmd("FIXTUREMODEL", &json!({"ids": [toilet], "file": "none"}));
+        let (f, n) = fix(&app);
+        assert!(n > 12 && (f.width - 0.4).abs() < 1e-6, "standard shape back: {n} {f:?}");
+        let r = app.cmd("FIXTUREMODEL", &json!({}));
+        assert_eq!(r["kinds"][0]["kind"], json!("toilet"), "{r}");
+        let _ = std::fs::remove_file(tmp.join("assets/toilet.obj"));
+        let _ = std::fs::remove_file(tmp.join("assets/toilet.mtl"));
+        let _ = std::fs::remove_file(tmp.join("assets/basin.gltf"));
     }
 }

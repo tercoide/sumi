@@ -13,6 +13,7 @@ pub mod offset;
 pub mod stretch;
 pub mod fillet;
 pub mod nurbs;
+pub mod model3d;
 pub mod builder;
 pub mod clash;
 pub mod elements;
@@ -48,6 +49,15 @@ pub struct Item {
     pub hi: DVec3,
 }
 
+/// A model reference: {"file", "scale"} or just the file
+pub fn model_ref(v: &Value) -> Option<(String, f64)> {
+    match v {
+        Value::String(s) if !s.is_empty() && s != "none" => Some((s.clone(), 1.0)),
+        Value::Object(o) => Some((o.get("file")?.as_str()?.to_string(), o.get("scale").and_then(Value::as_f64).unwrap_or(1.0))),
+        _ => None,
+    }
+}
+
 /// The tables the shapes need.
 pub struct Ctx<'a> {
     /// Sorted by elevation.
@@ -76,6 +86,10 @@ pub struct Ctx<'a> {
     pub texture_ids: HashMap<String, u32>,
     /// Coat name -> (its texture, its material)
     pub coat_looks: HashMap<String, (String, String)>,
+    /// Fixture kind -> its real model (`"fixture_models"`: file relative to the project, scale)
+    pub fixture_models: HashMap<String, (String, f64)>,
+    /// The project's folder, where its model files are
+    pub project_dir: Option<std::path::PathBuf>,
 }
 
 impl<'a> Ctx<'a> {
@@ -147,7 +161,28 @@ impl<'a> Ctx<'a> {
             floor_rects: floors::FloorRects::default(),
             texture_ids: HashMap::new(),
             coat_looks,
+            fixture_models: p
+                .extra
+                .get("fixture_models")
+                .and_then(Value::as_object)
+                .map(|m| m.iter().filter_map(|(k, v)| model_ref(v).map(|r| (k.clone(), r))).collect())
+                .unwrap_or_default(),
+            project_dir: None,
         }
+    }
+
+    /// The real model a fixture shows, if any: its own (`"model"`; "none" = the standard shape) or its kind's
+    pub fn fixture_model(&self, e: &Entity, kind: &str) -> Option<(std::sync::Arc<model3d::Model3d>, f64)> {
+        let (file, scale) = match e.extra.get("model") {
+            Some(Value::String(s)) if s == "none" => return None,
+            Some(v) => model_ref(v)?,
+            None => self.fixture_models.get(kind)?.clone(),
+        };
+        let path = match &self.project_dir {
+            Some(d) if !std::path::Path::new(&file).is_absolute() => d.join(&file),
+            _ => std::path::PathBuf::from(&file),
+        };
+        model3d::load(&path).ok().map(|m| (m, scale))
     }
 
     /// With the Model's beams, slabs, columns and walls, so walls get their steps and cuts.

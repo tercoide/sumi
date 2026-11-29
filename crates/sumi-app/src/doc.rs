@@ -183,7 +183,7 @@ impl Doc {
         crate::elements_sync::sync(self);
         crate::installs::sync(self);
         crate::pipes::sync(self);
-        let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
+        let ctx = make_ctx(&self.project, self.model, &self.texture_ids, self.path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()));
         let ents = &self.project.models[self.model].entities;
         self.items = ents
             .iter()
@@ -223,7 +223,7 @@ impl Doc {
         let piped = crate::pipes::sync(self);
         let which: Vec<usize> = which.iter().copied().chain(followed).chain(installed).chain(piped).collect();
         let which = &which[..];
-        let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
+        let ctx = make_ctx(&self.project, self.model, &self.texture_ids, self.path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()));
         let ents = &self.project.models[self.model].entities;
         self.by_entity.resize(ents.len(), None);
         let structural = |g: &str| matches!(g, "BEAM" | "SLAB" | "COLUMN" | "WALL");
@@ -360,9 +360,10 @@ impl Doc {
 }
 
 /// The geometry's context: the Model's tables and elements, and the texture ids.
-fn make_ctx<'a>(p: &'a Project, model: usize, ids: &std::collections::HashMap<String, u32>) -> Ctx<'a> {
+fn make_ctx<'a>(p: &'a Project, model: usize, ids: &std::collections::HashMap<String, u32>, dir: Option<std::path::PathBuf>) -> Ctx<'a> {
     let mut c = Ctx::with_entities(p, &p.models[model].entities);
     c.texture_ids = ids.clone();
+    c.project_dir = dir;
     c
 }
 

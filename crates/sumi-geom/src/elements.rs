@@ -43,7 +43,10 @@ pub fn build(ctx: &Ctx, e: &Entity) -> Geo {
         Some(ElementData::ShearWall(d)) => shear_wall(ctx, &mut g, &pts, &d),
         Some(ElementData::StripFooting(d)) => strip_footing(ctx, &mut g, &pts, &d),
         Some(ElementData::Stair(d)) => stair(ctx, &mut g, &pts, &d),
-        Some(ElementData::PlumbFix(d)) => plumb_fix(&mut g, &pts, &d),
+        Some(ElementData::PlumbFix(d)) => match ctx.fixture_model(e, &d.kind) {
+            Some((m, scale)) if !pts.is_empty() => crate::fixtures::model(&mut g, pts[0], &d, &m, scale),
+            _ => plumb_fix(&mut g, &pts, &d),
+        },
         Some(ElementData::ElecBox(d)) => elec_box(&mut g, &pts, &d),
         Some(ElementData::Duct(d)) => duct(&mut g, &pts, &d),
         Some(ElementData::Pipe(d)) => g.round_tube(&pts, mm(d.diameter, 20.0) / 2.0, pipe_colour(&d.system)),

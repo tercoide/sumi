@@ -71,8 +71,15 @@ for cmd in sys.argv[1].split(";"):
     elif c == "key": key(a[1])
     elif c == "ctrl": key("Control_L", True); key(a[1]); key("Control_L", False)
     elif c == "type":
-        names = {'.': 'period', ',': 'comma', '-': 'minus', ' ': 'space', '/': 'slash', ';': 'semicolon', '_': 'underscore'}
-        for ch in " ".join(a[1:]): key(names.get(ch, ch))
+        names = {'.': 'period', ',': 'comma', '-': 'minus', ' ': 'space', '/': 'slash', ';': 'semicolon', '=': 'equal',
+                 '[': 'bracketleft', ']': 'bracketright', "'": 'apostrophe', '\\': 'backslash'}
+        # shifted on a US keyboard: Shift and the key under it
+        shifted = {'_': 'minus', ':': 'semicolon', '"': 'apostrophe', '@': '2', '{': 'bracketleft', '}': 'bracketright', '+': 'equal', '?': 'slash'}
+        for ch in " ".join(a[1:]):
+            if ch.isupper() or ch in shifted:
+                key("Shift_L", True); key(shifted.get(ch, ch.lower())); key("Shift_L", False)
+            else:
+                key(names.get(ch, ch))
     elif c == "focus": focus()
     elif c == "sleep": time.sleep(float(a[1]))
     elif c == "shot":

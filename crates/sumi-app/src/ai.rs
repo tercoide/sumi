@@ -78,6 +78,11 @@ const GAMBAS_API: &str = include_str!("../ai-api.md");
 
 const API: &str = r#"# sumi-designer (Rust): viewing tools
 
+- fixture_model: puts a real product model (glTF or OBJ, mid-poly) in place of a fixture kind's standard shape (all
+  toilets, all splits...) or of some fixtures. The fixture stays the same element (its kind, wall, pipes, consumption,
+  power); it takes the model's real size, so plans, clashes and fits use the product. The file is copied into the
+  project's assets folder, so the team gets it. Without arguments it lists the models in use.
+
 You help the user look at a building design in sumi-designer: a BIM modeler (structure, walls, floors, plumbing,
 electrical, low currents, HVAC). Meters, Y up, plans seen from above with +X to the right and -Z up. This version of the
 program shows things with the viewing tools below, and changes the design with the tools of the Gambas sumi-designer
@@ -148,6 +153,12 @@ fn tool_schemas() -> Value {
             "diameter": {"type": "number"}
         }, "required": ["from", "to"]}},
         {"name": "connect_plumbing", "input_schema": {"type": "object", "properties": {}}},
+        {"name": "fixture_model", "input_schema": {"type": "object", "properties": {
+            "kind": {"type": "string", "description": "A fixture or HVAC kind (toilet, basin, split...): every one of that kind."},
+            "ids": {"type": "array", "items": {"type": "string"}, "description": "Or these fixtures only."},
+            "file": {"type": "string", "description": "A .glb, .gltf or .obj path; none = the standard shape; kind (with ids) = back to their kind's model."},
+            "scale": {"type": "number", "description": "For files not in meters (0.001 for mm)."}
+        }}},
         {"name": "issues", "input_schema": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["check", "list", "open"]},
             "index": {"type": "integer"},
@@ -450,6 +461,7 @@ impl App {
                     Err(why) => json!({"error": why}).to_string(),
                 }
             }
+            "fixture_model" => self.cmd("FIXTUREMODEL", input).to_string(),
             "connect_plumbing" => {
                 let Some(d) = &mut self.doc else { return "no design open".into() };
                 let (new, skipped) = crate::tools::connect_plumbing(d);

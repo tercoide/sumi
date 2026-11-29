@@ -109,7 +109,9 @@ pub fn handles(line: &str) -> bool {
     let tok = split_words(line);
     let Some(w) = tok.first() else { return false };
     let w = w.to_uppercase();
-    ONLY_COMMANDS.contains(&w.as_str()) || (WITH_ARGS.contains(&w.as_str()) && tok.len() > 1)
+    // any other command of this version: typed with its options
+    let other = super::cmd::LIST.iter().any(|c| c.0 == w) && !WITH_ARGS.contains(&w.as_str());
+    ONLY_COMMANDS.contains(&w.as_str()) || other || (WITH_ARGS.contains(&w.as_str()) && tok.len() > 1)
 }
 
 /// The words of a line; what is between quotes is one word
@@ -702,6 +704,16 @@ impl App {
                 self.cmd("ADD", &json!({"entity": c}))
             }
             "LIST" => json!({"ok": true, "usage": TEXT_HELP.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<Map<_, _>>()}),
+            // a command without its own form (FIXTUREMODEL...): its options, and a word as its name
+            w if super::cmd::LIST.iter().any(|c| c.0 == w) => {
+                if np + nn > 0 || nw > 1 {
+                    return json!({"ok": false, "error": format!("Usage: {w} key=value ...")});
+                }
+                if nw == 1 {
+                    args["name"] = json!(p.words[0]);
+                }
+                self.cmd(w, &args)
+            }
             _ => json!({"ok": false, "error": format!("Unknown command {word}")}),
         }
     }

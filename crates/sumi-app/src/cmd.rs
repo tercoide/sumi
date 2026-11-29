@@ -77,6 +77,7 @@ pub const LIST: &[(&str, &str)] = &[
     ("FILLET", "Rounds an edge of a MESH (id): radius, and the edge a and b, or at (the nearest edge), or corner (its three edges and a sphere)"),
     ("CHAMFER", "Bevels an edge of a MESH as FILLET, with distance"),
     ("NURBSFIT", "A NURBS surface fitted to the faces of a MESH (id): all, or those nearest at; density (8), density_v, degree (3), replace"),
+    ("FIXTUREMODEL", "Real models for fixtures and HVAC units: kind=toilet file=PATH (every toilet; file=none back to the standard shape), or ids=... file=PATH (those fixtures; file=kind back to their kind's, none = standard); scale for files not in meters; alone lists them. The file is copied into the project's assets folder and the fixtures take its real size"),
     ("LIST", "These commands"),
 ];
 
@@ -166,7 +167,7 @@ impl App {
                 r["message"] = json!(out);
                 r
             }
-            "NURBSFIT" | "FILLET" | "CHAMFER" | "OFFSET" | "CUT" | "DISTANCE" | "ANGLE" | "AREA" | "PAINT" | "PLANE" | "REVOLVE" | "SWEEP" | "PUSHPULL" | "DIVIDE" | "BREAK" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
+            "FIXTUREMODEL" | "NURBSFIT" | "FILLET" | "CHAMFER" | "OFFSET" | "CUT" | "DISTANCE" | "ANGLE" | "AREA" | "PAINT" | "PLANE" | "REVOLVE" | "SWEEP" | "PUSHPULL" | "DIVIDE" | "BREAK" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
             "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
             _ => fail(format!("Unknown command {name}")),
         }
