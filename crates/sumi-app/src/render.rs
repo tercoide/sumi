@@ -205,6 +205,8 @@ pub struct Renderer {
     pub selected: Mesh,
     /// What is seen through when one installation is in focus (drawn see-through over the rest)
     pub ghost: Mesh,
+    /// Glass and whatever has its own transparency: see-through over the scene
+    pub glass: Mesh,
     pub hovered: Mesh,
 }
 
@@ -450,6 +452,7 @@ impl Renderer {
             scene: Mesh::default(),
             selected: Mesh::default(),
             ghost: Mesh::default(),
+            glass: Mesh::default(),
             hovered: Mesh::default(),
         }
     }
@@ -690,13 +693,22 @@ impl Renderer {
                     pass.draw(0..self.helpers.n_lines, 0..1);
                 }
             }
-            for (k, m) in [&self.scene, &self.ghost, &self.selected, &self.hovered]
+            for (k, m) in [&self.scene, &self.ghost, &self.glass, &self.selected, &self.hovered]
                 .into_iter()
                 .enumerate()
             {
-                // uniform sets: 0 scene, 3 ghost, 1 selection, 2 hover
-                let g = [0, 3, 1, 2][k];
+                // uniform sets: 0 scene, 3 ghost, 0 glass, 1 selection, 2 hover
+                let g = [0, 3, 0, 1, 2][k];
                 pass.set_bind_group(0, &self.groups[g], &[]);
+                if k == 2 {
+                    // glass: see-through, hiding nothing (wireframe draws none)
+                    if let (Some(b), true) = (&m.tris, mode != Mode::Wireframe) {
+                        pass.set_pipeline(&self.xray);
+                        pass.set_vertex_buffer(0, b.slice(..));
+                        pass.draw(0..m.n_tris, 0..1);
+                    }
+                    continue;
+                }
                 if k == 1 {
                     // the rest, see-through: faces that hide nothing, faint edges
                     if let Some(b) = &m.tris {

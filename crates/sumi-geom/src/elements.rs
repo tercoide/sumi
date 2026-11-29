@@ -487,6 +487,44 @@ fn wall_openings(ctx: &Ctx, s: &str) -> Vec<(f64, f64, f64, f64)> {
         .collect()
 }
 
+/// The frames and glass of a wall's openings (drawing only: Gambas draws none yet). A window: a frame around the
+/// hole in the middle of the core, a glass pane in it; a door: its frame.
+fn opening_frames(ctx: &Ctx, g: &mut Geo, d: &WallData, at: &dyn Fn(f64, f64, f64) -> DVec3, core: f64) {
+    if d.openings.is_empty() || d.openings == "none" {
+        return;
+    }
+    let tex = g.tex;
+    g.tex = 0;
+    for o in d.openings.split('|') {
+        let f: Vec<&str> = o.split(';').collect();
+        let Some(ty) = f.first() else { continue };
+        let Some(&(w, h, sill)) = ctx.openings.get(*ty) else { continue };
+        let Some(from) = f.get(1).and_then(|x| x.trim().parse::<f64>().ok()) else { continue };
+        let sill = f.get(2).and_then(|x| x.trim().parse().ok()).unwrap_or(sill);
+        let (kind, colour) = ctx.opening_looks.get(*ty).cloned().unwrap_or(("window".into(), [0.78, 0.79, 0.8, 1.0]));
+        let (s0, s1, y0, y1) = (from, from + w, sill, sill + h);
+        let fw = 0.05_f64.min(w / 4.0); // the frame's width
+        let depth = (core * 0.6).clamp(0.04, 0.12);
+        let (n0, n1) = (-depth / 2.0, depth / 2.0);
+        // a box from (sa, ya) to (sb, yb) across n0..n1
+        let bar = |g: &mut Geo, sa: f64, sb: f64, ya: f64, yb: f64| {
+            let o = at(sa, ya, n0);
+            g.boxed(o, at(sb, ya, n0) - o, at(sa, ya, n1) - o, at(sa, yb, n0) - o, colour, Some(darker(colour)));
+        };
+        bar(g, s0, s1, y1 - fw, y1); // head
+        bar(g, s0, s0 + fw, y0, y1 - fw); // jambs
+        bar(g, s1 - fw, s1, y0, y1 - fw);
+        if kind != "door" {
+            bar(g, s0 + fw, s1 - fw, y0, y0 + fw); // sill
+            // the glass: see-through (alpha < 1 goes in the see-through pass)
+            let glass = [0.62, 0.78, 0.86, 0.28];
+            let (a, b, c, e) = (at(s0 + fw, y0 + fw, 0.0), at(s1 - fw, y0 + fw, 0.0), at(s1 - fw, y1 - fw, 0.0), at(s0 + fw, y1 - fw, 0.0));
+            g.quad(a, b, c, e, glass);
+        }
+    }
+    g.tex = tex;
+}
+
 fn wall(ctx: &Ctx, g: &mut Geo, id: &str, pts: &[DVec3], d: &WallData) {
     if pts.len() < 2 {
         return;
@@ -523,6 +561,7 @@ fn wall(ctx: &Ctx, g: &mut Geo, id: &str, pts: &[DVec3], d: &WallData) {
         off += t;
     }
     wall_edges(g, &grid, &at, start_n, start_n + total);
+    opening_frames(ctx, g, d, &at, core_t);
 }
 
 /// One layer from `lo` to `hi` across (`cadWall.AddLayer`): each solid cell's two faces, and its sides where the

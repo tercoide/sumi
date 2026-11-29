@@ -47,6 +47,8 @@ pub struct Ctx<'a> {
     pub coats: HashMap<String, (f64, [f32; 4])>,
     /// Opening type -> (width, height, sill)
     pub openings: HashMap<String, (f64, f64, f64)>,
+    /// Opening type -> (kind: window or door, its frame's colour)
+    pub opening_looks: HashMap<String, (String, [f32; 4])>,
     /// What limits the walls (empty: walls rise whole to the level above).
     pub supports: walls::Supports,
     /// What cuts the slabs (empty: slabs whole).
@@ -98,6 +100,7 @@ impl<'a> Ctx<'a> {
             coats.insert(name, (t, col.unwrap_or([0.85, 0.85, 0.82, 1.0])));
         }
         let mut openings = HashMap::new();
+        let mut opening_looks = HashMap::new();
         for o in &p.opening_types {
             let f = |k: &str| o.get(k).and_then(Value::as_f64).unwrap_or(0.0);
             let name = o
@@ -105,7 +108,15 @@ impl<'a> Ctx<'a> {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            openings.insert(name, (f("Width"), f("Height"), f("Sill")));
+            openings.insert(name.clone(), (f("Width"), f("Height"), f("Sill")));
+            let kind = o.get("Kind").and_then(Value::as_str).unwrap_or("window").to_string();
+            let frame = o
+                .get("Material")
+                .and_then(Value::as_str)
+                .and_then(|m| materials.get(m))
+                .map(|m| builder::rgb(m.colour))
+                .unwrap_or([0.78, 0.79, 0.8, 1.0]);
+            opening_looks.insert(name, (kind, frame));
         }
         Ctx {
             levels,
@@ -115,6 +126,7 @@ impl<'a> Ctx<'a> {
             finishes: p.finishes.iter().map(|f| (f.name.as_str(), f)).collect(),
             coats,
             openings,
+            opening_looks,
             supports: walls::Supports::default(),
             holes: holes::Holes::default(),
             coat_kinds,

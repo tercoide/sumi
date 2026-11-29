@@ -144,7 +144,8 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
         c = mix(lit, vec3<f32>(0.0, 0.0, 0.0), haze * 0.6);
     }
     c = mix(c, pow(u.tint.rgb, vec3<f32>(2.2)), u.tint.a);
-    return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), u.clip.w);
+    // the face's own transparency (glass) times the view's (X-ray, see-through)
+    return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), u.clip.w * i.c.a);
 }
 
 @fragment

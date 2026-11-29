@@ -17,7 +17,7 @@ use crate::tools::{self, History, Tool};
 // Gambas' view: black
 const BACKGROUND: [f32; 3] = [0.0, 0.0, 0.0];
 const SELECT_TINT: [f32; 4] = [1.0, 0.55, 0.1, 0.55];
-const HOVER_TINT: [f32; 4] = [0.45, 0.8, 1.0, 0.35];
+const HOVER_TINT: [f32; 4] = [0.45, 0.8, 1.0, 0.18];
 const SNAP_PX: f32 = 10.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -503,6 +503,7 @@ impl App {
             let shown: Vec<&sumi_geom::Item> = d.items.iter().filter(|i| self.shown(i)).collect();
             let (mut tris, mut lines) = (Vec::new(), Vec::new());
             let (mut gtris, mut glines) = (Vec::new(), Vec::new());
+            let mut glass = Vec::new();
             for it in &shown {
                 if self.ghosted(it) {
                     gtris.extend(it.geo.tris.iter().map(GpuVertex::from));
@@ -518,21 +519,33 @@ impl App {
                             .iter()
                             .map(|v| GpuVertex::from(&sumi_geom::Vertex { color: c, ..*v })),
                     ),
-                    None => tris.extend(it.geo.tris.iter().map(GpuVertex::from)),
+                    None => {
+                        for v in &it.geo.tris {
+                            // what has its own transparency (glass) goes see-through
+                            if v.color[3] < 0.99 {
+                                glass.push(GpuVertex::from(v));
+                            } else {
+                                tris.push(GpuVertex::from(v));
+                            }
+                        }
+                    }
                 }
                 lines.extend(it.geo.lines.iter().map(GpuVertex::from));
             }
-            (shown.len(), (tris, lines), (gtris, glines))
+            (shown.len(), (tris, lines), (gtris, glines), glass)
         });
         let sel = self
             .selection_dirty
             .then(|| collect(self.selection.iter().filter_map(|&e| item_of(e))));
+        // seen from inside the hover isn't tinted (a whole wall would be): only its inspector box
+        let walking = self.walk.is_some();
         let hov = self
             .hover_dirty
-            .then(|| collect(self.hover.and_then(item_of).into_iter()));
+            .then(|| collect(self.hover.filter(|_| !walking).and_then(item_of).into_iter()));
         let Some(r) = &mut self.renderer else { return };
-        if let Some((n, (tris, lines), (gtris, glines))) = scene {
+        if let Some((n, (tris, lines), (gtris, glines), glass)) = scene {
             r.scene.upload(&rs.device, &tris, &lines);
+            r.glass.upload(&rs.device, &glass, &[]);
             r.shadow_dirty = true;
             r.ghost.upload(&rs.device, &gtris, &glines);
             self.shown_count = n;
