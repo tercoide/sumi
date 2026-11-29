@@ -48,6 +48,10 @@ impl App {
                 self.issues_tab(ui);
                 return true;
             }
+            "Iron profiles" => {
+                self.profiles_tab(ui);
+                return true;
+            }
             "Slabs" => {
                 self.slabs_tab(ui);
                 return true;
@@ -555,7 +559,8 @@ pub fn section_props(ctx: &sumi_geom::Ctx, s: &sumi_file::model::Section) -> (f6
         "rect" | "" => rect(b, h),
         _ => {
             // a polygon's area and moments (about the centroid)
-            let p = sumi_geom::elements::section_outline(ctx, &s.name);
+            let _ = ctx;
+            let p = sumi_geom::elements::outline_of(s);
             let n = p.len();
             let (mut a, mut cx, mut cy, mut sxx, mut syy) = (0.0, 0.0, 0.0, 0.0, 0.0);
             for i in 0..n {

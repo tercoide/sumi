@@ -116,9 +116,14 @@ pub fn member_axes(a: DVec3, b: DVec3, rotation: f64) -> Option<[DVec3; 3]> {
 
 /// The section's outline centred on its centroid (`Section.RawContours`, `Update`): outer contour only.
 pub fn section_outline(ctx: &Ctx, name: &str) -> Vec<DVec2> {
-    let Some(s) = ctx.sections.get(name) else {
-        return rect(0.3, 0.3);
-    };
+    match ctx.sections.get(name) {
+        Some(s) => outline_of(s),
+        None => rect(0.3, 0.3),
+    }
+}
+
+/// A section's outline centred on its centroid, whether or not the design has it (the profiles catalog).
+pub fn outline_of(s: &sumi_file::model::Section) -> Vec<DVec2> {
     let (b, h, tw, tf) = (s.b, s.h, s.tw, s.tf);
     let (b2, h2, w2) = (b / 2.0, h / 2.0, tw / 2.0);
     let raw: Vec<DVec2> = match s.shape.as_str() {

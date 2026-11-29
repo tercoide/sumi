@@ -83,6 +83,8 @@ pub struct App {
     pub(crate) goto: Option<[String; 3]>,
     /// The Issues tab's state
     issues_ui: issues::IssuesUi,
+    /// The Iron profiles tab's state
+    profiles_ui: profiles::ProfilesUi,
     /// The last click in the view (when, where), for double clicks
     last_click: Option<(std::time::Instant, egui::Pos2)>,
     inspector: bool,
@@ -120,6 +122,9 @@ mod ai;
 
 #[path = "issues.rs"]
 mod issues;
+
+#[path = "profiles.rs"]
+mod profiles;
 pub use shell::ORANGE;
 
 impl App {
@@ -146,6 +151,7 @@ impl App {
             goto: None,
             last_click: None,
             issues_ui: Default::default(),
+            profiles_ui: Default::default(),
             focus: None,
             ai: Default::default(),
             mat_sel: None,
