@@ -507,6 +507,8 @@ static ES: &[(&str, &str)] = &[
     ("Dining", "Comedor"),
     ("Meeting", "Reuniones"),
     ("Plant", "Sala de máquinas"),
+    ("Bidets", "Bidets"),
+    ("Water consumption: click a count or its liters to change it. Typical values, check them against your code.", "Consumo de agua: haga clic en una cantidad o sus litros para cambiarlos. Valores típicos, verifíquelos con su reglamento."),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),

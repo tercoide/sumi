@@ -55,12 +55,8 @@ impl App {
                 vec![("Devices of the low-current systems.", boxes), ("Their conduits.", conduits)]
             }
             "Plumbing" => {
-                let (fix, ducts, pipes) = plumb_tables(self);
-                vec![
-                    ("Fixtures and equipment. Double click one to see it in the model.", fix),
-                    ("Ducts: the vertical shafts the pipes of every storey go through.", ducts),
-                    ("Pipes", pipes),
-                ]
+                self.plumbing_tab(ui);
+                return true;
             }
             "Sections" => {
                 self.sections_tab(ui);
@@ -102,7 +98,10 @@ impl App {
     fn table(&self, ui: &mut egui::Ui, table: &Table) -> Option<usize> {
         let mut hit = None;
         let cols = table.headers.len();
+        let room = (ui.available_height() - 26.0).max(40.0);
         TableBuilder::new(ui)
+            .max_scroll_height(room)
+            .min_scrolled_height(room)
             .striped(true)
             .resizable(true)
             .auto_shrink([false, false])
@@ -356,7 +355,7 @@ fn plumb_tables(app: &App) -> (Table, Table, Table) {
         }
         let pts: Vec<DVec3> = e.points().map(DVec3::from).collect();
         match e.element() {
-            Some(ElementData::PlumbFix(f)) => fix.push((
+            Some(ElementData::PlumbFix(f)) if !is_hvac_kind(&f.kind) => fix.push((
                 Some(i),
                 vec![
                     e.id.clone(),
@@ -1004,5 +1003,147 @@ fn tf_room(name: Option<&str>) -> String {
     match name {
         Some(n) => sumi_i18n::tf("What {0} holds. Double click one to see it in the model.", &[&n]),
         None => t("No rooms yet").to_string(),
+    }
+}
+
+/// The HVAC kinds of a PLUMBFIX (`Hvac.Kinds`): units, not fixtures.
+pub fn is_hvac_kind(k: &str) -> bool {
+    matches!(k, "condenser" | "chiller" | "heatboiler" | "split" | "cassette" | "ducted" | "fancoil" | "radiator" | "manifold" | "extractor" | "ahu" | "grille" | "diffuser")
+}
+
+/// `fPlumb.Titles`: how the system's choices are shown.
+fn setup_title(v: &str) -> &'static str {
+    t(match v {
+        "top" => "Tank on top",
+        "bottom" => "Cistern with pumps",
+        "combined" => "Cistern, pumps and top tank",
+        "individual" => "A heater per apartment",
+        "central" => "Central boiler",
+        "none" => "None",
+        "network" => "Sewer network",
+        "biodigester" => "Biodigester and bed",
+        "ceiling" => "Under the roof",
+        "roof" => "Over the roof",
+        _ => "",
+    })
+}
+
+impl App {
+    /// The Plumbing tab (`fPlumb`): how the system is (`PlumbSetup`), the fixtures, ducts and pipes, and the
+    /// consumption table (a cell edits it) with the reserve against what the tanks hold (`Plumbing.Reserve`).
+    pub(super) fn plumbing_tab(&mut self, ui: &mut egui::Ui) {
+        let Some(d) = &mut self.doc else { return };
+        let mut changed = false;
+        let setup = d.project.plumbing.get_or_insert_with(|| serde_json::json!({"supply": "top", "hot_water": "individual", "sewage": "network", "distribution": "ceiling", "bidet": false}));
+        ui.horizontal(|ui| {
+            ui.strong(t("System"));
+            for (label, key, values) in [
+                ("water", "supply", &["top", "bottom", "combined"][..]),
+                ("hot", "hot_water", &["individual", "central", "none"][..]),
+                ("sewage", "sewage", &["network", "biodigester"][..]),
+                ("pipes", "distribution", &["ceiling", "roof"][..]),
+            ] {
+                ui.label(t(label));
+                let mut v = setup.get(key).and_then(|x| x.as_str()).unwrap_or(values[0]).to_string();
+                egui::ComboBox::from_id_salt(key).selected_text(setup_title(&v)).width(180.0).show_ui(ui, |ui| {
+                    for o in values {
+                        changed |= ui.selectable_value(&mut v, o.to_string(), setup_title(o)).changed();
+                    }
+                });
+                setup[key] = serde_json::Value::String(v);
+            }
+            let mut bidet = setup.get("bidet").and_then(|x| x.as_bool()).unwrap_or(false);
+            if ui.checkbox(&mut bidet, t("Bidets")).changed() {
+                setup["bidet"] = serde_json::Value::Bool(bidet);
+                changed = true;
+            }
+        });
+        if changed {
+            d.dirty = true;
+        }
+        let (fix, ducts, pipes) = plumb_tables(self);
+        // the consumption below takes about 230 px
+        let h = ((ui.available_height() - 230.0 - 3.0 * 26.0) / 3.0).max(80.0);
+        let mut show = None;
+        for (k, (title, table)) in [
+            ("Fixtures and equipment. Double click one to see it in the model.", fix),
+            ("Ducts: the vertical shafts the pipes of every storey go through.", ducts),
+            ("Pipes", pipes),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ui.label(RichText::new(t(title)).strong());
+            ui.push_id(("pl", k), |ui| {
+                ui.allocate_ui(Vec2::new(ui.available_width(), h), |ui| {
+                    if let Some(i) = self.table(ui, &table) {
+                        show = Some(i);
+                    }
+                });
+            });
+        }
+        self.consumption(ui);
+        if let Some(i) = show {
+            self.show_in_model(i);
+        }
+    }
+
+    /// The consumption table and the reserve (`Plumbing.Reserve`, `Held`).
+    fn consumption(&mut self, ui: &mut egui::Ui) {
+        let mut changed = false;
+        // the consumption
+        let Some(d) = &mut self.doc else { return };
+        let held = |kind: &str, default: f64| -> f64 {
+            d.entities()
+                .iter()
+                .filter_map(|e| match e.element() {
+                    Some(ElementData::PlumbFix(f)) if f.kind == kind => Some(if f.liters > 0.0 { f.liters } else { default }),
+                    _ => None,
+                })
+                .sum()
+        };
+        // + 0.0: an empty sum is -0.0
+        let (held_top, held_bottom) = (held("tank", 1000.0) + 0.0, held("cistern", 1500.0) + 0.0);
+        let setup = d.project.plumbing.as_mut().unwrap();
+        ui.label(RichText::new(t("Water consumption: click a count or its liters to change it. Typical values, check them against your code.")).strong());
+        let mut daily = 0.0;
+        egui::ScrollArea::vertical().id_salt("cons").max_height(160.0).show(ui, |ui| {
+            egui::Grid::new("consumption").striped(true).num_columns(5).show(ui, |ui| {
+                for c in ["Use", "Counted by", "Liters a day each", "How many", "Liters a day"] {
+                    ui.strong(t(c));
+                }
+                ui.end_row();
+                if let Some(rows) = setup.get_mut("consumption").and_then(|c| c.as_array_mut()) {
+                    for r in rows.iter_mut() {
+                        let s = |k: &str| r.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        ui.label(t(&s("use")));
+                        ui.label(t(&s("unit")));
+                        let mut liters = r.get("liters").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let mut count = r.get("count").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        changed |= ui.add(egui::DragValue::new(&mut liters).speed(1.0).range(0.0..=10000.0)).changed();
+                        changed |= ui.add(egui::DragValue::new(&mut count).speed(0.2).range(0.0..=100000.0).max_decimals(0)).changed();
+                        ui.label(format!("{:.0}", liters * count));
+                        daily += liters * count;
+                        r["liters"] = serde_json::json!(liters);
+                        r["count"] = serde_json::json!(count);
+                        ui.end_row();
+                    }
+                }
+            });
+        });
+        // Plumbing.Reserve: one day; with a cistern, a third on top and two below
+        let (top, bottom) = match setup.get("supply").and_then(|x| x.as_str()) {
+            Some("bottom") => (0.0, daily),
+            Some("combined") => (daily / 3.0, daily * 2.0 / 3.0),
+            _ => (daily, 0.0),
+        };
+        let r10 = |x: f64| (x / 10.0).round() * 10.0;
+        ui.label(sumi_i18n::tf(
+            "{0} L a day. Reserve: {1} L on top, {2} L at the bottom. The tanks hold {3} L on top and {4} L at the bottom.",
+            &[&format!("{daily:.0}"), &format!("{:.0}", r10(top)), &format!("{:.0}", r10(bottom)), &format!("{held_top:.0}"), &format!("{held_bottom:.0}")],
+        ));
+        if changed {
+            d.dirty = true;
+        }
     }
 }
