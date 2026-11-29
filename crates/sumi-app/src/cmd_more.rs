@@ -23,6 +23,7 @@ impl App {
             "OFFSET" => self.m_offset(args),
             "STRETCH" => self.m_stretch(args),
             "FILLET" | "CHAMFER" => self.m_fillet(name == "CHAMFER", args),
+            "NURBSFIT" => self.m_nurbsfit(args),
             "DISTANCE" | "ANGLE" | "AREA" => self.m_measure(name, args),
             "PLANE" => self.m_plane(args),
             "PUSHPULL" => self.m_pushpull(args),
@@ -346,6 +347,82 @@ impl App {
                 r["message"] = json!(format!("Area = {total:.3}"));
             }
         }
+        r
+    }
+
+    /// `NURBSFIT` (`DoNurbsFit`, `NurbsFit`): a NURBSSURFACE fitted to faces of a MESH (with replace, those faces go,
+    /// or the mesh if all); one undo step
+    fn m_nurbsfit(&mut self, args: &Value) -> Value {
+        let d = self.doc.as_ref().unwrap();
+        let id = args["ids"].get(0).and_then(Value::as_str).map(String::from).or_else(|| args["id"].as_str().map(String::from))
+            .or_else(|| self.selection.first().and_then(|&i| d.entities().get(i)).map(|e| e.id.clone()));
+        let Some(i) = id.and_then(|id| d.entities().iter().position(|e| e.id == id)) else { return fail("NURBSFIT works on the faces of a MESH") };
+        let e = d.entities()[i].clone();
+        let (faces, looks) = mesh_of(&e);
+        if e.entity != "MESH" || faces.is_empty() {
+            return fail("NURBSFIT works on the faces of a MESH");
+        }
+        let nu = args["density"].as_f64().unwrap_or(8.0) as usize;
+        let nv = args["density_v"].as_f64().map(|v| v as usize).unwrap_or(nu);
+        let deg = args["degree"].as_f64().unwrap_or(3.0) as usize;
+        let at: Vec<DVec3> = args["at"].as_array().map(|a| a.iter().flat_map(|v| v.as_array().map(|q| q.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| v.as_f64().into_iter().collect::<Vec<_>>())).collect::<Vec<_>>()).unwrap_or_default().chunks_exact(3).map(|c| DVec3::new(c[0], c[1], c[2])).collect();
+        let picked: Vec<usize> = if at.is_empty() {
+            (0..faces.len()).collect()
+        } else {
+            let mut v = Vec::new();
+            for p in &at {
+                if let Some(k) = sumi_geom::imprint::face_near(&faces, *p) {
+                    if !v.contains(&k) {
+                        v.push(k);
+                    }
+                }
+            }
+            v
+        };
+        let chosen: Vec<Vec<DVec3>> = picked.iter().map(|&k| faces[k].clone()).collect();
+        let (ns, max, rms) = match sumi_geom::nurbs::fit(&chosen, nu, nv, deg) {
+            Ok(x) => x,
+            Err(why) => return fail(why),
+        };
+        let first = [ns.control_points[0], ns.control_points[1], ns.control_points[2]];
+        let message = format!("NURBS surface {} x {}, max deviation {max:.3}", ns.count_u, ns.count_v);
+        let mut c = json!({"entity": "NURBSSURFACE", "layer": e.layer, "color": e.color, "pts": first, "nurbs": ns});
+        if let Some(t) = e.extra.get("texture") {
+            c["texture"] = t.clone();
+        }
+        let k0 = self.history.len();
+        let mut r = self.cmd("ADD", &json!({"entity": c}));
+        if r["ok"] != json!(true) {
+            return r;
+        }
+        if args["replace"].as_bool() == Some(true) {
+            if picked.len() >= faces.len() {
+                let x = self.cmd("DELETE", &json!({"ids": [e.id]}));
+                r["deleted"] = x["deleted"].clone();
+            } else {
+                let mut x = e.clone();
+                let keep: Vec<usize> = (0..faces.len()).filter(|k| !picked.contains(k)).collect();
+                x.extra.insert("faces".into(), json!(keep.iter().map(|&k| faces[k].iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>()).collect::<Vec<_>>()));
+                for (key, pick) in [("face_finishes", 0), ("face_textures", 1)] {
+                    let names: Vec<String> = keep.iter().map(|&k| looks.get(k).map(|l| if pick == 0 { l.0.clone() } else { l.1.clone() }).unwrap_or_default()).collect();
+                    if names.iter().any(|s| !s.is_empty()) {
+                        x.extra.insert(key.into(), json!(names));
+                    } else {
+                        x.extra.remove(key);
+                    }
+                }
+                let d = self.doc.as_mut().unwrap();
+                let step = vec![crate::tools::Change::Set { at: i, old: Box::new(e.clone()), new: Box::new(x) }];
+                crate::tools::apply(d, &step);
+                self.history.push(step);
+                r["modified"] = json!([e.id]);
+            }
+        }
+        self.history.merge_from(k0);
+        self.mark_all();
+        r["max_deviation"] = json!(max);
+        r["rms_deviation"] = json!(rms);
+        r["message"] = json!(message);
         r
     }
 
@@ -2177,5 +2254,33 @@ mod fillet_tests {
                 assert!(u.iter().zip(v).all(|(a, b)| a.distance(*b) < 0.005), "{t}: {u:?} / {v:?}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod nurbs_tests {
+    use super::*;
+
+    /// NURBSFIT gives Gambas' control points, knots and deviations; the surface draws
+    #[test]
+    fn nurbsfit_as_gambas() {
+        let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/nurbs-gambas.designer-proj");
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
+        eprintln!("nurbs: comparing with {}", g.display());
+        let mut app = App::test_with(crate::doc::Doc::from_project(p));
+        let r = app.cmd("ADD", &json!({"entities": [{"entity": "POLYLINE", "pts": [62,0,0, 61.8,0.6,0, 61.4,1.1,0, 60.9,1.4,0, 60.3,1.5,0]}]}));
+        let pl = r["created"][0].clone();
+        let m = app.cmd("REVOLVE", &json!({"ids": [pl], "base": [60,0,0], "angle": 90, "segments": 6}))["created"][0].clone();
+        let r = app.cmd("NURBSFIT", &json!({"ids": [m], "density": 5, "density_v": 4}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        assert!((r["max_deviation"].as_f64().unwrap() - 0.032975302643543).abs() < 1e-6, "{r}");
+        assert!((r["rms_deviation"].as_f64().unwrap() - 0.015711410777704).abs() < 1e-6, "{r}");
+        let mine = app.doc_ref().entities().iter().find(|e| json!(e.id) == r["created"][0]).unwrap();
+        let theirs = gp.models[0].entities.iter().find(|e| e.entity == "NURBSSURFACE").unwrap();
+        let (a, b): (sumi_geom::nurbs::NurbsSurface, sumi_geom::nurbs::NurbsSurface) = (serde_json::from_value(mine.extra["nurbs"].clone()).unwrap(), serde_json::from_value(theirs.extra["nurbs"].clone()).unwrap());
+        assert_eq!((a.count_u, a.count_v, &a.knots_u, &a.knots_v), (b.count_u, b.count_v, &b.knots_u, &b.knots_v));
+        assert!(a.control_points.iter().zip(&b.control_points).all(|(x, y)| (x - y).abs() < 1e-6));
+        assert!(!sumi_geom::elements::build(&sumi_geom::Ctx::new(&app.doc_ref().project), mine).tris.is_empty());
     }
 }

@@ -76,6 +76,7 @@ pub const LIST: &[(&str, &str)] = &[
     ("OFFSET", "A copy of ids grown by distance (negative shrinks): meshes, flat lines and polylines (circles become polylines); shell hollows a MESH; side for curves"),
     ("FILLET", "Rounds an edge of a MESH (id): radius, and the edge a and b, or at (the nearest edge), or corner (its three edges and a sphere)"),
     ("CHAMFER", "Bevels an edge of a MESH as FILLET, with distance"),
+    ("NURBSFIT", "A NURBS surface fitted to the faces of a MESH (id): all, or those nearest at; density (8), density_v, degree (3), replace"),
     ("LIST", "These commands"),
 ];
 
@@ -165,7 +166,7 @@ impl App {
                 r["message"] = json!(out);
                 r
             }
-            "FILLET" | "CHAMFER" | "OFFSET" | "CUT" | "DISTANCE" | "ANGLE" | "AREA" | "PAINT" | "PLANE" | "REVOLVE" | "SWEEP" | "PUSHPULL" | "DIVIDE" | "BREAK" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
+            "NURBSFIT" | "FILLET" | "CHAMFER" | "OFFSET" | "CUT" | "DISTANCE" | "ANGLE" | "AREA" | "PAINT" | "PLANE" | "REVOLVE" | "SWEEP" | "PUSHPULL" | "DIVIDE" | "BREAK" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
             "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
             _ => fail(format!("Unknown command {name}")),
         }
@@ -361,7 +362,7 @@ impl App {
                 continue;
             }
             let Some(el) = sumi_file::data::ElementData::new(&g) else {
-                let drawing = ["LINE", "POLYLINE", "LWPOLYLINE", "CIRCLE", "ARC", "ELLIPSE", "SPLINE", "POINT", "TEXT", "RECTANGLE", "POLYGON", "3DFACE", "MESH", "DIMENSION_LINEAR", "DIMENSION_ALIGNED"];
+                let drawing = ["LINE", "POLYLINE", "LWPOLYLINE", "CIRCLE", "ARC", "ELLIPSE", "SPLINE", "POINT", "TEXT", "RECTANGLE", "POLYGON", "3DFACE", "MESH", "NURBSSURFACE", "DIMENSION_LINEAR", "DIMENSION_ALIGNED"];
                 if !sumi_file::entity::is_2d_class(&g) && !drawing.contains(&g.as_str()) {
                     return fail(format!("Unknown entity type {g}"));
                 }

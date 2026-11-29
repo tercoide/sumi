@@ -12,6 +12,7 @@ pub mod meshcut;
 pub mod offset;
 pub mod stretch;
 pub mod fillet;
+pub mod nurbs;
 pub mod builder;
 pub mod clash;
 pub mod elements;

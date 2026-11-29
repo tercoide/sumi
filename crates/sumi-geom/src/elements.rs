@@ -1039,6 +1039,30 @@ fn drawing(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3]) {
             }
         }
         "MESH" | "POLYFACEMESH" | "PARALLELEPIPED" | "CILINDER" | "SPHERE" | "TORUS" => mesh(ctx, g, e),
+        "NURBSSURFACE" => {
+            // its definition tessellated (`cadNurbsSurface.MakePolyLine`): quads, the border and some isolines
+            let Some(ns) = e.extra.get("nurbs").and_then(|v| serde_json::from_value::<crate::nurbs::NurbsSurface>(v.clone()).ok()) else { return };
+            let colour = [0.78, 0.68, 0.55, 1.0];
+            for f in ns.faces() {
+                g.polygon(&f, colour);
+            }
+            let nu = if ns.samples_u > 0 { ns.samples_u } else { ns.auto_samples(true) };
+            let nv = if ns.samples_v > 0 { ns.samples_v } else { ns.auto_samples(false) };
+            let grid = ns.tessellate(nu, nv);
+            if grid.is_empty() {
+                return;
+            }
+            let at = |i: usize, j: usize| grid[j * (nu + 1) + i];
+            let (ku, kv) = ((nu / 8).max(1), (nv / 8).max(1));
+            for j in (0..=nv).filter(|j| j % kv == 0 || *j == nv) {
+                let row: Vec<DVec3> = (0..=nu).map(|i| at(i, j)).collect();
+                g.polyline(&row, false, darker(colour));
+            }
+            for i in (0..=nu).filter(|i| i % ku == 0 || *i == nu) {
+                let col: Vec<DVec3> = (0..=nv).map(|j| at(i, j)).collect();
+                g.polyline(&col, false, darker(colour));
+            }
+        }
         _ => {}
     }
 }
