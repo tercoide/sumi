@@ -34,6 +34,8 @@ pub struct Doc {
     /// texture id k is `looks[k - 1]`.
     pub looks: Vec<sumi_file::pack::TextureLook>,
     pub texture_ids: std::collections::HashMap<String, u32>,
+    /// What the structure's last sync saw (`Structure.Sync`)
+    pub sync: crate::structure::SyncState,
 }
 
 impl Doc {
@@ -138,6 +140,7 @@ impl Doc {
             work_dir: None,
             looks: Vec::new(),
             texture_ids: Default::default(),
+            sync: Default::default(),
         };
         d.rebuild_all();
         d
@@ -188,6 +191,7 @@ impl Doc {
     }
 
     pub fn rebuild_all(&mut self) {
+        crate::structure::sync(self);
         let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
         let ents = &self.project.models[self.model].entities;
         self.items = ents
@@ -205,6 +209,10 @@ impl Doc {
     /// Rebuilds the items of some entities (changed in place or appended).
     /// Walls are rebuilt too when a beam, slab, column or wall changed: their steps and cuts follow them.
     pub fn rebuild_some(&mut self, which: &[usize]) {
+        // the members and nodes that followed what changed
+        let followed = crate::structure::sync(self);
+        let which: Vec<usize> = which.iter().copied().chain(followed).collect();
+        let which = &which[..];
         let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
         let ents = &self.project.models[self.model].entities;
         self.by_entity.resize(ents.len(), None);

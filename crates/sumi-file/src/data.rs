@@ -617,6 +617,11 @@ impl ElementData {
         dispatch!(gender, |T, w| w(T::default()))
     }
 
+    /// The fields naming a class's nodes (`NodeFields`): a member's two, a slab's four, a footing's one.
+    pub fn node_fields(gender: &str) -> &'static [&'static str] {
+        dispatch!(gender, |T, _w| T::node_fields()).unwrap_or(&[])
+    }
+
     pub fn from_params(gender: &str, f: &[f64], i: &[i64], s: &[String]) -> Option<Self> {
         dispatch!(gender, |T, w| w(T::from_params(f, i, s)))
     }

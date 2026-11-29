@@ -1,0 +1,284 @@
+//! `Structure.Sync`: nodes and members kept consistent after any change, outside the Undo (it converges from
+//! whatever Undo restores). A new, copied or loaded member takes the node at each end (its own if it is there,
+//! else the nearest within the tolerance, else a new one); a member whose node ids changed goes to those nodes; a
+//! node that moved takes its members along, and a member that moved takes its node. Columns out of plumb by no
+//! more than the tolerance are set plumb (`Plumb`). Not yet: deleting the nodes left without members (the Undo
+//! here goes by position, so nothing is removed outside it), locked members holding their nodes.
+
+use std::collections::{HashMap, HashSet};
+
+use glam::DVec3;
+use sumi_file::{ElementData, Entity};
+
+use crate::doc::Doc;
+
+/// `Config.NodeTolerance`
+const TOL: f64 = 0.001;
+
+/// What the last sync saw (`Model.StructLinks`, `NodeSynced`): not saved.
+#[derive(Default)]
+pub struct SyncState {
+    links: HashMap<String, String>,
+    synced: HashMap<String, DVec3>,
+}
+
+fn point(e: &Entity, k: usize) -> Option<DVec3> {
+    e.pts.get(3 * k..3 * k + 3).map(|p| DVec3::new(p[0], p[1], p[2]))
+}
+
+fn set_point(e: &mut Entity, k: usize, p: DVec3) {
+    if e.pts.len() >= 3 * k + 3 {
+        e.pts[3 * k] = p.x;
+        e.pts[3 * k + 1] = p.y;
+        e.pts[3 * k + 2] = p.z;
+    }
+}
+
+fn node_ids(e: &Entity) -> Vec<String> {
+    let fields = ElementData::node_fields(&e.entity);
+    let map = e.element().map(|d| d.to_json()).unwrap_or_default();
+    fields.iter().map(|f| map.get(*f).and_then(|v| v.as_str()).unwrap_or("").to_string()).collect()
+}
+
+fn set_node_id(e: &mut Entity, k: usize, id: &str) {
+    let fields = ElementData::node_fields(&e.entity);
+    let Some(d) = e.element() else { return };
+    let mut map = d.to_json();
+    map.insert(fields[k].into(), serde_json::Value::String(id.into()));
+    if let Some(d) = ElementData::from_json(&e.entity, &map) {
+        e.set_element(&d);
+    }
+}
+
+/// Syncs; the entities it changed (indices; new nodes are appended).
+pub fn sync(d: &mut Doc) -> Vec<usize> {
+    let mut changed: HashSet<usize> = HashSet::new();
+    let mut state = std::mem::take(&mut d.sync);
+    let mut new_nodes: Vec<Entity> = Vec::new();
+    let base_id = d.new_id();
+    let mut next_id = u64::from_str_radix(&base_id, 16).unwrap_or(1);
+    let ents = d.entities_mut();
+    let n_ents = ents.len();
+    // the nodes, by id, and the members (what has node fields)
+    let mut nodes: HashMap<String, usize> = HashMap::new();
+    let mut members: Vec<usize> = Vec::new();
+    for (i, e) in ents.iter().enumerate() {
+        if e.entity == "NODE" {
+            nodes.insert(e.id.clone(), i);
+        } else if !ElementData::node_fields(&e.entity).is_empty() && !e.pts.is_empty() {
+            members.push(i);
+        }
+    }
+    if nodes.is_empty() && members.is_empty() {
+        d.sync = state;
+        return vec![];
+    }
+    // Plumb: a column barely out of plumb gets its head over its base
+    for &i in &members {
+        let e = &mut ents[i];
+        if e.entity != "COLUMN" {
+            continue;
+        }
+        let (Some(a), Some(b)) = (point(e, 0), point(e, 1)) else { continue };
+        let (top, bot) = if b.y >= a.y { (1, a) } else { (0, b) };
+        let t = if top == 1 { b } else { a };
+        let dd = ((t.x - bot.x).powi(2) + (t.z - bot.z).powi(2)).sqrt();
+        if dd > 1e-12 && dd <= TOL {
+            set_point(e, top, DVec3::new(bot.x, t.y, bot.z));
+            changed.insert(i);
+        }
+    }
+    let pos = |ents: &Vec<Entity>, new_nodes: &Vec<Entity>, i: usize| -> DVec3 {
+        if i < n_ents { point(&ents[i], 0) } else { point(&new_nodes[i - n_ents], 0) }.unwrap_or(DVec3::ZERO)
+    };
+    // 1) the nodes that moved since the last sync
+    let mut moved: HashSet<String> = HashSet::new();
+    for (id, &i) in &nodes {
+        let p = pos(ents, &new_nodes, i);
+        match state.synced.get(id) {
+            Some(q) if q.distance(p) > 1e-9 => {
+                moved.insert(id.clone());
+            }
+            Some(_) => {}
+            None => {
+                state.synced.insert(id.clone(), p);
+            }
+        }
+    }
+    let nearest = |ents: &Vec<Entity>, new_nodes: &Vec<Entity>, nodes: &HashMap<String, usize>, p: DVec3| -> Option<(String, usize)> {
+        let mut best: Option<(f64, String, usize)> = None;
+        for (id, &i) in nodes {
+            let dd = pos(ents, new_nodes, i).distance(p);
+            if dd <= TOL && best.as_ref().is_none_or(|b| dd < b.0) {
+                best = Some((dd, id.clone(), i));
+            }
+        }
+        best.map(|b| (b.1, b.2))
+    };
+    // 2) new members connect by position; connected ones that moved take their node
+    let mut target: HashMap<String, DVec3> = HashMap::new();
+    for &i in &members {
+        let ids = node_ids(&ents[i]);
+        let link = ids.join("|");
+        let id = ents[i].id.clone();
+        let known = state.links.contains_key(&id);
+        if state.links.get(&id) != Some(&link) {
+            for (k, sid) in ids.iter().enumerate() {
+                let Some(p) = point(&ents[i], k) else { continue };
+                let mut n = nodes.get(sid).copied().filter(|_| !sid.is_empty());
+                if let (Some(ni), false) = (n, known) {
+                    if pos(ents, &new_nodes, ni).distance(p) > TOL {
+                        n = None;
+                    }
+                }
+                let nid = match n {
+                    Some(_) => sid.clone(),
+                    None => match nearest(ents, &new_nodes, &nodes, p) {
+                        Some((nid, _)) => nid,
+                        None => {
+                            // a new node, with its id if that one is free (undo, old files)
+                            let nid = if !sid.is_empty() && !nodes.contains_key(sid) {
+                                sid.clone()
+                            } else {
+                                let v = format!("{next_id:X}");
+                                next_id += 1;
+                                v
+                            };
+                            let mut node: Entity = serde_json::from_value(serde_json::json!({"entity": "NODE", "id": nid, "layer": "Structure/Nodes", "pts": [p.x, p.y, p.z]})).unwrap();
+                            node.set_element(&ElementData::new("NODE").unwrap());
+                            nodes.insert(nid.clone(), n_ents + new_nodes.len());
+                            new_nodes.push(node);
+                            nid
+                        }
+                    },
+                };
+                if nid != *sid {
+                    set_node_id(&mut ents[i], k, &nid);
+                    changed.insert(i);
+                }
+            }
+            state.links.insert(id, node_ids(&ents[i]).join("|"));
+        } else {
+            for (k, sid) in ids.iter().enumerate() {
+                let Some(p) = point(&ents[i], k) else { continue };
+                let Some(&ni) = nodes.get(sid) else {
+                    // deleted: put back, with the same id
+                    let mut node: Entity = serde_json::from_value(serde_json::json!({"entity": "NODE", "id": sid, "layer": "Structure/Nodes", "pts": [p.x, p.y, p.z]})).unwrap();
+                    node.set_element(&ElementData::new("NODE").unwrap());
+                    nodes.insert(sid.clone(), n_ents + new_nodes.len());
+                    new_nodes.push(node);
+                    continue;
+                };
+                if moved.contains(sid) || target.contains_key(sid) {
+                    continue;
+                }
+                if pos(ents, &new_nodes, ni).distance(p) <= 1e-9 {
+                    continue;
+                }
+                target.insert(sid.clone(), p);
+            }
+        }
+    }
+    for (sid, p) in &target {
+        let ni = nodes[sid];
+        if ni < n_ents {
+            set_point(&mut ents[ni], 0, *p);
+            changed.insert(ni);
+        } else {
+            set_point(&mut new_nodes[ni - n_ents], 0, *p);
+        }
+    }
+    // 3) members go where their nodes are
+    for &i in &members {
+        let ids = node_ids(&ents[i]);
+        for (k, sid) in ids.iter().enumerate() {
+            let Some(&ni) = nodes.get(sid) else { continue };
+            let np = pos(ents, &new_nodes, ni);
+            if point(&ents[i], k).is_some_and(|p| p.distance(np) > 1e-12) {
+                set_point(&mut ents[i], k, np);
+                changed.insert(i);
+            }
+        }
+    }
+    // 4) what is noted for the next time
+    for (id, &i) in &nodes {
+        state.synced.insert(id.clone(), pos(ents, &new_nodes, i));
+    }
+    let alive: HashSet<&String> = ents.iter().map(|e| &e.id).chain(new_nodes.iter().map(|e| &e.id)).collect();
+    state.synced.retain(|k, _| alive.contains(k));
+    state.links.retain(|k, _| alive.contains(k));
+    let start = ents.len();
+    let added = new_nodes.len();
+    ents.extend(new_nodes);
+    d.sync = state;
+    let mut out: Vec<usize> = changed.into_iter().collect();
+    out.extend(start..start + added);
+    out.sort_unstable();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn files() -> Vec<PathBuf> {
+        let mut v = vec![];
+        if let Some(h) = std::env::var_os("HOME") {
+            v.push(PathBuf::from(h).join(".config/sumi-designer/base/base.designer-proj"));
+        }
+        v.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/hotel016-v48.designer-proj"));
+        v.into_iter().filter(|p| p.exists()).collect()
+    }
+
+    /// A file Gambas synced opens unchanged: no node made, no point moved.
+    #[test]
+    fn opening_changes_nothing() {
+        for f in files() {
+            let (p, _) = sumi_file::load(&f).unwrap();
+            let before = p.model().unwrap().entities.clone();
+            let d = Doc::from_project(p);
+            let after = d.entities();
+            assert_eq!(after.len(), before.len(), "{}", f.display());
+            for (a, b) in after.iter().zip(&before) {
+                assert!(a.pts.iter().zip(&b.pts).all(|(x, y)| (x - y).abs() < 1e-9), "{} moved in {}", a.id, f.display());
+                assert_eq!(node_ids(a), node_ids(b), "{} relinked", a.id);
+            }
+        }
+    }
+
+    /// A node moved takes its members along; a member moved takes its node.
+    #[test]
+    fn members_follow_nodes() {
+        let Some(f) = files().into_iter().next() else { return };
+        let (p, _) = sumi_file::load(&f).unwrap();
+        let mut d = Doc::from_project(p);
+        let ents = d.entities();
+        let (ci, col) = ents.iter().enumerate().find(|(_, e)| e.entity == "COLUMN").unwrap();
+        let nid = node_ids(col)[1].clone();
+        let ni = ents.iter().position(|e| e.id == nid).unwrap();
+        let _ = ci;
+        let users: Vec<usize> = ents.iter().enumerate().filter(|(_, e)| node_ids(e).contains(&nid)).map(|(i, _)| i).collect();
+        assert!(users.len() >= 2, "a column head shared with beams");
+        let old = point(&ents[ni], 0).unwrap();
+        let to = old + DVec3::new(0.3, 0.0, -0.2);
+        set_point(&mut d.entities_mut()[ni], 0, to);
+        d.rebuild_some(&[ni]);
+        for &u in &users {
+            let e = &d.entities()[u];
+            let k = node_ids(e).iter().position(|x| *x == nid).unwrap();
+            assert!(point(e, k).unwrap().distance(to) < 1e-9, "{} didn't follow", e.id);
+        }
+        // and back, by moving a member's end: the node follows
+        let u = users[0];
+        let k = node_ids(&d.entities()[u]).iter().position(|x| *x == nid).unwrap();
+        set_point(&mut d.entities_mut()[u], k, old);
+        d.rebuild_some(&[u]);
+        assert!(point(&d.entities()[ni], 0).unwrap().distance(old) < 1e-9);
+        for &u in &users {
+            let e = &d.entities()[u];
+            let k = node_ids(e).iter().position(|x| *x == nid).unwrap();
+            assert!(point(e, k).unwrap().distance(old) < 1e-9);
+        }
+    }
+}

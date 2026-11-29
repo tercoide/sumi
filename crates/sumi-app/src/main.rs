@@ -8,6 +8,7 @@ mod doc;
 mod icons;
 mod parts;
 mod render;
+mod structure;
 mod tools;
 
 use std::path::PathBuf;
