@@ -125,6 +125,9 @@ mod issues;
 
 #[path = "profiles.rs"]
 mod profiles;
+
+#[path = "terrain_tab.rs"]
+mod terrain_tab;
 pub use shell::ORANGE;
 
 impl App {

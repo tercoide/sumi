@@ -52,6 +52,10 @@ impl App {
                 self.profiles_tab(ui);
                 return true;
             }
+            "Terrain" => {
+                self.terrain_tab(ui);
+                return true;
+            }
             "Slabs" => {
                 self.slabs_tab(ui);
                 return true;

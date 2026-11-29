@@ -357,3 +357,48 @@ impl Doc {
     }
 }
 
+
+impl Doc {
+    /// The terrain's earthworks (`Terrain.Report`), None without a terrain.
+    pub fn earthworks(&self) -> Option<sumi_geom::terrain::Report> {
+        let m = self.project.models.get(self.model)?;
+        let ctx = sumi_geom::Ctx::with_entities(&self.project, &m.entities);
+        sumi_geom::terrain::report(&ctx, &m.entities, &self.items)
+    }
+}
+
+#[cfg(test)]
+mod earth_tests {
+    /// The base project's earthworks as Gambas saved them in its quantities.
+    #[test]
+    fn earthworks_as_gambas() {
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        if !f.exists() {
+            return;
+        }
+        let (p, _) = sumi_file::load(&f).unwrap();
+        let saved: std::collections::HashMap<String, f64> = p.quantities.as_ref().unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["group"] == "Earthworks")
+            .map(|r| (r["item"].as_str().unwrap().to_string(), r["qty"].as_f64().unwrap()))
+            .collect();
+        let d = super::Doc::from_project(p);
+        let r = d.earthworks().unwrap();
+        let got = [
+            ("Clearing of the site", r.work_area),
+            ("Levelling and setting out", r.footprint),
+            ("Cut to the platform", r.cut),
+            ("Fill to the platform", r.fill),
+            ("Footing pits", r.pits),
+            ("Backfill around footings", r.backfill),
+            ("Surplus earth to carry away", r.surplus),
+        ];
+        for (k, v) in got {
+            let g = saved.get(k).copied().unwrap_or(0.0);
+            println!("{k}: rust {v:.4} gambas {g:.4}");
+            assert!((v - g).abs() <= 0.02 * g.abs().max(1.0), "{k}: {v} vs {g}");
+        }
+    }
+}
