@@ -11,6 +11,7 @@ mod render;
 mod structure;
 mod floors;
 mod copies;
+mod route;
 mod tools;
 
 use std::path::PathBuf;

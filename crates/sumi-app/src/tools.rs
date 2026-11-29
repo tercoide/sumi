@@ -886,74 +886,25 @@ pub fn fixture(d: &mut Doc, level: usize, p: DVec3, kind: &str) -> Result<Vec<En
     Ok(vec![e])
 }
 
-/// Where a conduit leaves a box: on its wall's axis at its height, or in its slab's middle
-fn anchor_of(d: &Doc, b: &Entity) -> Option<(DVec3, Option<String>)> {
-    let p = DVec3::from(b.points().next()?);
-    let (host, side) = match b.element()? {
-        ElementData::ElecBox(x) => (x.host, x.side),
-        ElementData::PlumbFix(x) => (x.wall, x.side),
-        _ => return None,
-    };
-    let h = d.entities().iter().find(|e| e.id == host);
-    match h.and_then(|h| h.element().map(|x| (h, x))) {
-        Some((h, ElementData::Wall(_))) => {
-            let (o, u, l) = wall_frame(h)?;
-            let q = glam::DVec2::new(p.x - o.x, p.z - o.z);
-            let s = q.dot(u).clamp(0.0, l);
-            Some((DVec3::new(o.x + u.x * s, p.y, o.z + u.y * s), Some(host)))
-        }
-        Some((_, ElementData::Slab(s))) => {
-            let dy = if side == "top" { -s.thickness / 2.0 } else { s.thickness / 2.0 };
-            Some((DVec3::new(p.x, p.y + dy, p.z), None))
-        }
-        _ => Some((p, None)),
-    }
-}
-
-/// A conduit (or an HVAC line) from one box or unit to another (`Electrical.Route`, its basic way): straight along a
-/// wall they share at one height, else up its wall, across the slab above in its middle, and down to the other.
+/// A conduit (or an HVAC line) from one box or unit to another, routed as Gambas does (`Electrical.Route`): along a
+/// shared wall, else up, across the slab above and down (through the floor if an opening blocks a rise), and between
+/// storeys through the slab between them or a cable shaft.
 pub fn conduit(d: &mut Doc, a: usize, b: usize, system: &str, tube: &str, diameter: f64) -> Result<Vec<Entity>, String> {
     let (ea, eb) = (d.entities()[a].clone(), d.entities()[b].clone());
-    let (pa, wa) = anchor_of(d, &ea).ok_or("The start is not a box")?;
-    let (pb, wb) = anchor_of(d, &eb).ok_or("The end is not a box")?;
-    let path: Vec<DVec3> = if wa.is_some() && wa == wb && (pa.y - pb.y).abs() < 1e-6 {
-        vec![pa, pb]
-    } else {
-        let up = |q: DVec3| slab_over(d, q - DVec3::Y * 0.9).map(|(i, bottom)| {
-            let t = match d.entities()[i].element() {
-                Some(ElementData::Slab(s)) => s.thickness,
-                _ => 0.1,
-            };
-            bottom + t / 2.0
-        });
-        let ya = up(pa).or_else(|| up(pb)).ok_or("No slab above to cross: give the path by points")?;
-        let mut v = vec![pa];
-        if (ya - pa.y).abs() > 1e-6 {
-            v.push(DVec3::new(pa.x, ya, pa.z));
-        }
-        if DVec3::new(pa.x, 0.0, pa.z).distance(DVec3::new(pb.x, 0.0, pb.z)) > 1e-6 {
-            v.push(DVec3::new(pb.x, ya, pb.z));
-        }
-        if (ya - pb.y).abs() > 1e-6 {
-            v.push(pb);
-        }
-        v
+    let path = {
+        let r = crate::route::Router::new(&d.project, d.entities());
+        r.route(&ea, &eb, "auto")?
     };
-    let length: f64 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
-    let curves = path.windows(3).filter(|w| (w[1] - w[0]).normalize_or_zero().dot((w[2] - w[1]).normalize_or_zero()) < 5f64.to_radians().cos()).count() as i64;
-    let couplings = if tube == "corrugated" { 0 } else { ((length / 3.0).ceil() as i64 - 1).max(0) };
-    let data = sumi_file::data::ConduitData {
+    let mut data = sumi_file::data::ConduitData {
         tube: tube.into(),
         from_id: ea.id.clone(),
         to_id: eb.id.clone(),
         system: system.into(),
         diameter,
-        length: (length * 1e4).round() / 1e4,
-        curves,
-        connectors: 2,
-        couplings,
+        auto: 1,
         ..Default::default()
     };
+    crate::route::derive(&mut data, &path);
     let layer = match system {
         "refrigerant" | "condensate" | "heating" => "HVAC/Lines".to_string(),
         "power" | "" => "Electrical/Conduits".to_string(),
