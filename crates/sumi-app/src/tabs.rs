@@ -907,6 +907,12 @@ impl App {
 impl App {
     /// The Rooms tab (`fRooms`): the rooms, and what the chosen one holds (double click: see it in the model).
     pub(super) fn rooms_tab(&mut self, ui: &mut egui::Ui) {
+        if let Some(d) = &self.doc {
+            if self.loads.as_ref().is_none_or(|l| l.0 != d.revision) {
+                self.loads = Some((d.revision, std::rc::Rc::new(crate::loads::info(&d.project, d.entities()))));
+            }
+        }
+        let loads = self.loads.as_ref().map(|l| l.1.clone());
         let Some(d) = &self.doc else { return };
         let ents = d.entities();
         let index: std::collections::HashMap<&str, usize> = ents.iter().enumerate().map(|(i, e)| (e.id.as_str(), i)).collect();
@@ -936,6 +942,8 @@ impl App {
                     low.and_then(|l| d.levels.get(l)).map(|l| l.name.clone()).unwrap_or_default(),
                     copies.to_string(),
                     members.len().to_string(),
+                    loads.as_ref().and_then(|l| l.rooms.iter().find(|x| x.room == r.name)).map(|x| format!("{:.0}", x.power_with_copies)).unwrap_or_default(),
+                    loads.as_ref().and_then(|l| l.rooms.iter().find(|x| x.room == r.name)).map(|x| x.missing.len().to_string()).unwrap_or_default(),
                     holds,
                 ],
             ));
@@ -957,6 +965,13 @@ impl App {
             }
         }
         ui.label(RichText::new(t("The rooms: what each one holds.")).strong());
+        if let Some(l) = &loads {
+            let areas: Vec<String> = l.areas.iter().map(|(a, w)| format!("{}: {:.0} W", if a == "none" { t("no apartment").to_string() } else { a.clone() }, w)).collect();
+            ui.label(sumi_i18n::tf(
+                "Loads of the building: {0} W ({1} W in no room). {2}",
+                &[&format!("{:.0}", l.power), &format!("{:.0}", l.loose_power), &areas.join(", ")],
+            ));
+        }
         // the rooms: a click chooses one
         let mut pick = None;
         ui.allocate_ui(Vec2::new(ui.available_width(), (ui.available_height() * 0.45).max(120.0)), |ui| {
@@ -965,10 +980,10 @@ impl App {
                 .resizable(true)
                 .auto_shrink([false, false])
                 .sense(egui::Sense::click())
-                .columns(Column::initial(110.0).clip(true), 6)
+                .columns(Column::initial(100.0).clip(true), 8)
                 .column(Column::remainder())
                 .header(22.0, |mut h| {
-                    for c in ["Room", "Use", "Apartment", "Level", "Copies", "Entities", "Holds"] {
+                    for c in ["Room", "Use", "Apartment", "Level", "Copies", "Entities", "Loads W", "Lacks", "Holds"] {
                         h.col(|ui| {
                             ui.strong(t(c));
                         });
@@ -992,10 +1007,55 @@ impl App {
         if let Some(n) = pick {
             self.room_sel = Some(n);
         }
+        let mut place = false;
         if let Some(name) = chosen.clone() {
-            if ui.button(t("View from inside")).on_hover_text(t("The room seen from where you'd stand in it: drag to look around, the wheel or the arrows to walk, Esc to leave")).clicked() {
-                self.room_view(&name);
+            // its loads and what it lacks of its use's typical outlets (Loads.RoomInfo)
+            let info = self.doc.as_ref().and_then(|d| {
+                let (p, ents) = (&d.project, d.entities());
+                let index: std::collections::HashMap<&str, usize> = ents.iter().enumerate().map(|(i, e)| (e.id.as_str(), i)).collect();
+                let r = p.rooms.iter().find(|r| r.name == name)?;
+                let ms: Vec<&sumi_file::Entity> = r.members.iter().filter_map(|id| index.get(id.as_str()).map(|&i| &ents[i])).collect();
+                let power: f64 = ms.iter().filter(|e| crate::loads::is_load(e)).map(|e| crate::loads::power_of(e)).sum();
+                Some((power, crate::loads::missing_of(&ms, &r.usage)))
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(t("View from inside")).on_hover_text(t("The room seen from where you'd stand in it: drag to look around, the wheel or the arrows to walk, Esc to leave")).clicked() {
+                    self.room_view(&name);
+                }
+                if let Some((power, missing)) = &info {
+                    ui.separator();
+                    ui.label(sumi_i18n::tf("Loads: {0} W", &[&format!("{power:.0}")]));
+                    ui.separator();
+                    if missing.is_empty() {
+                        ui.label(t("It has the typical outlets of its use"));
+                    } else {
+                        let names: Vec<String> = missing.iter().map(|m| t(crate::loads::device_title(m)).to_string()).collect();
+                        ui.label(sumi_i18n::tf("It lacks: {0}", &[&names.join(", ")]));
+                        place = ui.button(t("Place typical outlets")).on_hover_text(t("Puts the outlets it lacks on its walls, on its side, where they fit (typical values: check them)")).clicked();
+                    }
+                }
+            });
+        }
+        if place {
+            if let (Some(name), Some(d)) = (chosen.clone(), self.doc.as_mut()) {
+                let (new, skipped) = crate::loads::place(d, &name);
+                let ids: Vec<String> = new.iter().map(|e| e.id.clone()).collect();
+                let n = new.len();
+                if n > 0 {
+                    crate::tools::append(d, &mut self.history, new);
+                    // the room holds them (LOADS place)
+                    if let Some(r) = d.project.rooms.iter_mut().find(|r| r.name == name) {
+                        r.members.extend(ids);
+                    }
+                    self.mark_all();
+                }
+                self.status = if skipped.is_empty() {
+                    sumi_i18n::tf("{0} outlets placed", &[&n.to_string()])
+                } else {
+                    sumi_i18n::tf("{0} outlets placed; {1}", &[&n.to_string(), &skipped.join("; ")])
+                };
             }
+            return;
         }
         ui.add_space(6.0);
         ui.label(RichText::new(tf_room(chosen.as_deref())).strong());

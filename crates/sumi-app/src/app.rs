@@ -89,6 +89,8 @@ pub struct App {
     pub(crate) issue_pin: Option<(DVec3, DVec3)>,
     /// What the installations lack, computed once per revision: (revision, plumbing, HVAC, electrical)
     pub(crate) checks: Option<(u64, Vec<String>, Vec<String>, Vec<(String, String, String)>)>,
+    /// The rooms' loads (`Loads.Info`), computed once per revision
+    pub(crate) loads: Option<(u64, std::rc::Rc<crate::loads::Info>)>,
     /// The Quantities tab's state
     qty_ui: quantities::QtyUi,
     /// The Wiring tab's state
@@ -178,6 +180,7 @@ impl App {
             profiles_ui: Default::default(),
             issue_pin: None,
             checks: None,
+            loads: None,
             qty_ui: Default::default(),
             wiring_ui: Default::default(),
             building_ui: Default::default(),
