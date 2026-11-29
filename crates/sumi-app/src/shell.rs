@@ -500,6 +500,10 @@ impl App {
     pub(super) fn models_row(&mut self, ui: &mut egui::Ui) {
         let Some(d) = &self.doc else { return };
         let model = d.project.models.get(d.model).map(|m| m.name.clone()).unwrap_or_else(|| "Model1".into());
+        // the other Models, to switch to (one at a time is drawn and edited)
+        let others: Vec<(usize, String)> = d.project.models.iter().enumerate().filter(|(k, m)| *k != d.model && !m.is_auxiliar).map(|(k, m)| (k, m.name.clone())).collect();
+        let mut switch: Option<usize> = None;
+        let mut add = false;
         let plans = d.plans.clone();
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -526,7 +530,14 @@ impl App {
                         self.scene_dirty = true;
                     }
                 }
-                ui.add_enabled(false, egui::Button::new("+").frame(false));
+                for (k, name) in &others {
+                    if ui.selectable_label(false, name).clicked() {
+                        switch = Some(*k);
+                    }
+                }
+                if ui.button("+").on_hover_text(t("New Model")).clicked() {
+                    add = true;
+                }
                 ui.label(t("Plans:"));
                 for (name, level) in plans {
                     if ui.selectable_label(self.view == View::Plan(level), name).clicked() {
@@ -535,6 +546,31 @@ impl App {
                 }
             });
         });
+        if add || switch.is_some() {
+            let Some(d) = &mut self.doc else { return };
+            if add {
+                // a new Model like the current one, empty (`sumi.AddModel`)
+                let n = d.project.models.len() + 1;
+                let mut m = d.project.models[d.model].clone();
+                m.entities.clear();
+                m.name = format!("Model{n}");
+                m.id = format!("{n}");
+                m.is_auxiliar = false;
+                d.project.models.push(m);
+                switch = Some(d.project.models.len() - 1);
+                d.dirty = true;
+            }
+            if let Some(k) = switch {
+                // the Undo goes by place in a Model's list: it starts again in another one
+                d.model = k;
+                d.rebuild_all();
+                self.history.clear();
+                self.selection.clear();
+                self.focus = None;
+                self.set_view(View::Model);
+                self.mark_all();
+            }
+        }
     }
 
     /// The right side: Props, Layer and Parts, and the help text under them (`txtHelp`).
