@@ -1112,9 +1112,10 @@ impl App {
         if changed {
             d.dirty = true;
         }
+        self.place_controls(ui, "Plumbing");
         let (fix, ducts, pipes) = plumb_tables(self);
         // the consumption below takes about 230 px
-        let h = ((ui.available_height() - 230.0 - 3.0 * 26.0) / 3.0).max(80.0);
+        let h = ((ui.available_height() - 230.0 - 3.0 * 26.0) / 3.0).max(70.0);
         let mut show = None;
         for (k, (title, table)) in [
             ("Fixtures and equipment. Double click one to see it in the model.", fix),
@@ -1288,6 +1289,7 @@ impl App {
             });
         };
         let mut start: Option<Tool> = None;
+        let mut connect = false;
         let pl = &mut self.place;
         ui.horizontal_wrapped(|ui| match name {
             "Electrical" => {
@@ -1344,6 +1346,26 @@ impl App {
                 if ui.button(t("Place fixture")).clicked() {
                     start = Some(Tool::Fixture);
                 }
+                ui.separator();
+                ui.label(t("Pipes"));
+                combo(ui, "psys", &mut pl.pipe_system, &crate::pipes::SYSTEMS, &|k| t(crate::pipes::system_title(k)).to_string());
+                let ds = crate::pipes::diameters(&pl.pipe_system);
+                if pl.pipe_diameter != 0.0 && !ds.contains(&pl.pipe_diameter) {
+                    pl.pipe_diameter = 0.0;
+                }
+                let shown = |v: f64| if v == 0.0 { t("Usual").to_string() } else { format!("{v:.0} mm") };
+                egui::ComboBox::from_id_salt("pdia").selected_text(shown(pl.pipe_diameter)).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut pl.pipe_diameter, 0.0, shown(0.0));
+                    for &v in ds {
+                        ui.selectable_value(&mut pl.pipe_diameter, v, shown(v));
+                    }
+                });
+                if ui.button(t("Draw pipe")).clicked() {
+                    start = Some(Tool::Pipe);
+                }
+                if ui.button(t("Connect all")).on_hover_text(t("Lays every pipe the installation still needs for the system chosen, in one undo step")).clicked() {
+                    connect = true;
+                }
             }
             _ => {
                 let kinds = ["split", "cassette", "ducted", "fancoil", "radiator", "manifold", "extractor", "grille", "diffuser", "condenser", "chiller", "heatboiler", "ahu"];
@@ -1380,6 +1402,25 @@ impl App {
         if let Some(tool) = start {
             self.start_in_plan(tool);
         }
+        if connect {
+            self.connect_plumbing();
+        }
+    }
+
+    /// Lays every pipe the installation still needs (Cmd `PIPES`), one undo step
+    pub(crate) fn connect_plumbing(&mut self) {
+        let Some(d) = &mut self.doc else { return };
+        let (new, skipped) = crate::tools::connect_plumbing(d);
+        let n = new.len();
+        if n > 0 {
+            crate::tools::append(d, &mut self.history, new);
+            self.mark_all();
+        }
+        self.status = if skipped.is_empty() {
+            sumi_i18n::tf("{0} pipes laid", &[&n.to_string()])
+        } else {
+            sumi_i18n::tf("{0} pipes laid; skipped: {1}", &[&n.to_string(), &skipped.join("; ")])
+        };
     }
 
     /// A tool started from a tab: the Models tab, the current level's plan

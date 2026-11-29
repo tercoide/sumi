@@ -936,6 +936,31 @@ impl App {
                     }
                 }
             }
+            Tool::Pipe => {
+                let Some(i) = tools::pipe_end_near(d, level, p) else {
+                    self.status = t("Click a fixture or a duct: a pipe goes from one to another").to_string();
+                    return;
+                };
+                match self.place.from.take() {
+                    None => {
+                        self.place.from = Some(i);
+                        self.tool_points = vec![p];
+                        self.status = tf("From {0}: now the fixture or duct where it ends", &[&d.entities()[i].id]);
+                        return;
+                    }
+                    Some(a) => {
+                        self.tool_points.clear();
+                        let pl = self.place.clone();
+                        match tools::pipe(d, a, i, &pl.pipe_system, pl.pipe_diameter) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                self.status = t(&e).to_string();
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
             Tool::Select => return,
         };
         if new.is_empty() {
@@ -2065,6 +2090,9 @@ pub struct Place {
     pub line_system: String,
     pub tube: String,
     pub diameter: f64,
+    /// What new pipes take (`Pipes.CurrSystem`); diameter 0 = the usual one
+    pub pipe_system: String,
+    pub pipe_diameter: f64,
     /// The conduit tool's first box
     pub from: Option<usize>,
 }
@@ -2078,6 +2106,8 @@ impl Default for Place {
             line_system: "power".into(),
             tube: "pvc".into(),
             diameter: 20.0,
+            pipe_system: "cold".into(),
+            pipe_diameter: 0.0,
             from: None,
         }
     }

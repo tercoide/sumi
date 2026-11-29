@@ -25,6 +25,8 @@ pub enum Tool {
     Fixture,
     /// A conduit or an HVAC line between two boxes or units
     Conduit,
+    /// A pipe between two fixtures or ducts
+    Pipe,
 }
 
 impl Tool {
@@ -40,6 +42,7 @@ impl Tool {
             Tool::Box => "Box",
             Tool::Fixture => "Fixture",
             Tool::Conduit => "Conduit",
+            Tool::Pipe => "Pipe",
         }
     }
 
@@ -59,6 +62,8 @@ impl Tool {
             (Tool::Fixture, _) => "Click by a wall, on the side it goes; away from walls it stands free (Esc ends)",
             (Tool::Conduit, 0) => "Click the box or unit it starts from",
             (Tool::Conduit, _) => "Click the box or unit it goes to (Esc ends)",
+            (Tool::Pipe, 0) => "Click the fixture or duct the pipe starts from",
+            (Tool::Pipe, _) => "Click the fixture or duct where it ends (Esc ends)",
             (Tool::Select, _) => "",
         }
     }
@@ -275,7 +280,7 @@ pub fn translate(d: &mut Doc, hist: &mut History, which: &[usize], delta: DVec3)
 
 // ------------------------------------------------------------------ new elements
 
-fn base_entity(gender: &str, layer: &str, id: String, pts: &[DVec3]) -> Entity {
+pub(crate) fn base_entity(gender: &str, layer: &str, id: String, pts: &[DVec3]) -> Entity {
     Entity {
         entity: gender.into(),
         id,
@@ -963,4 +968,63 @@ mod placing_tests {
         println!("{checked} checked");
         assert!(checked > 10 && bad.is_empty(), "\n{}", bad.join("\n"));
     }
+}
+
+/// The fixture (within 0.35 m in plan) or pipes duct (the click inside it) at p on a level (`cadPipe.EndNear`)
+pub fn pipe_end_near(d: &Doc, level: usize, p: DVec3) -> Option<usize> {
+    let lv = d.levels[level].elevation;
+    let next = d.levels.get(level + 1).map(|l| l.elevation).unwrap_or(f64::MAX);
+    let mut best: Option<(f64, usize)> = None;
+    for (i, e) in d.entities().iter().enumerate() {
+        let Some(q) = e.points().next().map(DVec3::from) else { continue };
+        match e.element() {
+            Some(ElementData::Duct(dd)) if !matches!(dd.usage.to_lowercase().as_str(), "cables" | "air") => {
+                if !crate::pipes::duct_at(e, lv) {
+                    continue;
+                }
+                let c = sumi_geom::holes::rect_corners(q.x, q.z, dd.width, dd.depth, dd.rotation);
+                let x = glam::DVec2::new(p.x, p.z);
+                let inside = (0..4).all(|k| (c[(k + 1) % 4] - c[k]).perp_dot(x - c[k]) >= -0.02) || (0..4).all(|k| (c[(k + 1) % 4] - c[k]).perp_dot(x - c[k]) <= 0.02);
+                if inside {
+                    return Some(i);
+                }
+            }
+            Some(ElementData::PlumbFix(_)) if !e.id.contains('~') && q.y >= lv - 0.6 && q.y < next - 0.01 => {
+                let f = glam::DVec2::new(q.x - p.x, q.z - p.z).length();
+                if f <= 0.35 && best.is_none_or(|b| f < b.0) {
+                    best = Some((f, i));
+                }
+            }
+            _ => {}
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// A pipe from one fixture or duct to another, routed as Gambas does (`Pipes.Route`); diameter 0 = the usual one
+pub fn pipe(d: &mut Doc, a: usize, b: usize, system: &str, diameter: f64) -> Result<Vec<Entity>, String> {
+    let (ea, eb) = (d.entities()[a].clone(), d.entities()[b].clone());
+    let id = d.new_id();
+    let pr = crate::pipes::PipeRouter::new(&d.project, d.entities());
+    Ok(vec![crate::pipes::new_pipe(&pr, &ea, &eb, system, diameter, id)?])
+}
+
+/// Every pipe the installation still needs (Cmd `PIPES`): the new pipes and what was skipped, with why
+pub fn connect_plumbing(d: &mut Doc) -> (Vec<Entity>, Vec<String>) {
+    let mut skipped = Vec::new();
+    let plan = {
+        let pr = crate::pipes::PipeRouter::new(&d.project, d.entities());
+        pr.plan(&mut skipped)
+    };
+    let ids: Vec<String> = plan.iter().map(|_| d.new_id()).collect();
+    let pr = crate::pipes::PipeRouter::new(&d.project, d.entities());
+    let mut new = Vec::new();
+    for (c, id) in plan.into_iter().zip(ids) {
+        let (Some(a), Some(b)) = (pr.end_of(&c.from), pr.end_of(&c.to)) else { continue };
+        match crate::pipes::new_pipe(&pr, a, b, &c.system, c.diameter, id) {
+            Ok(e) => new.push(e),
+            Err(why) => skipped.push(format!("{} {} {}: {why}", c.system, c.from, c.to)),
+        }
+    }
+    (new, skipped)
 }

@@ -20,9 +20,9 @@ pub const TUBE_LENGTH: f64 = 3.0;
 
 /// The model and what routing needs of it.
 pub struct Router<'a> {
-    p: &'a Project,
-    ents: &'a [Entity],
-    ctx: sumi_geom::Ctx<'a>,
+    pub(crate) p: &'a Project,
+    pub(crate) ents: &'a [Entity],
+    pub(crate) ctx: sumi_geom::Ctx<'a>,
     pieces: std::cell::RefCell<std::collections::HashMap<String, Vec<(f64, f64, f64)>>>,
 }
 
@@ -32,7 +32,7 @@ enum Host<'a> {
     Slab(&'a Entity, sumi_file::data::SlabData),
 }
 
-fn wall_frame(w: &Entity) -> Option<(DVec3, DVec2, f64)> {
+pub(crate) fn wall_frame(w: &Entity) -> Option<(DVec3, DVec2, f64)> {
     let p: Vec<DVec3> = w.points().map(DVec3::from).collect();
     if p.len() < 2 {
         return None;
@@ -43,7 +43,7 @@ fn wall_frame(w: &Entity) -> Option<(DVec3, DVec2, f64)> {
 }
 
 /// The point of a wall `along` from its start, `height` over its base, `n` toward side A (`WallPoint`)
-fn wall_point(w: &Entity, along: f64, height: f64, n: f64) -> DVec3 {
+pub(crate) fn wall_point(w: &Entity, along: f64, height: f64, n: f64) -> DVec3 {
     match wall_frame(w) {
         Some((o, u, _)) => DVec3::new(o.x + u.x * along - u.y * n, o.y + height, o.z + u.y * along + u.x * n),
         None => w.points().next().map(DVec3::from).unwrap_or_default(),
@@ -51,7 +51,7 @@ fn wall_point(w: &Entity, along: f64, height: f64, n: f64) -> DVec3 {
 }
 
 /// Whether x, z falls in a slab, in plan (`InSlab`)
-fn in_slab(s: &Entity, x: f64, z: f64) -> bool {
+pub(crate) fn in_slab(s: &Entity, x: f64, z: f64) -> bool {
     let q: Vec<DVec2> = s.points().take(4).map(|v| DVec2::new(v[0], v[2])).collect();
     if q.len() < 4 {
         return false;
@@ -62,7 +62,7 @@ fn in_slab(s: &Entity, x: f64, z: f64) -> bool {
 }
 
 /// The height of a slab's face at x, z: top, bottom or middle (`SlabY`)
-fn slab_y(s: &Entity, d: &sumi_file::data::SlabData, x: f64, z: f64, face: &str) -> f64 {
+pub(crate) fn slab_y(s: &Entity, d: &sumi_file::data::SlabData, x: f64, z: f64, face: &str) -> f64 {
     let q: Vec<DVec3> = s.points().take(4).map(DVec3::from).collect();
     let mut y = q[0].y;
     if q.len() >= 4 {
@@ -128,7 +128,7 @@ impl<'a> Router<'a> {
         Router { p, ents, ctx: sumi_geom::Ctx::with_entities(p, ents), pieces: Default::default() }
     }
 
-    fn by_id(&self, id: &str) -> Option<&'a Entity> {
+    pub(crate) fn by_id(&self, id: &str) -> Option<&'a Entity> {
         if id.is_empty() {
             return None;
         }
@@ -147,7 +147,7 @@ impl<'a> Router<'a> {
     }
 
     /// The wall's height at s from its start (`HeadAt`)
-    fn head_at(&self, w: &Entity, d: &WallData, s: f64) -> f64 {
+    pub(crate) fn head_at(&self, w: &Entity, d: &WallData, s: f64) -> f64 {
         self.pieces(w, d).iter().filter(|k| s >= k.0 - 0.02 && s <= k.1 + 0.02).map(|k| k.2).fold(0.0, f64::max)
     }
 

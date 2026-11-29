@@ -75,7 +75,8 @@ const API: &str = r#"# sumi-designer (Rust) assistant
 
 You help the user look at a building design in sumi-designer: a BIM modeler (structure, walls, floors, plumbing,
 electrical, low currents, HVAC). Meters, Y up, plans seen from above with +X to the right and -Z up. This version of the
-program can show things; it changes nothing in the design.
+program can show things, and lay pipes (connect_pipe, connect_plumbing: one undo step each); nothing else of the
+design changes.
 
 Answer ONLY with one JSON object, no other text:
 {"message": "what you tell the user, short", "steps": [{"tool": "...", "input": {...}}], "continue": false}
@@ -106,6 +107,13 @@ The design context (levels, rooms, parts, how many of each type, the view) comes
   kept as BCF issues. check runs the check again and says how many; list returns them (index, status, priority,
   title, storey, void in mm); open shows one where it is (its elements selected, the rest see-through, the eye on
   it). Use it for "where are the missing holes", "show me the next issue on Level 2".
+- connect_pipe: {"from": id, "to": id, "system": "cold" | "hot" | "drain", "diameter": mm}: one pipe between two
+  fixtures (PLUMBFIX) or ducts (DUCT). The program finds its path: inside the walls from a fixture to a duct of its
+  storey (hanging under the slab if there is no way through the walls), by the distribution at the top from the roof
+  tank, straight for the rest. Leave diameter out for the usual one. Returns the pipe, the way it went and its length.
+- connect_plumbing: {}: every pipe the plumbing still needs for the system chosen (drains and water of every fixture,
+  the tank, cistern and pump, heaters, the drains on the ground to the chambers and the outlet). Returns what it laid
+  and what it skipped, with the reasons.
 "#;
 
 fn tool_schemas() -> Value {
@@ -129,6 +137,12 @@ fn tool_schemas() -> Value {
         {"name": "look_from", "input_schema": {"type": "object", "properties": {"eye": {"type": "array", "items": {"type": "number"}}, "at": {"type": "array", "items": {"type": "number"}}}, "required": ["eye"]}},
         {"name": "show", "input_schema": {"type": "object", "properties": {"view": {"type": "string"}, "mode": {"type": "string"}}}},
         {"name": "find", "input_schema": {"type": "object", "properties": filters}},
+        {"name": "connect_pipe", "input_schema": {"type": "object", "properties": {
+            "from": {"type": "string"}, "to": {"type": "string"},
+            "system": {"type": "string", "enum": ["cold", "hot", "drain"]},
+            "diameter": {"type": "number"}
+        }, "required": ["from", "to"]}},
+        {"name": "connect_plumbing", "input_schema": {"type": "object", "properties": {}}},
         {"name": "issues", "input_schema": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["check", "list", "open"]},
             "index": {"type": "integer"},
@@ -383,6 +397,42 @@ impl App {
                 let d = self.doc.as_ref().unwrap();
                 let names: Vec<&str> = ids.iter().take(200).filter_map(|&i| d.entities().get(i).map(|e| e.id.as_str())).collect();
                 json!({"count": ids.len(), "ids": names}).to_string()
+            }
+            "connect_pipe" => {
+                let Some(d) = &mut self.doc else { return "no design open".into() };
+                let idx = |id: &str| d.entities().iter().position(|e| e.id == id);
+                let (Some(a), Some(b)) = (idx(input["from"].as_str().unwrap_or("")), idx(input["to"].as_str().unwrap_or(""))) else {
+                    return "from and to must be ids of fixtures or ducts".into();
+                };
+                let system = input["system"].as_str().unwrap_or("cold");
+                match crate::tools::pipe(d, a, b, system, input["diameter"].as_f64().unwrap_or(0.0)) {
+                    Ok(new) => {
+                        let info = match new[0].element() {
+                            Some(ElementData::Pipe(c)) => json!({"id": new[0].id, "way": c.way, "length": c.length, "elbows": c.elbows, "diameter": c.diameter, "problem": c.problem}),
+                            _ => json!({}),
+                        };
+                        crate::tools::append(d, &mut self.history, new);
+                        self.mark_all();
+                        info.to_string()
+                    }
+                    Err(why) => json!({"error": why}).to_string(),
+                }
+            }
+            "connect_plumbing" => {
+                let Some(d) = &mut self.doc else { return "no design open".into() };
+                let (new, skipped) = crate::tools::connect_plumbing(d);
+                let laid: Vec<Value> = new
+                    .iter()
+                    .filter_map(|e| match e.element() {
+                        Some(ElementData::Pipe(c)) => Some(json!({"id": e.id, "system": c.system, "from": c.from_id, "to": c.to_id, "way": c.way, "length": c.length})),
+                        _ => None,
+                    })
+                    .collect();
+                if !new.is_empty() {
+                    crate::tools::append(d, &mut self.history, new);
+                    self.mark_all();
+                }
+                json!({"laid": laid, "skipped": skipped}).to_string()
             }
             "issues" => match input["action"].as_str().unwrap_or("list") {
                 "check" => self.check_issues(),

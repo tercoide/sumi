@@ -38,6 +38,8 @@ pub struct Doc {
     pub sync: crate::structure::SyncState,
     /// Goes up at every rebuild: what is computed from the design (the bill) is kept for one revision
     pub revision: u64,
+    /// What each automatic pipe's path was found with (`Pipes.$cSign`, not saved)
+    pub pipe_signs: std::collections::HashMap<String, String>,
 }
 
 impl Doc {
@@ -120,6 +122,7 @@ impl Doc {
             texture_ids: Default::default(),
             sync: Default::default(),
             revision: 0,
+            pipe_signs: Default::default(),
         };
         d.rebuild_all();
         d
@@ -173,6 +176,7 @@ impl Doc {
         self.revision += 1;
         crate::copies::sync(self);
         crate::structure::sync(self);
+        crate::pipes::sync(self);
         let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
         let ents = &self.project.models[self.model].entities;
         self.items = ents
@@ -198,7 +202,8 @@ impl Doc {
         self.revision += 1;
         // the members and nodes that followed what changed
         let followed = crate::structure::sync(self);
-        let which: Vec<usize> = which.iter().copied().chain(followed).collect();
+        let piped = crate::pipes::sync(self);
+        let which: Vec<usize> = which.iter().copied().chain(followed).chain(piped).collect();
         let which = &which[..];
         let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
         let ents = &self.project.models[self.model].entities;

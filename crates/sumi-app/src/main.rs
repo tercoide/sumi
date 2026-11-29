@@ -12,6 +12,7 @@ mod structure;
 mod floors;
 mod copies;
 mod route;
+mod pipes;
 mod tools;
 
 use std::path::PathBuf;
