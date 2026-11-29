@@ -71,6 +71,7 @@ pub const LIST: &[(&str, &str)] = &[
     ("ANGLE", "The angle at the vertex of three points, or between the faces of two ids nearest the points at; changes nothing"),
     ("AREA", "The surface of each id (or the face nearest its point in at), and the total; changes nothing"),
     ("VIEW", "A view of anything: ids and filters (types, levels, rooms, parts, where), ghost, title, mode; close"),
+    ("ARRAYPATH", "Copies ids along path (an id: line, polyline, circle, arc): n items, distance apart (default spread over it), base, align"),
     ("LIST", "These commands"),
 ];
 
@@ -151,7 +152,7 @@ impl App {
             "WALLTYPE" | "CORETYPE" | "FLOORTYPE" | "OPENINGTYPE" | "OPENING" | "SECTION" | "MATERIAL" | "COAT" | "FINISH" | "DESTINATION" | "LEVEL" | "FLOOR" | "WIRING" | "CIRCUIT" => {
                 self.cmd_table(&name, args).unwrap_or_else(|| fail("?"))
             }
-            "ARRAY" | "ARRAYPOLAR" => self.cmd_array(&name, args),
+            "ARRAY" | "ARRAYPOLAR" | "ARRAYPATH" => self.cmd_array(&name, args),
             "STRETCH" => self.cmd_stretch(args),
             "VIEW" => {
                 let out = self.ai_run("special_view", args);
@@ -987,7 +988,12 @@ impl App {
 
     /// `ARRAY`, `ARRAYPOLAR` (`EntityArray`): the original is the first item; the copies in one undo step
     fn cmd_array(&mut self, name: &str, args: &Value) -> Value {
-        let ids = ids_of(args);
+        let mut ids = ids_of(args);
+        if ids.is_empty() {
+            if let Some(d) = &self.doc {
+                ids = self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect();
+            }
+        }
         if ids.is_empty() {
             return fail(format!("{name} needs ids"));
         }
@@ -1008,6 +1014,33 @@ impl App {
                     }
                 }
             }
+        } else if name == "ARRAYPATH" {
+            let d = self.doc.as_ref().unwrap();
+            let Some(pid) = args["path"].as_str().map(String::from).or_else(|| args["path"].as_f64().map(|f| format!("{f}"))) else {
+                return fail("ARRAYPATH needs path: the id of a line, polyline or spline");
+            };
+            let Some(pe) = d.entities().iter().find(|e| e.id == pid) else { return fail(format!("No entity {pid}")) };
+            ids.retain(|i| *i != pid);
+            if ids.is_empty() {
+                return fail("ARRAYPATH has nothing to copy besides the path");
+            }
+            let (path, closed) = match sumi_geom::sweep::profile_points(pe) {
+                Ok(p) => p,
+                Err(why) => return fail(why),
+            };
+            let n = args["n"].as_u64().unwrap_or(0) as usize;
+            if n < 2 {
+                return fail("n must be an integer >= 2");
+            }
+            let dist = args["distance"].as_f64().unwrap_or(0.0);
+            if dist < 0.0 {
+                return fail("ARRAYPATH needs distance > 0 (or none: spread over the path)");
+            }
+            let base = vec3(&args["base"]).unwrap_or(path[0]);
+            match path_matrices(&path, closed, n, dist, base, args["align"].as_bool().unwrap_or(false), self.plane.normal()) {
+                Ok(m) => mats = m,
+                Err(why) => return fail(why),
+            }
         } else {
             let n = args["n"].as_u64().unwrap_or(0) as usize;
             if n < 2 {
@@ -1025,10 +1058,11 @@ impl App {
                 mats.push(if rotate {
                     DMat4::from_translation(c) * r * DMat4::from_translation(-c)
                 } else {
-                    // each copy only moves as the selection's center turns
+                    // each copy only moves as the selection's center (its box's) turns
                     let d = self.doc.as_ref().unwrap();
                     let pts: Vec<DVec3> = d.entities().iter().filter(|e| ids.contains(&e.id)).flat_map(|e| e.points().map(DVec3::from)).collect();
-                    let mid = pts.iter().fold(DVec3::ZERO, |a, p| a + *p) / pts.len().max(1) as f64;
+                    let (lo, hi) = pts.iter().fold((DVec3::MAX, DVec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+                    let mid = if pts.is_empty() { DVec3::ZERO } else { (lo + hi) / 2.0 };
                     let moved = (DMat4::from_translation(c) * r * DMat4::from_translation(-c)).transform_point3(mid);
                     DMat4::from_translation(moved - mid)
                 });
@@ -1137,6 +1171,59 @@ mod typed_tests {
         assert!(r["error"].as_str().unwrap().starts_with("Usage: CIRCLE x,y radius"), "{r}");
         assert!(super::super::typed::handles("PLANE XY") && !super::super::typed::handles("LINE"));
     }
+}
+
+/// The copies along a path (`EntityArray.Path`): the base goes to each point, `dist` apart (0: spread over it),
+/// turned as the path's direction does with `align`
+fn path_matrices(path: &[DVec3], closed: bool, n: usize, dist: f64, base: DVec3, align: bool, plane: DVec3) -> Result<Vec<DMat4>, String> {
+    let len: f64 = path.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>() + if closed { path[path.len() - 1].distance(path[0]) } else { 0.0 };
+    if len <= 0.0 {
+        return Err("The path has no length".into());
+    }
+    let dist = if dist <= 0.0 { len / if closed { n } else { n - 1 } as f64 } else { dist };
+    if !closed && (n - 1) as f64 * dist > len * (1.0 + 1e-9) {
+        return Err(format!("{n} items at {dist:.3} do not fit on the path ({len:.3} long)"));
+    }
+    let point_at = |mut s: f64| -> (DVec3, DVec3) {
+        let m = if closed { path.len() } else { path.len() - 1 };
+        for i in 0..m {
+            let (a, b) = (path[i], path[(i + 1) % path.len()]);
+            let seg = a.distance(b);
+            if s < seg || i == m - 1 {
+                let t = (s.clamp(0.0, seg)) / seg;
+                return (a + (b - a) * t, (b - a).normalize_or_zero());
+            }
+            s -= seg;
+        }
+        (path[0], DVec3::X)
+    };
+    let (_, t0) = point_at(0.0);
+    let mut out = Vec::new();
+    for k in 1..n {
+        let mut s = k as f64 * dist;
+        if closed {
+            s -= (s / len).floor() * len;
+        }
+        let (p, t) = point_at(s.min(len));
+        let mut m = DMat4::from_translation(p);
+        if align {
+            let c = t0.cross(t);
+            let (sn, cs) = (c.length(), t0.dot(t));
+            let (axis, ang) = if sn > 1e-9 {
+                (c / sn, sn.atan2(cs))
+            } else if cs > 0.0 {
+                (DVec3::Y, 0.0)
+            } else {
+                let a = t0.cross(plane.cross(t0)).try_normalize().or_else(|| t0.cross(DVec3::Y).try_normalize()).unwrap_or(DVec3::X);
+                (a, std::f64::consts::PI)
+            };
+            if ang != 0.0 {
+                m *= DMat4::from_axis_angle(axis, ang);
+            }
+        }
+        out.push(m * DMat4::from_translation(-base));
+    }
+    Ok(out)
 }
 
 /// Why a new or changed element can't be so (part of each class's `Prepare` and `SetProblem`)
@@ -1340,6 +1427,31 @@ mod tests {
                 let Some(sumi_file::data::ElementData::Conduit(c)) = e.element() else { panic!() };
                 assert_eq!((c.auto, c.system.as_str(), c.diameter, c.curves), (auto, sys, 20.0, curves), "{args}");
                 assert!((c.length - len).abs() < 0.005, "{args}: {}", c.length);
+            }
+        }
+        // ARRAYPATH (aligned, or spaced from a base) and a non-turning ARRAYPOLAR, as Gambas
+        {
+            let r = app.cmd("ADD", &json!({"entities": [{"entity": "LINE", "pts": [60,0,0, 60.5,0,0.2]}, {"entity": "POLYLINE", "pts": [60,0,0, 66,0,0, 66,0,5]}]}));
+            let (l, path) = (r["created"][0].clone(), r["created"][1].clone());
+            let mut got = Vec::new();
+            for (c, a) in [
+                ("ARRAYPATH", json!({"ids": [l], "path": path, "n": 4, "align": true})),
+                ("ARRAYPATH", json!({"ids": [l], "path": path, "n": 3, "distance": 2.5, "base": [60.25,0,0.1]})),
+                ("ARRAYPOLAR", json!({"ids": [l], "n": 3, "base": [58,0,0], "rotate": false})),
+            ] {
+                let r = app.cmd(c, &a);
+                for id in r["created"].as_array().unwrap() {
+                    got.push(app.doc_ref().entities().iter().find(|e| json!(e.id) == *id).unwrap().pts.clone());
+                }
+            }
+            let want = [
+                [63.666667, 0.0, 0.0, 64.166667, 0.0, 0.2], [66.0, 0.0, 1.333333, 65.8, 0.0, 1.833333], [66.0, 0.0, 5.0, 65.8, 0.0, 5.5],
+                [62.25, 0.0, -0.1, 62.75, 0.0, 0.1], [64.75, 0.0, -0.1, 65.25, 0.0, 0.1],
+                [56.711603, 0.0, -2.098557, 57.211603, 0.0, -1.898557], [56.538397, 0.0, 1.798557, 57.038397, 0.0, 1.998557],
+            ];
+            assert_eq!(got.len(), want.len());
+            for (g, w) in got.iter().zip(want) {
+                assert!(g.iter().zip(w).all(|(a, b)| (a - b).abs() < 1e-5), "{g:?} / {w:?}");
             }
         }
         // drawing entities' values by name, through their typed data
