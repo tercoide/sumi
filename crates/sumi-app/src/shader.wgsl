@@ -8,6 +8,10 @@ struct U {
     clip: vec4<f32>,
     // rgb mixed in by a: selection and hover
     tint: vec4<f32>,
+    // xyz the eye, w the light it carries (inside views)
+    eye: vec4<f32>,
+    // x the haze's density
+    look: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -85,11 +89,28 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
         c = textured;
     }
     if (u.clip.z < 0.5) {
-        // winding isn't reliable: light both sides (as Gambas' shaders do)
-        let n = normalize(i.n + vec3<f32>(0.0, 1e-6, 0.0));
-        let d = abs(dot(n, u.light.xyz));
-        let sky = 0.5 + 0.5 * abs(n.y);
-        c = c * (0.30 + 0.18 * sky + 0.55 * d);
+        // winding isn't reliable: the normal turned toward the eye (as Gambas' shaders do)
+        var n = normalize(i.n + vec3<f32>(0.0, 1e-6, 0.0));
+        let to_eye = u.eye.xyz - i.w;
+        let dist = length(to_eye);
+        let v = to_eye / max(dist, 1e-4);
+        if (dot(n, v) < 0.0) {
+            n = -n;
+        }
+        // the sun, fixed in the world (from the north-west, ~50 degrees up)
+        let sun = max(dot(n, u.light.xyz), 0.0);
+        // the sky and the ground: bluish from above, warm from below
+        let hemi = mix(vec3<f32>(0.30, 0.27, 0.24), vec3<f32>(0.58, 0.64, 0.74), n.y * 0.5 + 0.5);
+        // a weaker, cooler fill from the other side (south-east, low): faces in the shade still read as planes
+        let fill = max(dot(n, normalize(vec3<f32>(0.55, 0.3, 0.78))), 0.0);
+        // a soft light from the eye, so rooms seen from inside aren't dark
+        let head = max(dot(n, v), 0.0) * u.eye.w;
+        var lit = c * (hemi * 0.7 + vec3<f32>(1.0, 0.95, 0.86) * sun * 1.0 + vec3<f32>(0.55, 0.62, 0.75) * fill * 0.5 + vec3<f32>(head * 0.55));
+        // filmic (ACES fitted): bright faces keep their colour instead of burning white
+        lit = clamp((lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+        // the haze of distance on big projects
+        let haze = 1.0 - exp(-dist * u.look.x);
+        c = mix(lit, vec3<f32>(0.0, 0.0, 0.0), haze * 0.6);
     }
     c = mix(c, pow(u.tint.rgb, vec3<f32>(2.2)), u.tint.a);
     return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), u.clip.w);

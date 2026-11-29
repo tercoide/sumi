@@ -1122,16 +1122,26 @@ impl App {
             self.upload_textures(rs);
             self.upload(rs);
             let clip = self.clip();
+            // the sun fixed in the world, from the north-west (-X, -Z) at ~50 degrees (fModels.SunDirection)
             let light = {
-                let v = DVec3::new(-0.45, 0.8, 0.35).normalize();
+                let v = DVec3::new(-0.455, 0.766, -0.455).normalize();
                 [v.x as f32, v.y as f32, v.z as f32]
             };
+            // the eye, the light it carries inside, the haze by the model's size
+            let (eye, headlight) = match (&self.walk, self.view) {
+                (Some((w, _)), View::Model) => (w.eye, 0.5f32),
+                (_, View::Model) => (self.orbit.eye(), 0.12),
+                _ => (DVec3::new(0.0, 1e4, 0.0), 0.0),
+            };
+            let extent = self.doc.as_ref().and_then(|d| d.bounds(|i| !i.is_2d)).map(|(lo, hi)| (hi - lo).length()).unwrap_or(50.0).max(10.0);
+            let haze = if plan { 0.0 } else { (0.6 / (extent * 3.0)) as f32 };
+            let eye_f = [eye.x as f32, eye.y as f32, eye.z as f32];
             let vp = camera::to_f32(self.vp);
             let c = (clip.0 as f32, clip.1 as f32);
             let mode = if plan { Mode::Shaded } else { self.mode };
             let alpha = if mode == Mode::XRay { 0.22 } else { 1.0 };
             let tx = mode == Mode::Textured;
-            let scene_u = Uniforms::new(vp, light, c, plan, [0.0; 4], alpha).with_textures(tx);
+            let scene_u = Uniforms::new(vp, light, c, plan, [0.0; 4], alpha).with_textures(tx).with_eye(eye_f, headlight, haze);
             let scene_u = match mode {
                 Mode::Hidden => scene_u.with_lines(Some(BACKGROUND)),
                 Mode::Wireframe => scene_u.with_lines(None),
@@ -1139,10 +1149,10 @@ impl App {
             };
             let u = [
                 scene_u,
-                Uniforms::new(vp, light, c, plan, SELECT_TINT, 1.0).with_textures(tx),
-                Uniforms::new(vp, light, c, plan, HOVER_TINT, 1.0).with_textures(tx),
+                Uniforms::new(vp, light, c, plan, SELECT_TINT, 1.0).with_textures(tx).with_eye(eye_f, headlight, haze),
+                Uniforms::new(vp, light, c, plan, HOVER_TINT, 1.0).with_textures(tx).with_eye(eye_f, headlight, haze),
                 // the see-through rest: pale faces, edges half faded
-                Uniforms::new(vp, light, c, plan, [0.55, 0.6, 0.68, 0.4], 0.055),
+                Uniforms::new(vp, light, c, plan, [0.55, 0.6, 0.68, 0.4], 0.055).with_eye(eye_f, headlight, haze),
             ];
             if let Some(r) = &mut self.renderer {
                 r.draw(rs, mode, size, BACKGROUND, u, true);

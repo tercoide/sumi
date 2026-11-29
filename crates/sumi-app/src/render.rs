@@ -55,9 +55,20 @@ pub struct Uniforms {
     pub light: [f32; 4],
     pub clip: [f32; 4],
     pub tint: [f32; 4],
+    /// The eye (xyz) and how much light it carries (w: the inside views)
+    pub eye: [f32; 4],
+    /// x: the haze's density (per meter), yzw: unused
+    pub look: [f32; 4],
 }
 
 impl Uniforms {
+    /// Where the eye is, the light it carries (0 outside, about 0.5 inside) and the haze (0: none).
+    pub fn with_eye(mut self, eye: [f32; 3], headlight: f32, haze: f32) -> Self {
+        self.eye = [eye[0], eye[1], eye[2], headlight];
+        self.look[0] = haze;
+        self
+    }
+
     /// Draws the textured faces with their textures.
     pub fn with_textures(mut self, on: bool) -> Self {
         self.light[3] = if on { 1.0 } else { 0.0 };
@@ -91,6 +102,8 @@ impl Uniforms {
             // textures: set by `with_textures`
             clip: [clip.0, clip.1, if unlit { 1.0 } else { 0.0 }, alpha],
             tint,
+            eye: [0.0, 0.0, 0.0, 0.0],
+            look: [0.0; 4],
         }
     }
 }
