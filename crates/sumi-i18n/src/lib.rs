@@ -765,6 +765,11 @@ static ES: &[(&str, &str)] = &[
     ("{0} {1} has no {2} yet", "{0} {1} todavía no tiene {2}"),
     ("{0} {1}: its outdoor unit is gone ({2})", "{0} {1}: su equipo exterior ya no está ({2})"),
     ("{0}: {1} device(s) don't reach the {2} by conduits", "{0}: {1} dispositivo(s) no llegan por caños a {2}"),
+    ("Click the first point to measure", "Haga clic en el primer punto a medir"),
+    ("Click the second point", "Haga clic en el segundo punto"),
+    ("Click where the dimension line goes", "Haga clic donde va la línea de cota"),
+    ("Type the text in the command line, then click where it goes", "Escriba el texto en la línea de comandos y haga clic donde va"),
+    ("Text", "Texto"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),

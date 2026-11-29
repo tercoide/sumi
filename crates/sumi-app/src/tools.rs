@@ -57,6 +57,10 @@ pub enum Kind {
     Arc,
     Spline,
     Polygon,
+    DimHorizontal,
+    DimVertical,
+    DimAligned,
+    Text,
 }
 
 impl Kind {
@@ -67,6 +71,8 @@ impl Kind {
             Kind::ShearWall | Kind::Lift | Kind::Stair | Kind::Line | Kind::Rectangle | Kind::Circle | Kind::Copy | Kind::Rotate | Kind::Mirror => 2,
             Kind::Scale | Kind::Protractor | Kind::Arc => 3,
             Kind::Polygon => 2,
+            Kind::DimHorizontal | Kind::DimVertical | Kind::DimAligned => 3,
+            Kind::Text => 1,
             Kind::AirDuct | Kind::Polyline | Kind::Ruler | Kind::Area | Kind::Spline => 0,
         }
     }
@@ -110,6 +116,10 @@ impl Tool {
                 Kind::Arc => "Arc 3 point",
                 Kind::Spline => "Spline",
                 Kind::Polygon => "Polygon",
+                Kind::DimHorizontal => "Horizontal dimension",
+                Kind::DimVertical => "Vertical dimension",
+                Kind::DimAligned => "Aligned dimension",
+                Kind::Text => "3D text",
             },
         }
     }
@@ -173,6 +183,10 @@ impl Tool {
                 (Kind::Spline, _) => "Click its points, Enter to end",
                 (Kind::Polygon, 0) => "Click the center",
                 (Kind::Polygon, _) => "Click a corner (six sides)",
+                (Kind::DimHorizontal | Kind::DimVertical | Kind::DimAligned, 0) => "Click the first point to measure",
+                (Kind::DimHorizontal | Kind::DimVertical | Kind::DimAligned, 1) => "Click the second point",
+                (Kind::DimHorizontal | Kind::DimVertical | Kind::DimAligned, _) => "Click where the dimension line goes",
+                (Kind::Text, _) => "Type the text in the command line, then click where it goes",
             },
         }
     }

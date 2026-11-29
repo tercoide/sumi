@@ -1580,6 +1580,26 @@ impl App {
                     );
                 }
             }
+            // texts and dimensions' values, at their size
+            for it in &d.items {
+                if !self.shown(it) || !(it.gender == "TEXT" || it.gender.starts_with("DIMENSION")) {
+                    continue;
+                }
+                let Some(e) = d.entities().get(it.entity) else { continue };
+                let q: Vec<DVec3> = e.points().map(DVec3::from).collect();
+                let (at, text, h) = if it.gender == "TEXT" {
+                    let Some(&p) = q.first() else { continue };
+                    let h = e.fparam(0);
+                    (p, e.sparam(0).to_string(), if h > 0.0 { h } else { 0.3 })
+                } else {
+                    let Some((a, b, _, mid)) = sumi_geom::elements::dimension(e, &q) else { continue };
+                    (mid, format!("{:.2}", sumi_geom::elements::dim_value(e, a, b)), 0.18)
+                };
+                let (Some(p), Some(p2)) = (self.to_screen(at), self.to_screen(at + DVec3::X * h)) else { continue };
+                let px = (p2 - p).length().clamp(6.0, 200.0);
+                let anchor = if it.gender == "TEXT" { egui::Align2::LEFT_BOTTOM } else { egui::Align2::CENTER_BOTTOM };
+                painter.text(p, anchor, text, egui::FontId::proportional(px), egui::Color32::from_rgb(240, 200, 120));
+            }
             if let Some(o) = self.to_screen(DVec3::ZERO) {
                 let s = egui::Stroke::new(1.0, egui::Color32::from_rgb(200, 60, 60));
                 painter.line_segment([o - egui::vec2(8.0, 0.0), o + egui::vec2(8.0, 0.0)], s);

@@ -198,6 +198,35 @@ impl App {
                 }).collect();
                 self.cmd("ADD", &json!({"entity": {"entity": "POLYLINE", "pts": flat(&q), "iparam": [1]}}))
             }
+            Kind::DimHorizontal | Kind::DimVertical | Kind::DimAligned => {
+                // Gambas' layout: P[3], P[4] the measured points, P[0] on the dimension line, P[1] the text's center
+                let (a, b, p) = (pts[0], pts[1], pts[2]);
+                let (g, rot) = match k {
+                    Kind::DimHorizontal => ("DIMENSION_LINEAR", 0.0),
+                    Kind::DimVertical => ("DIMENSION_LINEAR", 90.0),
+                    _ => ("DIMENSION_ALIGNED", 0.0),
+                };
+                let u = match k {
+                    Kind::DimHorizontal => DVec3::X,
+                    Kind::DimVertical => DVec3::NEG_Z,
+                    _ => DVec3::new(b.x - a.x, 0.0, b.z - a.z).normalize_or(DVec3::X),
+                };
+                let (a2, b2) = (p + u * (a - p).dot(u), p + u * (b - p).dot(u));
+                let mid = (a2 + b2) / 2.0;
+                let mut q = vec![DVec3::ZERO; 8];
+                q[0] = b2;
+                q[1] = mid;
+                q[3] = a;
+                q[4] = b;
+                let dim = json!({"mode": 0, "regen": -1, "arcend": 0, "measure": 0, "oblique": 0, "arcstart": 0, "horizdir": 0, "jogangle": 0, "rotation": rot,
+                    "usertext": false, "ordinatex": false, "attachpoint": 5, "leaderlength": 0, "textoverride": null, "textrotation": 0});
+                self.cmd("ADD", &json!({"entity": {"entity": g, "pts": flat(&q), "dimstyle": "standard", "dimver": 3, "dim": dim}}))
+            }
+            Kind::Text => {
+                let text = std::mem::take(&mut self.command_line);
+                let text = if text.trim().is_empty() { t("Text").to_string() } else { text.trim().to_string() };
+                self.cmd("ADD", &json!({"entity": {"entity": "TEXT", "pts": flat(&pts[..1]), "fparam": [0.3, 0, 0, 1, 0, 0, 0, 1], "sparam": [text, ""]}}))
+            }
             Kind::Area => {
                 if pts.len() < 3 {
                     return;
@@ -290,11 +319,48 @@ mod tests {
         assert_eq!(count(&app, "POLYLINE"), n + 1);
         click(&mut app, Kind::Spline, &[[0.0, 0.0, 50.0], [1.0, 0.0, 51.0], [2.0, 0.0, 50.0]]);
         assert_eq!(count(&app, "SPLINE"), 1);
+        // an aligned dimension measures its two points; a horizontal one only along X; a text takes the command line
+        click(&mut app, Kind::DimAligned, &[[0.0, 0.0, 60.0], [3.0, 0.0, 64.0], [0.0, 0.0, 62.0]]);
+        let dm = app.doc_ref().entities().iter().rfind(|e| e.entity == "DIMENSION_ALIGNED").expect("a dimension");
+        let q: Vec<DVec3> = dm.points().map(DVec3::from).collect();
+        let (a, b, _, _) = sumi_geom::elements::dimension(dm, &q).unwrap();
+        assert!((sumi_geom::elements::dim_value(dm, a, b) - 5.0).abs() < 1e-9);
+        click(&mut app, Kind::DimHorizontal, &[[0.0, 0.0, 70.0], [3.0, 0.0, 74.0], [0.0, 0.0, 72.0]]);
+        let dm = app.doc_ref().entities().iter().rfind(|e| e.entity == "DIMENSION_LINEAR").expect("a dimension");
+        let q: Vec<DVec3> = dm.points().map(DVec3::from).collect();
+        let (a, b, _, _) = sumi_geom::elements::dimension(dm, &q).unwrap();
+        assert!((sumi_geom::elements::dim_value(dm, a, b) - 3.0).abs() < 1e-9);
+        app.command_line = "Hola".into();
+        click(&mut app, Kind::Text, &[[0.0, 0.0, 80.0]]);
+        assert_eq!(app.doc_ref().entities().iter().rfind(|e| e.entity == "TEXT").unwrap().sparam(0), "Hola");
         // copy and mirror the line
         let line = app.doc_ref().entities().iter().position(|e| e.entity == "LINE").unwrap();
         app.selection = vec![line];
         let n = count(&app, "LINE");
         click(&mut app, Kind::Copy, &[[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
         assert_eq!(count(&app, "LINE"), n + 1);
+    }
+}
+
+#[cfg(test)]
+mod dim_file {
+    use super::*;
+
+    /// Writes target/gambas-check/dim-rust.designer-proj (a dimension and a text) for Gambas to open
+    #[test]
+    #[ignore]
+    fn write_dim_file() {
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let (p, _) = sumi_file::load(&f).unwrap();
+        let mut app = App::test_with(crate::doc::Doc::from_project(p));
+        app.view = View::Plan(0);
+        app.tool_points.clear();
+        for q in [[0.0, 0.0, 6.0], [4.0, 0.0, 6.0], [0.0, 0.0, 7.0]] {
+            app.do_click(Kind::DimHorizontal, 0, DVec3::from(q));
+        }
+        app.command_line = "Hola".into();
+        app.do_click(Kind::Text, 0, DVec3::new(1.0, 0.0, 6.5));
+        let out = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/dim-rust.designer-proj");
+        sumi_file::save(&out, &app.doc_ref().project).unwrap();
     }
 }

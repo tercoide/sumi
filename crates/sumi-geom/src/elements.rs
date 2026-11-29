@@ -991,6 +991,21 @@ fn drawing(g: &mut Geo, e: &Entity, pts: &[DVec3]) {
                 g.polyline(&ring, true, colour);
             }
         }
+        "DIMENSION_LINEAR" | "DIMENSION_ALIGNED" => {
+            if let Some((a, b, p, _)) = dimension(e, pts) {
+                let u = dim_dir(e, a, b);
+                let (a2, b2) = (p + u * (a - p).dot(u), p + u * (b - p).dot(u));
+                let ink = [0.95, 0.75, 0.35, 1.0];
+                g.line(a, a2, ink);
+                g.line(b, b2, ink);
+                g.line(a2, b2, ink);
+                // the ticks: 45 degrees across the dimension line
+                let n = DVec3::new(-u.z, 0.0, u.x);
+                let tick = (u + n).normalize_or_zero() * 0.08;
+                g.line(a2 - tick, a2 + tick, ink);
+                g.line(b2 - tick, b2 + tick, ink);
+            }
+        }
         "ARC" => {
             // its center, radius and the start and end angles in its plane (degrees, counterclockwise)
             if let Some(&c) = pts.first() {
@@ -1022,6 +1037,29 @@ fn drawing(g: &mut Geo, e: &Entity, pts: &[DVec3]) {
         "MESH" | "POLYFACEMESH" | "PARALLELEPIPED" | "CILINDER" | "SPHERE" | "TORUS" => mesh(g, e),
         _ => {}
     }
+}
+
+/// A dimension's measured points (`P[3]`, `P[4]`), a point of its line (`P[0]`) and its text's center (`P[1]`)
+pub fn dimension(e: &Entity, pts: &[DVec3]) -> Option<(DVec3, DVec3, DVec3, DVec3)> {
+    if !e.entity.starts_with("DIMENSION") || pts.len() < 5 {
+        return None;
+    }
+    Some((pts[3], pts[4], pts[0], pts[1]))
+}
+
+/// The direction a dimension measures along, in plan: an aligned one along its points, a linear one by its
+/// rotation (0 along X; its y toward -Z)
+pub fn dim_dir(e: &Entity, a: DVec3, b: DVec3) -> DVec3 {
+    if e.entity == "DIMENSION_ALIGNED" {
+        return DVec3::new(b.x - a.x, 0.0, b.z - a.z).normalize_or(DVec3::X);
+    }
+    let r = e.extra.get("dim").and_then(|d| d.get("rotation")).and_then(|v| v.as_f64()).unwrap_or(0.0).to_radians();
+    DVec3::new(r.cos(), 0.0, -r.sin())
+}
+
+/// What a dimension measures, m
+pub fn dim_value(e: &Entity, a: DVec3, b: DVec3) -> f64 {
+    (b - a).dot(dim_dir(e, a, b)).abs()
 }
 
 /// sumi-e's meshes: `"faces"`, each a flat polygon as x,y,z triplets.
