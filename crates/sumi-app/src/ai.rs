@@ -363,7 +363,7 @@ impl App {
     }
 
     /// One step; what it returns to the model.
-    fn ai_run(&mut self, tool: &str, input: &Value) -> String {
+    pub(super) fn ai_run(&mut self, tool: &str, input: &Value) -> String {
         let mode = input["mode"].as_str().map(String::from);
         let out = match tool {
             "special_view" => {

@@ -70,6 +70,7 @@ pub const LIST: &[(&str, &str)] = &[
     ("DISTANCE", "The length of each segment between points, the total and the delta; changes nothing"),
     ("ANGLE", "The angle at the vertex of three points, or between the faces of two ids nearest the points at; changes nothing"),
     ("AREA", "The surface of each id (or the face nearest its point in at), and the total; changes nothing"),
+    ("VIEW", "A view of anything: ids and filters (types, levels, rooms, parts, where), ghost, title, mode; close"),
     ("LIST", "These commands"),
 ];
 
@@ -152,6 +153,13 @@ impl App {
             }
             "ARRAY" | "ARRAYPOLAR" => self.cmd_array(&name, args),
             "STRETCH" => self.cmd_stretch(args),
+            "VIEW" => {
+                let out = self.ai_run("special_view", args);
+                let mut r = serde_json::from_str::<Value>(&out).unwrap_or(json!({}));
+                r["ok"] = json!(true);
+                r["message"] = json!(out);
+                r
+            }
             "DISTANCE" | "ANGLE" | "AREA" | "PAINT" | "PLANE" | "REVOLVE" | "SWEEP" | "PUSHPULL" | "DIVIDE" | "BREAK" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
             "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
             _ => fail(format!("Unknown command {name}")),
@@ -257,6 +265,19 @@ impl App {
         }
         if list.is_empty() {
             return fail("ADD needs entity or entities");
+        }
+        // "p": x, y pairs at z = 0 for 2D entities (dimensions use it), x, y, z for 3D ones; made "pts" here
+        for c in &mut list {
+            if c["pts"].is_null() {
+                if let Some(a) = c["p"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect::<Vec<_>>()) {
+                    let g = c["entity"].as_str().unwrap_or("").to_uppercase();
+                    let pts: Vec<f64> = if sumi_geom::elements::is_reference(&g) { a.chunks(2).flat_map(|q| [q[0], q.get(1).copied().unwrap_or(0.0), 0.0]).collect() } else { a };
+                    c["pts"] = json!(pts);
+                }
+            }
+            if let Some(o) = c.as_object_mut() {
+                o.remove("p");
+            }
         }
         let mut new: Vec<Entity> = Vec::new();
         for c in &list {
@@ -1032,77 +1053,6 @@ impl App {
     }
 }
 
-/// A typed value: a number, yes / no, a list of numbers or names (with commas), or a text
-fn typed_value(v: &str) -> Value {
-    let v = v.trim().trim_matches('"');
-    if let Ok(f) = v.parse::<f64>() {
-        return json!(f);
-    }
-    match v.to_lowercase().as_str() {
-        "yes" | "true" | "si" | "sí" => return json!(true),
-        "no" | "false" => return json!(false),
-        _ => {}
-    }
-    if v.contains(',') {
-        let parts: Vec<&str> = v.split(',').map(str::trim).collect();
-        if parts.iter().all(|p| p.parse::<f64>().is_ok()) {
-            return json!(parts.iter().map(|p| p.parse::<f64>().unwrap()).collect::<Vec<_>>());
-        }
-        return json!(parts);
-    }
-    json!(v)
-}
-
-/// A typed command's arguments: `{json}`, or `key=value` words (values may be quoted to hold spaces)
-pub fn typed_args(rest: &str) -> Value {
-    let rest = rest.trim();
-    if rest.starts_with('{') {
-        return serde_json::from_str(rest).unwrap_or(json!({}));
-    }
-    let mut out = serde_json::Map::new();
-    let mut words: Vec<String> = Vec::new();
-    let (mut cur, mut quoted) = (String::new(), false);
-    for ch in rest.chars() {
-        match ch {
-            '"' => {
-                quoted = !quoted;
-                cur.push(ch);
-            }
-            ' ' if !quoted => {
-                if !cur.is_empty() {
-                    words.push(std::mem::take(&mut cur));
-                }
-            }
-            _ => cur.push(ch),
-        }
-    }
-    if !cur.is_empty() {
-        words.push(cur);
-    }
-    for w in words {
-        match w.split_once('=') {
-            Some((k, v)) => {
-                // ids are names as written (an id like 4E10 is not a number)
-                let val = if matches!(k, "ids" | "from" | "to" | "id" | "host" | "wall") {
-                    if k == "ids" {
-                        json!(v.split(',').map(|x| x.trim().trim_matches('"').to_string()).filter(|x| !x.is_empty()).collect::<Vec<_>>())
-                    } else {
-                        json!(v.trim().trim_matches('"'))
-                    }
-                } else {
-                    typed_value(v)
-                };
-                out.insert(k.to_lowercase(), val);
-            }
-            // a bare word: the name the command acts on
-            None => {
-                out.entry("name").or_insert(json!(w.trim_matches('"')));
-            }
-        }
-    }
-    Value::Object(out)
-}
-
 impl App {
     /// What was typed in the command line: a tool by its name, or a command with its arguments
     pub(super) fn typed(&mut self, line: &str) {
@@ -1110,19 +1060,11 @@ impl App {
         if line.is_empty() {
             return;
         }
-        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
-        let up = word.to_uppercase();
-        if LIST.iter().any(|c| c.0 == up) {
-            let mut args = typed_args(rest);
-            // ids default to the selection
-            if args.get("ids").is_none() && !self.selection.is_empty() && matches!(up.as_str(), "DELETE" | "MOVE" | "COPY" | "ROTATE" | "SCALE" | "MIRROR" | "SET" | "ARRAY" | "ARRAYPOLAR" | "PAINT" | "STRETCH" | "REVOLVE" | "SWEEP" | "PUSHPULL" | "DIVIDE" | "BREAK") {
-                if let Some(d) = &self.doc {
-                    args["ids"] = json!(self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect::<Vec<_>>());
-                }
-            }
-            let r = self.cmd(&up, &args);
+        let (word, _) = line.split_once(' ').unwrap_or((line, ""));
+        if super::typed::handles(line) {
+            let r = self.run_text(line);
             self.status = if r["ok"] == json!(true) {
-                let mut s = r.to_string();
+                let mut s = r.get("message").and_then(Value::as_str).map(String::from).unwrap_or_else(|| r.to_string());
                 if s.len() > 300 {
                     s.truncate(300);
                     s.push('…');
@@ -1159,16 +1101,41 @@ impl App {
 mod typed_tests {
     use super::*;
 
+    /// Typed lines as Gambas reads them
     #[test]
-    fn typed_arguments() {
-        let a = typed_args(r#"Kitchen create=yes use=kitchen ids=4121,4122 delta=1,0,2 label="T 1""#);
-        assert_eq!(a["name"], json!("Kitchen"));
-        assert_eq!(a["create"], json!(true));
-        assert_eq!(a["ids"], json!(["4121", "4122"]));
-        assert_eq!(a["delta"], json!([1.0, 0.0, 2.0]));
-        assert_eq!(a["label"], json!("T 1"));
-        assert_eq!(typed_args(r#"{"n": 4}"#)["n"], json!(4));
-        assert_eq!(typed_args("ids=4E10")["ids"], json!(["4E10"]));
+    fn typed_lines() {
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let Ok((p, _)) = sumi_file::load(&f) else { return };
+        let mut app = App::test_with(crate::doc::Doc::from_project(p));
+        let ok = |r: &Value| assert_eq!(r["ok"], json!(true), "{r}");
+        // two segments, a line each, in XY at z = 0 (Gambas' p for 2D entities)
+        let r = app.run_text("LINE 0,0 5,0 5,3 layer=0");
+        ok(&r);
+        assert_eq!(r["created"].as_array().unwrap().len(), 2);
+        let l = r["created"][1].as_str().unwrap().to_string();
+        assert_eq!(app.doc_ref().entities().iter().find(|e| e.id == l).unwrap().pts, vec![5.0, 0.0, 0.0, 5.0, 3.0, 0.0]);
+        // @ is relative to the last point typed
+        let r = app.run_text(&format!("MOVE @1,0,2 ids={l}"));
+        ok(&r);
+        assert_eq!(app.doc_ref().entities().iter().find(|e| e.id == l).unwrap().pts, vec![6.0, 0.0, 2.0, 6.0, 3.0, 2.0]);
+        // a column up to the level above, a chain of beams, a slab by its diagonal
+        let r = app.run_text("COLUMN 20,0,20 section=R30x30");
+        ok(&r);
+        let c = r["created"][0].as_str().unwrap().to_string();
+        let top = app.doc_ref().entities().iter().find(|e| e.id == c).unwrap().pts[4];
+        assert!((top - 3.0).abs() < 1e-9, "{top}");
+        ok(&app.run_text("BEAM 20,3,20 25,3,20 @0,0,4"));
+        let r = app.run_text("SLAB 20,3,20 25,3,24");
+        ok(&r);
+        // named properties through SET, names through the tables
+        ok(&app.run_text(&format!("SET thickness=0.15 ids={}", r["created"][0].as_str().unwrap())));
+        ok(&app.run_text("ROOM Typed create=yes use=kitchen"));
+        let r = app.run_text("DISTANCE 0,0,0 3,4,0 3,4,12");
+        assert_eq!(r["total"], json!(17.0));
+        // wrong forms say how it is typed
+        let r = app.run_text("CIRCLE 0,0");
+        assert!(r["error"].as_str().unwrap().starts_with("Usage: CIRCLE x,y radius"), "{r}");
+        assert!(super::super::typed::handles("PLANE XY") && !super::super::typed::handles("LINE"));
     }
 }
 

@@ -70,6 +70,8 @@ pub struct App {
     settings_win: settings_win::SettingsWin,
     /// The drawing plane (Cmd PLANE): solids and revolve's default axis
     plane: sumi_geom::solids::Plane,
+    /// The last point typed (the base of @)
+    last_typed: [f64; 3],
     /// The Walls tab's dialog: 1 wall types, 2 openings
     walls_dialog: u8,
     library: Option<materials::Library>,
@@ -154,6 +156,8 @@ mod tools_more;
 mod clipboard;
 #[path = "settings_win.rs"]
 mod settings_win;
+#[path = "typed.rs"]
+pub(crate) mod typed;
 
 #[path = "issues.rs"]
 mod issues;
@@ -231,6 +235,7 @@ impl App {
             command_line: String::new(),
             settings_win: Default::default(),
             plane: Default::default(),
+            last_typed: [0.0; 3],
             walls_dialog: 0,
             library: None,
             thumbs: Default::default(),
