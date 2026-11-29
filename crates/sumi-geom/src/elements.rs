@@ -514,6 +514,25 @@ fn opening_frames(ctx: &Ctx, g: &mut Geo, d: &WallData, at: &dyn Fn(f64, f64, f6
         bar(g, s0, s1, y1 - fw, y1); // head
         bar(g, s0, s0 + fw, y0, y1 - fw); // jambs
         bar(g, s1 - fw, s1, y0, y1 - fw);
+        if kind == "door" {
+            // the leaf, ajar (30 degrees toward side A), hinged on the start jamb, with its handle
+            let o0 = at(0.0, 0.0, 0.0);
+            let (u, n) = ((at(1.0, 0.0, 0.0) - o0).normalize(), (at(0.0, 0.0, 1.0) - o0).normalize());
+            let (sa, ca) = 30f64.to_radians().sin_cos();
+            let (lw, lh, lt) = ((s1 - s0) - 2.0 * fw, (y1 - y0) - fw - 0.01, 0.04);
+            if lw > 0.1 && lh > 0.3 {
+                let along = u * ca + n * sa;
+                let across = -u * sa + n * ca;
+                let hinge = at(s0 + fw, y0 + 0.01, 0.0) - across * (lt / 2.0);
+                let leaf = [colour[0] * 1.08, colour[1] * 1.08, colour[2] * 1.08, 1.0].map(|c| c.min(1.0));
+                g.boxed(hinge, along * lw, across * lt, DVec3::Y * lh, leaf, Some(darker(leaf)));
+                let chrome = [0.75, 0.77, 0.8, 1.0];
+                for side in [-1.0, 1.0] {
+                    let hb = hinge + along * (lw - 0.09) + across * (lt / 2.0 + side * (lt / 2.0 + 0.025)) + DVec3::Y * (1.0 - y0.min(0.0));
+                    g.boxed(hb - along * 0.06 - across * 0.01, along * 0.12, across * 0.02, DVec3::Y * 0.02, chrome, None);
+                }
+            }
+        }
         if kind != "door" {
             bar(g, s0 + fw, s1 - fw, y0, y0 + fw); // sill
             // the glass: see-through (alpha < 1 goes in the see-through pass)
