@@ -44,6 +44,10 @@ impl App {
                 self.walls_tab(ui);
                 return true;
             }
+            "Issues" => {
+                self.issues_tab(ui);
+                return true;
+            }
             "Slabs" => {
                 self.slabs_tab(ui);
                 return true;
@@ -174,7 +178,7 @@ impl App {
         }
     }
 
-    fn level_of(&self, i: usize) -> String {
+    pub(super) fn level_of(&self, i: usize) -> String {
         let Some(d) = &self.doc else { return String::new() };
         d.by_entity
             .get(i)

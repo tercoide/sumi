@@ -101,6 +101,11 @@ The design context (levels, rooms, parts, how many of each type, the view) comes
 - show: {"view": "3D" | a level name (its plan) | "top" | "front" | "back" | "left" | "right" | "iso", "mode": as above}.
 - find: {"types", "levels", "rooms", "parts", "where"} as in special_view: returns the ids (up to 200) and how many,
   without showing them.
+- issues: {"action": "check" | "list" | "open", "index": n, "status": "open" | "closed" | "all", "level": name}.
+  Missing voids: installations (pipes, HVAC lines, air ducts, shafts) crossing concrete with no void in the model,
+  kept as BCF issues. check runs the check again and says how many; list returns them (index, status, priority,
+  title, storey, void in mm); open shows one where it is (its elements selected, the rest see-through, the eye on
+  it). Use it for "where are the missing holes", "show me the next issue on Level 2".
 "#;
 
 fn tool_schemas() -> Value {
@@ -123,7 +128,13 @@ fn tool_schemas() -> Value {
         {"name": "room_view", "input_schema": {"type": "object", "properties": {"room": {"type": "string"}}, "required": ["room"]}},
         {"name": "look_from", "input_schema": {"type": "object", "properties": {"eye": {"type": "array", "items": {"type": "number"}}, "at": {"type": "array", "items": {"type": "number"}}}, "required": ["eye"]}},
         {"name": "show", "input_schema": {"type": "object", "properties": {"view": {"type": "string"}, "mode": {"type": "string"}}}},
-        {"name": "find", "input_schema": {"type": "object", "properties": filters}}
+        {"name": "find", "input_schema": {"type": "object", "properties": filters}},
+        {"name": "issues", "input_schema": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["check", "list", "open"]},
+            "index": {"type": "integer"},
+            "status": {"type": "string", "enum": ["open", "closed", "all"]},
+            "level": {"type": "string"}
+        }, "required": ["action"]}}
     ])
 }
 
@@ -373,6 +384,33 @@ impl App {
                 let names: Vec<&str> = ids.iter().take(200).filter_map(|&i| d.entities().get(i).map(|e| e.id.as_str())).collect();
                 json!({"count": ids.len(), "ids": names}).to_string()
             }
+            "issues" => match input["action"].as_str().unwrap_or("list") {
+                "check" => self.check_issues(),
+                "open" => {
+                    let k = input["index"].as_u64().unwrap_or(0) as usize;
+                    let n = self.doc.as_ref().map(|d| super::issues::of(&d.project).len()).unwrap_or(0);
+                    if k < n {
+                        self.open_issue(k);
+                        "ok".into()
+                    } else {
+                        format!("no issue {k}: there are {n}")
+                    }
+                }
+                _ => {
+                    let Some(d) = &self.doc else { return "no design open".into() };
+                    let want = input["status"].as_str().unwrap_or("open");
+                    let level = input["level"].as_str();
+                    let list: Vec<Value> = super::issues::of(&d.project)
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, i)| want == "all" || i.status.eq_ignore_ascii_case(want))
+                        .filter(|(_, i)| level.is_none_or(|l| i.level == l))
+                        .take(200)
+                        .map(|(k, i)| json!({"index": k, "status": i.status, "priority": i.priority, "title": i.title, "storey": i.level, "void_mm": [(i.void[0] * 1000.0).round(), (i.void[1] * 1000.0).round()]}))
+                        .collect();
+                    json!({"count": list.len(), "issues": list}).to_string()
+                }
+            },
             _ => format!("unknown tool {tool}"),
         };
         if let Some(m) = mode {

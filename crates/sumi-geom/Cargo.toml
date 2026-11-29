@@ -10,4 +10,5 @@ authors.workspace = true
 sumi-file = { path = "../sumi-file" }
 glam.workspace = true
 delaunator.workspace = true
+earcutr = "0.5"
 serde_json.workspace = true

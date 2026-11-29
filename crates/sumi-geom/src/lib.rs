@@ -4,6 +4,7 @@
 //! beams and at joins or the slabs' holes (they need the sync code), see the plan.
 
 pub mod builder;
+pub mod clash;
 pub mod elements;
 pub mod floors;
 pub mod fixtures;
@@ -347,7 +348,7 @@ pub fn ray_hit(item: &Item, o: DVec3, d: DVec3, clip: Option<(f64, f64)>) -> Opt
     best
 }
 
-fn ray_triangle(o: DVec3, d: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
+pub(crate) fn ray_triangle(o: DVec3, d: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
     let e1 = b - a;
     let e2 = c - a;
     let p = d.cross(e2);

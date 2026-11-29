@@ -168,9 +168,9 @@ impl Geo {
 
     /// A level plate from `y0` to `y1` with an outline and holes (x, z), edges on every outline.
     pub fn plate(&mut self, outer: &[DVec2], holes: &[Vec<DVec2>], y0: f64, y1: f64, color: [f32; 4], edge: [f32; 4]) {
-        let (flat, _) = bridge_holes(outer, holes);
+        let (flat, tris) = triangulate(outer, holes);
         let at = |p: DVec2, y: f64| DVec3::new(p.x, y, p.y);
-        for [a, b, c] in ear_clip(&flat) {
+        for [a, b, c] in tris {
             // (x, z) counter-clockwise looks down from +Y: the top keeps it, the bottom turns it over
             self.tri(at(flat[a], y1), at(flat[c], y1), at(flat[b], y1), color);
             self.tri(at(flat[a], y0), at(flat[b], y0), at(flat[c], y0), color);
@@ -195,8 +195,8 @@ impl Geo {
             return;
         }
         let at = |p: DVec2| o + u * p.x + v * p.y;
-        let (flat, _) = bridge_holes(outer, holes);
-        for [a, b, c] in ear_clip(&flat) {
+        let (flat, tris) = triangulate(outer, holes);
+        for [a, b, c] in tris {
             self.tri(at(flat[a]), at(flat[c]), at(flat[b]), color);
             self.tri(at(flat[a]) + d, at(flat[b]) + d, at(flat[c]) + d, color);
         }
@@ -392,6 +392,31 @@ pub fn ear_clip(p: &[DVec2]) -> Vec<[usize; 3]> {
     out
 }
 
+/// A polygon with holes in triangles (mapbox's earcut, as Gambas' `Earcut`): the points (outer first, then each
+/// hole's) and triangles counter-clockwise in (x, y).
+pub fn triangulate(outer: &[DVec2], holes: &[Vec<DVec2>]) -> (Vec<DVec2>, Vec<[usize; 3]>) {
+    let mut pts: Vec<DVec2> = outer.to_vec();
+    let mut starts = Vec::new();
+    for h in holes.iter().filter(|h| h.len() >= 3) {
+        starts.push(pts.len());
+        pts.extend_from_slice(h);
+    }
+    let flat: Vec<f64> = pts.iter().flat_map(|p| [p.x, p.y]).collect();
+    let idx = earcutr::earcut(&flat, &starts, 2).unwrap_or_default();
+    let tris = idx
+        .chunks_exact(3)
+        .map(|t| {
+            let (a, b, c) = (t[0], t[1], t[2]);
+            if (pts[b] - pts[a]).perp_dot(pts[c] - pts[a]) < 0.0 {
+                [a, c, b]
+            } else {
+                [a, b, c]
+            }
+        })
+        .collect();
+    (pts, tris)
+}
+
 /// A polygon with holes as one outline (earcut's hole elimination): each hole joined to the outline by a bridge
 /// from its rightmost point. Returns the outline (counter-clockwise, holes clockwise) for [`ear_clip`], and for each
 /// of its points the index of the input point (outline first, then each hole's in order).
@@ -497,5 +522,20 @@ mod tests {
             .map(|[a, b, c]| ((flat[*b] - flat[*a]).perp_dot(flat[*c] - flat[*a]) / 2.0).abs())
             .sum();
         assert!((area - (100.0 - 1.0 - 4.0)).abs() < 1e-9, "{area}");
+    }
+
+    /// Two holes near the same edge (the base project's shafts in a 4 x 5 slab) leave their area open.
+    #[test]
+    fn two_holes_by_an_edge() {
+        let r = |x0: f64, z0: f64, x1: f64, z1: f64| vec![DVec2::new(x0, z0), DVec2::new(x1, z0), DVec2::new(x1, z1), DVec2::new(x0, z1)];
+        let outer = r(4.0, 0.0, 8.0, 5.0);
+        let holes = vec![r(7.4, 1.95, 7.8, 2.25), r(7.45, 4.45, 7.75, 4.75)];
+        let (flat, tris) = triangulate(&outer, &holes);
+        let area: f64 = tris.iter().map(|[a, b, c]| (flat[*b] - flat[*a]).perp_dot(flat[*c] - flat[*a]) / 2.0).sum();
+        assert!((area - (20.0 - 0.12 - 0.09)).abs() < 1e-9, "{area}");
+        // no triangle covers a hole's middle
+        for c in [DVec2::new(7.6, 2.1), DVec2::new(7.6, 4.6)] {
+            assert!(!tris.iter().any(|[a, b, d]| in_tri(c, flat[*a], flat[*b], flat[*d])), "a triangle covers {c}");
+        }
     }
 }

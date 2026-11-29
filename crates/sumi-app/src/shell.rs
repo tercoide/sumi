@@ -16,7 +16,7 @@ const ICON: f32 = 26.0;
 const TOOL_ICON: f32 = 22.0;
 
 /// `fMain.tabMain`'s pages
-pub const MAIN_TABS: [&str; 15] = [
+pub const MAIN_TABS: [&str; 16] = [
     "Models",
     "Building",
     "Terrain",
@@ -32,6 +32,7 @@ pub const MAIN_TABS: [&str; 15] = [
     "HVAC",
     "Wiring",
     "Quantities",
+    "Issues",
 ];
 
 /// What a tool button does here (the rest are Gambas tools not ported yet: shown greyed, as Gambas greys what

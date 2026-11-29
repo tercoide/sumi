@@ -347,3 +347,13 @@ fn make_ctx<'a>(p: &'a Project, model: usize, ids: &std::collections::HashMap<St
     c.texture_ids = ids.clone();
     c
 }
+
+impl Doc {
+    /// The installations crossing concrete with no void (`sumi_geom::clash`).
+    pub fn crossings(&self) -> Vec<sumi_geom::clash::Crossing> {
+        let Some(m) = self.project.models.get(self.model) else { return vec![] };
+        let ctx = sumi_geom::Ctx::with_entities(&self.project, &m.entities);
+        sumi_geom::clash::check(&ctx, &m.entities, &self.items, &self.by_entity)
+    }
+}
+

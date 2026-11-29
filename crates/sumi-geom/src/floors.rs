@@ -158,7 +158,8 @@ pub fn add(ctx: &Ctx, g: &mut Geo, quad: &[DVec3], n: DVec3, d: &SlabData, top: 
             .map(|r| ccw(r.2.iter().map(|p| flat(DVec3::new(p.x, o.y, p.y))).collect()))
             .collect()
     };
-    let bricks = rects(&|f| f == 1);
+    // the subfloor stops at what isn't a framed wall: brick walls, ducts, stairs (`RectsFor` bOnlyBricks skips flag 0)
+    let bricks = rects(&|f| f != 0);
     let every = rects(&|_| true);
     let voids = rects(&|f| f == 2);
     let at = |p: DVec2, h: f64| o + u * p.x + v * p.y + n * h;

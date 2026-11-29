@@ -81,6 +81,8 @@ pub struct App {
     ortho: bool,
     /// The Go to boxes being typed (x, y, z), None = showing the cursor's coordinates
     pub(crate) goto: Option<[String; 3]>,
+    /// The Issues tab's state
+    issues_ui: issues::IssuesUi,
     /// The last click in the view (when, where), for double clicks
     last_click: Option<(std::time::Instant, egui::Pos2)>,
     inspector: bool,
@@ -115,6 +117,9 @@ mod materials;
 mod walls_tab;
 #[path = "ai.rs"]
 mod ai;
+
+#[path = "issues.rs"]
+mod issues;
 pub use shell::ORANGE;
 
 impl App {
@@ -140,6 +145,7 @@ impl App {
             walk: None,
             goto: None,
             last_click: None,
+            issues_ui: Default::default(),
             focus: None,
             ai: Default::default(),
             mat_sel: None,
