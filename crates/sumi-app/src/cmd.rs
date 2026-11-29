@@ -648,7 +648,8 @@ impl App {
         let setup = d.project.plumbing.get_or_insert_with(|| json!({"supply": "top", "hot_water": "individual", "sewage": "network", "distribution": "ceiling", "bidet": false}));
         let mut changed = false;
         for k in ["supply", "hot_water", "sewage", "distribution"] {
-            if let Some(v) = args[k].as_str() {
+            let v = args[k].as_str().or_else(|| if k == "hot_water" { args["hotwater"].as_str() } else { None });
+            if let Some(v) = v {
                 setup[k] = json!(v);
                 changed = true;
             }
@@ -803,14 +804,108 @@ impl App {
         res
     }
 
+    /// `PIPE` (`DoPipe`): routed as Gambas does, or along `via` (its points between the two ends)
     fn cmd_pipe(&mut self, args: &Value) -> Value {
         let props = json!({"from": args["from"], "to": args["to"], "system": args["system"], "diameter": args["diameter"]});
-        self.cmd_add(&json!({"entity": {"entity": "PIPE", "props": props}}))
+        let r = self.cmd_add(&json!({"entity": {"entity": "PIPE", "props": props}}));
+        self.given_path(r, args, "PIPE")
     }
 
+    /// `CONDUIT` (`DoConduit`, `DoLine`): between two boxes, or an HVAC line between two units; routed, by `route`
+    /// (auto, ceiling, floor, slab, shaft) or along `via`
     fn cmd_conduit(&mut self, args: &Value) -> Value {
-        let props = json!({"from": args["from"], "to": args["to"], "system": args["system"].as_str().unwrap_or("power"), "tube": args["tube"].as_str().unwrap_or("pvc"), "diameter": args["diameter"].as_f64().unwrap_or(20.0)});
-        self.cmd_add(&json!({"entity": {"entity": "CONDUIT", "props": props}}))
+        let d = self.doc.as_ref().unwrap();
+        let find = |k: &str| args[k].as_str().map(String::from).or_else(|| args[k].as_f64().map(|f| format!("{f}"))).and_then(|id| d.entities().iter().find(|e| e.id == id).cloned());
+        let (Some(a), Some(b)) = (find("from"), find("to")) else {
+            return fail("CONDUIT needs from and to: the ids of two ELECBOX (or, for an HVAC line, two units)");
+        };
+        let route = args["route"].as_str().unwrap_or("auto").to_lowercase();
+        if !["auto", "ceiling", "floor", "slab", "shaft"].contains(&route.as_str()) {
+            return fail("route is auto, ceiling, floor, slab or shaft");
+        }
+        let line = a.entity == "PLUMBFIX" || b.entity == "PLUMBFIX";
+        let given = |k: &str| args[k].as_str().filter(|s| !s.is_empty()).map(str::to_lowercase);
+        let (system, tube, diameter) = if line {
+            let sys = given("system").filter(|s| ["refrigerant", "condensate", "heating"].contains(&s.as_str())).unwrap_or_else(|| "refrigerant".into());
+            let tube = given("tube").unwrap_or_else(|| match sys.as_str() { "condensate" => "pvc", "heating" => "pex", _ => "copper" }.into());
+            let dia = args["diameter"].as_f64().unwrap_or(if sys == "refrigerant" { 12.0 } else { 20.0 });
+            (sys, tube, dia)
+        } else {
+            // a conduit's system is its boxes' (a shared one takes the other's); low currents their usual diameter
+            let sys_of = |e: &sumi_file::Entity| crate::checks::system_of(e);
+            let (sa, sb) = (sys_of(&a), sys_of(&b));
+            let sys = if sa == "low" { sb } else { sa };
+            let kind = |e: &sumi_file::Entity| match e.element() { Some(sumi_file::data::ElementData::ElecBox(x)) => x.kind, _ => String::new() };
+            let trunk = |e: &sumi_file::Entity, s: &str| { let k = kind(e); k == "pass" || k == "storey" || k == crate::checks::head_kind(s) };
+            let usual = if sys == "power" { 20.0 } else if trunk(&a, &sys_of(&a)) && trunk(&b, &sys_of(&b)) { 25.0 } else { 20.0 };
+            (sys, given("tube").unwrap_or_else(|| "pvc".into()), args["diameter"].as_f64().unwrap_or(usual))
+        };
+        let props = json!({"from": a.id, "to": b.id, "system": system, "tube": tube, "diameter": diameter});
+        let r = self.cmd_add(&json!({"entity": {"entity": "CONDUIT", "props": props}}));
+        if line || args["via"].is_array() || route == "auto" {
+            return self.given_path(r, args, "CONDUIT");
+        }
+        // a route asked for: found once, then kept as given
+        let d = self.doc.as_ref().unwrap();
+        let path = crate::route::Router::new(&d.project, d.entities()).route(&a, &b, &route);
+        match path {
+            Ok(p) => self.set_path(r, &p),
+            Err(why) => {
+                self.cmd("UNDO", &json!({}));
+                fail(why)
+            }
+        }
+    }
+
+    /// After a PIPE's or CONDUIT's ADD: with `via`, its path is the ends and those points, not found again
+    fn given_path(&mut self, r: Value, args: &Value, what: &str) -> Value {
+        let Some(via) = args["via"].as_array() else { return r };
+        let mut pts = Vec::new();
+        for v in via {
+            let q: Vec<f64> = v.as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+            if q.len() != 3 {
+                self.cmd("UNDO", &json!({}));
+                return fail("via must be a list of points [[x, y, z], ...]");
+            }
+            pts.push(DVec3::new(q[0], q[1], q[2]));
+        }
+        let _ = what;
+        let d = self.doc.as_ref().unwrap();
+        let Some(e) = r["created"].get(0).and_then(Value::as_str).and_then(|id| d.entities().iter().find(|e| e.id == id)) else { return r };
+        let ends: Vec<DVec3> = e.points().map(DVec3::from).collect();
+        let (Some(&p0), Some(&p1)) = (ends.first(), ends.last()) else { return r };
+        let mut path = vec![p0];
+        path.extend(pts);
+        path.push(p1);
+        self.set_path(r, &path)
+    }
+
+    /// The new conduit's or pipe's path, kept as given (auto off), in the same undo step
+    fn set_path(&mut self, r: Value, path: &[DVec3]) -> Value {
+        let d = self.doc.as_mut().unwrap();
+        let Some(i) = r["created"].get(0).and_then(Value::as_str).and_then(|id| d.entities().iter().position(|e| e.id == id)) else { return r };
+        let mut e = d.entities()[i].clone();
+        e.pts = path.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
+        match e.element() {
+            Some(sumi_file::data::ElementData::Conduit(mut c)) => {
+                c.auto = 0;
+                crate::route::derive(&mut c, path);
+                e.set_element(&sumi_file::data::ElementData::Conduit(c));
+            }
+            Some(sumi_file::data::ElementData::Pipe(mut c)) => {
+                c.auto = 0;
+                crate::pipes::derive(&mut c, path);
+                e.set_element(&sumi_file::data::ElementData::Pipe(c));
+            }
+            _ => return r,
+        }
+        let k = self.history.len();
+        let step = vec![crate::tools::Change::Set { at: i, old: Box::new(d.entities()[i].clone()), new: Box::new(e) }];
+        crate::tools::apply(d, &step);
+        self.history.push(step);
+        self.history.merge_from(k - 1);
+        self.mark_all();
+        r
     }
 }
 
@@ -1245,6 +1340,27 @@ mod tests {
         };
         near(&lid, [82.815594, -0.132782, 1.831521, 84.927331, 2.267855, 0.81786]);
         near(&r["created"][0], [85.815502, -0.132782, 2.731493, 84.610471, 2.267855, 0.722802]);
+        // CONDUIT by a route, along via, and a low-current one with its system and usual diameter, as Gambas
+        {
+            let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+            let (p, _) = sumi_file::load(&f).unwrap();
+            let mut b = App::test_with(crate::doc::Doc::from_project(p));
+            let want = [
+                (json!({"from": "4126", "to": "414F", "route": "ceiling"}), vec![4.0, 1.5, 4.3, 4.0, 2.5, 4.3, 4.0, 2.5, 3.14, 4.0, 0.3, 3.14], 0, "power", 4.36, 2),
+                (json!({"from": "4126", "to": "4149", "via": [[4.08, 0.3, 1.0]]}), vec![4.0, 1.5, 4.3, 4.08, 0.3, 1.0, 4.0, 0.6, 1.3571], 0, "power", 3.9855, 1),
+                (json!({"from": "413E", "to": "413F"}), vec![4.0, 1.5, 4.3, 4.0, 2.5, 4.3, 0.0, 2.5, 4.4, 0.0, 2.2, 4.4], 1, "alarm", 5.3012, 2),
+            ];
+            for (args, pts, auto, sys, len, curves) in want {
+                let r = b.cmd("CONDUIT", &args);
+                assert_eq!(r["ok"], json!(true), "{args} {r}");
+                let id = r["created"][0].as_str().unwrap().to_string();
+                let e = b.doc_ref().entities().iter().find(|e| e.id == id).unwrap();
+                assert!(e.pts.len() == pts.len() && e.pts.iter().zip(&pts).all(|(a, b)| (a - b).abs() < 0.005), "{args}: {:?}", e.pts);
+                let Some(sumi_file::data::ElementData::Conduit(c)) = e.element() else { panic!() };
+                assert_eq!((c.auto, c.system.as_str(), c.diameter, c.curves), (auto, sys, 20.0, curves), "{args}");
+                assert!((c.length - len).abs() < 0.005, "{args}: {}", c.length);
+            }
+        }
         // drawing entities' values by name, through their typed data
         let r = app.cmd("ADD", &json!({"entity": {"entity": "TEXT", "pts": [0.0, 0.0, 90.0], "props": {"text": "A", "height": 0.2}}}));
         let tid = r["created"][0].clone();
