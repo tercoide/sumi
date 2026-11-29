@@ -65,7 +65,7 @@ pub fn build(ctx: &Ctx, e: &Entity) -> Geo {
         }
         Some(ElementData::Lift(d)) => lift(ctx, &mut g, &pts, &d),
         Some(ElementData::Terrain(_)) => terrain(&mut g, &pts),
-        None => drawing(&mut g, e, &pts),
+        None => drawing(ctx, &mut g, e, &pts),
     }
     g
 }
@@ -959,7 +959,7 @@ fn terrain(g: &mut Geo, pts: &[DVec3]) {
 
 // ------------------------------------------------------------------ drawing entities
 
-fn drawing(g: &mut Geo, e: &Entity, pts: &[DVec3]) {
+fn drawing(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3]) {
     let colour = if e.color > 0 && e.color < 256 {
         [0.85, 0.85, 0.85, 1.0]
     } else {
@@ -1037,7 +1037,7 @@ fn drawing(g: &mut Geo, e: &Entity, pts: &[DVec3]) {
                 g.polyline(&q, true, EDGE);
             }
         }
-        "MESH" | "POLYFACEMESH" | "PARALLELEPIPED" | "CILINDER" | "SPHERE" | "TORUS" => mesh(g, e),
+        "MESH" | "POLYFACEMESH" | "PARALLELEPIPED" | "CILINDER" | "SPHERE" | "TORUS" => mesh(ctx, g, e),
         _ => {}
     }
 }
@@ -1068,8 +1068,9 @@ pub fn dim_value(e: &Entity, a: DVec3, b: DVec3) -> f64 {
     (b - a).dot(dim_dir(e, a, b)).abs()
 }
 
-/// sumi-e's meshes: `"faces"`, each a flat polygon as x,y,z triplets.
-fn mesh(g: &mut Geo, e: &Entity) {
+/// sumi-e's meshes: `"faces"`, each a flat polygon as x,y,z triplets; a face with a finish (`"face_finishes"`,
+/// by order) shows its outermost coat that has a look (`Coats.FaceTexture`)
+fn mesh(ctx: &Ctx, g: &mut Geo, e: &Entity) {
     let Some(faces) = e.extra.get("faces").and_then(|v| v.as_array()) else {
         return;
     };
@@ -1089,8 +1090,21 @@ fn mesh(g: &mut Geo, e: &Entity) {
         if poly.len() < 3 {
             continue;
         }
-        g.polygon(&poly, colour);
-        g.polyline(&poly, true, darker(colour));
+        let k = faces.iter().position(|x| std::ptr::eq(x, f)).unwrap_or(0);
+        let finish = e.extra.get("face_finishes").and_then(|a| a.get(k)).and_then(|v| v.as_str()).unwrap_or("");
+        let look = ctx.finishes.get(finish).and_then(|fi| {
+            fi.layers.iter().rev().find_map(|c| {
+                let tex = ctx.coat_tex(c);
+                let col = ctx.coats.get(c).map(|x| x.1);
+                (tex > 0 || col.is_some()).then_some((tex, col.unwrap_or(colour)))
+            })
+        });
+        let (tex, col) = look.unwrap_or((0, colour));
+        let keep = g.tex;
+        g.tex = tex;
+        g.polygon(&poly, col);
+        g.tex = keep;
+        g.polyline(&poly, true, darker(col));
     }
     let _ = ear_clip;
 }

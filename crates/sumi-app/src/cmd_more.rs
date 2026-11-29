@@ -18,6 +18,7 @@ fn fail(msg: impl Into<String>) -> Value {
 impl App {
     pub(super) fn cmd_more(&mut self, name: &str, args: &Value) -> Option<Value> {
         Some(match name {
+            "PAINT" => self.m_paint(args),
             "LAYER" => self.m_layer(args),
             "SUPPORT" => self.m_support(args),
             "STAIRS" => self.m_stairs(),
@@ -29,6 +30,113 @@ impl App {
             "GRILLAGE" => self.m_grillage(args),
             _ => return None,
         })
+    }
+
+    /// `PAINT` (`DoPaint`): faces of meshes take a finish (from the library if the design lacks it)
+    fn m_paint(&mut self, args: &Value) -> Value {
+        let finish = args["finish"].as_str().unwrap_or("").to_string();
+        if !finish.is_empty() && !self.doc.as_ref().unwrap().project.finishes.iter().any(|f| f.name == finish) {
+            // `Coats.FindFinish`: a library one comes in with its coats
+            let Some(lib) = super::materials::library().finishes.into_iter().find(|f| f.name == finish) else {
+                return fail(format!("Unknown finish {finish}"));
+            };
+            let r = self.cmd("FINISH", &json!({"name": finish, "create": true, "layers": lib.layers}));
+            if r["ok"] != json!(true) {
+                return r;
+            }
+        }
+        let d = self.doc.as_ref().unwrap();
+        let faces_of = |e: &sumi_file::Entity| -> Vec<Vec<DVec3>> {
+            e.extra.get("faces").and_then(Value::as_array).map(|a| a.iter().map(|f| f.as_array().map(|q| q.iter().filter_map(Value::as_f64).collect::<Vec<_>>()).unwrap_or_default().chunks_exact(3).map(|c| DVec3::new(c[0], c[1], c[2])).collect()).collect()).unwrap_or_default()
+        };
+        // which faces: (entity index, face index)
+        let mut want: Vec<(usize, usize)> = Vec::new();
+        let mut skipped: Vec<String> = Vec::new();
+        if let Some(list) = args["faces"].as_array() {
+            for v in list {
+                let (Some(id), Some(k)) = (v.get(0).and_then(|x| x.as_str().map(String::from).or_else(|| x.as_f64().map(|f| format!("{f}")))), v.get(1).and_then(Value::as_u64)) else {
+                    return fail("faces must be a list of [id, index]");
+                };
+                let Some(i) = d.entities().iter().position(|e| e.id == id) else { return fail(format!("Unknown id {id}")) };
+                let e = &d.entities()[i];
+                if e.entity != "MESH" || k as usize >= faces_of(e).len() {
+                    return fail(format!("{id} has no face {k}"));
+                }
+                if !want.contains(&(i, k as usize)) {
+                    want.push((i, k as usize));
+                }
+            }
+        } else {
+            let ids: Vec<String> = args["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            if ids.is_empty() {
+                return fail("PAINT needs ids or faces");
+            }
+            // [[x, y, z], ...] as Gambas takes it, or the numbers in a row
+            let at: Vec<DVec3> = args["at"].as_array().map(|a| a.iter().flat_map(|v| v.as_array().map(|q| q.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| v.as_f64().into_iter().collect::<Vec<_>>())).collect::<Vec<_>>()).unwrap_or_default().chunks_exact(3).map(|c| DVec3::new(c[0], c[1], c[2])).collect();
+            if ids.len() > 1 && !at.is_empty() && at.len() != ids.len() {
+                return fail("PAINT with several ids needs one point in at for each id");
+            }
+            for (n, id) in ids.iter().enumerate() {
+                let Some(i) = d.entities().iter().position(|e| &e.id == id) else { return fail(format!("Unknown id {id}")) };
+                let e = &d.entities()[i];
+                let faces = faces_of(e);
+                if e.entity != "MESH" || faces.is_empty() {
+                    skipped.push(id.clone());
+                    continue;
+                }
+                if at.is_empty() {
+                    want.extend((0..faces.len()).map(|k| (i, k)));
+                } else {
+                    for (j, p) in at.iter().enumerate() {
+                        if ids.len() > 1 && j != n {
+                            continue;
+                        }
+                        if let Some(k) = (0..faces.len()).min_by(|a, b| face_distance(&faces[*a], *p).total_cmp(&face_distance(&faces[*b], *p))) {
+                            if !want.contains(&(i, k)) {
+                                want.push((i, k));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut r = ok();
+        if !skipped.is_empty() {
+            r["skipped"] = json!(skipped);
+            r["reasons"] = json!(["Only the faces of meshes can have a finish (for now)"]);
+        }
+        r["faces"] = json!(want.len());
+        if want.is_empty() {
+            return r;
+        }
+        let d = self.doc.as_mut().unwrap();
+        let mut step = Vec::new();
+        let mut touched: Vec<usize> = want.iter().map(|w| w.0).collect();
+        touched.dedup();
+        touched.sort();
+        touched.dedup();
+        let mut modified = Vec::new();
+        for i in touched {
+            let e = &d.entities()[i];
+            let n = faces_of(e).len();
+            let mut names: Vec<String> = (0..n).map(|k| e.extra.get("face_finishes").and_then(|a| a.get(k)).and_then(Value::as_str).unwrap_or("").to_string()).collect();
+            for &(_, k) in want.iter().filter(|w| w.0 == i) {
+                names[k] = finish.clone();
+            }
+            let mut x = e.clone();
+            if names.iter().any(|s| !s.is_empty()) {
+                x.extra.insert("face_finishes".into(), json!(names));
+            } else {
+                x.extra.remove("face_finishes");
+            }
+            modified.push(e.id.clone());
+            step.push(crate::tools::Change::Set { at: i, old: Box::new(e.clone()), new: Box::new(x) });
+        }
+        crate::tools::apply(d, &step);
+        self.history.push(step);
+        self.mark_all();
+        r["modified"] = json!(modified);
+        r
     }
 
     fn m_layer(&mut self, args: &Value) -> Value {
@@ -651,4 +759,30 @@ mod tests {
             assert_eq!(r["unreached"], g["unreached"]);
         }
     }
+}
+
+/// How far a point is from a flat face: to its plane when it falls inside, else to its nearest edge (`FaceNear`)
+fn face_distance(f: &[DVec3], p: DVec3) -> f64 {
+    if f.len() < 3 {
+        return f64::MAX;
+    }
+    let n = (1..f.len() - 1).fold(DVec3::ZERO, |a, k| a + (f[k] - f[0]).cross(f[k + 1] - f[0])).normalize_or_zero();
+    let q = p - n * (p - f[0]).dot(n);
+    let inside = (0..f.len()).all(|k| {
+        let (a, b) = (f[k], f[(k + 1) % f.len()]);
+        (b - a).cross(q - a).dot(n) >= -1e-9
+    }) || (0..f.len()).all(|k| {
+        let (a, b) = (f[k], f[(k + 1) % f.len()]);
+        (b - a).cross(q - a).dot(n) <= 1e-9
+    });
+    if inside {
+        return (p - q).length();
+    }
+    (0..f.len())
+        .map(|k| {
+            let (a, b) = (f[k], f[(k + 1) % f.len()]);
+            let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-18)).clamp(0.0, 1.0);
+            (p - (a + (b - a) * t)).length()
+        })
+        .fold(f64::MAX, f64::min)
 }

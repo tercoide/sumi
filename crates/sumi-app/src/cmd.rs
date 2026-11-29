@@ -60,6 +60,7 @@ pub const LIST: &[(&str, &str)] = &[
     ("ARRAY", "Copies ids in rows: nx, ny, nz along X, Y (up), Z, spaced dx, dy, dz; one undo step"),
     ("ARRAYPOLAR", "Copies ids around the vertical through center: n items, angle between them (default 360/n), rotate"),
     ("STRETCH", "Moves the points of ids inside window [x0, z0, x1, z1] (in plan) by delta; one undo step"),
+    ("PAINT", "Gives faces of meshes a finish: ids, finish (empty removes it), at (the face nearest each point; default all faces) or faces [[id, index], ...]; one undo step"),
     ("LIST", "These commands"),
 ];
 
@@ -142,7 +143,7 @@ impl App {
             }
             "ARRAY" | "ARRAYPOLAR" => self.cmd_array(&name, args),
             "STRETCH" => self.cmd_stretch(args),
-            "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
+            "PAINT" | "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" | "TRACE" | "GRILLAGE" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
             "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
             _ => fail(format!("Unknown command {name}")),
         }
@@ -982,7 +983,7 @@ impl App {
         if LIST.iter().any(|c| c.0 == up) {
             let mut args = typed_args(rest);
             // ids default to the selection
-            if args.get("ids").is_none() && !self.selection.is_empty() && matches!(up.as_str(), "DELETE" | "MOVE" | "COPY" | "ROTATE" | "SCALE" | "MIRROR" | "SET" | "ARRAY" | "ARRAYPOLAR") {
+            if args.get("ids").is_none() && !self.selection.is_empty() && matches!(up.as_str(), "DELETE" | "MOVE" | "COPY" | "ROTATE" | "SCALE" | "MIRROR" | "SET" | "ARRAY" | "ARRAYPOLAR" | "PAINT" | "STRETCH") {
                 if let Some(d) = &self.doc {
                     args["ids"] = json!(self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect::<Vec<_>>());
                 }
@@ -1125,10 +1126,6 @@ mod tests {
                 }
             }
             let Some(step) = serde_json::Deserializer::from_str(&chunk).into_iter::<Value>().next().and_then(Result::ok) else { continue };
-            // the drawing solids of sumi-e are not in this version
-            if step.to_string().contains("\"SPHERE\"") || step.to_string().contains("\"CILINDER\"") {
-                continue;
-            }
             let tool = step["tool"].as_str().unwrap_or("");
             let Some(t) = crate::ai_tools::TOOLS.iter().find(|t| t.0 == tool) else { continue };
             if !LIST.iter().any(|c| c.0 == t.1) {
@@ -1190,6 +1187,23 @@ mod tests {
         assert_eq!(app.doc.as_ref().unwrap().entities().len(), n0 + 2);
         app.cmd("UNDO", &json!({}));
         assert_eq!(app.doc.as_ref().unwrap().entities().len(), n0);
+        // paint: a box's faces take a finish (a library one comes in), the face nearest a point another
+        let r = app.cmd("ADD", &json!({"entity": {"entity": "PARALLELEPIPED", "pts": [60,0,0, 61,0,0, 61,0,1, 60,0,1]}}));
+        let bid = r["created"][0].clone();
+        let r = app.cmd("PAINT", &json!({"ids": [bid], "finish": "Painted"}));
+        assert_eq!(r["faces"], json!(6), "{r}");
+        assert!(app.doc_ref().project.finishes.iter().any(|f| f.name == "Painted" && !f.layers.is_empty()));
+        let r = app.cmd("PAINT", &json!({"ids": [bid], "finish": "", "at": [60.5, 1.0, 0.5]}));
+        assert_eq!(r["faces"], json!(1), "{r}");
+        let e = app.doc_ref().entities().iter().find(|e| json!(e.id) == bid).unwrap();
+        let ff: Vec<&str> = e.extra["face_finishes"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(ff.iter().filter(|s| s.is_empty()).count(), 1, "{ff:?}");
+        // as Gambas: varnish on the top is the second face
+        app.cmd("PAINT", &json!({"ids": [bid], "finish": "Painted"}));
+        app.cmd("PAINT", &json!({"ids": [bid], "finish": "Varnished", "at": [[60.5, 1.0, 0.5]]}));
+        let e = app.doc_ref().entities().iter().find(|e| json!(e.id) == bid).unwrap();
+        assert_eq!(e.extra["face_finishes"], json!(["Painted", "Varnished", "Painted", "Painted", "Painted", "Painted"]));
+        assert_eq!(app.cmd("PAINT", &json!({"ids": [bid], "finish": "Nothing like it"}))["ok"], json!(false));
         // drawing entities' values by name, through their typed data
         let r = app.cmd("ADD", &json!({"entity": {"entity": "TEXT", "pts": [0.0, 0.0, 90.0], "props": {"text": "A", "height": 0.2}}}));
         let tid = r["created"][0].clone();

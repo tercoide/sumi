@@ -794,6 +794,7 @@ static ES: &[(&str, &str)] = &[
     ("Click a corner of the base (its height: a number in the command line, else 1 m)", "Haga clic en una esquina de la base (su altura: un número en la línea de comandos, si no 1 m)"),
     ("Click the center (a cylinder's height: a number in the command line, else 1 m)", "Haga clic en el centro (la altura de un cilindro: un número en la línea de comandos, si no 1 m)"),
     ("Click a point at its radius", "Haga clic en un punto a su radio"),
+    ("Paint: give the selected meshes' faces a finish (completes PAINT in the command line; at ", " the face nearest a point)=Pintar: da una terminación a las caras de las mallas elegidas (completa PAINT en la línea de comandos; at = la cara más cercana a un punto)"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),
