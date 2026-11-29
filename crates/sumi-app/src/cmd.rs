@@ -308,6 +308,22 @@ impl App {
                 _ => {}
             }
             // any other: its type, points and properties (the defaults for those not given)
+            // sumi-e's solids: built from their values, then a plain MESH of faces (nothing else is kept)
+            let pts_in: Vec<DVec3> = c["pts"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect::<Vec<_>>()).unwrap_or_default().chunks_exact(3).map(|q| DVec3::new(q[0], q[1], q[2])).collect();
+            if let Some(solid) = sumi_geom::solids::Solid::from_json(&g, &pts_in, &props) {
+                let faces = solid.faces();
+                if faces.is_empty() {
+                    return fail(format!("{g}: no solid with these values"));
+                }
+                let mut j = json!({"entity": "MESH", "id": d.new_id(), "pts": c["pts"].clone(),
+                    "faces": faces.iter().map(|f| f.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>()).collect::<Vec<_>>()});
+                j["layer"] = if c["layer"].is_null() { json!(d.project.current.layer.clone()) } else { c["layer"].clone() };
+                match serde_json::from_value::<Entity>(j) {
+                    Ok(e) => new.push(e),
+                    Err(e) => return fail(format!("Can't create {g}: {e}")),
+                }
+                continue;
+            }
             let Some(el) = sumi_file::data::ElementData::new(&g) else {
                 let drawing = ["LINE", "POLYLINE", "LWPOLYLINE", "CIRCLE", "ARC", "ELLIPSE", "SPLINE", "POINT", "TEXT", "RECTANGLE", "POLYGON", "3DFACE", "MESH", "DIMENSION_LINEAR", "DIMENSION_ALIGNED"];
                 if !sumi_file::entity::is_2d_class(&g) && !drawing.contains(&g.as_str()) {
@@ -319,6 +335,9 @@ impl App {
                 j["id"] = json!(d.new_id());
                 if j["layer"].is_null() {
                     j["layer"] = json!(d.project.current.layer.clone());
+                }
+                if let Some(o) = j.as_object_mut() {
+                    o.remove("props");
                 }
                 match serde_json::from_value::<Entity>(j) {
                     Ok(e) => new.push(e),
@@ -1172,6 +1191,38 @@ mod tests {
         assert_eq!(app.doc.as_ref().unwrap().entities().len(), n1 - 3);
         for c in ["PLUMBING", "HVAC", "LOADS", "QUANTITIES", "INFO", "LAYERS", "ROOM"] {
             assert_eq!(app.cmd(c, &json!({}))["ok"], json!(true), "{c}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod solids_tests {
+    use super::*;
+
+    /// sumi-e's solids become the MESHes Gambas makes (same faces within 5 mm)
+    #[test]
+    fn solids_as_gambas() {
+        let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/solid-gambas.designer-proj");
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
+        eprintln!("solids: comparing with {}", g.display());
+        let mut app = App::test_with(crate::doc::Doc::from_project(p));
+        let r = app.cmd("ADD", &json!({"entities": [{"entity": "PARALLELEPIPED", "pts": [20,0,0, 21,0,0, 21,0,1, 20,0,1], "props": {"dy": 0.5}}, {"entity": "CILINDER", "pts": [23,0,0], "props": {"radius": 0.3, "dy": 1}}, {"entity": "SPHERE", "pts": [26,0.5,0], "props": {"radius": 0.4}}, {"entity": "TORUS", "pts": [29,0.5,0]}]}));
+        let mine: Vec<String> = r["created"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        let theirs = ["41AB", "41B4", "41C7", "42E8"];
+        let faces = |e: &Entity| -> Vec<Vec<f64>> { e.extra["faces"].as_array().unwrap().iter().map(|f| f.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect()).collect() };
+        for (m, t) in mine.iter().zip(theirs) {
+            let a = app.doc_ref().entities().iter().find(|e| &e.id == m).unwrap();
+            let b = gp.models[0].entities.iter().find(|e| e.id == t).unwrap();
+            assert_eq!(a.entity, "MESH");
+            let (fa, fb) = (faces(a), faces(b));
+            assert_eq!(fa.len(), fb.len(), "{t}");
+            for (x, y) in fa.iter().zip(&fb) {
+                assert_eq!(x.len(), y.len(), "{t}");
+                for (u, v) in x.iter().zip(y) {
+                    assert!((u - v).abs() < 0.005, "{t}: {x:?} / {y:?}");
+                }
+            }
         }
     }
 }

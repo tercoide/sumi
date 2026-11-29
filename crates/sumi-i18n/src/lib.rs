@@ -789,6 +789,11 @@ static ES: &[(&str, &str)] = &[
     ("Offline: requests and replies through files (for another program to answer)", "Sin conexión: pedidos y respuestas por archivos (para que responda otro programa)"),
     ("Saved", "Guardado"),
     ("No settings folder", "No hay carpeta de opciones"),
+    ("Cylinder", "Cilindro"),
+    ("Click where the dimension line goes: horizontal or vertical by where it is", "Haga clic donde va la línea de cota: horizontal o vertical según dónde quede"),
+    ("Click a corner of the base (its height: a number in the command line, else 1 m)", "Haga clic en una esquina de la base (su altura: un número en la línea de comandos, si no 1 m)"),
+    ("Click the center (a cylinder's height: a number in the command line, else 1 m)", "Haga clic en el centro (la altura de un cilindro: un número en la línea de comandos, si no 1 m)"),
+    ("Click a point at its radius", "Haga clic en un punto a su radio"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),

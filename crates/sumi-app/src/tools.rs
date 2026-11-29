@@ -63,6 +63,11 @@ pub enum Kind {
     Text,
     Stretch,
     SelectPolygon,
+    DimLinear,
+    Solid,
+    Cylinder,
+    Sphere,
+    Torus,
 }
 
 impl Kind {
@@ -77,6 +82,8 @@ impl Kind {
             Kind::Text => 1,
             Kind::Stretch => 4,
             Kind::SelectPolygon => 0,
+            Kind::DimLinear => 3,
+            Kind::Solid | Kind::Cylinder | Kind::Sphere | Kind::Torus => 2,
             Kind::AirDuct | Kind::Polyline | Kind::Ruler | Kind::Area | Kind::Spline => 0,
         }
     }
@@ -126,6 +133,11 @@ impl Tool {
                 Kind::Text => "3D text",
                 Kind::Stretch => "Stretch",
                 Kind::SelectPolygon => "Select with polyline",
+                Kind::DimLinear => "Linear dimension",
+                Kind::Solid => "Parallelelpiped",
+                Kind::Cylinder => "Cylinder",
+                Kind::Sphere => "Sphere",
+                Kind::Torus => "Torus",
             },
         }
     }
@@ -197,6 +209,13 @@ impl Tool {
                 (Kind::Stretch, 1) => "Click its opposite corner",
                 (Kind::Stretch, 2) => "Click the base point",
                 (Kind::Stretch, _) => "Click where it goes",
+                (Kind::DimLinear, 0) => "Click the first point to measure",
+                (Kind::DimLinear, 1) => "Click the second point",
+                (Kind::DimLinear, _) => "Click where the dimension line goes: horizontal or vertical by where it is",
+                (Kind::Solid, 0) => "Click a corner of the base (its height: a number in the command line, else 1 m)",
+                (Kind::Solid, _) => "Click the opposite corner",
+                (Kind::Cylinder | Kind::Sphere | Kind::Torus, 0) => "Click the center (a cylinder's height: a number in the command line, else 1 m)",
+                (Kind::Cylinder | Kind::Sphere | Kind::Torus, _) => "Click a point at its radius",
                 (Kind::SelectPolygon, _) => "Click the corners of the area, Enter selects what is inside",
             },
         }

@@ -72,10 +72,11 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
                 ("cad/set-colors.svg", "Show color", Mode(crate::render::Mode::Shaded)),
                 ("cad/set-styles.svg", "Show material", None),
                 ("cad/draw-pattern.svg", "Show texture", Mode(crate::render::Mode::Textured)),
-                ("solid.svg", "Parallelelpiped", None),
+                ("solid.svg", "Parallelelpiped", Tool(crate::tools::Tool::Do(crate::tools::Kind::Solid))),
+                ("cad/draw-circle.svg", "Cylinder", Tool(crate::tools::Tool::Do(crate::tools::Kind::Cylinder))),
                 ("drawing.svg", "NURBS surface", None),
-                ("cad/draw-circle.svg", "Sphere", None),
-                ("cad/draw-ellipse.svg", "Torus", None),
+                ("cad/draw-circle.svg", "Sphere", Tool(crate::tools::Tool::Do(crate::tools::Kind::Sphere))),
+                ("cad/draw-ellipse.svg", "Torus", Tool(crate::tools::Tool::Do(crate::tools::Kind::Torus))),
                 ("cad/draw-solid.svg", "Mesh", None),
                 ("cad/alter-rotate.svg", "Revolve: turn the selected profiles around an axis", None),
                 ("cad/draw-spline.svg", "Sweep: move the selected profiles along a path", None),
@@ -119,7 +120,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
         (
             "Dimensions",
             vec![
-                ("cad/dim-linear.svg", "Linear dimension", None),
+                ("cad/dim-linear.svg", "Linear dimension", Tool(crate::tools::Tool::Do(crate::tools::Kind::DimLinear))),
                 ("cad/dim-aligned.svg", "Aligned dimension", Tool(crate::tools::Tool::Do(crate::tools::Kind::DimAligned))),
                 ("cad/dim-ang3pt.svg", "Angle dimension", None),
                 ("cad/dim-diameter.svg", "Diameter dimension", None),
