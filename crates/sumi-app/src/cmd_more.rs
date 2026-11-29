@@ -21,6 +21,7 @@ impl App {
             "PAINT" => self.m_paint(args),
             "CUT" => self.m_cut(args),
             "OFFSET" => self.m_offset(args),
+            "STRETCH" => self.m_stretch(args),
             "DISTANCE" | "ANGLE" | "AREA" => self.m_measure(name, args),
             "PLANE" => self.m_plane(args),
             "PUSHPULL" => self.m_pushpull(args),
@@ -344,6 +345,113 @@ impl App {
                 r["message"] = json!(format!("Area = {total:.3}"));
             }
         }
+        r
+    }
+
+    /// `STRETCH` (`DoStretch`, `MeshStretch`): meshes and polylines cut and extruded; lines, nodes and structural
+    /// members move their points beyond; anything else moves whole if all beyond, else can't; one undo step
+    fn m_stretch(&mut self, args: &Value) -> Value {
+        use sumi_geom::stretch::Stretch;
+        let d = self.doc.as_ref().unwrap();
+        let mut ids: Vec<String> = args["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        if ids.is_empty() {
+            ids = self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect();
+        }
+        if ids.is_empty() {
+            return fail("STRETCH needs ids (or a selection)");
+        }
+        let Some(base) = point_of(&args["base"]) else { return fail("STRETCH needs base: a point [x, y, z] of the cut plane") };
+        let (axis, dist) = match (point_of(&args["to"]), point_of(&args["axis"]), args["distance"].as_f64()) {
+            (Some(to), _, _) => (to - base, (to - base).length()),
+            (None, Some(a), Some(dd)) => (a, dd),
+            _ => return fail("STRETCH needs to, or axis and distance"),
+        };
+        if axis.try_normalize().is_none() || dist == 0.0 {
+            return fail("STRETCH needs a direction and a distance that are not zero");
+        }
+        let (mut done, mut skipped, mut reasons) = (Vec::new(), Vec::<String>::new(), Vec::<String>::new());
+        for id in &ids {
+            let Some(i) = d.entities().iter().position(|e| &e.id == id) else { continue };
+            let e = &d.entities()[i];
+            let mut st = Stretch::new(base, axis, dist).unwrap();
+            let mut x = e.clone();
+            let r: Result<bool, String> = match e.entity.as_str() {
+                "MESH" => {
+                    let (faces, looks) = mesh_of(e);
+                    st.mesh(&faces).map(|o| {
+                        o.map(|(f, src)| {
+                            x.extra.insert("faces".into(), json!(f.iter().map(|q| q.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>()).collect::<Vec<_>>()));
+                            for (k, pick) in [("face_finishes", 0), ("face_textures", 1)] {
+                                let names: Vec<String> = src.iter().map(|s| s.and_then(|k| looks.get(k)).map(|l| if pick == 0 { l.0.clone() } else { l.1.clone() }).unwrap_or_default()).collect();
+                                if names.iter().any(|s| !s.is_empty()) {
+                                    x.extra.insert(k.into(), json!(names));
+                                } else {
+                                    x.extra.remove(k);
+                                }
+                            }
+                        })
+                        .is_some()
+                    })
+                }
+                "POLYLINE" => {
+                    let p: Vec<DVec3> = e.points().map(DVec3::from).collect();
+                    let closed = matches!(e.drawing(), Some(sumi_file::drawing::Drawing::Polyline { closed: true }));
+                    st.polyline(&p, closed).map(|o| {
+                        o.map(|q| x.pts = q.iter().flat_map(|p| [p.x, p.y, p.z]).collect()).is_some()
+                    })
+                }
+                g => {
+                    let p: Vec<DVec3> = e.points().map(DVec3::from).collect();
+                    let beyond = p.iter().filter(|q| st.moves(**q)).count();
+                    let inside = p.iter().filter(|q| st.inside(**q)).count();
+                    if beyond == 0 && inside == 0 {
+                        Ok(false)
+                    } else if inside > 0 {
+                        Err("A point is inside the strip that would be removed".into())
+                    } else if matches!(g, "LINE" | "NODE" | "COLUMN" | "BEAM" | "SLAB" | "FOOTING") {
+                        // the points beyond; a slab cut has to stay flat
+                        let flat_ok = g != "SLAB" || beyond == p.len() || p.len() < 3 || (p[1] - p[0]).cross(p[2] - p[0]).try_normalize().is_none_or(|n| n.dot(axis.normalize()).abs() <= 1e-6);
+                        if !flat_ok {
+                            Err("A slab can only be stretched along its own plane".into())
+                        } else {
+                            let v = st.shift();
+                            x.pts = p.iter().flat_map(|q| { let r = if st.moves(*q) { *q + v } else { *q }; [r.x, r.y, r.z] }).collect();
+                            Ok(true)
+                        }
+                    } else if beyond < p.len() {
+                        Err(format!("A {g} crossed by the plane can't be stretched"))
+                    } else {
+                        let v = st.shift();
+                        x.pts = p.iter().flat_map(|q| { let r = *q + v; [r.x, r.y, r.z] }).collect();
+                        Ok(true)
+                    }
+                }
+            };
+            match r {
+                Ok(true) => done.push((i, x)),
+                Ok(false) => {}
+                Err(why) => {
+                    skipped.push(id.clone());
+                    reasons.push(why);
+                }
+            }
+        }
+        if done.is_empty() {
+            let mut r = fail(reasons.first().cloned().unwrap_or_else(|| "Nothing is beyond the cut plane".into()));
+            r["skipped"] = json!(skipped);
+            r["reasons"] = json!(reasons);
+            return r;
+        }
+        let d = self.doc.as_mut().unwrap();
+        let modified: Vec<String> = done.iter().map(|(_, x)| x.id.clone()).collect();
+        let step: Vec<_> = done.into_iter().map(|(i, x)| crate::tools::Change::Set { at: i, old: Box::new(d.entities()[i].clone()), new: Box::new(x) }).collect();
+        crate::tools::apply(d, &step);
+        self.history.push(step);
+        self.mark_all();
+        let mut r = ok();
+        r["modified"] = json!(modified);
+        r["skipped"] = json!(skipped);
+        r["reasons"] = json!(reasons);
         r
     }
 
@@ -1912,6 +2020,54 @@ mod offset_tests {
             let x = app.doc_ref().entities().iter().find(|e| e.id == m).unwrap();
             let y = gp.models[0].entities.iter().find(|e| e.id == t).unwrap();
             assert_eq!(x.entity, y.entity, "{t}");
+            let (fx, fy) = (flat(x), flat(y));
+            assert_eq!(fx.iter().map(Vec::len).collect::<Vec<_>>(), fy.iter().map(Vec::len).collect::<Vec<_>>(), "{t}");
+            for (u, v) in fx.iter().zip(&fy) {
+                assert!(u.iter().zip(v).all(|(a, b)| (a - b).abs() < 0.005), "{t}: {u:?} / {v:?}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod stretch_tests {
+    use super::*;
+
+    /// STRETCH gives Gambas' faces and points: a box lengthened, a prism across slanted faces, a circle into a slot, a
+    /// box shortened
+    #[test]
+    fn stretch_as_gambas() {
+        let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/str-gambas.designer-proj");
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
+        eprintln!("stretch: comparing with {}", g.display());
+        let mut app = App::test_with(crate::doc::Doc::from_project(p));
+        let r = app.cmd("ADD", &json!({"entities": [
+            {"entity": "PARALLELEPIPED", "pts": [60,0,0, 62,0,0, 62,0,2, 60,0,2]},
+            {"entity": "PARALLELEPIPED", "pts": [70,0,0, 72,0,0, 72,1,0, 71,1.6,0, 70,1,0], "props": {"dx": 0, "dy": 0, "dz": 3}},
+            {"entity": "POLYLINE", "pts": [81,0,0, 80.7071,0,-0.7071, 80,0,-1, 79.2929,0,-0.7071, 79,0,0, 79.2929,0,0.7071, 80,0,1, 80.7071,0,0.7071], "props": {"closed": true}},
+            {"entity": "PARALLELEPIPED", "pts": [60,0,10, 64,0,10, 64,0,12, 60,0,12]}]}));
+        let id: Vec<String> = r["created"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        for (i, a) in [
+            (0, json!({"base": [61,0,0], "to": [62,0,0]})),
+            (1, json!({"base": [71.5,0,0], "axis": [1,0,0], "distance": 1.5})),
+            (2, json!({"base": [80,0,0], "axis": [1,0,0], "distance": 2})),
+            (3, json!({"base": [61,0,0], "axis": [1,0,0], "distance": -1.5})),
+        ] {
+            let mut a = a;
+            a["ids"] = json!([id[i]]);
+            let r = app.cmd("STRETCH", &a);
+            assert_eq!(r["ok"], json!(true), "{r}");
+        }
+        let flat = |e: &sumi_file::Entity| -> Vec<Vec<f64>> {
+            match e.extra.get("faces").and_then(Value::as_array) {
+                Some(f) => f.iter().map(|q| q.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect()).collect(),
+                None => vec![e.pts.clone()],
+            }
+        };
+        for (m, t) in id.iter().zip(["41AB", "41B4", "41BF", "41C0"]) {
+            let x = app.doc_ref().entities().iter().find(|e| &e.id == m).unwrap();
+            let y = gp.models[0].entities.iter().find(|e| e.id == t).unwrap();
             let (fx, fy) = (flat(x), flat(y));
             assert_eq!(fx.iter().map(Vec::len).collect::<Vec<_>>(), fy.iter().map(Vec::len).collect::<Vec<_>>(), "{t}");
             for (u, v) in fx.iter().zip(&fy) {

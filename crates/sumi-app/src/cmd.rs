@@ -59,7 +59,7 @@ pub const LIST: &[(&str, &str)] = &[
     ("GRILLAGE", "A ribbed or waffle slab on four columns: ids or pts, type, direction, count or spacing, width, height, thickness, material"),
     ("ARRAY", "Copies ids in rows: nx, ny, nz along X, Y (up), Z, spaced dx, dy, dz; one undo step"),
     ("ARRAYPOLAR", "Copies ids around the axis through base (axis, default the plane's normal): n items, angle between them (default 360/n), rotate"),
-    ("STRETCH", "Moves the points of ids inside window [x0, z0, x1, z1] (in plan) by delta; one undo step"),
+    ("STRETCH", "Cuts ids at the plane through base square to the direction (to, or axis and distance): what is beyond moves and the cut is extruded; negative removes a strip"),
     ("PAINT", "Gives faces of meshes a finish: ids, finish (empty removes it), at (the face nearest each point; default all faces) or faces [[id, index], ...]; one undo step"),
     ("PLANE", "The drawing plane: plane XZ (the ground), XY or YZ"),
     ("REVOLVE", "Turns profiles (ids) around an axis: base, to or axis (default the plane's normal), angle (360), segments; a MESH each"),
@@ -155,7 +155,7 @@ impl App {
                 self.cmd_table(&name, args).unwrap_or_else(|| fail("?"))
             }
             "ARRAY" | "ARRAYPOLAR" | "ARRAYPATH" => self.cmd_array(&name, args),
-            "STRETCH" => self.cmd_stretch(args),
+            "STRETCH" => self.cmd_more("STRETCH", args).unwrap_or_else(|| fail("?")),
             "VIEW" => {
                 let out = self.ai_run("special_view", args);
                 let mut r = serde_json::from_str::<Value>(&out).unwrap_or(json!({}));
@@ -948,46 +948,6 @@ impl App {
 }
 
 impl App {
-    /// `STRETCH`: the points of the entities inside the window (in plan) move by delta, the others stay
-    fn cmd_stretch(&mut self, args: &Value) -> Value {
-        let ids = ids_of(args);
-        let w: Vec<f64> = args["window"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
-        let Some(delta) = vec3(&args["delta"]) else { return fail("STRETCH needs delta [dx, dy, dz]") };
-        if w.len() != 4 {
-            return fail("STRETCH needs window [x0, z0, x1, z1]");
-        }
-        let (x0, x1, z0, z1) = (w[0].min(w[2]), w[0].max(w[2]), w[1].min(w[3]), w[1].max(w[3]));
-        let d = self.doc.as_mut().unwrap();
-        let mut step = Vec::new();
-        let mut changed = Vec::new();
-        for (i, e) in d.entities().iter().enumerate() {
-            if !ids.is_empty() && !ids.contains(&e.id) {
-                continue;
-            }
-            let mut x = e.clone();
-            let mut any = false;
-            for q in x.pts.chunks_mut(3) {
-                if q.len() == 3 && q[0] >= x0 && q[0] <= x1 && q[2] >= z0 && q[2] <= z1 {
-                    (q[0], q[1], q[2]) = (q[0] + delta.x, q[1] + delta.y, q[2] + delta.z);
-                    any = true;
-                }
-            }
-            if any {
-                changed.push(e.id.clone());
-                step.push(Change::Set { at: i, old: Box::new(e.clone()), new: Box::new(x) });
-            }
-        }
-        if step.is_empty() {
-            return fail("No point inside the window");
-        }
-        crate::tools::apply(d, &step);
-        self.history.push(step);
-        self.mark_all();
-        let mut r = ok();
-        r["modified"] = json!(changed);
-        r
-    }
-
     /// `ARRAY`, `ARRAYPOLAR` (`EntityArray`): the original is the first item; the copies in one undo step
     fn cmd_array(&mut self, name: &str, args: &Value) -> Value {
         let mut ids = ids_of(args);

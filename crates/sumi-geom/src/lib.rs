@@ -10,6 +10,7 @@ pub mod curvecut;
 pub mod survey;
 pub mod meshcut;
 pub mod offset;
+pub mod stretch;
 pub mod builder;
 pub mod clash;
 pub mod elements;
