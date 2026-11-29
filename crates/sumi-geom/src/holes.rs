@@ -259,6 +259,11 @@ pub fn stair_count(d: &StairData) -> usize {
 }
 
 /// `Stairs.Outline`: what it takes in plan (x, z).
+/// A stair's opening outline in plan (`Stairs.Outline`)
+pub fn stair_outline_pub(p: DVec3, d: &StairData) -> Vec<DVec2> {
+    stair_outline(p, d)
+}
+
 fn stair_outline(p: DVec3, d: &StairData) -> Vec<DVec2> {
     let w = d.width;
     let n = stair_count(d);

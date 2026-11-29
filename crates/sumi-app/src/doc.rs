@@ -179,6 +179,7 @@ impl Doc {
         self.revision += 1;
         crate::copies::sync(self);
         crate::structure::sync(self);
+        crate::elements_sync::sync(self);
         crate::installs::sync(self);
         crate::pipes::sync(self);
         let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
@@ -206,6 +207,13 @@ impl Doc {
         self.revision += 1;
         // the members and nodes that followed what changed
         let followed = crate::structure::sync(self);
+        // shear walls, strip footings, stairs and lifts follow their levels; a lift's core may come or go
+        let (fitted, grew) = crate::elements_sync::sync(self);
+        if grew {
+            self.rebuild_all();
+            return;
+        }
+        let followed: Vec<usize> = followed.into_iter().chain(fitted).collect();
         // the installations follow their hosts: only when a host or an installation changed
         let hosts = |g: &str| matches!(g, "WALL" | "SLAB" | "BEAM" | "COLUMN" | "ELECBOX" | "PLUMBFIX" | "CONDUIT" | "DUCT" | "AIRDUCT");
         let ents = &self.project.models[self.model].entities;

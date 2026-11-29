@@ -169,6 +169,18 @@ impl App {
         Self::with_renderer(renderer)
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_with(d: crate::doc::Doc) -> Self {
+        let mut a = Self::with_renderer(None);
+        a.doc = Some(d);
+        a
+    }
+
+    #[cfg(test)]
+    pub(crate) fn doc_ref(&self) -> &crate::doc::Doc {
+        self.doc.as_ref().unwrap()
+    }
+
     /// The app without a window yet (and in tests, without any)
     pub(crate) fn with_renderer(renderer: Option<Renderer>) -> Self {
         App {

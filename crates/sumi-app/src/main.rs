@@ -14,6 +14,7 @@ mod copies;
 mod route;
 mod pipes;
 mod installs;
+mod elements_sync;
 mod checks;
 mod loads;
 mod props;
