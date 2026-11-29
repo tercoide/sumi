@@ -27,7 +27,7 @@ impl App {
             "SUPPORT" => self.m_support(args),
             "STAIRS" => self.m_stairs(),
             "LIFTS" => self.m_lifts(),
-            "TERRAIN" => self.m_terrain(),
+            "TERRAIN" => self.m_terrain_edit(args),
             "STRUCTURE" => self.m_structure(args),
             "BATHROOM" => self.m_bathroom(args),
             "TRACE" => self.m_trace(args),
@@ -578,6 +578,185 @@ impl App {
             .collect();
         let problems = list.iter().filter(|s| s["problem"].as_str().is_some_and(|x| !x.is_empty())).count();
         json!({"ok": true, "lifts": list, "problems": problems})
+    }
+
+    /// `TERRAIN` (`DoTerrain`): adds survey points (points, import of a CSV or .asc, a grid, contour lines), removes
+    /// some or clears them, changes its values, creating it if needed; one undo step; then the report
+    fn m_terrain_edit(&mut self, args: &Value) -> Value {
+        use sumi_geom::survey;
+        let d = self.doc.as_ref().unwrap();
+        let mut new: Vec<DVec3> = Vec::new();
+        let mut extra = serde_json::Map::new();
+        if let Some(list) = args.get("points").filter(|v| !v.is_null()) {
+            let Some(a) = list.as_array() else { return fail("points must be a list of [x, elevation, z]") };
+            for v in a {
+                let q: Vec<f64> = v.as_array().map(|x| x.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+                if q.len() < 3 {
+                    return fail("points must be a list of [x, elevation, z]");
+                }
+                new.push(DVec3::new(q[0], q[1], q[2]));
+            }
+        }
+        let origin: Option<(f64, f64)> = match args.get("origin").filter(|v| !v.is_null()) {
+            None => None,
+            Some(v) => match v.as_array().map(|a| a.iter().filter_map(Value::as_f64).collect::<Vec<_>>()) {
+                Some(o) if o.len() >= 2 => Some((o[0], o[1])),
+                _ => return fail("origin must be [E, N] (or [x, z] with grid)"),
+            },
+        };
+        if let Some(file) = args["import"].as_str().filter(|s| !s.is_empty()) {
+            let Ok(text) = std::fs::read_to_string(file) else { return fail(format!("No file {file}")) };
+            let (e0, n0) = origin.unwrap_or((0.0, 0.0));
+            let got = if file.to_lowercase().ends_with(".asc") {
+                survey::parse_asc(&text, e0, n0).map(|p| (p, None))
+            } else {
+                survey::parse_csv(&text, args["order"].as_str().unwrap_or("ENZ"), e0, n0).map(|(p, k)| (p, Some(k)))
+            };
+            match got {
+                Ok((p, k)) => {
+                    if let Some(k) = k {
+                        extra.insert("skipped_rows".into(), json!(k));
+                    }
+                    if p.is_empty() {
+                        return fail(format!("No points in {file}"));
+                    }
+                    extra.insert("imported".into(), json!(p.len()));
+                    new.extend(p);
+                }
+                Err(why) => return fail(why),
+            }
+        }
+        if let Some(g) = args.get("grid").filter(|v| !v.is_null()) {
+            let (Some(rows), Some(sp)) = (g.as_array(), args["spacing"].as_f64()) else { return fail("grid needs rows of elevations, spacing and origin [x, z]") };
+            let rows: Vec<Vec<f64>> = rows.iter().map(|r| r.as_array().map(|x| x.iter().filter_map(Value::as_f64).collect()).unwrap_or_default()).collect();
+            let (x0, z0) = origin.unwrap_or((0.0, 0.0));
+            match survey::from_grid(&rows, x0, z0, sp) {
+                Ok(p) => new.extend(p),
+                Err(why) => return fail(why),
+            }
+        }
+        if let Some(c) = args.get("contours").filter(|v| !v.is_null()) {
+            let ids: Vec<String> = match c {
+                Value::Array(a) => a.iter().map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())).collect(),
+                Value::String(s) if s == "selection" => self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect(),
+                _ => return fail("contours must be a list of ids, or selection"),
+            };
+            let (mut curves, mut skip) = (Vec::new(), Vec::new());
+            for id in ids {
+                let Some(e) = d.entities().iter().find(|e| e.id == id) else { return fail(format!("Unknown entity {id}")) };
+                if !matches!(e.entity.as_str(), "LINE" | "POLYLINE" | "LWPOLYLINE") || e.pts.len() < 6 {
+                    skip.push(format!("{} {}", e.entity, e.id));
+                    continue;
+                }
+                curves.push(e.points().map(DVec3::from).collect::<Vec<_>>());
+            }
+            let every = if args["grid"].is_null() { args["spacing"].as_f64().unwrap_or(1.0) } else { 1.0 };
+            let p = survey::from_curves(&curves, args["elevation"].as_f64(), every);
+            if p.is_empty() {
+                return fail("No contour lines among them: use LINE or POLYLINE");
+            }
+            new.extend(p);
+            extra.insert("skipped".into(), json!(skip));
+        }
+        // what changes
+        let mut props = serde_json::Map::new();
+        if let Some(v) = args.get("platform").filter(|v| !v.is_null()) {
+            if v.as_str().is_some_and(|s| s.eq_ignore_ascii_case("auto")) {
+                props.insert("auto".into(), json!(true));
+            } else {
+                let Some(f) = v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())) else { return fail("platform must be a number or auto") };
+                props.insert("auto".into(), json!(false));
+                props.insert("platform".into(), json!(f));
+            }
+        }
+        if let Some(b) = args["auto"].as_bool() {
+            props.insert("auto".into(), json!(b));
+        }
+        for k in ["margin", "site_margin", "contour"] {
+            if let Some(f) = args[k].as_f64() {
+                if f < 0.0 {
+                    return fail(format!("{k} can't be negative"));
+                }
+                props.insert(k.into(), json!(f));
+            }
+        }
+        if let Some(f) = args["swell"].as_f64() {
+            if f < 1.0 {
+                return fail("swell must be 1 or more: the loose volume over the volume in the ground");
+            }
+            props.insert("swell".into(), json!(f));
+        }
+        if let Some(p) = args.get("plot").filter(|v| !v.is_null()) {
+            let mut plot = p.as_str().map(String::from).unwrap_or_else(|| p.to_string());
+            if plot == "selection" {
+                plot = self.selection.iter().filter_map(|&i| d.entities().get(i)).filter(|e| matches!(e.entity.as_str(), "POLYLINE" | "LWPOLYLINE")).map(|e| e.id.clone()).last().unwrap_or_default();
+            }
+            if plot != "none" && !d.entities().iter().any(|e| e.id == plot && matches!(e.entity.as_str(), "POLYLINE" | "LWPOLYLINE") && e.pts.len() >= 9) {
+                return fail("plot must be the id of a closed POLYLINE, or none");
+            }
+            props.insert("plot".into(), json!(plot));
+        }
+        let mut remove: Vec<usize> = match args.get("remove").filter(|v| !v.is_null()) {
+            None => vec![],
+            Some(v) => match v.as_array() {
+                Some(a) => a.iter().filter_map(Value::as_u64).map(|x| x as usize).collect(),
+                None => return fail("remove must be a list of point indices"),
+            },
+        };
+        let clear = args["clear"].as_bool() == Some(true);
+        let change = !new.is_empty() || !props.is_empty() || !remove.is_empty() || clear;
+        let existing = d.entities().iter().position(|e| e.entity == "TERRAIN");
+        let mut created = Vec::new();
+        let mut modified = Vec::new();
+        match existing {
+            None if change || args["create"].as_bool() == Some(true) => {
+                if !remove.is_empty() {
+                    return fail("There is no terrain to remove points from");
+                }
+                let r = self.cmd("ADD", &json!({"entity": {"entity": "TERRAIN", "pts": new.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>(), "props": props}}));
+                if r["ok"] != json!(true) {
+                    return r;
+                }
+                created = r["created"].as_array().cloned().unwrap_or_default();
+            }
+            Some(i) if change => {
+                let d = self.doc.as_mut().unwrap();
+                let old = d.entities()[i].clone();
+                let n = old.pts.len() / 3;
+                remove.sort_unstable_by(|a, b| b.cmp(a));
+                if let Some(&bad) = remove.iter().find(|&&k| k >= n) {
+                    return fail(format!("No point {bad}: the terrain has {n}"));
+                }
+                let mut e = old.clone();
+                let mut pts: Vec<[f64; 3]> = if clear { vec![] } else { e.points().collect() };
+                for k in &remove {
+                    if *k < pts.len() {
+                        pts.remove(*k);
+                    }
+                }
+                pts.extend(new.iter().map(|p| [p.x, p.y, p.z]));
+                e.pts = pts.iter().flatten().copied().collect();
+                for (k, v) in &props {
+                    if let Err(why) = crate::props::set(&mut e, k, v, false) {
+                        return fail(why);
+                    }
+                }
+                let _ = crate::props::set(&mut e, "points", &json!(pts.len()), true);
+                let step = vec![crate::tools::Change::Set { at: i, old: Box::new(old), new: Box::new(e.clone()) }];
+                crate::tools::apply(d, &step);
+                self.history.push(step);
+                self.mark_all();
+                modified.push(e.id);
+            }
+            _ => {}
+        }
+        let mut r = self.m_terrain();
+        r["created"] = json!(created);
+        r["modified"] = json!(modified);
+        for (k, v) in extra {
+            r[k] = v;
+        }
+        r
     }
 
     fn m_terrain(&self) -> Value {
@@ -1251,5 +1430,30 @@ mod cut_tests {
         // one undo step each: undoing the last restores the closed square
         app.cmd("UNDO", &json!({}));
         assert_eq!(pts_of(&app, &id[3]).len(), 12);
+    }
+}
+
+#[cfg(test)]
+mod terrain_tests {
+    use super::*;
+
+    /// TERRAIN replaces its points from a CSV and changes its values; the report is Gambas'
+    #[test]
+    fn terrain_as_gambas() {
+        let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check");
+        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let (Ok((p, _)), true) = (sumi_file::load(&f), g.join("survey.csv").exists()) else { return };
+        eprintln!("terrain: comparing with Gambas' report");
+        let mut app = App::test_with(crate::doc::Doc::from_project(p));
+        let csv = g.join("survey.csv").display().to_string();
+        let r = app.cmd("TERRAIN", &json!({"clear": true, "import": csv, "order": "PENZ", "origin": [1000, 2000], "platform": -0.2, "margin": 0.4, "swell": 1.3}));
+        let near = |r: &Value, k: &str, v: f64| assert!((r[k].as_f64().unwrap_or(f64::NAN) - v).abs() < 0.005, "{k}: {} / {v}", r[k]);
+        assert_eq!((r["imported"].clone(), r["skipped_rows"].clone(), r["points"].clone()), (json!(99), json!(1), json!(99)), "{r}");
+        for (k, v) in [("cut", 8.21097519646407), ("fill", 5.17435119646407), ("pits", 27.3497790351629), ("surplus", 6.924624), ("haul", 9.0020112), ("platform", -0.2), ("area", 320.0)] {
+            near(&r, k, v);
+        }
+        let r = app.cmd("TERRAIN", &json!({"remove": [0, 5]}));
+        assert_eq!(r["points"], json!(97));
+        near(&r, "area", 318.0);
     }
 }

@@ -7,6 +7,7 @@ pub mod solids;
 pub mod sweep;
 pub mod imprint;
 pub mod curvecut;
+pub mod survey;
 pub mod builder;
 pub mod clash;
 pub mod elements;
