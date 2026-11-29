@@ -10,6 +10,7 @@ mod parts;
 mod render;
 mod structure;
 mod floors;
+mod copies;
 mod tools;
 
 use std::path::PathBuf;

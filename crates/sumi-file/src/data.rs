@@ -622,6 +622,11 @@ impl ElementData {
         dispatch!(gender, |T, _w| T::node_fields()).unwrap_or(&[])
     }
 
+    /// What a repeated floor's copy keeps of its own (`OwnFields`): where it is, its base...
+    pub fn own_fields(gender: &str) -> &'static [&'static str] {
+        dispatch!(gender, |T, _w| T::own_fields()).unwrap_or(&[])
+    }
+
     pub fn from_params(gender: &str, f: &[f64], i: &[i64], s: &[String]) -> Option<Self> {
         dispatch!(gender, |T, w| w(T::from_params(f, i, s)))
     }

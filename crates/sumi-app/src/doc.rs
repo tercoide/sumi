@@ -171,6 +171,7 @@ impl Doc {
 
     pub fn rebuild_all(&mut self) {
         self.revision += 1;
+        crate::copies::sync(self);
         crate::structure::sync(self);
         let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
         let ents = &self.project.models[self.model].entities;
@@ -189,6 +190,11 @@ impl Doc {
     /// Rebuilds the items of some entities (changed in place or appended).
     /// Walls are rebuilt too when a beam, slab, column or wall changed: their steps and cuts follow them.
     pub fn rebuild_some(&mut self, which: &[usize]) {
+        // the copies of repeated floors follow their originals; if any came or went, everything is built again
+        if crate::copies::sync(self) {
+            self.rebuild_all();
+            return;
+        }
         self.revision += 1;
         // the members and nodes that followed what changed
         let followed = crate::structure::sync(self);
