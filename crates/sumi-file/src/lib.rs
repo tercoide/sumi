@@ -6,6 +6,7 @@
 //! loses nothing even before every class is ported.
 
 pub mod data;
+pub mod drawing;
 pub mod entity;
 pub mod io;
 pub mod pack;

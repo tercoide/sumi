@@ -24,6 +24,22 @@ pub fn defs(gender: &str) -> Vec<Def> {
         .collect()
 }
 
+/// The writable property names of a type: a drawing entity's from its typed data, else Gambas' table
+pub fn names(gender: &str) -> Vec<String> {
+    if let Some(dr) = sumi_file::drawing::Drawing::new(gender) {
+        return dr.props().keys().cloned().collect();
+    }
+    defs(gender).into_iter().filter(|p| !p.read_only && !p.slot.starts_with('p')).map(|p| p.name.to_string()).collect()
+}
+
+/// Whether a type has a property
+pub fn has(gender: &str, name: &str) -> bool {
+    match sumi_file::drawing::Drawing::new(gender) {
+        Some(dr) => dr.props().contains_key(name),
+        None => find(gender, name).is_some(),
+    }
+}
+
 pub fn find(gender: &str, name: &str) -> Option<Def> {
     defs(gender).into_iter().find(|d| d.name.eq_ignore_ascii_case(name))
 }
@@ -34,6 +50,9 @@ fn data(e: &Entity) -> Map<String, Value> {
 
 /// A property's value, as JSON
 pub fn get(e: &Entity, name: &str) -> Option<Value> {
+    if let Some(dr) = e.drawing() {
+        return dr.props().get(name).cloned();
+    }
     let d = find(&e.entity, name)?;
     if let Some(field) = d.slot.strip_prefix("d.") {
         let v = data(e).get(field).cloned().unwrap_or(Value::Null);
@@ -55,6 +74,9 @@ pub fn get(e: &Entity, name: &str) -> Option<Value> {
 
 /// Every property of an entity, name -> value (`ToCollection`)
 pub fn all(e: &Entity) -> Map<String, Value> {
+    if let Some(dr) = e.drawing() {
+        return dr.props();
+    }
     defs(&e.entity).iter().filter_map(|d| Some((d.name.to_string(), get(e, d.name)?))).collect()
 }
 
@@ -87,6 +109,11 @@ fn convert(d: &Def, v: &Value) -> Result<Value, String> {
 
 /// Sets a property (`SetValue`): "" or why not. Read-only ones only with `force`. It doesn't rebuild anything.
 pub fn set(e: &mut Entity, name: &str, v: &Value, force: bool) -> Result<(), String> {
+    if let Some(mut dr) = e.drawing() {
+        dr.set(name, v).map_err(|x| format!("{}: {x}", e.entity))?;
+        e.set_drawing(&dr);
+        return Ok(());
+    }
     let Some(d) = find(&e.entity, name) else { return Err(format!("{} has no property {name}", e.entity)) };
     if d.read_only && !force {
         return Err(format!("{} is read only", d.name));

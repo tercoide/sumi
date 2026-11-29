@@ -132,11 +132,11 @@ impl App {
             Kind::Rectangle => {
                 let (a, b) = (pts[0], pts[1]);
                 let q = [a, DVec3::new(b.x, a.y, a.z), DVec3::new(b.x, a.y, b.z), DVec3::new(a.x, a.y, b.z)];
-                self.cmd("ADD", &json!({"entity": {"entity": "POLYLINE", "pts": flat(&q), "iparam": [1]}}))
+                self.cmd("ADD", &json!({"entity": {"entity": "POLYLINE", "pts": flat(&q), "props": {"closed": true}}}))
             }
             Kind::Circle => {
                 let r = DVec2::new(pts[1].x - pts[0].x, pts[1].z - pts[0].z).length();
-                self.cmd("ADD", &json!({"entity": {"entity": "CIRCLE", "pts": flat(&pts[..1]), "fparam": [r]}}))
+                self.cmd("ADD", &json!({"entity": {"entity": "CIRCLE", "pts": flat(&pts[..1]), "props": {"radius": r}}}))
             }
             Kind::Copy => self.cmd("COPY", &json!({"ids": ids, "delta": [pts[1].x - pts[0].x, pts[1].y - pts[0].y, pts[1].z - pts[0].z]})),
             Kind::Rotate => {
@@ -181,7 +181,7 @@ impl App {
                 let ccw = |x: f64| (x - s0).rem_euclid(360.0);
                 let (start, end) = if ccw(sm) <= ccw(s1) { (s0, s1) } else { (s1, s0) };
                 let center = [o.x, pts[0].y, -o.y];
-                self.cmd("ADD", &json!({"entity": {"entity": "ARC", "pts": center, "fparam": [r, start, end]}}))
+                self.cmd("ADD", &json!({"entity": {"entity": "ARC", "pts": center, "props": {"radius": r, "start": start, "end": end}}}))
             }
             Kind::Spline => {
                 if pts.len() < 2 {
@@ -196,7 +196,7 @@ impl App {
                     let t = a0 + std::f64::consts::TAU * i as f64 / 6.0;
                     DVec3::new(c.x + r * t.cos(), c.y, c.z + r * t.sin())
                 }).collect();
-                self.cmd("ADD", &json!({"entity": {"entity": "POLYLINE", "pts": flat(&q), "iparam": [1]}}))
+                self.cmd("ADD", &json!({"entity": {"entity": "POLYLINE", "pts": flat(&q), "props": {"closed": true}}}))
             }
             Kind::DimLinear => {
                 // horizontal when the line is above or below the points, vertical when beside them
@@ -242,14 +242,12 @@ impl App {
                 q[1] = mid;
                 q[3] = a;
                 q[4] = b;
-                let dim = json!({"mode": 0, "regen": -1, "arcend": 0, "measure": 0, "oblique": 0, "arcstart": 0, "horizdir": 0, "jogangle": 0, "rotation": rot,
-                    "usertext": false, "ordinatex": false, "attachpoint": 5, "leaderlength": 0, "textoverride": null, "textrotation": 0});
-                self.cmd("ADD", &json!({"entity": {"entity": g, "pts": flat(&q), "dimstyle": "standard", "dimver": 3, "dim": dim}}))
+                self.cmd("ADD", &json!({"entity": {"entity": g, "pts": flat(&q), "props": {"rotation": rot}}}))
             }
             Kind::Text => {
                 let text = std::mem::take(&mut self.command_line);
                 let text = if text.trim().is_empty() { t("Text").to_string() } else { text.trim().to_string() };
-                self.cmd("ADD", &json!({"entity": {"entity": "TEXT", "pts": flat(&pts[..1]), "fparam": [0.3, 0, 0, 1, 0, 0, 0, 1], "sparam": [text, ""]}}))
+                self.cmd("ADD", &json!({"entity": {"entity": "TEXT", "pts": flat(&pts[..1]), "props": {"text": text, "height": 0.3}}}))
             }
             Kind::Stretch => self.cmd("STRETCH", &json!({"ids": ids, "window": [pts[0].x, pts[0].z, pts[1].x, pts[1].z], "delta": [pts[3].x - pts[2].x, pts[3].y - pts[2].y, pts[3].z - pts[2].z]})),
             Kind::SelectPolygon => {
@@ -366,7 +364,8 @@ mod tests {
         // an arc through three points: radius 1, from 0 to 180 degrees (its y toward -Z)
         click(&mut app, Kind::Arc, &[[11.0, 0.0, 40.0], [10.0, 0.0, 39.0], [9.0, 0.0, 40.0]]);
         let arc = app.doc_ref().entities().iter().rfind(|e| e.entity == "ARC").expect("an arc");
-        assert!((arc.fparam(0) - 1.0).abs() < 1e-9 && arc.fparam(1).abs() < 1e-9 && (arc.fparam(2) - 180.0).abs() < 1e-9, "{:?}", arc.fparam);
+        let Some(sumi_file::drawing::Drawing::Arc { radius, start, end }) = arc.drawing() else { panic!("an arc") };
+        assert!((radius - 1.0).abs() < 1e-9 && start.abs() < 1e-9 && (end - 180.0).abs() < 1e-9, "{radius} {start} {end}");
         assert!(click(&mut app, Kind::Protractor, &[[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]]).contains("90.00"));
         let n = count(&app, "POLYLINE");
         click(&mut app, Kind::Polygon, &[[20.0, 0.0, 40.0], [21.0, 0.0, 40.0]]);
@@ -386,7 +385,8 @@ mod tests {
         assert!((sumi_geom::elements::dim_value(dm, a, b) - 3.0).abs() < 1e-9);
         app.command_line = "Hola".into();
         click(&mut app, Kind::Text, &[[0.0, 0.0, 80.0]]);
-        assert_eq!(app.doc_ref().entities().iter().rfind(|e| e.entity == "TEXT").unwrap().sparam(0), "Hola");
+        let Some(sumi_file::drawing::Drawing::Text(tx)) = app.doc_ref().entities().iter().rfind(|e| e.entity == "TEXT").unwrap().drawing() else { panic!("a text") };
+        assert_eq!(tx.text, "Hola");
         // stretch: the line's end inside the window moves 1 m along X, its start stays
         app.selection.clear();
         let li = app.doc_ref().entities().iter().position(|e| e.entity == "LINE").unwrap();

@@ -1167,12 +1167,7 @@ impl App {
         if self.multi.as_ref().is_none_or(|m| m.0 != sel) {
             let genders: std::collections::BTreeSet<&str> = sel.iter().filter_map(|&i| d.entities().get(i)).map(|e| e.entity.as_str()).collect();
             let first = genders.iter().next().copied().unwrap_or("");
-            let names: Vec<&str> = crate::props::defs(first)
-                .into_iter()
-                .filter(|p| !p.read_only && !p.slot.starts_with('p'))
-                .map(|p| p.name)
-                .filter(|n| genders.iter().all(|g| crate::props::find(g, n).is_some()))
-                .collect();
+            let names: Vec<String> = crate::props::names(first).into_iter().filter(|n| genders.iter().all(|g| crate::props::has(g, n))).collect();
             let rows = names
                 .iter()
                 .map(|n| {
@@ -1593,8 +1588,8 @@ impl App {
                 let q: Vec<DVec3> = e.points().map(DVec3::from).collect();
                 let (at, text, h) = if it.gender == "TEXT" {
                     let Some(&p) = q.first() else { continue };
-                    let h = e.fparam(0);
-                    (p, e.sparam(0).to_string(), if h > 0.0 { h } else { 0.3 })
+                    let Some(sumi_file::drawing::Drawing::Text(tx)) = e.drawing() else { continue };
+                    (p, tx.text, if tx.height > 0.0 { tx.height } else { 0.3 })
                 } else {
                     let Some((a, b, _, mid)) = sumi_geom::elements::dimension(e, &q) else { continue };
                     (mid, format!("{:.2}", sumi_geom::elements::dim_value(e, a, b)), 0.18)

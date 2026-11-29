@@ -145,15 +145,8 @@ impl App {
                 if let Some(o) = c.as_object_mut() {
                     o.remove("p");
                 }
-                // a circle's or an arc's radius, a text's height
-                if let Some(f) = c["fparam"].as_array_mut() {
-                    if let Some(r) = f.first_mut() {
-                        if matches!(g.as_str(), "CIRCLE" | "ARC" | "TEXT") {
-                            *r = json!(r.as_f64().unwrap_or(0.0) * scale);
-                        }
-                    }
-                }
                 c["layer"] = json!("BASE PLAN");
+                c["scale"] = json!(scale);
             }
             out.push(c);
         }
@@ -164,8 +157,21 @@ impl App {
         let d = self.doc.as_mut().unwrap();
         let mut new: Vec<Entity> = Vec::new();
         for c in out {
+            let scale = c["scale"].as_f64().unwrap_or(1.0);
             let Ok(mut e) = serde_json::from_value::<Entity>(c) else { continue };
+            e.extra.remove("scale");
             e.id = d.new_id();
+            // a circle's or an arc's radius, a text's height, in meters
+            use sumi_file::drawing::Drawing;
+            match e.drawing() {
+                Some(Drawing::Circle { radius }) => e.set_drawing(&Drawing::Circle { radius: radius * scale }),
+                Some(Drawing::Arc { radius, start, end }) => e.set_drawing(&Drawing::Arc { radius: radius * scale, start, end }),
+                Some(Drawing::Text(mut t)) => {
+                    t.height *= scale;
+                    e.set_drawing(&Drawing::Text(t));
+                }
+                _ => {}
+            }
             // a copy is its own: links to nodes and hosts are found again by the syncs
             if let Some(el) = e.element() {
                 let mut j = el.to_json();
@@ -214,6 +220,7 @@ mod tests {
         let line = d.entities().iter().rfind(|e| e.entity == "LINE").unwrap();
         assert_eq!(line.pts, vec![1.0, 0.0, -0.0, 1.0, 0.0, -2.0]);
         assert_eq!(line.layer, "BASE PLAN");
-        assert!((d.entities().iter().rfind(|e| e.entity == "CIRCLE").unwrap().fparam(0) - 0.5).abs() < 1e-12);
+        let Some(sumi_file::drawing::Drawing::Circle { radius }) = d.entities().iter().rfind(|e| e.entity == "CIRCLE").unwrap().drawing() else { panic!() };
+        assert!((radius - 0.5).abs() < 1e-12);
     }
 }

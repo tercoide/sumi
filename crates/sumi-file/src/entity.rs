@@ -100,6 +100,16 @@ impl Entity {
             .unwrap_or("")
     }
 
+    /// A drawing entity's data (text, dimension, circle, arc, polyline), typed; None for anything else
+    pub fn drawing(&self) -> Option<crate::drawing::Drawing> {
+        crate::drawing::Drawing::of(self)
+    }
+
+    /// Replaces a drawing entity's data
+    pub fn set_drawing(&mut self, d: &crate::drawing::Drawing) {
+        d.write(self);
+    }
+
     /// The BIM element's own data: its `"data"` (version 48), else its arrays through the class's `FromParams`.
     /// None for drawing entities.
     pub fn element(&self) -> Option<crate::data::ElementData> {

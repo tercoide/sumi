@@ -1,5 +1,6 @@
 //! One builder per entity class.
 
+use sumi_file::drawing::Drawing;
 use glam::{DVec2, DVec3};
 use sumi_file::data::*;
 use sumi_file::{ElementData, Entity};
@@ -971,11 +972,12 @@ fn drawing(g: &mut Geo, e: &Entity, pts: &[DVec3]) {
             }
         }
         "POLYLINE" | "LWPOLYLINE" | "POLYGON" | "RECTANGLE" | "SPLINE" => {
-            g.polyline(pts, e.iparam(0) & 1 == 1, colour)
+            let closed = matches!(e.drawing(), Some(Drawing::Polyline { closed: true }));
+            g.polyline(pts, closed, colour)
         }
         "CIRCLE" => {
             if let Some(&c) = pts.first() {
-                let r = e.fparam(0);
+                let Some(Drawing::Circle { radius: r }) = e.drawing() else { return };
                 let n = e
                     .extrusion
                     .map(DVec3::from)
@@ -1009,7 +1011,8 @@ fn drawing(g: &mut Geo, e: &Entity, pts: &[DVec3]) {
         "ARC" => {
             // its center, radius and the start and end angles in its plane (degrees, counterclockwise)
             if let Some(&c) = pts.first() {
-                let (r, a0, mut a1) = (e.fparam(0), e.fparam(1).to_radians(), e.fparam(2).to_radians());
+                let Some(Drawing::Arc { radius: r, start, end }) = e.drawing() else { return };
+                let (a0, mut a1) = (start.to_radians(), end.to_radians());
                 if a1 <= a0 {
                     a1 += std::f64::consts::TAU;
                 }
@@ -1053,7 +1056,10 @@ pub fn dim_dir(e: &Entity, a: DVec3, b: DVec3) -> DVec3 {
     if e.entity == "DIMENSION_ALIGNED" {
         return DVec3::new(b.x - a.x, 0.0, b.z - a.z).normalize_or(DVec3::X);
     }
-    let r = e.extra.get("dim").and_then(|d| d.get("rotation")).and_then(|v| v.as_f64()).unwrap_or(0.0).to_radians();
+    let r = match e.drawing() {
+        Some(Drawing::Dimension(d)) => d.rotation.to_radians(),
+        _ => 0.0,
+    };
     DVec3::new(r.cos(), 0.0, -r.sin())
 }
 

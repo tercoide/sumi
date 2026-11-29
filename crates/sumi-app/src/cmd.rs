@@ -340,7 +340,18 @@ impl App {
                     o.remove("props");
                 }
                 match serde_json::from_value::<Entity>(j) {
-                    Ok(e) => new.push(e),
+                    Ok(mut e) => {
+                        // a drawing entity's values by name (text, height, radius, closed...): its typed data
+                        if let Some(mut dr) = e.drawing() {
+                            for (k, v) in &props {
+                                if let Err(x) = dr.set(k, v) {
+                                    return fail(format!("{g}: {x}"));
+                                }
+                            }
+                            e.set_drawing(&dr);
+                        }
+                        new.push(e)
+                    }
                     Err(e) => return fail(format!("Can't create {g}: {e}")),
                 }
                 continue;
@@ -537,8 +548,8 @@ impl App {
             }
             if let Some(ps) = &props {
                 for (k, v) in ps {
-                    if crate::props::find(&e.entity, k).is_none() {
-                        if which.iter().all(|&j| crate::props::find(&d.entities()[j].entity, k).is_none()) {
+                    if !crate::props::has(&e.entity, k) {
+                        if which.iter().all(|&j| !crate::props::has(&d.entities()[j].entity, k)) {
                             return fail(format!("None of the entities has the property {k}"));
                         }
                         continue;
@@ -1179,6 +1190,13 @@ mod tests {
         assert_eq!(app.doc.as_ref().unwrap().entities().len(), n0 + 2);
         app.cmd("UNDO", &json!({}));
         assert_eq!(app.doc.as_ref().unwrap().entities().len(), n0);
+        // drawing entities' values by name, through their typed data
+        let r = app.cmd("ADD", &json!({"entity": {"entity": "TEXT", "pts": [0.0, 0.0, 90.0], "props": {"text": "A", "height": 0.2}}}));
+        let tid = r["created"][0].clone();
+        let r = app.cmd("SET", &json!({"ids": [tid], "props": {"text": "B", "height": 0.4}}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        let r = app.cmd("GET", &json!({"ids": [tid]}));
+        assert!(r.to_string().contains("\"text\":\"B\""), "{r}");
         // arrays: a 3 x 2 of a node is 5 copies, a polar of 4 is 3, each one undo step
         let r = app.cmd("ADD", &json!({"entity": {"entity": "NODE", "pts": [40.0, 0.0, 0.0]}}));
         let nid = r["created"][0].clone();
