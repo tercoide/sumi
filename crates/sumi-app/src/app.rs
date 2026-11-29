@@ -145,6 +145,8 @@ mod cmd_tables;
 mod cmd_more;
 #[path = "tools_more.rs"]
 mod tools_more;
+#[path = "clipboard.rs"]
+mod clipboard;
 
 #[path = "issues.rs"]
 mod issues;
@@ -1770,6 +1772,28 @@ impl App {
         }
         if del {
             self.delete_selection();
+        }
+        // copy, cut and paste (CadClipboard)
+        for ev in ctx.input(|i| i.events.clone()) {
+            match ev {
+                egui::Event::Copy | egui::Event::Cut => {
+                    if let Some(text) = self.copy_text() {
+                        ctx.copy_text(text);
+                        if matches!(ev, egui::Event::Cut) {
+                            self.delete_selection();
+                        }
+                    }
+                }
+                egui::Event::Paste(text) => {
+                    let r = self.paste_text(&text);
+                    self.status = if r["ok"] == serde_json::json!(true) {
+                        tf("Pasted {0}", &[&r["created"].as_array().map(|a| a.len()).unwrap_or(0)])
+                    } else {
+                        r["error"].as_str().unwrap_or("").to_string()
+                    };
+                }
+                _ => {}
+            }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && matches!(self.tool, Tool::Do(_)) {
             self.do_finish();

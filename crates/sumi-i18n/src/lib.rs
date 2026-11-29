@@ -728,6 +728,7 @@ static ES: &[(&str, &str)] = &[
     ("Save the project first: the .glb goes next to it", "Primero guarde el proyecto: el .glb va al lado"),
     ("{0} elements written to {1}", "{0} elementos escritos en {1}"),
     ("Could not write the .glb: {0}", "No se pudo escribir el .glb: {0}"),
+    ("Pasted {0}", "Pegado: {0}"),
     // entity types
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),
