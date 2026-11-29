@@ -40,6 +40,8 @@ pub struct Doc {
     pub revision: u64,
     /// What each automatic pipe's path was found with (`Pipes.$cSign`, not saved)
     pub pipe_signs: std::collections::HashMap<String, String>,
+    /// The same for the automatic conduits (`None` until the first sync, which takes the saved paths as they are)
+    pub conduit_signs: Option<std::collections::HashMap<String, String>>,
 }
 
 impl Doc {
@@ -123,6 +125,7 @@ impl Doc {
             sync: Default::default(),
             revision: 0,
             pipe_signs: Default::default(),
+            conduit_signs: None,
         };
         d.rebuild_all();
         d
@@ -176,6 +179,7 @@ impl Doc {
         self.revision += 1;
         crate::copies::sync(self);
         crate::structure::sync(self);
+        crate::installs::sync(self);
         crate::pipes::sync(self);
         let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
         let ents = &self.project.models[self.model].entities;
@@ -202,8 +206,13 @@ impl Doc {
         self.revision += 1;
         // the members and nodes that followed what changed
         let followed = crate::structure::sync(self);
+        // the installations follow their hosts: only when a host or an installation changed
+        let hosts = |g: &str| matches!(g, "WALL" | "SLAB" | "BEAM" | "COLUMN" | "ELECBOX" | "PLUMBFIX" | "CONDUIT" | "DUCT");
+        let ents = &self.project.models[self.model].entities;
+        let touched = which.iter().chain(&followed).any(|&i| ents.get(i).is_none_or(|e| hosts(&e.entity)));
+        let installed = if touched { crate::installs::sync(self) } else { Vec::new() };
         let piped = crate::pipes::sync(self);
-        let which: Vec<usize> = which.iter().copied().chain(followed).chain(piped).collect();
+        let which: Vec<usize> = which.iter().copied().chain(followed).chain(installed).chain(piped).collect();
         let which = &which[..];
         let ctx = make_ctx(&self.project, self.model, &self.texture_ids);
         let ents = &self.project.models[self.model].entities;

@@ -24,6 +24,9 @@ pub struct Router<'a> {
     pub(crate) ents: &'a [Entity],
     pub(crate) ctx: sumi_geom::Ctx<'a>,
     pieces: std::cell::RefCell<std::collections::HashMap<String, Vec<(f64, f64, f64)>>>,
+    index: std::collections::HashMap<&'a str, usize>,
+    /// The slabs, decoded once when first asked
+    slabs: std::cell::OnceCell<Vec<(usize, sumi_file::data::SlabData)>>,
 }
 
 /// Where an end sits: a wall (its entity, along, height over its base) or a slab (its entity, top or bottom)
@@ -125,14 +128,15 @@ pub fn derive(c: &mut sumi_file::data::ConduitData, path: &[DVec3]) {
 
 impl<'a> Router<'a> {
     pub fn new(p: &'a Project, ents: &'a [Entity]) -> Self {
-        Router { p, ents, ctx: sumi_geom::Ctx::with_entities(p, ents), pieces: Default::default() }
+        let index = ents.iter().enumerate().map(|(i, e)| (e.id.as_str(), i)).collect();
+        Router { p, ents, ctx: sumi_geom::Ctx::with_entities(p, ents), pieces: Default::default(), index, slabs: Default::default() }
     }
 
     pub(crate) fn by_id(&self, id: &str) -> Option<&'a Entity> {
         if id.is_empty() {
             return None;
         }
-        self.ents.iter().find(|e| e.id == id)
+        self.index.get(id).map(|&i| &self.ents[i])
     }
 
     /// A wall's pieces (from, to, height), kept while routing (`PiecesOf`)
@@ -152,7 +156,7 @@ impl<'a> Router<'a> {
     }
 
     /// Why the rectangle s0..s1 by y0..y1 over the base isn't all solid wall, or None (`WallFits`)
-    fn wall_fits(&self, w: &Entity, d: &WallData, s0: f64, s1: f64, y0: f64, y1: f64) -> Option<&'static str> {
+    pub(crate) fn wall_fits(&self, w: &Entity, d: &WallData, s0: f64, s1: f64, y0: f64, y1: f64) -> Option<&'static str> {
         let a = self.pieces(w, d);
         if a.is_empty() {
             return Some("the wall has no length");
@@ -197,8 +201,18 @@ impl<'a> Router<'a> {
     fn slab_of(&self, e: &Entity, up: bool) -> Option<(&'a Entity, sumi_file::data::SlabData)> {
         let p = DVec3::from(e.points().next()?);
         let mut best: Option<(f64, &Entity, sumi_file::data::SlabData)> = None;
-        for o in self.ents {
-            let Some(ElementData::Slab(s)) = o.element() else { continue };
+        let slabs = self.slabs.get_or_init(|| {
+            self.ents
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| match e.element() {
+                    Some(ElementData::Slab(s)) if e.entity == "SLAB" => Some((i, s)),
+                    _ => None,
+                })
+                .collect()
+        });
+        for (k, s) in slabs {
+            let (o, s) = (&self.ents[*k], s.clone());
             if !in_slab(o, p.x, p.z) {
                 continue;
             }

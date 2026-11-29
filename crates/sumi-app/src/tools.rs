@@ -611,7 +611,7 @@ mod tests {
 // ---------------------------------------------------------------- installations (Electrical, Plumbing, HVAC)
 
 /// A wall's frame (`Electrical.WallFrame`): its start, its unit direction in plan, its length
-fn wall_frame(e: &Entity) -> Option<(DVec3, glam::DVec2, f64)> {
+pub(crate) fn wall_frame(e: &Entity) -> Option<(DVec3, glam::DVec2, f64)> {
     let p: Vec<DVec3> = e.points().map(DVec3::from).collect();
     if p.len() < 2 {
         return None;

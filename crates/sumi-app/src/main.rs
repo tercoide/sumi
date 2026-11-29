@@ -13,6 +13,7 @@ mod floors;
 mod copies;
 mod route;
 mod pipes;
+mod installs;
 mod tools;
 
 use std::path::PathBuf;
