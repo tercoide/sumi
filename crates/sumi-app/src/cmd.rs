@@ -48,6 +48,13 @@ pub const LIST: &[(&str, &str)] = &[
     ("DESTINATION", "A destination: name, create, p, rename, delete"),
     ("WIRING", "The power wiring: circuits, boards, feeders, dwellings, building, cable; build, fit"),
     ("CIRCUIT", "A circuit: name, create, kind, board, add, remove, breaker, section, delete"),
+    ("LAYER", "A layer: name, create, color, visible, frozen, locked, current"),
+    ("SUPPORT", "Nodes' restraints: ids, at or level; kind (free, pinned, fixed) or ux..rz"),
+    ("STAIRS", "The stairs and their problems"),
+    ("LIFTS", "The lifts and their problems"),
+    ("TERRAIN", "The terrain and the earthworks"),
+    ("STRUCTURE", "The structural model: levels, materials, sections, nodes, members, slabs, footings"),
+    ("BATHROOM", "A bathroom in a row against a wall: wall and along, or at; side, bidet, area"),
     ("LIST", "These commands"),
 ];
 
@@ -128,6 +135,7 @@ impl App {
             "WALLTYPE" | "CORETYPE" | "FLOORTYPE" | "OPENINGTYPE" | "OPENING" | "SECTION" | "MATERIAL" | "COAT" | "FINISH" | "DESTINATION" | "LEVEL" | "FLOOR" | "WIRING" | "CIRCUIT" => {
                 self.cmd_table(&name, args).unwrap_or_else(|| fail("?"))
             }
+            "LAYER" | "SUPPORT" | "STAIRS" | "LIFTS" | "TERRAIN" | "STRUCTURE" | "BATHROOM" => self.cmd_more(&name, args).unwrap_or_else(|| fail("?")),
             "LIST" => json!({"ok": true, "commands": LIST.iter().map(|(n, h)| json!({"name": n, "help": h})).collect::<Vec<_>>()}),
             _ => fail(format!("Unknown command {name}")),
         }
@@ -802,7 +810,16 @@ mod tests {
             let at = from + k;
             from = at + 8;
             // a wall of the base project where the examples name one (as Gambas' smoke test does)
-            let wall = app.doc.as_ref().unwrap().entities().iter().find(|e| e.entity == "WALL" && !e.id.contains('~')).map(|e| e.id.clone()).unwrap();
+            let wall = app
+                .doc
+                .as_ref()
+                .unwrap()
+                .entities()
+                .iter()
+                .filter(|e| e.entity == "WALL" && !e.id.contains('~') && e.points().next().is_some_and(|q| q[1].abs() < 0.01))
+                .max_by(|a, b| crate::tools::wall_frame(a).map(|f| f.2).unwrap_or(0.0).total_cmp(&crate::tools::wall_frame(b).map(|f| f.2).unwrap_or(0.0)))
+                .map(|e| e.id.clone())
+                .unwrap();
             let chunk = text[at..].replacen("WALL_ID", &wall, 4);
             let Some(step) = serde_json::Deserializer::from_str(&chunk).into_iter::<Value>().next().and_then(Result::ok) else { continue };
             // the drawing solids of sumi-e are not in this version
@@ -814,7 +831,19 @@ mod tests {
             if !LIST.iter().any(|c| c.0 == t.1) {
                 continue;
             }
-            let r = app.cmd(t.1, &step["input"]);
+            let mut r = app.cmd(t.1, &step["input"]);
+            if tool == "place_bathroom" && r["ok"] != json!(true) {
+                // a wall where it fits (Gambas' test gives it a clear one)
+                let walls: Vec<String> = app.doc.as_ref().unwrap().entities().iter().filter(|e| e.entity == "WALL" && !e.id.contains('~')).map(|e| e.id.clone()).collect();
+                for w in walls {
+                    let mut input = step["input"].clone();
+                    input["wall"] = json!(w);
+                    r = app.cmd(t.1, &input);
+                    if r["ok"] == json!(true) {
+                        break;
+                    }
+                }
+            }
             ran += 1;
             if r["ok"] != json!(true) && !r["error"].as_str().unwrap_or("").contains("already exists") {
                 bad.push(format!("{tool} {}: {}", step["input"].to_string().chars().take(120).collect::<String>(), r["error"]));

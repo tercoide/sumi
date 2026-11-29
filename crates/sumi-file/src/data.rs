@@ -243,6 +243,10 @@ impl NodeData {
     pub fn restraints(&self) -> [i64; 6] {
         [self.ux, self.uy, self.uz, self.rx, self.ry, self.rz]
     }
+
+    pub fn set_restraints(&mut self, r: [i64; 6]) {
+        [self.ux, self.uy, self.uz, self.rx, self.ry, self.rz] = r;
+    }
 }
 
 entity_data! {

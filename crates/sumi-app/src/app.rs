@@ -137,6 +137,8 @@ mod ai;
 pub(crate) mod cmd;
 #[path = "cmd_tables.rs"]
 mod cmd_tables;
+#[path = "cmd_more.rs"]
+mod cmd_more;
 
 #[path = "issues.rs"]
 mod issues;
