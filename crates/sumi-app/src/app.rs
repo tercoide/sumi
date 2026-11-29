@@ -85,6 +85,8 @@ pub struct App {
     issues_ui: issues::IssuesUi,
     /// The Iron profiles tab's state
     profiles_ui: profiles::ProfilesUi,
+    /// Where the open issue is pinned
+    pub(crate) issue_pin: Option<(DVec3, DVec3)>,
     /// The Quantities tab's state
     qty_ui: quantities::QtyUi,
     /// The Wiring tab's state
@@ -172,6 +174,7 @@ impl App {
             last_click: None,
             issues_ui: Default::default(),
             profiles_ui: Default::default(),
+            issue_pin: None,
             qty_ui: Default::default(),
             wiring_ui: Default::default(),
             building_ui: Default::default(),
@@ -621,9 +624,23 @@ impl App {
             }
             (shown.len(), (tris, lines), (gtris, glines), glass)
         });
-        let sel = self
-            .selection_dirty
-            .then(|| collect(self.selection.iter().filter_map(|&e| item_of(e))));
+        // the open issue's pin (with the selection): a ball where the void goes and a mast over it
+        let pin = self.issue_pin.filter(|_| self.focus.as_ref().is_some_and(|f| f.active));
+        let sel = self.selection_dirty.then(|| {
+            let (mut tris, mut lines) = collect(self.selection.iter().filter_map(|&e| item_of(e)));
+            if let Some((p, eye)) = pin {
+                // from the crossing toward the eye, so its head shows even when the crossing is inside the concrete
+                let tip = p + (eye - p).normalize_or(DVec3::Y) * 0.7;
+                let red = [0.95, 0.15, 0.1, 1.0];
+                let mut g = sumi_geom::Geo::default();
+                g.ball(p, 0.05, red);
+                g.round_tube(&[p, tip], 0.008, red);
+                g.ball(tip, 0.06, red);
+                tris.extend(g.tris.iter().map(GpuVertex::from));
+                lines.extend(g.lines.iter().map(GpuVertex::from));
+            }
+            (tris, lines)
+        });
         // seen from inside the hover isn't tinted (a whole wall would be): only its inspector box
         let walking = self.walk.is_some();
         let hov = self

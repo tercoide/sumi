@@ -438,6 +438,7 @@ impl App {
         let (eye, at) = (DVec3::from(i.eye), DVec3::from(i.at));
         self.open_focus(f);
         self.look_from(eye, at);
+        self.issue_pin = Some((at, eye));
         self.selection = sel;
         self.selection_dirty = true;
         self.main_tab = 0;
