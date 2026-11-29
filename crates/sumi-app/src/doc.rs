@@ -103,31 +103,7 @@ impl Doc {
             .iter()
             .position(|m| !m.is_auxiliar)
             .unwrap_or(0);
-        let mut levels: Vec<Level> = project
-            .levels
-            .iter()
-            .map(|l| Level {
-                name: l.name.clone(),
-                elevation: l.elevation,
-            })
-            .collect();
-        levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
-        let mut plans: Vec<(String, usize)> = Vec::new();
-        for f in &project.floors {
-            if let Some(first) = f.levels.first() {
-                if let Some(i) = levels.iter().position(|l| &l.name == first) {
-                    plans.push((f.name.clone(), i));
-                }
-            }
-        }
-        if plans.is_empty() {
-            plans = levels
-                .iter()
-                .enumerate()
-                .map(|(i, l)| (l.name.clone(), i))
-                .collect();
-        }
-        plans.sort_by_key(|p| p.1);
+        let (levels, plans) = levels_and_plans(&project);
         let mut d = Doc {
             project,
             path: None,
@@ -405,5 +381,31 @@ mod earth_tests {
             println!("{k}: rust {v:.4} gambas {g:.4}");
             assert!((v - g).abs() <= 0.02 * g.abs().max(1.0), "{k}: {v} vs {g}");
         }
+    }
+}
+
+/// The levels by elevation and the plans (one per floor, by its first level).
+fn levels_and_plans(project: &Project) -> (Vec<Level>, Vec<(String, usize)>) {
+    let mut levels: Vec<Level> = project.levels.iter().map(|l| Level { name: l.name.clone(), elevation: l.elevation }).collect();
+    levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
+    let mut plans: Vec<(String, usize)> = Vec::new();
+    for f in &project.floors {
+        if let Some(first) = f.levels.first() {
+            if let Some(i) = levels.iter().position(|l| &l.name == first) {
+                plans.push((f.name.clone(), i));
+            }
+        }
+    }
+    if plans.is_empty() {
+        plans = levels.iter().enumerate().map(|(i, l)| (l.name.clone(), i)).collect();
+    }
+    plans.sort_by_key(|p| p.1);
+    (levels, plans)
+}
+
+impl Doc {
+    /// After the levels or floors changed: the sorted levels and the plans again.
+    pub fn refresh_levels(&mut self) {
+        (self.levels, self.plans) = levels_and_plans(&self.project);
     }
 }

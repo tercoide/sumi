@@ -283,66 +283,6 @@ mod tests {
     }
 }
 
-/// `Floors.SetLevelHeight` (with `Apply`, `Structure.SetElevations`, `FollowBase`): a level's height goes down to
-/// the level below (the lowest's is its foundation depth); the levels are stacked again from the anchor, the first
-/// not underground, so what is above (or below, under the anchor) moves; the nodes of each level move with it, and
-/// the level-less ones at the old base (the footings') follow the base. The members follow through the sync.
-pub fn set_level_height(d: &mut Doc, name: &str, height: f64) -> Result<(), String> {
-    if height <= 0.0 {
-        return Err(sumi_i18n::t("height must be > 0").into());
-    }
-    let p = &mut d.project;
-    let mut order: Vec<usize> = (0..p.levels.len()).collect();
-    order.sort_by(|&a, &b| p.levels[a].elevation.total_cmp(&p.levels[b].elevation));
-    let Some(at) = order.iter().position(|&i| p.levels[i].name == name) else { return Ok(()) };
-    let lv = |k: usize| &p.levels[order[k]];
-    let old_base = lv(0).elevation - lv(0).height;
-    let mut gap: Vec<f64> = (0..order.len()).map(|k| lv(k).height).collect();
-    gap[at] = height;
-    let anchor = (0..order.len()).find(|&k| lv(k).elevation >= -TOL).unwrap_or(order.len() - 1);
-    let mut ys = vec![0.0; order.len()];
-    ys[anchor] = lv(anchor).elevation;
-    for k in anchor + 1..order.len() {
-        ys[k] = ((ys[k - 1] + gap[k]) * 1e6).round() / 1e6;
-    }
-    for k in (0..anchor).rev() {
-        ys[k] = ((ys[k + 1] - gap[k + 1]) * 1e6).round() / 1e6;
-    }
-    let mut delta: HashMap<String, f64> = HashMap::new();
-    for (k, &i) in order.iter().enumerate() {
-        let l = &mut p.levels[i];
-        if (ys[k] - l.elevation).abs() > 1e-12 {
-            delta.insert(l.name.clone(), ys[k] - l.elevation);
-        }
-        l.elevation = ys[k];
-        l.height = gap[k];
-    }
-    let names: HashSet<String> = p.levels.iter().map(|l| l.name.clone()).collect();
-    let new_base = ys[0] - gap[0];
-    for e in d.entities_mut().iter_mut().filter(|e| e.entity == "NODE") {
-        let level = match e.element() {
-            Some(ElementData::Node(n)) => n.level,
-            _ => continue,
-        };
-        let Some(mut q) = point(e, 0) else { continue };
-        if let Some(dy) = delta.get(&level) {
-            q.y += dy;
-            set_point(e, 0, q);
-        } else if (level.is_empty() || !names.contains(&level)) && (q.y - old_base).abs() <= TOL && (new_base - old_base).abs() > 1e-9 {
-            q.y = new_base;
-            set_point(e, 0, q);
-        }
-    }
-    d.dirty = true;
-    d.levels = {
-        let mut v: Vec<crate::doc::Level> = d.project.levels.iter().map(|l| crate::doc::Level { name: l.name.clone(), elevation: l.elevation }).collect();
-        v.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
-        v
-    };
-    d.rebuild_all();
-    Ok(())
-}
-
 #[cfg(test)]
 mod level_tests {
     use super::*;
@@ -357,7 +297,7 @@ mod level_tests {
         }
         let (p, _) = sumi_file::load(&base).unwrap();
         let mut d = Doc::from_project(p);
-        set_level_height(&mut d, "Level 1", 3.5).unwrap();
+        crate::floors::set_level_height(&mut d, "Level 1", 3.5).unwrap();
         let (g, _) = sumi_file::load(&gambas).unwrap();
         let lv = |p: &sumi_file::Project| {
             let mut v: Vec<(String, f64, f64)> = p.levels.iter().map(|l| (l.name.clone(), l.elevation, l.height)).collect();
