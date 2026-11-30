@@ -5,6 +5,8 @@
 //! `prompt.txt`) and the answer read from `reply.json`, as Gambas does, with `say.txt` for news meanwhile.
 //! What it can do here, for now: special views (as Gambas' VIEW), the room view, a point of view anywhere, plans,
 //! standard views and view modes. It changes nothing in the design.
+//! Images, PDFs and text files can be attached to a request (Attach…, or dropped on the window): they go before
+//! the text, with each round of that request; offline they are copied to `<settings>/ai/attachments`.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
@@ -70,6 +72,70 @@ pub struct Assistant {
     waiting: Option<Waiting>,
     since: Option<Instant>,
     last_poll: Option<Instant>,
+    /// Files for the next request, and those of the request going on (sent with each of its rounds)
+    attach: Vec<Attachment>,
+    attached: Vec<Attachment>,
+    note: String,
+    /// The window as the user sees it, for the model: asked for (the `screenshot` step or "Send the view") and
+    /// sent with the next round, which waits for it
+    with_view: bool,
+    shot_next: bool,
+    shot_rx: Option<Receiver<std::sync::Arc<egui::ColorImage>>>,
+    view: Option<Attachment>,
+}
+
+/// A file attached to a request: an image or a PDF the model sees, or a text file it reads.
+#[derive(Clone, Debug)]
+pub struct Attachment {
+    pub name: String,
+    pub path: PathBuf,
+    /// image/png, image/jpeg, image/gif, image/webp, application/pdf, or text/plain
+    pub media: &'static str,
+    pub bytes: std::sync::Arc<Vec<u8>>,
+}
+
+/// The extensions the assistant takes, and how it sees them.
+const ATTACH_EXT: [&str; 14] = ["png", "jpg", "jpeg", "gif", "webp", "pdf", "txt", "csv", "md", "json", "xml", "dxf", "ifc", "log"];
+/// The API's limits: images 5 MB, a request 32 MB (base64 makes files a third bigger).
+const CLIP: &str = "actions/mail-attachment.svg";
+const IMAGE_MAX: usize = 5 * 1024 * 1024;
+const FILE_MAX: usize = 20 * 1024 * 1024;
+
+impl Attachment {
+    /// Reads a file to attach, or why it can't be.
+    pub fn read(path: &std::path::Path) -> Result<Attachment, String> {
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let media = match ext.as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            "pdf" => "application/pdf",
+            e if ATTACH_EXT.contains(&e) => "text/plain",
+            _ => return Err(tf("{0}: only images, PDFs and text files can be attached", &[&name])),
+        };
+        let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+        let max = if media.starts_with("image/") { IMAGE_MAX } else { FILE_MAX };
+        if bytes.len() > max {
+            return Err(tf("{0} is too big: up to {1} MB", &[&name, &(max / 1024 / 1024)]));
+        }
+        if media == "text/plain" && std::str::from_utf8(&bytes).is_err() {
+            return Err(tf("{0} is not a text file", &[&name]));
+        }
+        Ok(Attachment { name, path: path.to_path_buf(), media, bytes: bytes.into() })
+    }
+
+    /// The content block the API takes for it.
+    fn block(&self) -> Value {
+        use base64::Engine;
+        let b64 = || base64::engine::general_purpose::STANDARD.encode(&*self.bytes);
+        match self.media {
+            m if m.starts_with("image/") => json!({"type": "image", "source": {"type": "base64", "media_type": m, "data": b64()}}),
+            "application/pdf" => json!({"type": "document", "title": self.name, "source": {"type": "base64", "media_type": "application/pdf", "data": b64()}}),
+            _ => json!({"type": "document", "title": self.name, "source": {"type": "text", "media_type": "text/plain", "data": String::from_utf8_lossy(&self.bytes)}}),
+        }
+    }
 }
 
 /// What the model is told (the Rust side's counterpart of `ai-api.md`).
@@ -103,7 +169,7 @@ The design context (levels, rooms, parts, how many of each type, the view) comes
   discipline like Electrical), where ({"kind": "light"}, {"system": ["cold", "hot"]}: the elements' data, by the
   names the context gives). ghost: true also draws everything else on the same levels see-through (the usual way to
   show an installation inside the building). mode: wireframe, hidden, xray, colours, shadows (colours and the sun's
-  shadows), textures. title: the tab's name,
+  shadows), textures, rendered (textures without edges). title: the tab's name,
   short. close: true closes it. It returns how many it shows.
 - room_view: {"room": name}: the room seen from inside, the eye 1.6 m over its floor in its middle, looking at its
   farthest wall. The user walks with the wheel and the arrows and looks around by dragging.
@@ -112,6 +178,10 @@ The design context (levels, rooms, parts, how many of each type, the view) comes
 - show: {"view": "3D" | a level name (its plan) | "top" | "front" | "back" | "left" | "right" | "iso", "mode": as above}.
 - find: {"types", "levels", "rooms", "parts", "where"} as in special_view: returns the ids (up to 200) and how many,
   without showing them.
+- screenshot: {}: a picture of the program's window as the user sees it now (the view, the panels, what is
+  selected), after the other steps of this round have run (so a show or special_view before it is in the picture).
+  It comes with your next round: use continue: true. Use it when the user says "look", "this", "what I'm seeing", or
+  to check what a change looks like.
 - issues: {"action": "check" | "list" | "open", "index": n, "status": "open" | "closed" | "all", "level": name}.
   Missing voids: installations (pipes, HVAC lines, air ducts, shafts) crossing concrete with no void in the model,
   kept as BCF issues. check runs the check again and says how many; list returns them (index, status, priority,
@@ -138,7 +208,7 @@ fn tool_schemas() -> Value {
     });
     let mut sv = filters.clone();
     sv["ghost"] = json!({"type": "boolean"});
-    sv["mode"] = json!({"type": "string", "enum": ["wireframe", "hidden", "xray", "colours", "shadows", "textures"]});
+    sv["mode"] = json!({"type": "string", "enum": ["wireframe", "hidden", "xray", "colours", "shadows", "textures", "rendered"]});
     sv["title"] = json!({"type": "string"});
     sv["close"] = json!({"type": "boolean"});
     json!([
@@ -159,6 +229,7 @@ fn tool_schemas() -> Value {
             "file": {"type": "string", "description": "A .glb, .gltf or .obj path; none = the standard shape; kind (with ids) = back to their kind's model."},
             "scale": {"type": "number", "description": "For files not in meters (0.001 for mm)."}
         }}},
+        {"name": "screenshot", "input_schema": {"type": "object", "properties": {}}},
         {"name": "issues", "input_schema": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["check", "list", "open"]},
             "index": {"type": "integer"},
@@ -239,6 +310,13 @@ impl App {
         s.push_str(&self.context_json().to_string());
         s.push_str("\n\nUser request:\n");
         s.push_str(&self.ai.prompt);
+        if !self.ai.attached.is_empty() {
+            let names: Vec<&str> = self.ai.attached.iter().map(|a| a.name.as_str()).collect();
+            s.push_str(&format!("\n\nAttached files (above): {}", names.join(", ")));
+        }
+        if self.ai.view.is_some() {
+            s.push_str("\n\nThe image view.png (above) is the program's window as the user sees it now.");
+        }
         if !self.ai.rounds.is_empty() {
             s.push_str("\n\nYour work on this request so far (these steps already ran, do not repeat them):\n");
             s.push_str(&self.ai.rounds.join("\n"));
@@ -249,6 +327,22 @@ impl App {
         s
     }
 
+    /// What goes with this round: the user's files and the last picture of the window.
+    fn round_files(&self) -> Vec<&Attachment> {
+        self.ai.attached.iter().chain(self.ai.view.as_ref()).collect()
+    }
+
+    /// The request's content: the attached files first (as the API advises), then the text.
+    fn request_content(&self) -> Value {
+        let files = self.round_files();
+        if files.is_empty() {
+            return json!(self.user_content());
+        }
+        let mut blocks: Vec<Value> = files.into_iter().map(Attachment::block).collect();
+        blocks.push(json!({"type": "text", "text": self.user_content()}));
+        Value::Array(blocks)
+    }
+
     /// Sends a round: to the API, or to the offline folder.
     fn ai_send(&mut self) {
         let set = settings();
@@ -257,7 +351,7 @@ impl App {
             "max_tokens": 16000,
             "system": self.system_prompt(),
             "output_config": {"effort": set.effort},
-            "messages": [{"role": "user", "content": self.user_content()}],
+            "messages": [{"role": "user", "content": self.request_content()}],
         });
         self.ai.since = Some(Instant::now());
         if set.offline {
@@ -266,6 +360,15 @@ impl App {
             let _ = std::fs::remove_file(dir.join("reply.json"));
             let _ = std::fs::write(dir.join("request.json"), serde_json::to_string_pretty(&body).unwrap_or_default());
             let _ = std::fs::write(dir.join("prompt.txt"), self.user_content());
+            // the attached files beside it, as they are, for whoever answers
+            let files = dir.join("attachments");
+            let _ = std::fs::remove_dir_all(&files);
+            if !self.round_files().is_empty() {
+                let _ = std::fs::create_dir_all(&files);
+                for a in self.round_files() {
+                    let _ = std::fs::write(files.join(&a.name), &*a.bytes);
+                }
+            }
             self.ai.waiting = Some(Waiting::Offline);
             return;
         }
@@ -297,6 +400,22 @@ impl App {
 
     /// Checks for the answer (called every frame while waiting).
     pub(super) fn ai_poll(&mut self, ctx: &egui::Context) {
+        // the picture of the window asked for: when it comes, the round goes with it
+        if let Some(rx) = &self.ai.shot_rx {
+            ctx.request_repaint_after(Duration::from_millis(50));
+            match rx.try_recv() {
+                Ok(img) => {
+                    self.ai.shot_rx = None;
+                    self.ai.view = view_png(&img);
+                    self.ai_send();
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(_) => {
+                    self.ai.shot_rx = None;
+                    self.ai_send();
+                }
+            }
+        }
         let Some(w) = &self.ai.waiting else { return };
         ctx.request_repaint_after(Duration::from_millis(400));
         let reply: Option<Result<Value, String>> = match w {
@@ -352,9 +471,17 @@ impl App {
                 let more = script["continue"].as_bool().unwrap_or(false) && self.ai.rounds.len() + 1 < MAX_ROUNDS;
                 if more {
                     self.ai.rounds.push(format!("Round {}: {message}\n  {}", self.ai.rounds.len() + 1, results.join("\n  ")));
-                    self.ai_send();
+                    if std::mem::take(&mut self.ai.shot_next) {
+                        self.ai_shoot(ctx);
+                    } else {
+                        self.ai_send();
+                    }
                 } else {
-                    let mut turn = format!("User: {}\nAssistant: {message}", self.ai.prompt);
+                    self.ai.shot_next = false;
+                    self.ai.view = None;
+                    let files: Vec<&str> = self.ai.attached.iter().map(|a| a.name.as_str()).collect();
+                    let with = if files.is_empty() { String::new() } else { format!(" [attached: {}]", files.join(", ")) };
+                    let mut turn = format!("User: {}{with}\nAssistant: {message}", self.ai.prompt);
                     if !results.is_empty() {
                         turn.push_str("\n  ");
                         turn.push_str(&results.join("\n  "));
@@ -477,6 +604,10 @@ impl App {
                     self.mark_all();
                 }
                 json!({"laid": laid, "skipped": skipped}).to_string()
+            }
+            "screenshot" => {
+                self.ai.shot_next = true;
+                "the picture of the window comes with your next round (continue: true)".into()
             }
             "issues" => match input["action"].as_str().unwrap_or("list") {
                 "check" => self.check_issues(),
@@ -620,6 +751,32 @@ impl App {
         out
     }
 
+    /// Asks for a picture of the window; the round is sent when it comes (`ai_poll`).
+    fn ai_shoot(&mut self, ctx: &egui::Context) {
+        let (tx, rx) = channel();
+        let c = ctx.clone();
+        ctx.request_screenshot(move |img| {
+            let _ = tx.send(img);
+            c.request_repaint();
+        });
+        self.ai.shot_rx = Some(rx);
+        self.ai.since = Some(Instant::now());
+        ctx.request_repaint();
+    }
+
+    /// Adds a file to the next request (once), or says why it can't be.
+    fn ai_attach(&mut self, path: &std::path::Path) {
+        match Attachment::read(path) {
+            Ok(a) => {
+                self.ai.note.clear();
+                if !self.ai.attach.iter().any(|b| b.path == a.path) {
+                    self.ai.attach.push(a);
+                }
+            }
+            Err(e) => self.ai.note = e,
+        }
+    }
+
     /// The companion's window (`fAI`).
     pub(super) fn ai_window(&mut self, ctx: &egui::Context) {
         if !self.ai.open {
@@ -656,7 +813,36 @@ impl App {
                     }
                 });
                 ui.separator();
-                let busy = self.ai.waiting.is_some();
+                let busy = self.ai.waiting.is_some() || self.ai.shot_rx.is_some();
+                // files dropped on the program while the window is open are attached
+                let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+                if !busy {
+                    for p in dropped {
+                        self.ai_attach(&p);
+                    }
+                }
+                if !self.ai.attach.is_empty() {
+                    let mut drop = None;
+                    ui.horizontal_wrapped(|ui| {
+                        for (k, a) in self.ai.attach.iter().enumerate() {
+                            egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(4.0).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::Image::new(crate::icons::icon(CLIP)).fit_to_exact_size(Vec2::splat(14.0)));
+                                    ui.label(&a.name).on_hover_text(a.path.display().to_string());
+                                    if ui.small_button("✕").on_hover_text(t("Remove")).clicked() {
+                                        drop = Some(k);
+                                    }
+                                });
+                            });
+                        }
+                    });
+                    if let Some(k) = drop {
+                        self.ai.attach.remove(k);
+                    }
+                }
+                if !self.ai.note.is_empty() {
+                    ui.label(RichText::new(&self.ai.note).small().color(Color32::from_rgb(230, 120, 100)));
+                }
                 let r = ui.add_enabled(
                     !busy,
                     egui::TextEdit::multiline(&mut self.ai.input)
@@ -668,23 +854,70 @@ impl App {
                 ui.horizontal(|ui| {
                     if (ui.add_enabled(!busy && !self.ai.input.trim().is_empty(), egui::Button::new(t("Send"))).clicked() || send_keys) && !self.ai.input.trim().is_empty() {
                         self.ai.prompt = self.ai.input.trim().to_string();
-                        self.ai.log.push((true, self.ai.prompt.clone()));
+                        self.ai.attached = std::mem::take(&mut self.ai.attach);
+                        self.ai.note.clear();
+                        self.ai.view = None;
+                        let mut shown = self.ai.prompt.clone();
+                        for a in &self.ai.attached {
+                            shown.push_str(&format!("\n+ {}", a.name));
+                        }
+                        if self.ai.with_view {
+                            shown.push_str(&format!("\n+ {}", t("the view")));
+                        }
+                        self.ai.log.push((true, shown));
                         self.ai.input.clear();
                         self.ai.rounds.clear();
-                        self.ai_send();
+                        if self.ai.with_view {
+                            self.ai_shoot(ctx);
+                        } else {
+                            self.ai_send();
+                        }
                     }
+                    if ui
+                        .add_enabled(!busy, egui::Button::image_and_text(egui::Image::new(crate::icons::icon(CLIP)).fit_to_exact_size(Vec2::splat(16.0)), t("Attach…")))
+                        .on_hover_text(t("Attach an image, a PDF or a text file (or drop it on the window): a plan, a sketch, a photo, a list"))
+                        .clicked()
+                    {
+                        let picked = rfd::FileDialog::new()
+                            .add_filter(t("Images, PDFs and text"), &ATTACH_EXT)
+                            .pick_files()
+                            .unwrap_or_default();
+                        for p in picked {
+                            self.ai_attach(&p);
+                        }
+                    }
+                    ui.checkbox(&mut self.ai.with_view, t("Send the view"))
+                        .on_hover_text(t("A picture of the window as you see it goes with your message, so the assistant sees what you mean"));
                     if busy && ui.button(t("Cancel")).clicked() {
+                        self.ai.shot_rx = None;
                         self.ai.waiting = None;
                         self.ai.rounds.clear();
                     }
                     if ui.button(t("New chat")).clicked() {
                         self.ai.chat.clear();
                         self.ai.log.clear();
+                        self.ai.attach.clear();
+                        self.ai.note.clear();
                     }
                 });
             });
         self.ai.open = open;
     }
+}
+
+/// The window's picture as a PNG for the model: no wider than 1568 px (what the API looks at without scaling).
+fn view_png(img: &egui::ColorImage) -> Option<Attachment> {
+    let [w, h] = img.size;
+    let rgba = image::RgbaImage::from_raw(w as u32, h as u32, img.as_raw().to_vec())?;
+    let k = (1568.0 / w.max(h) as f32).min(1.0);
+    let rgba = if k < 1.0 {
+        image::imageops::resize(&rgba, (w as f32 * k) as u32, (h as f32 * k) as u32, image::imageops::FilterType::Triangle)
+    } else {
+        rgba
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(rgba).to_rgb8().write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(Attachment { name: "view.png".into(), path: PathBuf::from("view.png"), media: "image/png", bytes: out.into_inner().into() })
 }
 
 /// The script in a full API answer (`AIClient.ParseResponse`).
@@ -716,4 +949,47 @@ fn script_from_text(text: &str) -> Result<Value, String> {
         return Err(t("The script steps are not a list").into());
     }
     Ok(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An image goes as a base64 image block, a PDF as a document, a text file as a text document; anything else
+    /// is refused with its name.
+    #[test]
+    fn attached_files_become_content_blocks() {
+        let dir = std::env::temp_dir().join(format!("sumi-attach-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("plano.png");
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\nxx").unwrap();
+        let txt = dir.join("lista.csv");
+        std::fs::write(&txt, "piso;muros\n2;3\n").unwrap();
+        let bad = dir.join("modelo.exe");
+        std::fs::write(&bad, b"MZ").unwrap();
+        let pdf = dir.join("pliego.pdf");
+        std::fs::write(&pdf, b"%PDF-1.4").unwrap();
+
+        let b = Attachment::read(&png).unwrap().block();
+        assert_eq!(b["type"], "image");
+        assert_eq!(b["source"]["media_type"], "image/png");
+        assert_eq!(b["source"]["data"], "iVBORw0KGgp4eA==");
+        let b = Attachment::read(&pdf).unwrap().block();
+        assert_eq!((b["type"].as_str(), b["source"]["media_type"].as_str()), (Some("document"), Some("application/pdf")));
+        let b = Attachment::read(&txt).unwrap().block();
+        assert_eq!(b["source"]["type"], "text");
+        assert!(b["source"]["data"].as_str().unwrap().contains("2;3"));
+        assert!(Attachment::read(&bad).unwrap_err().contains("modelo.exe"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The window's picture goes as a PNG, scaled down to the API's size.
+    #[test]
+    fn the_view_becomes_a_png_no_wider_than_1568() {
+        let img = egui::ColorImage::new([3136, 1000], vec![egui::Color32::from_rgb(10, 20, 30); 3136 * 1000]);
+        let a = view_png(&img).unwrap();
+        assert_eq!(a.media, "image/png");
+        let back = image::load_from_memory(&a.bytes).unwrap();
+        assert_eq!((back.width(), back.height()), (1568, 500));
+    }
 }

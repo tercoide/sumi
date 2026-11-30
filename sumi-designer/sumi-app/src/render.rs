@@ -20,6 +20,8 @@ const SHADOW_SIZE: u32 = 4096;
 pub enum Mode {
     /// Each surface with its texture (projected from the three axes, as Gambas' default mode), else its colour
     Textured,
+    /// As Textured, without the edges: the surfaces alone, as a rendering
+    Rendered,
     Shaded,
     /// Colours and the sun's shadows (Gambas' shadows mode)
     Shadows,
@@ -963,7 +965,7 @@ impl Renderer {
                     continue;
                 }
                 // the scene's faces as the mode says; the selection and hover always solid
-                let faces = if k == 0 || mode == Mode::Textured || mode == Mode::Shadows { mode } else { Mode::Shaded };
+                let faces = if k == 0 || matches!(mode, Mode::Textured | Mode::Rendered | Mode::Shadows) { mode } else { Mode::Shaded };
                 if let (Some(b), true) = (&m.tris, faces != Mode::Wireframe) {
                     pass.set_pipeline(if faces == Mode::XRay {
                         &self.xray
@@ -972,6 +974,10 @@ impl Renderer {
                     });
                     pass.set_vertex_buffer(0, b.slice(..));
                     pass.draw(0..m.n_tris, 0..1);
+                }
+                // without edges, the scene's (what is selected or under the cursor keeps them)
+                if k == 0 && mode == Mode::Rendered {
+                    continue;
                 }
                 if let Some(b) = &m.lines {
                     pass.set_pipeline(&self.line);

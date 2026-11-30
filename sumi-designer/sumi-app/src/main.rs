@@ -6,6 +6,7 @@ mod app;
 mod camera;
 mod doc;
 mod icons;
+mod sys_icons;
 mod parts;
 mod render;
 mod structure;

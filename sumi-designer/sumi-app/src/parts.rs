@@ -1,7 +1,8 @@
-//! The parts panel (Gambas `fParts`, `designer.PartGroups`): the part layers grouped by discipline
-//! (`Structure/Columns`...), the drawn layers, and the storeys; each with its checkbox.
+//! The parts panel (Gambas `fParts`, `designer.PartGroups`) as a tree: the storeys (and All storeys, and what is
+//! on none), in each its disciplines (Structure, Walling, Electrical...), in each its parts (columns, beams;
+//! conduits, outlets...); each with its checkbox and padlock.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use sumi_i18n::t;
 
@@ -20,117 +21,181 @@ const ORDER: [&str; 9] = [
     "",
 ];
 
+/// Where a part is: on a storey, or on none (the site, the drawn layers).
+pub type Scope = Option<usize>;
+
 #[derive(Default)]
 pub struct Visibility {
-    pub off_layers: HashSet<String>,
-    pub off_storeys: HashSet<usize>,
+    /// The parts off, per storey: a storey, then a discipline, then a part can be switched.
+    pub off: HashMap<Scope, HashSet<String>>,
     /// Locked: drawn and snapped to, never selected (`Layer.Locked`, `PlanView.LockedLevels`)
-    pub locked_layers: HashSet<String>,
-    pub locked_storeys: HashSet<usize>,
+    pub locked: HashMap<Scope, HashSet<String>>,
     pub filter: String,
-    /// Groups opened in the panel.
+    /// Nodes opened in the panel.
     pub open: HashSet<String>,
+}
+
+/// The parts in use on each storey (and on none), with the level below on the plans that have one.
+pub fn present(d: &Doc) -> BTreeMap<Scope, BTreeSet<String>> {
+    let mut out: BTreeMap<Scope, BTreeSet<String>> = BTreeMap::new();
+    for i in &d.items {
+        let s = i.level.filter(|&l| l < d.levels.len());
+        if !out.get(&s).is_some_and(|set| set.contains(&i.layer)) {
+            out.entry(s).or_default().insert(i.layer.clone());
+        }
+    }
+    let used: HashSet<&String> = out.values().flatten().collect();
+    let drawn: Vec<String> = d.project.layers.iter().map(|l| l.name.clone()).filter(|n| !used.contains(n)).collect();
+    if !drawn.is_empty() {
+        out.entry(None).or_default().extend(drawn);
+    }
+    for l in 1..d.levels.len() {
+        out.entry(Some(l)).or_default().insert(BELOW.into());
+    }
+    out
+}
+
+const BELOW: &str = "Structure/Level below";
+
+/// `"<storey>|<layer>"` in the file.
+fn cell_key(d: &Doc, s: Scope, layer: &str) -> Option<String> {
+    match s {
+        Some(i) => d.levels.get(i).map(|l| format!("{}|{layer}", l.name)),
+        None => Some(format!("|{layer}")),
+    }
+}
+
+fn parse_cell(d: &Doc, key: &str) -> Option<(Scope, String)> {
+    let (st, layer) = key.split_once('|')?;
+    let s = if st.is_empty() { None } else { Some(d.levels.iter().position(|l| l.name == st)?) };
+    Some((s, layer.to_string()))
 }
 
 impl Visibility {
     pub fn from_doc(d: &Doc) -> Visibility {
         let mut v = Visibility::default();
-        if let Some(p) = &d.project.parts {
-            v.off_layers.extend(p.off.iter().cloned());
-            for name in &p.storeys_off {
-                if let Some(i) = d.levels.iter().position(|l| &l.name == name) {
-                    v.off_storeys.insert(i);
-                }
+        let all = present(d);
+        // a part off everywhere, a storey off whole, a part off on one storey
+        let everywhere = |set: &mut HashMap<Scope, HashSet<String>>, layer: &str| {
+            for s in all.keys().copied().chain((0..d.levels.len()).map(Some)) {
+                set.entry(s).or_default().insert(layer.to_string());
             }
-            v.locked_layers.extend(p.locked.iter().cloned());
-            for name in &p.storeys_locked {
-                if let Some(i) = d.levels.iter().position(|l| &l.name == name) {
-                    v.locked_storeys.insert(i);
-                }
-            }
-        }
+        };
+        let (mut off, mut locked) = (HashMap::new(), HashMap::new());
         for l in &d.project.layers {
             if !l.visible || l.frozen {
-                v.off_layers.insert(l.name.clone());
+                everywhere(&mut off, &l.name);
             }
             if l.locked {
-                v.locked_layers.insert(l.name.clone());
+                everywhere(&mut locked, &l.name);
             }
         }
-        v.open.insert("Structure".into());
+        if let Some(p) = &d.project.parts {
+            for l in &p.off {
+                everywhere(&mut off, l);
+            }
+            for l in &p.locked {
+                everywhere(&mut locked, l);
+            }
+            let whole = |set: &mut HashMap<Scope, HashSet<String>>, names: &[String]| {
+                for name in names {
+                    if let Some(i) = d.levels.iter().position(|l| &l.name == name) {
+                        set.entry(Some(i)).or_default().extend(all.get(&Some(i)).into_iter().flatten().cloned());
+                    }
+                }
+            };
+            whole(&mut off, &p.storeys_off);
+            whole(&mut locked, &p.storeys_locked);
+            for (keys, set) in [(&p.cells_off, &mut off), (&p.cells_locked, &mut locked)] {
+                for (s, layer) in keys.iter().filter_map(|k| parse_cell(d, k)) {
+                    set.entry(s).or_default().insert(layer);
+                }
+            }
+        }
+        v.off = off;
+        v.locked = locked;
+        v.open.insert("#all".into());
         v
     }
 
-    pub fn layer_shown(&self, layer: &str) -> bool {
-        !self.off_layers.contains(layer)
+    pub fn is_off(&self, s: Scope, layer: &str) -> bool {
+        self.off.get(&s).is_some_and(|set| set.contains(layer))
+    }
+
+    pub fn is_locked(&self, s: Scope, layer: &str) -> bool {
+        self.locked.get(&s).is_some_and(|set| set.contains(layer))
+    }
+
+    /// Whether an element of that part on that storey is drawn.
+    pub fn item_shown(&self, layer: &str, storey: Scope) -> bool {
+        !self.is_off(storey, layer)
+    }
+
+    /// The level below drawn on that storey's plan.
+    pub fn below_shown(&self, storey: usize) -> bool {
+        !self.is_off(Some(storey), BELOW)
     }
 
     /// Whether an element on that layer and storey can be picked (`ScreenSelect.Locked`).
-    pub fn pickable(&self, layer: &str, storey: Option<usize>) -> bool {
-        !self.locked_layers.contains(layer) && !storey.is_some_and(|l| self.locked_storeys.contains(&l))
+    pub fn pickable(&self, layer: &str, storey: Scope) -> bool {
+        !self.is_locked(storey, layer)
     }
 
-    /// Writes the state back into the project's `"parts"` (as `designer.PartsJson`).
+    /// Writes the state back into the project's `"parts"` (as `designer.PartsJson`): a part off on every storey
+    /// in `off`, a storey with all its parts off in `storeys_off`, the rest one by one in `cells_off`.
     pub fn store(&self, d: &mut Doc) {
+        let all = present(d);
         let mut parts = d.project.parts.clone().unwrap_or_default();
-        let mut off: Vec<String> = self
-            .off_layers
-            .iter()
-            .filter(|l| l.contains('/'))
-            .cloned()
-            .collect();
-        off.sort();
-        parts.off = off;
-        let mut so: Vec<String> = self
-            .off_storeys
-            .iter()
-            .filter_map(|&i| d.levels.get(i).map(|l| l.name.clone()))
-            .collect();
-        so.sort();
-        parts.storeys_off = so;
-        let mut lk: Vec<String> = self.locked_layers.iter().filter(|l| l.contains('/')).cloned().collect();
-        lk.sort();
-        parts.locked = lk;
-        let mut sl: Vec<String> = self.locked_storeys.iter().filter_map(|&i| d.levels.get(i).map(|l| l.name.clone())).collect();
-        sl.sort();
-        parts.storeys_locked = sl;
-        // the ordinary layers keep theirs in the layer table
+        let pack = |set: &HashMap<Scope, HashSet<String>>| -> (Vec<String>, Vec<String>, Vec<String>) {
+            let has = |s: Scope, l: &str| set.get(&s).is_some_and(|x| x.contains(l));
+            let layers: BTreeSet<&String> = all.values().flatten().collect();
+            let global: BTreeSet<String> = layers
+                .into_iter()
+                .filter(|l| l.contains('/') && all.iter().filter(|(_, x)| x.contains(*l)).all(|(s, _)| has(*s, l)))
+                .cloned()
+                .collect();
+            let storeys: BTreeSet<usize> = all
+                .iter()
+                .filter_map(|(s, x)| s.filter(|_| !x.is_empty() && x.iter().all(|l| has(*s, l))))
+                .collect();
+            let mut cells: Vec<String> = set
+                .iter()
+                .flat_map(|(s, x)| x.iter().map(move |l| (*s, l)))
+                .filter(|(s, l)| !global.contains(*l) && !s.is_some_and(|i| storeys.contains(&i)))
+                .filter(|(s, l)| all.get(s).is_some_and(|x| x.contains(*l)))
+                .filter_map(|(s, l)| cell_key(d, s, l))
+                .collect();
+            cells.sort();
+            let names = storeys.iter().filter_map(|&i| d.levels.get(i).map(|l| l.name.clone())).collect();
+            (global.into_iter().collect(), names, cells)
+        };
+        (parts.off, parts.storeys_off, parts.cells_off) = pack(&self.off);
+        (parts.locked, parts.storeys_locked, parts.cells_locked) = pack(&self.locked);
+        // the ordinary layers keep their lock in the layer table: locked where they are
         for l in d.project.layers.iter_mut() {
             if !l.name.contains('/') {
-                l.locked = self.locked_layers.contains(&l.name);
+                let mut at = all.iter().filter(|(_, x)| x.contains(&l.name)).peekable();
+                l.locked = at.peek().is_some() && at.all(|(s, _)| self.is_locked(*s, &l.name));
             }
         }
         d.project.parts = Some(parts);
     }
 }
 
-/// The layers in use, by discipline: discipline -> [(layer, label)].
-fn groups(d: &Doc) -> BTreeMap<usize, (String, Vec<(String, String)>)> {
-    let mut seen: HashSet<&str> = HashSet::new();
+/// A scope's parts by discipline: discipline -> [(layer, label)], in Gambas' order.
+fn groups<'a>(layers: impl Iterator<Item = &'a String>) -> BTreeMap<usize, (String, Vec<(String, String)>)> {
     let mut out: BTreeMap<usize, (String, Vec<(String, String)>)> = BTreeMap::new();
-    let layers = d
-        .items
-        .iter()
-        .map(|i| i.layer.as_str())
-        .chain(d.project.layers.iter().map(|l| l.name.as_str()));
     for l in layers {
-        if !seen.insert(l) {
-            continue;
-        }
         let (group, label) = match l.split_once('/') {
             Some((g, p)) => (g.to_string(), p.to_string()),
             None => (String::new(), l.to_string()),
         };
-        let k = ORDER
-            .iter()
-            .position(|o| *o == group)
-            .unwrap_or(ORDER.len() - 1);
+        let k = ORDER.iter().position(|o| *o == group).unwrap_or(ORDER.len() - 1);
         let e = out.entry(k).or_insert_with(|| (group.clone(), vec![]));
-        if !e.1.iter().any(|x| x.0 == l) {
+        if !e.1.iter().any(|x| &x.0 == l) {
             e.1.push((l.to_string(), label));
         }
     }
-    // in Gambas' order (designer.PartGroups); the drawn layers by name
     for g in out.values_mut() {
         let order = PART_ORDER.iter().find(|p| p[0] == g.0).map(|p| &p[1..]).unwrap_or(&[]);
         g.1.sort_by_key(|(_, label)| (order.iter().position(|o| o == label).unwrap_or(usize::MAX), label.clone()));
@@ -215,11 +280,12 @@ struct RowDone {
 
 /// One row as `fParts.AddRow` makes it: indent (parts) or arrow (groups), checkbox, icon (a folder for groups),
 /// the name (groups bold) and the padlock on the right.
-fn row(ui: &mut egui::Ui, open: Option<bool>, check: Check, icon: Option<&str>, text: &str, locked: Check) -> RowDone {
+fn row(ui: &mut egui::Ui, depth: usize, open: Option<bool>, check: Check, icon: Option<&str>, text: &str, locked: Check) -> RowDone {
     let mut done = RowDone::default();
     let fg = ui.visuals().text_color();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
+        ui.add_space(depth as f32 * 14.0);
         let (r, resp) = ui.allocate_exact_size(egui::vec2(14.0, 18.0), egui::Sense::click());
         match open {
             Some(o) => {
@@ -312,135 +378,83 @@ fn state(on: usize, of: usize) -> Check {
     }
 }
 
-/// The panel (`fParts`): a filter, the storeys and each discipline's parts, the drawn layers last. True if
-/// something was switched.
+/// The cells a node stands for: (storey, part).
+type Cells = Vec<(Scope, String)>;
+
+/// Switches a node: all off when all are on, else all on.
+fn switch(set: &mut HashMap<Scope, HashSet<String>>, cells: &Cells) {
+    let all = cells.iter().all(|(s, l)| set.get(s).is_some_and(|x| x.contains(l)));
+    for (s, l) in cells {
+        let x = set.entry(*s).or_default();
+        if all {
+            x.remove(l);
+        } else {
+            x.insert(l.clone());
+        }
+    }
+}
+
+/// The panel (`fParts`): a filter and the tree, storey > discipline > part. "All storeys" switches a part on every
+/// storey. True if something was switched.
 pub fn panel(ui: &mut egui::Ui, d: &Doc, v: &mut Visibility) -> bool {
     let mut changed = false;
     ui.add(egui::TextEdit::singleline(&mut v.filter).hint_text(t("Enter a filter")).desired_width(f32::INFINITY));
     let filter = v.filter.to_lowercase();
     let matches = |s: &str| filter.is_empty() || s.to_lowercase().contains(&filter);
+    let all = present(d);
+    // the scopes, top down as in a building section: All storeys, each storey, then what is on none
+    let mut scopes: Vec<(String, String, Vec<Scope>)> = vec![("#all".into(), t("All storeys").to_string(), all.keys().copied().collect())];
+    for i in (0..d.levels.len()).rev() {
+        scopes.push((format!("#s{i}"), d.levels[i].name.clone(), vec![Some(i)]));
+    }
+    if all.contains_key(&None) {
+        scopes.push(("#none".into(), t("On no storey").to_string(), vec![None]));
+    }
     egui::ScrollArea::vertical()
         .id_salt("parts")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            // the storeys, top down as in a building section
-            let storeys: Vec<usize> = (0..d.levels.len()).rev().filter(|&i| matches(&d.levels[i].name)).collect();
-            if !storeys.is_empty() {
-                let open = v.open.contains("#storeys") || !filter.is_empty();
-                let on = storeys.iter().filter(|i| !v.off_storeys.contains(i)).count();
-                let lk = storeys.iter().filter(|i| v.locked_storeys.contains(i)).count();
-                let r = row(ui, Some(open), state(on, storeys.len()), None, t("Storeys"), state(lk, storeys.len()));
-                if r.arrow {
-                    toggle(&mut v.open, "#storeys");
-                }
-                if r.lock {
-                    let all = lk == storeys.len();
-                    for &i in &storeys {
-                        if all {
-                            v.locked_storeys.remove(&i);
-                        } else {
-                            v.locked_storeys.insert(i);
-                        }
-                    }
-                    changed = true;
-                }
-                if r.check {
-                    let all_on = on == storeys.len();
-                    for &i in &storeys {
-                        if all_on {
-                            v.off_storeys.insert(i);
-                        } else {
-                            v.off_storeys.remove(&i);
-                        }
-                    }
-                    changed = true;
-                }
-                if open {
-                    for &i in &storeys {
-                        let on = !v.off_storeys.contains(&i);
-                        let lk = if v.locked_storeys.contains(&i) { Check::On } else { Check::Off };
-                        let r = row(ui, None, if on { Check::On } else { Check::Off }, Some("cad/bim-slab4p.svg"), &d.levels[i].name, lk);
-                        if r.lock {
-                            if lk == Check::On {
-                                v.locked_storeys.remove(&i);
-                            } else {
-                                v.locked_storeys.insert(i);
-                            }
-                            changed = true;
-                        }
-                        if r.check {
-                            if on {
-                                v.off_storeys.insert(i);
-                            } else {
-                                v.off_storeys.remove(&i);
-                            }
-                            changed = true;
-                        }
-                    }
-                }
-            }
-            for (_, (group, layers)) in groups(d) {
-                let title = if group.is_empty() { t("Drawn").to_string() } else { t(&group).to_string() };
-                let shown: Vec<&(String, String)> = layers
-                    .iter()
-                    .filter(|(l, label)| matches(t(label)) || matches(l) || matches(&title))
+            for (key, name, of) in &scopes {
+                let layers: BTreeSet<&String> = of.iter().filter_map(|s| all.get(s)).flatten().collect();
+                let cells_of = |l: &String| -> Cells {
+                    of.iter().filter(|s| all.get(s).is_some_and(|x| x.contains(l))).map(|s| (*s, l.clone())).collect()
+                };
+                let tree: Vec<(String, String, Vec<(String, String, Cells)>)> = groups(layers.into_iter())
+                    .into_values()
+                    .map(|(group, parts)| {
+                        let title = if group.is_empty() { t("Drawn").to_string() } else { t(&group).to_string() };
+                        let parts = parts
+                            .into_iter()
+                            .map(|(l, label)| {
+                                let text = if group.is_empty() { label } else { t(&label).to_string() };
+                                let c = cells_of(&l);
+                                (l, text, c)
+                            })
+                            .filter(|(l, text, _)| matches(name) || matches(&title) || matches(text) || matches(l))
+                            .collect::<Vec<_>>();
+                        (group, title, parts)
+                    })
+                    .filter(|g| !g.2.is_empty())
                     .collect();
-                if shown.is_empty() {
+                if tree.is_empty() {
                     continue;
                 }
-                let key = format!("g:{group}");
-                let open = v.open.contains(&key) || !filter.is_empty();
-                let on = shown.iter().filter(|(l, _)| v.layer_shown(l)).count();
-                // the discipline's checkbox switches all its parts
-                let lk = shown.iter().filter(|(l, _)| v.locked_layers.contains(l)).count();
-                let r = row(ui, Some(open), state(on, shown.len()), None, &title, state(lk, shown.len()));
-                if r.arrow {
-                    toggle(&mut v.open, &key);
+                let every: Cells = tree.iter().flat_map(|g| g.2.iter().flat_map(|p| p.2.iter().cloned())).collect();
+                let open = v.open.contains(key) || !filter.is_empty();
+                let icon = if key == "#all" { "cad/set-layers.svg" } else { "cad/bim-slab4p.svg" };
+                changed |= node(ui, v, 0, Some(open), Some(icon), name, &every, key);
+                if !open {
+                    continue;
                 }
-                if r.lock {
-                    let all = lk == shown.len();
-                    for (l, _) in &shown {
-                        if all {
-                            v.locked_layers.remove(l);
-                        } else {
-                            v.locked_layers.insert(l.clone());
-                        }
-                    }
-                    changed = true;
-                }
-                if r.check {
-                    let all_on = on == shown.len();
-                    for (l, _) in &shown {
-                        if all_on {
-                            v.off_layers.insert(l.clone());
-                        } else {
-                            v.off_layers.remove(l);
-                        }
-                    }
-                    changed = true;
-                }
-                if open {
-                    for (l, label) in shown {
-                        let on = v.layer_shown(l);
-                        let text = if group.is_empty() { label.clone() } else { t(label).to_string() };
-                        let lk = if v.locked_layers.contains(l) { Check::On } else { Check::Off };
-                        let r = row(ui, None, if on { Check::On } else { Check::Off }, Some(icon_of(l)), &text, lk);
-                        if r.lock {
-                            if lk == Check::On {
-                                v.locked_layers.remove(l);
-                            } else {
-                                v.locked_layers.insert(l.clone());
-                            }
-                            changed = true;
-                        }
-                        if r.check {
-                            if on {
-                                v.off_layers.insert(l.clone());
-                            } else {
-                                v.off_layers.remove(l);
-                            }
-                            changed = true;
+                for (group, title, parts) in &tree {
+                    let gkey = format!("{key}/{group}");
+                    let gopen = v.open.contains(&gkey) || !filter.is_empty();
+                    let cells: Cells = parts.iter().flat_map(|p| p.2.iter().cloned()).collect();
+                    changed |= node(ui, v, 1, Some(gopen), None, title, &cells, &gkey);
+                    if gopen {
+                        for (l, text, cells) in parts {
+                            changed |= node(ui, v, 2, None, Some(icon_of(l)), text, cells, "");
                         }
                     }
                 }
@@ -449,8 +463,75 @@ pub fn panel(ui: &mut egui::Ui, d: &Doc, v: &mut Visibility) -> bool {
     changed
 }
 
+/// One node of the tree and what clicking it does. True if a checkbox or padlock was switched.
+fn node(ui: &mut egui::Ui, v: &mut Visibility, depth: usize, open: Option<bool>, icon: Option<&str>, text: &str, cells: &Cells, key: &str) -> bool {
+    let on = cells.iter().filter(|(s, l)| !v.is_off(*s, l)).count();
+    let lk = cells.iter().filter(|(s, l)| v.is_locked(*s, l)).count();
+    let r = row(ui, depth, open, state(on, cells.len()), icon, text, state(lk, cells.len()));
+    if r.arrow {
+        toggle(&mut v.open, key);
+    }
+    if r.check {
+        // the checkbox says "on": switch the "off" set the other way
+        let all_on = on == cells.len();
+        for (s, l) in cells {
+            let x = v.off.entry(*s).or_default();
+            if all_on {
+                x.insert(l.clone());
+            } else {
+                x.remove(l);
+            }
+        }
+    }
+    if r.lock {
+        switch(&mut v.locked, cells);
+    }
+    r.check || r.lock
+}
+
 fn toggle(set: &mut HashSet<String>, key: &str) {
     if !set.remove(key) {
         set.insert(key.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A part off on one storey, a whole storey off and a part off everywhere come back as they were from the file,
+    /// each kept the shortest way (`cells_off`, `storeys_off`, `off`).
+    #[test]
+    fn storey_parts_are_kept_in_the_project() {
+        let f = crate::app::test_base_project();
+        let Ok((p, _)) = sumi_file::load(&f) else { return };
+        let mut d = Doc::from_project(p);
+        let all = present(&d);
+        let storeys: Vec<usize> = all.keys().filter_map(|s| *s).filter(|s| all[&Some(*s)].len() > 1).collect();
+        assert!(storeys.len() >= 2, "the base project has two storeys with parts");
+        // a part also on a third storey (else, off where it is, it is off everywhere)
+        let (a, b, part) = storeys
+            .iter()
+            .flat_map(|&a| storeys.iter().map(move |&b| (a, b)))
+            .filter(|(a, b)| a != b)
+            .find_map(|(a, b)| {
+                let part = all[&Some(a)].iter().find(|l| {
+                    l.contains('/') && l.as_str() != BELOW && all.iter().any(|(s, x)| *s != Some(a) && *s != Some(b) && x.contains(*l))
+                })?;
+                Some((a, b, part.clone()))
+            })
+            .expect("a part on three storeys");
+        let mut v = Visibility::from_doc(&d);
+        v.off.entry(Some(a)).or_default().insert(part.clone());
+        v.off.entry(Some(b)).or_default().extend(all[&Some(b)].iter().cloned());
+        v.store(&mut d);
+        let parts = d.project.parts.clone().unwrap();
+        assert_eq!(parts.storeys_off, vec![d.levels[b].name.clone()]);
+        assert!(parts.cells_off.contains(&format!("{}|{part}", d.levels[a].name)));
+        let w = Visibility::from_doc(&d);
+        assert!(!w.item_shown(&part, Some(a)));
+        assert!(all[&Some(b)].iter().all(|l| !w.item_shown(l, Some(b))));
+        // on the other storeys it is still drawn
+        assert!(all.iter().filter(|(s, x)| **s != Some(a) && **s != Some(b) && x.contains(&part)).all(|(s, _)| w.item_shown(&part, *s)));
     }
 }

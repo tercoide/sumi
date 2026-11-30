@@ -124,6 +124,8 @@ pub struct App {
     inspector: bool,
     slab_material: String,
     slab_thickness: f64,
+    /// What the wall tool's clicks are: 0 its axis, 1 its face on side A, 2 its face on side B
+    pub(crate) wall_line: u8,
     message: Option<String>,
     status: String,
     pending: Option<Pending>,
@@ -203,6 +205,7 @@ impl App {
             .map(|rs| Renderer::new(&rs.device));
         let mut app = Self::with_renderer(renderer);
         app.inspector = app.settings.inspector.unwrap_or(true);
+        crate::icons::set_system(app.settings.system_icons.unwrap_or(true));
         app.recovered = Some(sumi_report::report::recovered_files(&errors::recovery_dir(), sumi_file::FILE_EXTENSION));
         app
     }
@@ -278,6 +281,7 @@ impl App {
             inspector: true,
             slab_material: "H21".into(),
             slab_thickness: 0.12,
+            wall_line: 0,
             message: None,
             status: String::new(),
             pending: None,
@@ -458,6 +462,7 @@ impl App {
             "hidden" => Mode::Hidden,
             "shaded" | "colours" => Mode::Shaded,
             "shadows" => Mode::Shadows,
+            "rendered" | "noedges" => Mode::Rendered,
             _ => Mode::Textured,
         };
     }
@@ -611,7 +616,7 @@ impl App {
         let Some(d) = &self.doc else { return };
         match self.view {
             View::Model => {
-                if let Some((lo, hi)) = d.bounds(|i| !i.is_2d && self.vis.layer_shown(&i.layer)) {
+                if let Some((lo, hi)) = d.bounds(|i| !i.is_2d && self.vis.item_shown(&i.layer, i.level)) {
                     self.orbit.fit(lo, hi);
                 }
             }
@@ -644,13 +649,11 @@ impl App {
                 }
             }
         }
-        if !self.vis.layer_shown(&it.layer) {
+        if !self.vis.item_shown(&it.layer, it.level) {
             return false;
         }
         match self.view {
-            View::Model => {
-                !it.is_2d && !it.level.is_some_and(|l| self.vis.off_storeys.contains(&l))
-            }
+            View::Model => !it.is_2d,
             View::Plan(l) => it.level == Some(l),
         }
     }
@@ -708,7 +711,10 @@ impl App {
         let item_of = |e: usize| d.by_entity.get(e).copied().flatten().map(|k| &d.items[k]);
         let plan = matches!(self.view, View::Plan(_));
         let view = self.view;
-        let below = self.vis.layer_shown("Structure/Level below");
+        let below = match self.view {
+            View::Plan(l) => self.vis.below_shown(l),
+            View::Model => true,
+        };
         let scene = self.scene_dirty.then(|| {
             let shown: Vec<&sumi_geom::Item> = d.items.iter().filter(|i| self.shown(i)).collect();
             let (mut tris, mut lines) = (Vec::new(), Vec::new());
@@ -741,6 +747,14 @@ impl App {
                     }
                 }
                 lines.extend(it.geo.lines.iter().map(GpuVertex::from));
+                // a stair in its plan: its whole symbol over the cut (outline, treads, walking line), as Gambas
+                if let (View::Plan(l), "STAIR") = (view, it.gender.as_str()) {
+                    if it.level == Some(l) {
+                        if let Some(e) = d.entities().get(it.entity) {
+                            lines.extend(stair_symbol(e, d.plan_cut(l) - 0.01).iter().map(GpuVertex::from));
+                        }
+                    }
+                }
             }
             (shown.len(), (tris, lines), (gtris, glines), glass)
         });
@@ -919,12 +933,13 @@ impl App {
         let (View::Plan(l), Some(d)) = (self.view, &self.doc) else { return vec![] };
         let on: std::collections::HashSet<usize> = d.items.iter().filter(|it| it.level == Some(l)).map(|it| it.entity).collect();
         let y = d.levels.get(l).map(|x| x.elevation).unwrap_or(0.0);
+        let sizes = crate::snaps::Sizes::of(&d.project);
         self.selection
             .iter()
             .filter(|i| on.contains(i))
             .take(200)
             .filter_map(|&i| d.entities().get(i).map(|e| (i, e)))
-            .flat_map(|(i, e)| crate::snaps::grips(e).into_iter().map(move |(k, p)| (i, k, DVec3::new(p.x, y, p.z))))
+            .flat_map(|(i, e)| crate::snaps::grips(e, &sizes).into_iter().map(move |(k, p)| (i, k, DVec3::new(p.x, y, p.z))))
             .collect()
     }
 
@@ -959,6 +974,7 @@ impl App {
         };
         let skip = self.grip.map(|g| g.0);
         let apparent = self.settings.snaps() & crate::snaps::APPARENT_INTERSECTION != 0;
+        let sizes = crate::snaps::Sizes::of(&d.project);
         let shapes: Vec<crate::snaps::Shape> = d
             .items
             .iter()
@@ -968,7 +984,7 @@ impl App {
                 apparent || (p.x >= it.lo.x - reach && p.x <= it.hi.x + reach && p.z >= it.lo.z - reach && p.z <= it.hi.z + reach)
             })
             .filter_map(|it| d.entities().get(it.entity))
-            .map(|e| crate::snaps::shape(e, y))
+            .map(|e| crate::snaps::shape(e, y, &sizes))
             .collect();
         let base = match self.grip {
             // the grip's entity's other end: square to another wall from there
@@ -1015,7 +1031,17 @@ impl App {
                         return;
                     }
                     let e = if self.tool == Tool::Wall {
-                        tools::wall(d, level, a, p)
+                        // drawn by a face: the axis goes half the wall (and that side's finish) to the other side
+                        let (a, b) = match (self.wall_line, crate::snaps::Sizes::of(&d.project).walls.get(&d.project.current.wall_type).copied()) {
+                            (1 | 2, Some((n0, n1))) => {
+                                let u = DVec3::new(p.x - a.x, 0.0, p.z - a.z).normalize_or_zero();
+                                let n = DVec3::new(-u.z, 0.0, u.x);
+                                let off = if self.wall_line == 1 { n1 } else { n0 };
+                                (a - n * off, p - n * off)
+                            }
+                            _ => (a, p),
+                        };
+                        tools::wall(d, level, a, b)
                     } else {
                         tools::beam(d, level, a, p)
                     };
@@ -1196,6 +1222,16 @@ impl App {
                     .map(|w| w.name.clone())
                     .collect();
                 combo(ui, t("Wall type"), &mut cur.wall_type, &names);
+                ui.horizontal(|ui| {
+                    ui.label(t("Draw by"));
+                    for (k, name, tip) in [
+                        (0u8, "Axis", "The clicks are the wall's axis"),
+                        (1, "Face A", "The clicks are the face on the right of the way you draw (side A): the wall goes to the left"),
+                        (2, "Face B", "The clicks are the face on the left of the way you draw (side B): the wall goes to the right"),
+                    ] {
+                        ui.selectable_value(&mut self.wall_line, k, t(name)).on_hover_text(t(tip));
+                    }
+                });
             }
             Tool::Column => {
                 let names: Vec<String> =
@@ -1605,7 +1641,7 @@ impl App {
             let c = (clip.0 as f32, clip.1 as f32);
             let mode = if plan { Mode::Shaded } else { self.mode };
             let alpha = if mode == Mode::XRay { 0.22 } else { 1.0 };
-            let tx = mode == Mode::Textured;
+            let tx = matches!(mode, Mode::Textured | Mode::Rendered);
             // the sun's shadows: its view over the model's bounds (Gambas' PrepareShadows)
             let shadow_vp = (mode == Mode::Shadows).then(|| {
                 let (lo, hi) = self.doc.as_ref().and_then(|d| d.bounds(|i| !i.is_2d)).unwrap_or((DVec3::splat(-10.0), DVec3::splat(10.0)));
@@ -1629,7 +1665,7 @@ impl App {
             ];
             // ambient occlusion: 3D, lit modes; inside a small radius, from afar one that grows with distance
             let mut ao_params = crate::render::AoParams::default();
-            if self.view == View::Model && matches!(mode, Mode::Textured | Mode::Shaded | Mode::Shadows) {
+            if self.view == View::Model && matches!(mode, Mode::Textured | Mode::Rendered | Mode::Shaded | Mode::Shadows) {
                 let ext = self.doc.as_ref().and_then(|d| d.bounds(|_| true)).map(|(lo, hi)| (hi - lo).length()).unwrap_or(50.0);
                 let aspect = self.aspect();
                 let (pm, radius, strength) = match &self.walk {
@@ -2263,6 +2299,9 @@ struct Settings {
     /// The hover inspector on
     #[serde(default)]
     pub(crate) inspector: Option<bool>,
+    /// The desktop theme's icons for the common buttons
+    #[serde(default)]
+    pub(crate) system_icons: Option<bool>,
 }
 
 /// Text and interface a bit bigger than egui's own size unless the user chose another.
@@ -2697,4 +2736,29 @@ fn snap_mark(painter: &egui::Painter, c: egui::Pos2, kind: u32) {
         egui::FontId::proportional(12.0),
         col,
     );
+}
+
+/// A stair's plan symbol as line vertices at height y
+fn stair_symbol(e: &sumi_file::Entity, y: f64) -> Vec<sumi_geom::Vertex> {
+    let Some(sumi_file::data::ElementData::Stair(d)) = e.element() else { return vec![] };
+    let Some(p) = e.points().next().map(DVec3::from) else { return vec![] };
+    let s = sumi_geom::stairs::plan_symbol(p, &d);
+    let v = |q: glam::DVec2, color: [f32; 4]| sumi_geom::Vertex { pos: [q.x as f32, y as f32, q.y as f32], normal: [0.0, 1.0, 0.0], color, tex: 0 };
+    let (ink, walk) = ([0.92, 0.92, 0.88, 1.0], [0.95, 0.7, 0.3, 1.0]);
+    let mut out = Vec::new();
+    for r in &s.rings {
+        for i in 0..r.len() {
+            out.push(v(r[i], ink));
+            out.push(v(r[(i + 1) % r.len()], ink));
+        }
+    }
+    for &(a, b) in &s.treads {
+        out.push(v(a, ink));
+        out.push(v(b, ink));
+    }
+    for &(a, b) in &s.walk {
+        out.push(v(a, walk));
+        out.push(v(b, walk));
+    }
+    out
 }

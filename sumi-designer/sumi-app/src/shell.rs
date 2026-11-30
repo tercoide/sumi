@@ -189,6 +189,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
                 ("cad/view-wireframe.svg", "Show wireframe", Mode(crate::render::Mode::Wireframe)),
                 ("cad/view-colours.svg", "Show color", Mode(crate::render::Mode::Shaded)),
                 ("cad/view-textures.svg", "Show texture", Mode(crate::render::Mode::Textured)),
+                ("cad/view-rendered.svg", "Textures without edges: the surfaces alone, as a rendering", Mode(crate::render::Mode::Rendered)),
                 ("cad/isolate.svg", "Isolate: edit the selection alone, in its own tab", Isolate),
                 ("cad/alter-properties.svg", "Alter properties", Props),
             ],
@@ -468,7 +469,7 @@ impl App {
             let b = icon_button(ui, path, TOOL_ICON, "View mode", model, false);
             // a text menu, as fModels.ShadingMenu
             egui::Popup::menu(&b).show(|ui| {
-                for m in [Some(Mode::Wireframe), Some(Mode::Hidden), Some(Mode::XRay), Some(Mode::Shaded), Some(Mode::Shadows), Some(Mode::Textured)] {
+                for m in [Some(Mode::Wireframe), Some(Mode::Hidden), Some(Mode::XRay), Some(Mode::Shaded), Some(Mode::Shadows), Some(Mode::Textured), Some(Mode::Rendered)] {
                     match m {
                         Some(m) => {
                             if ui.add(egui::Button::new(t(mode_icon(m).1)).selected(self.mode == m).frame(false)).clicked() {
@@ -785,5 +786,6 @@ fn mode_icon(m: Mode) -> (&'static str, &'static str) {
         Mode::Shadows => ("cad/view-shadows.svg", "Shadows: colours and the sun's shadows"),
         Mode::Shaded => ("cad/view-colours.svg", "Colours: solid faces in their colours, lit by the sun"),
         Mode::Textured => ("cad/view-textures.svg", "Textures: the materials' textures"),
+        Mode::Rendered => ("cad/view-rendered.svg", "Textures without edges: the surfaces alone, as a rendering"),
     }
 }

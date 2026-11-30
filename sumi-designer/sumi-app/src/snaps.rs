@@ -100,12 +100,72 @@ pub struct Shape {
     pub centroid: Option<DVec3>,
 }
 
+/// What the plan's snaps and grips need from the design's tables: each wall type's faces, as offsets across its
+/// axis (side B, side A: the whole thickness with the finishes, as the plan draws it), and each section's outline.
+#[derive(Default)]
+pub struct Sizes {
+    pub walls: std::collections::HashMap<String, (f64, f64)>,
+    pub sections: std::collections::HashMap<String, Vec<glam::DVec2>>,
+}
+
+impl Sizes {
+    pub fn of(p: &sumi_file::model::Project) -> Sizes {
+        let ctx = sumi_geom::Ctx::new(p);
+        let walls = p
+            .wall_types
+            .iter()
+            .filter_map(|t| {
+                let (core, a, b) = sumi_geom::walls::type_thickness(&ctx, &t.name)?;
+                Some((t.name.clone(), (-core / 2.0 - b, core / 2.0 + a)))
+            })
+            .collect();
+        let sections = p.sections.iter().map(|s| (s.name.clone(), sumi_geom::elements::section_outline(&ctx, &s.name))).collect();
+        Sizes { walls, sections }
+    }
+
+    /// A wall's faces across its axis (side B, side A), if its type is known
+    pub fn wall(&self, e: &Entity) -> Option<(f64, f64)> {
+        match e.element()? {
+            ElementData::Wall(w) => self.walls.get(&w.type_name).copied(),
+            _ => None,
+        }
+    }
+}
+
+/// A wall's four corners in the plan, at height y: start on side B, start on side A, end on side B, end on side A
+/// (grips 2 to 5). Side A is at +n, n = the axis turned a quarter (as the plan draws the band).
+pub fn wall_corners(e: &Entity, sizes: &Sizes, y: f64) -> Option<[DVec3; 4]> {
+    let (n0, n1) = sizes.wall(e)?;
+    let p: Vec<DVec3> = e.points().map(|q| flat(q, y)).collect();
+    if p.len() < 2 {
+        return None;
+    }
+    let u = DVec3::new(p[1].x - p[0].x, 0.0, p[1].z - p[0].z).try_normalize()?;
+    let n = DVec3::new(-u.z, 0.0, u.x);
+    Some([p[0] + n * n0, p[0] + n * n1, p[1] + n * n0, p[1] + n * n1])
+}
+
+/// A column's outline in the plan at height y
+fn column_outline(e: &Entity, sizes: &Sizes, y: f64) -> Option<Vec<DVec3>> {
+    let ElementData::Member(m) = e.element()? else { return None };
+    let p: Vec<DVec3> = e.points().map(DVec3::from).collect();
+    if p.len() < 2 {
+        return None;
+    }
+    let [_, ya, za] = sumi_geom::elements::member_axes(p[0], p[1], m.rotation)?;
+    let o = sizes.sections.get(&m.section)?;
+    let mut q: Vec<DVec3> = o.iter().map(|v| p[0] + za * if m.flip != 0 { -v.x } else { v.x } + ya * v.y).collect();
+    q.iter_mut().for_each(|v| v.y = y);
+    (q.len() > 2).then_some(q)
+}
+
 fn flat(p: [f64; 3], y: f64) -> DVec3 {
     DVec3::new(p[0], y, p[2])
 }
 
-/// An entity's snap shape in the plan at height y
-pub fn shape(e: &Entity, y: f64) -> Shape {
+/// An entity's snap shape in the plan at height y: a wall also by its two faces and their four corners, a column
+/// also by its outline
+pub fn shape(e: &Entity, y: f64, sizes: &Sizes) -> Shape {
     let mut s = Shape::default();
     let p: Vec<DVec3> = e.points().map(|q| flat(q, y)).collect();
     if p.is_empty() {
@@ -121,9 +181,24 @@ pub fn shape(e: &Entity, y: f64) -> Shape {
         s.ends.extend_from_slice(&p[..n]);
     };
     match e.entity.as_str() {
-        "LINE" | "BEAM" | "WALL" | "SHEARWALL" | "STRIPFOOTING" if p.len() >= 2 => chain(&mut s, 2, false),
-        // in a plan a column is a point: its axis
-        "COLUMN" => s.ends.push(p[p.len() - 1]),
+        "WALL" if p.len() >= 2 => {
+            chain(&mut s, 2, false);
+            if let Some([b0, a0, b1, a1]) = wall_corners(e, sizes, y) {
+                s.segs.extend([(b0, b1), (a0, a1), (b0, a0), (b1, a1)]);
+                s.ends.extend([b0, a0, b1, a1]);
+            }
+        }
+        "LINE" | "BEAM" | "SHEARWALL" | "STRIPFOOTING" if p.len() >= 2 => chain(&mut s, 2, false),
+        // in a plan a column is its axis and its outline
+        "COLUMN" => {
+            s.ends.push(p[p.len() - 1]);
+            if let Some(o) = column_outline(e, sizes, y) {
+                for i in 0..o.len() {
+                    s.segs.push((o[i], o[(i + 1) % o.len()]));
+                }
+                s.ends.extend(o);
+            }
+        }
         "POLYLINE" | "LWPOLYLINE" | "POLYGON" | "RECTANGLE" | "SPLINE" => {
             let closed = matches!(e.drawing(), Some(Drawing::Polyline { closed: true }));
             chain(&mut s, p.len(), closed);
@@ -151,7 +226,24 @@ pub fn shape(e: &Entity, y: f64) -> Shape {
         }
         "NODE" | "POINT" => s.nodes.push(p[0]),
         "FOOTING" => s.nodes.push(p[0]),
-        "TEXT" | "INSERT" | "PLUMBFIX" | "ELECBOX" | "DUCT" | "STAIR" | "LIFT" => s.inserts.push(p[0]),
+        // a stair: the outline of its flights and landings, and its treads (their ends on the outline)
+        "STAIR" => {
+            if let Some(ElementData::Stair(d)) = e.element() {
+                let sym = sumi_geom::stairs::plan_symbol(DVec3::new(p[0].x, p[0].y, p[0].z), &d);
+                let at = |q: glam::DVec2| DVec3::new(q.x, y, q.y);
+                for r in &sym.rings {
+                    for i in 0..r.len() {
+                        s.segs.push((at(r[i]), at(r[(i + 1) % r.len()])));
+                    }
+                    s.ends.extend(r.iter().map(|q| at(*q)));
+                }
+                for &(a, b) in &sym.treads {
+                    s.segs.push((at(a), at(b)));
+                }
+            }
+            s.inserts.push(p[0]);
+        }
+        "TEXT" | "INSERT" | "PLUMBFIX" | "ELECBOX" | "DUCT" | "LIFT" => s.inserts.push(p[0]),
         _ => {}
     }
     s
@@ -426,9 +518,17 @@ pub fn find(
 }
 
 /// The points of an entity a grip can take, in the plan: (index of its point, where). A column: its head alone.
-pub fn grips(e: &Entity) -> Vec<(usize, DVec3)> {
+pub fn grips(e: &Entity, sizes: &Sizes) -> Vec<(usize, DVec3)> {
     let p: Vec<DVec3> = e.points().map(DVec3::from).collect();
     match e.entity.as_str() {
+        // a wall: its axis' ends, and its four corners (to put a face where it goes)
+        "WALL" if p.len() >= 2 => {
+            let mut g: Vec<(usize, DVec3)> = vec![(0, p[0]), (1, p[1])];
+            if let Some(c) = wall_corners(e, sizes, p[0].y) {
+                g.extend(c.into_iter().enumerate().map(|(j, q)| (2 + j, q)));
+            }
+            g
+        }
         "COLUMN" if p.len() >= 2 => {
             let k = if p[1].y >= p[0].y { 1 } else { 0 };
             vec![(k, p[k])]
@@ -470,6 +570,23 @@ fn nodes_of(e: &Entity) -> Vec<String> {
 /// point on a structural node moves the node and the points of every element standing on it, so they stay joined.
 /// The changes as one undo step; false if nothing moved.
 pub fn grip_edit(d: &mut Doc, hist: &mut crate::tools::History, i: usize, k: usize, to: DVec3) -> bool {
+    // a wall's corner: its end goes where that face's corner lands on `to` (the wall's other end stays)
+    if k >= 2 {
+        let Some(e) = d.entities().get(i) else { return false };
+        if e.entity == "WALL" {
+            let Some((n0, n1)) = Sizes::of(&d.project).wall(e) else { return false };
+            let (end, off) = ((k - 2) / 2, if (k - 2) % 2 == 0 { n0 } else { n1 });
+            let q: Vec<DVec3> = e.points().map(DVec3::from).collect();
+            let other = q[1 - end];
+            let mut at = DVec3::new(to.x, q[end].y, to.z);
+            for _ in 0..4 {
+                let (a, b) = if end == 0 { (at, other) } else { (other, at) };
+                let Some(u) = DVec3::new(b.x - a.x, 0.0, b.z - a.z).try_normalize() else { return false };
+                at = DVec3::new(to.x, q[end].y, to.z) - DVec3::new(-u.z, 0.0, u.x) * off;
+            }
+            return grip_edit(d, hist, i, end, at);
+        }
+    }
     let ents = d.entities();
     let Some(e) = ents.get(i) else { return false };
     let pts: Vec<DVec3> = e.points().map(DVec3::from).collect();
@@ -627,6 +744,17 @@ mod tests {
         assert_eq!((q[0], q[1]), ([40.0, y, 40.0], [45.0, y, 40.0]));
         h.undo(&mut d);
         assert_eq!(d.entities()[wi].points().nth(1).unwrap(), [44.0, y, 40.0]);
+        // the slabs' floors follow a wall moved on them (their finishes go around it), as a full rebuild has them
+        let slab_tris = |d: &Doc| -> Vec<usize> {
+            d.entities().iter().enumerate().filter(|(_, e)| e.entity == "SLAB").map(|(i, _)| d.items[d.by_entity[i].unwrap()].geo.tris.len()).collect()
+        };
+        let on = d.entities().iter().position(|e| e.entity == "WALL" && e.points().next().is_some_and(|p| (p[1] - y).abs() < 1e-6) && !e.id.contains('~')).unwrap();
+        let q: Vec<DVec3> = d.entities()[on].points().map(DVec3::from).collect();
+        assert!(grip_edit(&mut d, &mut h, on, 1, q[1] - (q[1] - q[0]).normalize() * 0.6));
+        let incremental = slab_tris(&d);
+        d.rebuild_all();
+        assert_eq!(incremental, slab_tris(&d));
+        h.undo(&mut d);
         // a door 1 m from its start: the start dragged 0.5 m back, the door now 1.5 m from it, where it was
         let mut e = d.entities()[wi].clone();
         let Some(ElementData::Wall(mut w)) = e.element() else { panic!() };
@@ -663,5 +791,40 @@ mod tests {
         let p = [DVec3::new(0.0, 0.0, 0.0), DVec3::new(2.0, 0.0, 0.0), DVec3::new(2.0, 0.0, 2.0), DVec3::new(0.0, 0.0, 2.0)];
         assert!((centroid(&p).unwrap() - DVec3::new(1.0, 0.0, 1.0)).length() < 1e-9);
     }
-}
 
+    /// A wall's four corners are grips and snaps: a corner dragged onto a point puts that face's corner there (the
+    /// wall's axis half its thickness away), the other end staying; a column snaps by its outline too.
+    #[test]
+    fn a_wall_is_placed_by_a_face_corner() {
+        use crate::tools;
+        let Some(f) = crate::app::config_dir().map(|c| c.join("base/base.designer-proj")).filter(|p| p.exists()) else { return };
+        let mut d = Doc::open(&f, None).unwrap();
+        let mut h = tools::History::default();
+        let level = d.levels.iter().position(|l| l.name == "Level 1").unwrap();
+        let y = d.levels[level].elevation;
+        let w = tools::wall(&mut d, level, DVec3::new(40.0, 0.0, 40.0), DVec3::new(44.0, 0.0, 40.0));
+        let wi = *tools::append(&mut d, &mut h, w).last().unwrap();
+        let sizes = Sizes::of(&d.project);
+        let e = d.entities()[wi].clone();
+        let (n0, n1) = sizes.wall(&e).expect("the current wall type is known");
+        assert!(n1 > 0.0 && n0 < 0.0);
+        let g = grips(&e, &sizes);
+        assert_eq!(g.len(), 6);
+        // drawn along +X, side A (+n) is +Z: corner 5 is the end on side A
+        assert!((g[5].1 - DVec3::new(44.0, y, 40.0 + n1)).length() < 1e-9);
+        let sh = shape(&e, y, &sizes);
+        assert!(sh.ends.iter().any(|q| (*q - DVec3::new(40.0, y, 40.0 + n0)).length() < 1e-9));
+        assert_eq!(sh.segs.len(), 5);
+        // the end-A corner dragged to (45, 41): the axis end goes to (45, 41 - n1), the start stays
+        assert!(grip_edit(&mut d, &mut h, wi, 5, DVec3::new(45.0, 0.0, 41.0)));
+        let q: Vec<DVec3> = d.entities()[wi].points().map(DVec3::from).collect();
+        assert!((q[0] - DVec3::new(40.0, y, 40.0)).length() < 1e-9);
+        let c = wall_corners(&d.entities()[wi], &sizes, y).unwrap();
+        assert!((c[3] - DVec3::new(45.0, y, 41.0)).length() < 1e-6, "{:?}", c[3]);
+        // a column snaps by its outline: four corners besides its axis
+        if let Some(col) = d.entities().iter().find(|e| e.entity == "COLUMN") {
+            let sh = shape(col, y, &sizes);
+            assert!(sh.ends.len() >= 5 && sh.segs.len() >= 4);
+        }
+    }
+}

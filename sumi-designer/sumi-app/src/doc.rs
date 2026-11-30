@@ -237,7 +237,11 @@ impl Doc {
         let touched_holes = which.iter().any(|&i| {
             ents.get(i).is_some_and(|e| cutter(&e.entity)) || self.by_entity.get(i).copied().flatten().is_some_and(|k| cutter(&self.items[k].gender))
         });
-        if touched_holes {
+        // the walls cut the floors on the slabs (their finishes go around them): the slabs follow a wall
+        let touched_walls = which.iter().any(|&i| {
+            ents.get(i).is_some_and(|e| e.entity == "WALL") || self.by_entity.get(i).copied().flatten().is_some_and(|k| self.items[k].gender == "WALL")
+        });
+        if touched_holes || touched_walls {
             which.extend(ents.iter().enumerate().filter(|(_, e)| e.entity == "SLAB").map(|(i, _)| i));
         }
         if touched_structure || touched_holes {

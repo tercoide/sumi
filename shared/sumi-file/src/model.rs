@@ -140,6 +140,11 @@ pub struct Parts {
     pub locked: Vec<String>,
     #[serde(default, deserialize_with = "nstrs")]
     pub storeys_locked: Vec<String>,
+    /// A part off on one storey only, `"<storey>|<layer>"` (`"|<layer>"`: what is on no storey).
+    #[serde(default, deserialize_with = "nstrs", skip_serializing_if = "Vec::is_empty")]
+    pub cells_off: Vec<String>,
+    #[serde(default, deserialize_with = "nstrs", skip_serializing_if = "Vec::is_empty")]
+    pub cells_locked: Vec<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

@@ -15,6 +15,7 @@ struct Draft {
     language: String,
     ui_scale: f32,
     inspector: bool,
+    system_icons: bool,
     glb_on_save: bool,
     folders: String,
     assets: String,
@@ -34,6 +35,7 @@ enum Key {
     Language,
     UiScale,
     Inspector,
+    SystemIcons,
     SnapPx,
     GripPx,
     GlbOnSave,
@@ -47,9 +49,10 @@ enum Key {
     Issues,
 }
 
-const ROWS: [(Key, &str, &str, &str); 14] = [
+const ROWS: [(Key, &str, &str, &str); 15] = [
     (Key::Language, "Display", "Language", "Language of the program and of the assistant's replies."),
     (Key::UiScale, "Display", "Text and interface size", "The size of the text and the whole interface. Ctrl + and Ctrl - change it too."),
+    (Key::SystemIcons, "Display", "Desktop icons", "The common buttons (new, open, save, undo...) take the icons of the desktop's theme; the drawing and BIM tools keep their own."),
     (Key::SnapPx, "Snap and selection", "Snap distance (pixels)", "How close the cursor must be to snap to a point."),
     (Key::GripPx, "Snap and selection", "Grip size (pixels)", "The side of the squares at the points of what is selected, dragged to move them."),
     (Key::Inspector, "Snap and selection", "Inspector on hover", "Next to the cursor, what is under it: its type, name, storey, layer and main properties."),
@@ -74,6 +77,7 @@ fn defaults() -> Draft {
         language: "es".into(),
         ui_scale: super::UI_SCALE,
         inspector: true,
+        system_icons: true,
         glb_on_save: false,
         folders: String::new(),
         assets: String::new(),
@@ -140,6 +144,7 @@ impl App {
             language: if sumi_i18n::get() == sumi_i18n::Lang::En { "en".into() } else { "es".into() },
             ui_scale: self.settings.ui_scale(),
             inspector: self.inspector,
+            system_icons: self.settings.system_icons.unwrap_or(true),
             glb_on_save: self.settings.glb_on_save,
             folders: list("TextureFolders"),
             assets: list("AssetFolders"),
@@ -166,6 +171,8 @@ impl App {
         }
         self.inspector = d.inspector;
         self.settings.inspector = Some(d.inspector);
+        self.settings.system_icons = Some(d.system_icons);
+        crate::icons::set_system(d.system_icons);
         self.settings.glb_on_save = d.glb_on_save;
         self.settings.snap_px = Some(d.snap_px);
         self.settings.grip_px = Some(d.grip_px);
@@ -338,6 +345,9 @@ fn editor(ui: &mut egui::Ui, key: Key, d: &mut Draft) {
         Key::Inspector => {
             ui.checkbox(&mut d.inspector, "");
         }
+        Key::SystemIcons => {
+            ui.checkbox(&mut d.system_icons, "");
+        }
         Key::SnapPx => {
             ui.add(egui::DragValue::new(&mut d.snap_px).range(2.0..=100.0).speed(0.2).suffix(" px"));
         }
@@ -374,6 +384,7 @@ fn reset(key: Key, d: &mut Draft, def: &Draft) {
         Key::Language => d.language = def.language.clone(),
         Key::UiScale => d.ui_scale = def.ui_scale,
         Key::Inspector => d.inspector = def.inspector,
+        Key::SystemIcons => d.system_icons = def.system_icons,
         Key::SnapPx => d.snap_px = def.snap_px,
         Key::GripPx => d.grip_px = def.grip_px,
         Key::GlbOnSave => d.glb_on_save = def.glb_on_save,

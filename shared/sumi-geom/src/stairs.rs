@@ -238,3 +238,97 @@ pub fn build(g: &mut Geo, p: DVec3, d: &StairData, colour: [f32; 4]) -> bool {
     }
     true
 }
+
+/// What a stair shows in a plan (`cadStair.PlanEdges`), in x, z: the outlines of its flights, landings and a
+/// spiral's steps, the line of each tread, and the walking line through their middle with its arrow at the top.
+#[derive(Default, Debug)]
+pub struct PlanSymbol {
+    pub rings: Vec<Vec<DVec2>>,
+    pub treads: Vec<(DVec2, DVec2)>,
+    pub walk: Vec<(DVec2, DVec2)>,
+}
+
+/// `cadStair.PlanEdges`
+pub fn plan_symbol(p: DVec3, d: &StairData) -> PlanSymbol {
+    let mut s = PlanSymbol::default();
+    let n_all = crate::holes::stair_count(d);
+    if d.height <= 0.0 || n_all < 1 {
+        return s;
+    }
+    let w = d.width;
+    let t = BLONDEL - 2.0 * d.height / n_all as f64;
+    let mut walk: Vec<DVec2> = Vec::new();
+    let mut prev: Option<(DVec2, DVec2, f64)> = None; // the last flight's top, its direction and landing ahead
+    for piece in pieces(p, d) {
+        match piece {
+            Piece::Flight { o, dir, n, after, .. } => {
+                let side = DVec2::new(-dir.y, dir.x);
+                let run = (n as f64 - 1.0) * t;
+                let (a, b) = (o - side * (w / 2.0), o + side * (w / 2.0));
+                s.rings.push(vec![a, b, b + dir * run, a + dir * run]);
+                for k in 1..n.saturating_sub(1) {
+                    let f = dir * (k as f64 * t);
+                    s.treads.push((a + f, b + f));
+                }
+                // between two flights the line goes through the landing's middle
+                if let Some((e, pd, l)) = prev {
+                    walk.push(e);
+                    walk.push(e + pd * (l / 2.0));
+                    walk.push(e + pd * (l / 2.0));
+                    walk.push(o - dir * (l / 2.0));
+                    walk.push(o - dir * (l / 2.0));
+                    walk.push(o);
+                }
+                let top = o + dir * run;
+                walk.push(o);
+                walk.push(top);
+                prev = Some((top, dir, after));
+            }
+            Piece::Landing { quad, .. } => s.rings.push(quad),
+            Piece::Wedge { poly, .. } => {
+                let m = poly.iter().copied().sum::<DVec2>() / poly.len().max(1) as f64;
+                if let Some(&last) = walk.last() {
+                    walk.push(last);
+                    walk.push(m);
+                } else {
+                    walk.push(m);
+                    walk.push(m);
+                }
+                s.rings.push(poly);
+            }
+        }
+    }
+    for c in walk.chunks_exact(2) {
+        if (c[1] - c[0]).length() > 1e-9 {
+            s.walk.push((c[0], c[1]));
+        }
+    }
+    // the arrow at its top
+    if let Some(&(a, b)) = s.walk.last() {
+        let u = (b - a).normalize_or_zero();
+        let size = (w / 4.0).min(0.25);
+        let n = DVec2::new(-u.y, u.x);
+        s.walk.push((b, b - u * size + n * (size / 2.0)));
+        s.walk.push((b, b - u * size - n * (size / 2.0)));
+    }
+    s
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+
+    #[test]
+    fn a_straight_stair_shows_all_its_treads() {
+        let d = StairData { shape: "straight".into(), height: 2.8, width: 1.2, ..Default::default() };
+        let s = plan_symbol(DVec3::ZERO, &d);
+        let n = crate::holes::stair_count(&d);
+        assert_eq!(s.rings.len(), 1);
+        assert_eq!(s.treads.len(), n - 2);
+        // the walking line, then the two strokes of its arrow
+        assert_eq!(s.walk.len(), 3);
+        let d = StairData { shape: "U".into(), height: 2.8, width: 1.2, ..Default::default() };
+        let s = plan_symbol(DVec3::ZERO, &d);
+        assert_eq!(s.rings.len(), 3);
+    }
+}

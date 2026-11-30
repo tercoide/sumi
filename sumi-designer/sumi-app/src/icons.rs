@@ -3,6 +3,13 @@
 
 /// An icon by its path under `icons/` (as in Gambas: `"cad/bim-column.svg"`); a missing one shows nothing.
 pub fn icon(path: &str) -> egui::ImageSource<'static> {
+    if let Some(f) = system(path) {
+        if crate::sys_icons::is_symbolic(&f) {
+            let fg = if is_dark() { "#dedede" } else { "#2e3436" };
+            return from_system(&f, Some(fg));
+        }
+        return from_system(&f, None);
+    }
     let raw = bytes(path);
     if !is_dark() || !path.ends_with(".svg") {
         return egui::ImageSource::Bytes {
@@ -13,6 +20,38 @@ pub fn icon(path: &str) -> egui::ImageSource<'static> {
     egui::ImageSource::Bytes {
         uri: format!("bytes://{path}#dark").into(),
         bytes: egui::load::Bytes::Shared(for_dark(&String::from_utf8_lossy(raw)).into_bytes().into()),
+    }
+}
+
+static SYSTEM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether the common actions take the desktop's icons (Settings).
+pub fn set_system(on: bool) {
+    SYSTEM.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The desktop theme's icon for a built-in one, when it has a standard name and the theme has it.
+fn system(path: &str) -> Option<crate::sys_icons::Found> {
+    if !SYSTEM.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    crate::sys_icons::lookup(crate::sys_icons::standard_name(path)?, 48)
+}
+
+fn from_system(f: &crate::sys_icons::Found, colour: Option<&str>) -> egui::ImageSource<'static> {
+    let file = f.file.to_string_lossy();
+    match colour {
+        None => egui::ImageSource::Bytes {
+            uri: format!("bytes://sys{file}").into(),
+            bytes: egui::load::Bytes::Shared(f.bytes.clone()),
+        },
+        Some(hex) => {
+            let svg = crate::sys_icons::recolor(&String::from_utf8_lossy(&f.bytes), hex);
+            egui::ImageSource::Bytes {
+                uri: format!("bytes://sys{file}#{hex}").into(),
+                bytes: egui::load::Bytes::Shared(svg.into_bytes().into()),
+            }
+        }
     }
 }
 
@@ -48,6 +87,14 @@ pub fn for_dark(svg: &str) -> String {
 pub fn icon_colored(path: &str, color: egui::Color32) -> egui::ImageSource<'static> {
     let [r, g, b, a] = color.to_srgba_unmultiplied();
     let hex = format!("#{r:02x}{g:02x}{b:02x}");
+    if let Some(f) = system(path).filter(crate::sys_icons::is_symbolic) {
+        let svg = crate::sys_icons::recolor(&String::from_utf8_lossy(&f.bytes), &hex)
+            .replacen("<svg ", &format!("<svg opacity=\"{:.3}\" ", a as f32 / 255.0), 1);
+        return egui::ImageSource::Bytes {
+            uri: format!("bytes://sys{}#{hex}{a:02x}", f.file.to_string_lossy()).into(),
+            bytes: egui::load::Bytes::Shared(svg.into_bytes().into()),
+        };
+    }
     let svg = String::from_utf8_lossy(bytes(path))
         .replace("currentColor", &hex)
         .replacen("<svg ", &format!("<svg opacity=\"{:.3}\" ", a as f32 / 255.0), 1);
@@ -72,6 +119,7 @@ fn bytes(path: &str) -> &'static [u8] {
         "actions/edit-undo.svg" => include_bytes!("../icons/actions/edit-undo.svg"),
         "actions/help-about.svg" => include_bytes!("../icons/actions/help-about.svg"),
         "actions/list-add.svg" => include_bytes!("../icons/actions/list-add.svg"),
+        "actions/mail-attachment.svg" => include_bytes!("../icons/actions/mail-attachment.svg"),
         "actions/locks-dxy.svg" => include_bytes!("../icons/actions/locks-dxy.svg"),
         "actions/locks-dyn.svg" => include_bytes!("../icons/actions/locks-dyn.svg"),
         "actions/zoom-fit-drawing.svg" => include_bytes!("../icons/actions/zoom-fit-drawing.svg"),
@@ -185,6 +233,7 @@ fn bytes(path: &str) -> &'static [u8] {
         "cad/view-right.svg" => include_bytes!("../icons/cad/view-right.svg"),
         "cad/view-shadows.svg" => include_bytes!("../icons/cad/view-shadows.svg"),
         "cad/view-textures.svg" => include_bytes!("../icons/cad/view-textures.svg"),
+        "cad/view-rendered.svg" => include_bytes!("../icons/cad/view-rendered.svg"),
         "cad/view-top.svg" => include_bytes!("../icons/cad/view-top.svg"),
         "cad/view-wireframe.svg" => include_bytes!("../icons/cad/view-wireframe.svg"),
         "cad/view-xray.svg" => include_bytes!("../icons/cad/view-xray.svg"),
