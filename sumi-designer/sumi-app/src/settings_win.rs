@@ -18,6 +18,9 @@ pub struct SettingsWin {
     model: String,
     effort: String,
     offline: bool,
+    /// The log's level and the issues page (config.json's LogLevel, IssuesUrl, as Gambas)
+    log_level: String,
+    issues: String,
     note: String,
 }
 
@@ -40,6 +43,8 @@ impl App {
             w.model = c["AIModel"].as_str().unwrap_or("claude-opus-5-5").into();
             w.effort = c["AIEffort"].as_str().unwrap_or("medium").into();
             w.offline = c["AIOffline"].as_bool().unwrap_or(false);
+            w.log_level = c["LogLevel"].as_str().unwrap_or("info").into();
+            w.issues = c["IssuesUrl"].as_str().unwrap_or("").into();
             w.cfg = Some(c);
         }
         let mut open = true;
@@ -58,6 +63,20 @@ impl App {
                     self.settings.language = "en".into();
                     self.settings.save();
                 }
+            });
+            ui.horizontal(|ui| {
+                ui.label(t("Text and interface size"));
+                let now = self.settings.ui_scale();
+                egui::ComboBox::from_id_salt("ui-scale").selected_text(format!("{:.0} %", now * 100.0)).show_ui(ui, |ui| {
+                    for z in [0.9f32, 1.0, 1.1, 1.2, 1.35, 1.5, 1.75, 2.0] {
+                        if ui.selectable_label((z - now).abs() < 1e-3, format!("{:.0} %", z * 100.0)).clicked() {
+                            self.settings.ui_scale = Some(z);
+                            self.settings.save();
+                            ui.ctx().set_zoom_factor(z);
+                        }
+                    }
+                });
+                ui.weak(t("(Ctrl + and Ctrl - too)"));
             });
             ui.checkbox(&mut self.inspector, t("Hover inspector"));
             ui.separator();
@@ -89,6 +108,21 @@ impl App {
             });
             ui.checkbox(&mut w.offline, t("Offline: requests and replies through files (for another program to answer)"));
             ui.separator();
+            ui.heading(t("Reports"));
+            egui::Grid::new("report-settings").num_columns(2).show(ui, |ui| {
+                ui.label(t("Log level"));
+                egui::ComboBox::from_id_salt("log-level").selected_text(t(&w.log_level)).show_ui(ui, |ui| {
+                    for l in ["debug", "info", "warning", "error"] {
+                        ui.selectable_value(&mut w.log_level, l.to_string(), t(l));
+                    }
+                });
+                ui.end_row();
+                ui.label(t("Issues page"));
+                ui.add(egui::TextEdit::singleline(&mut w.issues).hint_text("https://github.com/user/sumi/issues/new").desired_width(f32::INFINITY));
+                ui.end_row();
+            });
+            ui.weak(t("How much sumi-designer writes to its log (~/.config/sumi-designer/logs, one file per day, the last 7 kept). Warnings and errors are always written. Debug also keeps the old trace messages."));
+            ui.separator();
             ui.horizontal(|ui| {
                 if ui.button(t("Save")).clicked() {
                     save = true;
@@ -106,6 +140,9 @@ impl App {
             c["AIModel"] = json!(w.model);
             c["AIEffort"] = json!(w.effort);
             c["AIOffline"] = json!(w.offline);
+            c["LogLevel"] = json!(w.log_level);
+            c["IssuesUrl"] = json!(w.issues.trim());
+            sumi_report::log::set_level(&w.log_level);
             w.note = match cfg_path().map(|p| {
                 let part = p.with_extension("json.part");
                 std::fs::write(&part, serde_json::to_string_pretty(&c).unwrap_or_default()).and_then(|_| std::fs::rename(&part, &p))

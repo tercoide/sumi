@@ -73,6 +73,31 @@ impl Orbit {
         }
     }
 
+    /// Moves the camera (eye and target together), in meters: `forward` level with the ground where it looks,
+    /// `right` sideways (strafe), `up` vertically. The direction it looks at stays.
+    pub fn fly(&mut self, forward: f64, right: f64, up: f64) {
+        let (sy, cy) = self.yaw.sin_cos();
+        let f = DVec3::new(-sy, 0.0, -cy);
+        let r = DVec3::new(cy, 0.0, -sy);
+        self.target += f * forward + r * right + DVec3::Y * up;
+    }
+
+    /// Turns the view where it stands (the eye stays, the target goes round it): pixels of drag, as the room
+    /// view's `Walk::look` (drag right looks right, drag down looks down).
+    pub fn look(&mut self, dx: f64, dy: f64) {
+        let eye = self.eye();
+        self.yaw += dx * 0.004;
+        self.pitch = (self.pitch + dy * 0.004).clamp(-1.55, 1.55);
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        self.target = eye - DVec3::new(sy * cp, sp, cy * cp) * self.distance;
+    }
+
+    /// Meters per second for `fly`: quicker the further the camera is from what it looks at.
+    pub fn fly_speed(&self) -> f64 {
+        (self.distance * 0.12).clamp(0.5, 50.0)
+    }
+
     pub fn standard(&mut self, which: &str) {
         let (yaw, pitch) = match which {
             "top" => (0.0, 1.5607),
@@ -188,5 +213,30 @@ impl Walk {
         let f = DVec3::new(-sy, 0.0, -cy);
         let r = DVec3::new(cy, 0.0, -sy);
         self.eye += f * forward + r * right;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fly_moves_eye_and_target_keeping_the_direction() {
+        let mut o = Orbit { yaw: 0.0, ..Orbit::default() };
+        let (eye, dir) = (o.eye(), o.target - o.eye());
+        o.fly(2.0, 0.0, 0.0); // yaw 0 looks along -Z
+        assert!((o.eye() - (eye + DVec3::new(0.0, 0.0, -2.0))).length() < 1e-9);
+        o.fly(0.0, 3.0, 1.0); // right is +X, up +Y
+        assert!((o.eye() - (eye + DVec3::new(3.0, 1.0, -2.0))).length() < 1e-9);
+        assert!((o.target - o.eye() - dir).length() < 1e-9);
+    }
+
+    #[test]
+    fn look_keeps_the_eye() {
+        let mut o = Orbit::default();
+        let eye = o.eye();
+        o.look(120.0, -40.0);
+        assert!((o.eye() - eye).length() < 1e-9);
+        assert!((o.yaw - Orbit::default().yaw).abs() > 0.1);
     }
 }

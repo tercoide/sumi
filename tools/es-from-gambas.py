@@ -11,11 +11,11 @@ tr = {}
 for m in re.finditer(r'msgid ((?:"(?:[^"\\]|\\.)*"\n)+)msgstr ((?:"(?:[^"\\]|\\.)*"\n?)+)', po):
     if join(m.group(2)):
         tr[join(m.group(1))] = join(m.group(2))
-src = ''.join(open(f, encoding='utf-8').read() for f in glob.glob('crates/sumi-app/src/*.rs'))
+src = ''.join(open(f, encoding='utf-8').read() for f in glob.glob('sumi-designer/sumi-app/src/*.rs'))
 used = set(re.findall(r'\bt\("((?:[^"\\]|\\.)*)"\)', src)) | set(re.findall(r'\btf\("((?:[^"\\]|\\.)*)"', src))
 # literals in tables (headers, tooltips, property names) that Gambas translates
 used |= {s for s in re.findall(r'"((?:[^"\\]|\\.){2,})"', src) if s in tr}
-lib_path = 'crates/sumi-i18n/src/lib.rs'
+lib_path = 'shared/sumi-i18n/src/lib.rs'
 lib = open(lib_path, encoding='utf-8').read()
 have = set(re.findall(r'\(\s*"((?:[^"\\]|\\.)*)",', lib))
 # Gambas' placeholders are &1, &2...; ours {0}, {1}...

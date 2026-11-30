@@ -837,7 +837,9 @@ impl Renderer {
         u: [Uniforms; 4],
         show_helpers: bool,
     ) {
-        let size = [size[0].max(1), size[1].max(1)];
+        // never bigger than the GPU takes (egui lays out a first frame on a 10000-point screen before it knows the window)
+        let max = rs.device.limits().max_texture_dimension_2d;
+        let size = [size[0].clamp(1, max), size[1].clamp(1, max)];
         // nothing changed: the last image stands (a big model costs a whole draw on every mouse move otherwise)
         let mut key: Vec<u8> = bytemuck::cast_slice(&u).to_vec();
         key.extend_from_slice(bytemuck::cast_slice(&size));

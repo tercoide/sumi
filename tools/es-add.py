@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Adds Spanish texts to sumi-i18n's table: python3 tools/es-add.py 'English=Español' ... (skips those already there)"""
 import re, sys
-p = 'crates/sumi-i18n/src/lib.rs'
+p = 'shared/sumi-i18n/src/lib.rs'
 s = open(p, encoding='utf-8').read()
 have = set(re.findall(r'\(\s*"((?:[^"\\]|\\.)*)",', s))
 esc = lambda x: x.replace('\\', '\\\\').replace('"', '\\"')

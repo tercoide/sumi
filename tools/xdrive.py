@@ -1,6 +1,6 @@
 """Drives an X display with XTest (no xdotool needed): python3 xdrive.py "move 500 400; click 1; key Escape; sleep 1; shot out.png"
 Commands: focus (keyboard to the window under the pointer) | move X Y | click [BUTTON] | down B | up B | drag X1 Y1 X2 Y2 [B] | scroll N (wheel clicks, + = up) |
-          key NAME (X keysym, e.g. Delete, Escape, Return, z) | ctrl NAME | type TEXT | sleep S | shot PATH"""
+          key NAME (X keysym, e.g. Delete, Escape, Return, z) | hold NAME SECONDS | keydown NAME | keyup NAME | ctrl NAME | type TEXT | sleep S | shot PATH"""
 import ctypes, sys, time
 
 x11 = ctypes.CDLL("libX11.so.6")
@@ -64,11 +64,15 @@ for cmd in sys.argv[1].split(";"):
         move(a[1], a[2]); button(b, True)
         for k in range(1, 11):
             move(int(a[1]) + (int(a[3]) - int(a[1])) * k / 10, int(a[2]) + (int(a[4]) - int(a[2])) * k / 10)
+            time.sleep(0.05)  # egui needs frames between the moves to see a drag
         button(b, False); flush(0.3)
     elif c == "scroll":
         n = int(a[1]); b = 4 if n > 0 else 5
         for _ in range(abs(n)): button(b, True); button(b, False)
     elif c == "key": key(a[1])
+    elif c == "keydown": key(a[1], True)
+    elif c == "keyup": key(a[1], False)
+    elif c == "hold": key(a[1], True); time.sleep(float(a[2])); key(a[1], False)
     elif c == "ctrl": key("Control_L", True); key(a[1]); key("Control_L", False)
     elif c == "type":
         names = {'.': 'period', ',': 'comma', '-': 'minus', ' ': 'space', '/': 'slash', ';': 'semicolon', '=': 'equal',

@@ -207,6 +207,7 @@ impl App {
         v.selection.bg_fill = ORANGE;
         v.selection.stroke = egui::Stroke::new(1.0, Color32::WHITE);
         v.widgets.hovered.weak_bg_fill = Color32::from_rgb(70, 70, 70);
+        crate::icons::set_dark(v.dark_mode);
         ctx.set_visuals(v);
         egui_extras::install_image_loaders(ctx);
     }
@@ -309,13 +310,16 @@ impl App {
             }
             icon_button(ui, "cad/bim-column.svg", ICON, "Sections", false, false);
             icon_button(ui, "actions/help-about.svg", ICON, "About this program", false, false);
-            icon_button(ui, "actions/bug-report.svg", ICON, "Report a problem", false, false);
+            if icon_button(ui, "actions/bug-report.svg", ICON, "Report a problem", true, self.report_win.is_some()).clicked() {
+                self.manual_report();
+            }
         });
     }
 
     /// The main tabs' row.
     pub(super) fn main_tabs(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        // wrapped: with a bigger text size they take a second row instead of running off the window
+        ui.horizontal_wrapped(|ui| {
             for (k, name) in MAIN_TABS.iter().enumerate() {
                 let on = self.main_tab == k;
                 let text = RichText::new(t(name)).color(if on { Color32::WHITE } else { ui.visuals().text_color() });
@@ -506,8 +510,9 @@ impl App {
         let mut switch: Option<usize> = None;
         let mut add = false;
         let plans = d.plans.clone();
-        egui::ScrollArea::horizontal().show(ui, |ui| {
-            ui.horizontal(|ui| {
+        // wrapped, not scrolled: with many storeys the tabs take another row (a scroll bar covered them)
+        {
+            ui.horizontal_wrapped(|ui| {
                 let special = self.focus.as_ref().is_some_and(|f| f.active);
                 if ui.selectable_label(self.view == View::Model && !special, model).clicked() {
                     self.set_view(View::Model);
@@ -546,7 +551,7 @@ impl App {
                     }
                 }
             });
-        });
+        }
         if add || switch.is_some() {
             let Some(d) = &mut self.doc else { return };
             if add {
@@ -673,6 +678,11 @@ impl App {
             v.push(tf("Room view: {0}. Drag to look around, the wheel or the arrows to walk (Shift faster), PageUp / PageDown a floor up or down, a double click stands there, Esc to leave", &[room]));
         }
         let where_ = match self.view {
+            View::Model if self.walk.is_none() => format!(
+                "{} {}",
+                tf("3D view. {0} entities.", &[&d.entities().len()]),
+                t("Arrows move forward, back and sideways, PageUp / PageDown up and down (Shift faster); Ctrl + drag looks around from where it stands.")
+            ),
             View::Model => tf("3D view. {0} entities.", &[&d.entities().len()]),
             View::Plan(l) => tf("Plan {0}. {1} entities shown.", &[&d.levels.get(l).map(|x| x.name.as_str()).unwrap_or(""), &self.shown_count]),
         };

@@ -277,18 +277,29 @@ fn row(ui: &mut egui::Ui, open: Option<bool>, check: Check, icon: Option<&str>, 
         done.arrow |= open.is_some() && l.double_clicked();
         done.check |= open.is_none() && l.clicked();
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let (img, tint) = match locked {
-                Check::On => ("png/locked_on.png", egui::Color32::WHITE),
-                Check::Some => ("png/locked_on.png", egui::Color32::from_white_alpha(140)),
-                Check::Off => ("png/locked_off.png", egui::Color32::from_white_alpha(110)),
-            };
-            let r = ui
-                .add(egui::Image::new(crate::icons::icon(img)).fit_to_exact_size(egui::vec2(12.0, 12.0)).tint(tint).sense(egui::Sense::click()))
+            let r = padlock(ui, locked)
                 .on_hover_text(t("Lock: it is seen and snapped to, but not selected, so tools work on the rest"));
             done.lock |= r.clicked();
         });
     });
     done
+}
+
+/// The padlock (an SVG coloured from the theme, so it shows on light and dark): closed and orange when locked,
+/// closed and half orange when only some are, open in the text's colour when not; brighter under the mouse.
+fn padlock(ui: &mut egui::Ui, locked: Check) -> egui::Response {
+    let v = ui.visuals();
+    let (path, col) = match locked {
+        Check::On => ("ui/padlock-closed.svg", crate::app::ORANGE),
+        Check::Some => ("ui/padlock-closed.svg", crate::app::ORANGE.lerp_to_gamma(v.text_color(), 0.5)),
+        Check::Off => ("ui/padlock-open.svg", v.text_color()),
+    };
+    let r = ui.add(egui::Image::new(crate::icons::icon_colored(path, col)).fit_to_exact_size(egui::vec2(16.0, 16.0)).sense(egui::Sense::click()));
+    if r.hovered() && locked == Check::Off {
+        let strong = ui.visuals().strong_text_color();
+        egui::Image::new(crate::icons::icon_colored(path, strong)).paint_at(ui, r.rect);
+    }
+    r
 }
 
 fn state(on: usize, of: usize) -> Check {

@@ -3,7 +3,64 @@
 
 /// An icon by its path under `icons/` (as in Gambas: `"cad/bim-column.svg"`); a missing one shows nothing.
 pub fn icon(path: &str) -> egui::ImageSource<'static> {
-    let bytes: &'static [u8] = match path {
+    let raw = bytes(path);
+    if !is_dark() || !path.ends_with(".svg") {
+        return egui::ImageSource::Bytes {
+            uri: format!("bytes://{path}").into(),
+            bytes: egui::load::Bytes::Static(raw),
+        };
+    }
+    egui::ImageSource::Bytes {
+        uri: format!("bytes://{path}#dark").into(),
+        bytes: egui::load::Bytes::Shared(for_dark(&String::from_utf8_lossy(raw)).into_bytes().into()),
+    }
+}
+
+static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether the icons are drawn for a dark theme (the app sets it with its visuals).
+pub fn set_dark(dark: bool) {
+    DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_dark() -> bool {
+    DARK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Gambas' icons are made for a light background: on a dark one their blue (#0066b3) is lightened, and the thin
+/// default lines of the 48-unit icons (1 unit, a third of a pixel at toolbar size) are made thicker. A light theme
+/// gets the files as they are.
+pub fn for_dark(svg: &str) -> String {
+    let mut s = svg.replace("#0066b3", "#5aaaf0").replace("#0066B3", "#5aaaf0");
+    if s.contains("viewBox=\"0 0 48 48\"") {
+        if let Some(i) = s.find("<svg ") {
+            let head_end = s[i..].find('>').map(|j| i + j).unwrap_or(i);
+            if !s[i..head_end].contains("stroke-width") {
+                s.insert_str(i + 5, "stroke-width=\"2\" ");
+            }
+        }
+    }
+    s
+}
+
+/// An SVG icon drawn in `color`: every `currentColor` in it takes that colour, so one file serves the light and
+/// the dark theme and any state (pass a colour from `ui.visuals()`). Each colour is its own image in egui's cache.
+pub fn icon_colored(path: &str, color: egui::Color32) -> egui::ImageSource<'static> {
+    let [r, g, b, a] = color.to_srgba_unmultiplied();
+    let hex = format!("#{r:02x}{g:02x}{b:02x}");
+    let svg = String::from_utf8_lossy(bytes(path))
+        .replace("currentColor", &hex)
+        .replacen("<svg ", &format!("<svg opacity=\"{:.3}\" ", a as f32 / 255.0), 1);
+    egui::ImageSource::Bytes {
+        uri: format!("bytes://{path}#{hex}{a:02x}").into(),
+        bytes: egui::load::Bytes::Shared(svg.into_bytes().into()),
+    }
+}
+
+fn bytes(path: &str) -> &'static [u8] {
+    match path {
+        "ui/padlock-closed.svg" => include_bytes!("../icons/ui/padlock-closed.svg"),
+        "ui/padlock-open.svg" => include_bytes!("../icons/ui/padlock-open.svg"),
         "actions/bug-report.svg" => include_bytes!("../icons/actions/bug-report.svg"),
         "actions/configure.svg" => include_bytes!("../icons/actions/configure.svg"),
         "actions/document-export.svg" => include_bytes!("../icons/actions/document-export.svg"),
@@ -136,9 +193,5 @@ pub fn icon(path: &str) -> egui::ImageSource<'static> {
         "png/locked_on.png" => include_bytes!("../icons/png/locked_on.png"),
         "png/locked_off.png" => include_bytes!("../icons/png/locked_off.png"),
         _ => b"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'/>",
-    };
-    egui::ImageSource::Bytes {
-        uri: format!("bytes://{path}").into(),
-        bytes: egui::load::Bytes::Static(bytes),
     }
 }

@@ -1,6 +1,15 @@
 [workspace]
 resolver = "2"
-members = ["crates/sumi-file", "crates/sumi-cli", "crates/sumi-i18n", "crates/sumi-geom", "crates/sumi-app"]
+members = [
+    # shared by the suite's programs
+    "shared/sumi-file", "shared/sumi-geom", "shared/sumi-i18n", "shared/sumi-cli", "shared/sumi-report",
+    # sumi-designer (BIM)
+    "sumi-designer/sumi-app",
+    # sumi-struct3d (structures, estru3D's port)
+    "sumi-struct3d/crates/e3d-i18n", "sumi-struct3d/crates/e3d-core", "sumi-struct3d/crates/e3d-solver",
+    "sumi-struct3d/crates/e3d-report", "sumi-struct3d/crates/e3d-design", "sumi-struct3d/crates/e3d-mesh",
+    "sumi-struct3d/crates/e3d-cli", "sumi-struct3d/crates/e3d-app",
+]
 
 [workspace.package]
 version = "0.1.0"

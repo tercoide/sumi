@@ -72,6 +72,10 @@ pub struct App {
     /// The command line under the help
     command_line: String,
     settings_win: settings_win::SettingsWin,
+    /// The error report window (after a panic, or "Report a problem")
+    report_win: Option<errors::ReportWin>,
+    /// Designs a crash saved, offered at start
+    recovered: Option<Vec<PathBuf>>,
     /// The drawing plane (Cmd PLANE): solids and revolve's default axis
     plane: sumi_geom::solids::Plane,
     /// The last point typed (the base of @)
@@ -130,6 +134,8 @@ pub struct App {
     multi: Option<(Vec<usize>, Vec<(String, String, String)>)>,
     mode: Mode,
     settings: Settings,
+    /// The saved interface size was applied
+    zoom_set: bool,
     /// Decoded colour maps, by file (None: unreadable)
     tex_cache: HashMap<PathBuf, Option<image::RgbaImage>>,
     /// The texture ids whose maps are on the GPU
@@ -180,6 +186,9 @@ pub(crate) mod wiring;
 
 #[path = "building_tab.rs"]
 mod building_tab;
+
+#[path = "errors.rs"]
+pub(crate) mod errors;
 pub use shell::ORANGE;
 
 impl App {
@@ -189,7 +198,9 @@ impl App {
             .wgpu_render_state
             .as_ref()
             .map(|rs| Renderer::new(&rs.device));
-        Self::with_renderer(renderer)
+        let mut app = Self::with_renderer(renderer);
+        app.recovered = Some(sumi_report::report::recovered_files(&errors::recovery_dir(), sumi_file::FILE_EXTENSION));
+        app
     }
 
     #[cfg(test)]
@@ -240,6 +251,8 @@ impl App {
             row_edit: Default::default(),
             command_line: String::new(),
             settings_win: Default::default(),
+            report_win: None,
+            recovered: None,
             plane: Default::default(),
             last_typed: [0.0; 3],
             walls_dialog: 0,
@@ -269,6 +282,7 @@ impl App {
             multi: None,
             mode: Mode::Textured,
             settings: Settings::load(),
+            zoom_set: false,
             tex_cache: HashMap::new(),
             tex_uploaded: Default::default(),
         }
@@ -287,6 +301,7 @@ impl App {
                         &[&d.version, &sumi_file::FILE_VERSION],
                     ));
                 }
+                sumi_report::log::info(&format!("Opened {} ({} entities)", path.display(), d.entities().len()), "App::open");
                 self.status = tf(
                     "Opened {0} in {1} s",
                     &[
@@ -296,7 +311,10 @@ impl App {
                 );
                 self.set_doc(d);
             }
-            Err(e) => self.message = Some(tf("Could not open {0}: {1}", &[&path.display(), &e])),
+            Err(e) => {
+                sumi_report::log::warning(&format!("Could not open {}: {e}", path.display()), "App::open");
+                self.message = Some(tf("Could not open {0}: {1}", &[&path.display(), &e]));
+            }
         }
     }
 
@@ -348,6 +366,7 @@ impl App {
         };
         match result {
             Ok(()) => {
+                sumi_report::log::info(&format!("Saved {}", path.display()), "App::save");
                 d.path = Some(path.clone());
                 d.dirty = false;
                 self.settings.add_recent(&path);
@@ -358,7 +377,10 @@ impl App {
                     }
                 }
             }
-            Err(e) => self.message = Some(tf("Could not save {0}: {1}", &[&path.display(), &e])),
+            Err(e) => {
+                sumi_report::log::error(&format!("Could not save {}: {e}", path.display()), "App::save");
+                self.message = Some(tf("Could not save {0}: {1}", &[&path.display(), &e]));
+            }
         }
     }
 
@@ -1374,6 +1396,8 @@ impl App {
             match self.view {
                 // inside, any drag looks around (fModels.RoomView)
                 View::Model if self.walk.is_some() => self.walk.as_mut().unwrap().0.look(dx, dy),
+                // Ctrl (Cmd on macOS) + left drag turns the view where the camera stands
+                View::Model if primary && ui.input(|i| i.modifiers.command) => self.orbit.look(dx, dy),
                 View::Model if primary => self.orbit.rotate(dx, dy),
                 View::Model => self.orbit.pan(dx, dy, rect.height() as f64),
                 View::Plan(l) => {
@@ -1699,6 +1723,20 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // a panic in a frame is caught: the design is saved and the report shown (errors.rs, Gambas' ErrorReport)
+        if self.crash_mode() {
+            self.crash_view(ui);
+            return;
+        }
+        if let Err(c) = sumi_report::report::guard(|| self.frame(ui, frame)) {
+            self.crashed(c);
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+impl App {
+    fn frame(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let _frame_t = Profile::new("frame");
         let ctx = ui.ctx().clone();
         if ctx.input(|i| i.viewport().close_requested())
@@ -1718,6 +1756,15 @@ impl eframe::App for App {
             .unwrap_or_else(|| "sumi-designer".into());
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
         self.keys(&ctx);
+        // the chosen size from the first frame on (set before the window is known it lays out a 10000-point screen);
+        // then remember it when Ctrl + / Ctrl - changed it
+        if !self.zoom_set {
+            self.zoom_set = true;
+            ctx.set_zoom_factor(self.settings.ui_scale());
+        } else if (ctx.zoom_factor() - self.settings.ui_scale()).abs() > 1e-3 {
+            self.settings.ui_scale = Some(ctx.zoom_factor());
+            self.settings.save();
+        }
 
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         egui::Panel::top("tabs").show(ui, |ui| self.main_tabs(ui));
@@ -1729,6 +1776,9 @@ impl eframe::App for App {
             self.ai_poll(&ctx);
             self.ai_window(&ctx);
             self.settings_window(&ctx);
+            self.report_window(&ctx);
+            self.recovery_window(&ctx);
+            errors::crash_test(self.doc.as_mut());
             return;
         }
         egui::Panel::left("tools")
@@ -1750,6 +1800,9 @@ impl eframe::App for App {
         self.ai_poll(&ctx);
         self.ai_window(&ctx);
         self.settings_window(&ctx);
+        self.report_window(&ctx);
+        self.recovery_window(&ctx);
+        errors::crash_test(self.doc.as_mut());
     }
 }
 
@@ -1801,6 +1854,24 @@ impl App {
             if fwd != 0.0 || side != 0.0 || turn != 0.0 {
                 w.walk(fwd, side);
                 w.yaw += turn;
+                ctx.request_repaint();
+            }
+        }
+        if self.walk.is_none() && self.view == View::Model {
+            // fly the orbit camera: arrows forward / back and strafe, PageUp / PageDown up and down (Shift faster)
+            let (dt, fwd, side, rise) = ctx.input(|i| {
+                let k = |a: egui::Key, b: egui::Key| (i.key_down(a) as i32 - i.key_down(b) as i32) as f64;
+                let on = !i.modifiers.command && !i.modifiers.alt;
+                (
+                    i.stable_dt.min(0.1) as f64 * if i.modifiers.shift { 3.0 } else { 1.0 },
+                    if on { k(egui::Key::ArrowUp, egui::Key::ArrowDown) } else { 0.0 },
+                    if on { k(egui::Key::ArrowRight, egui::Key::ArrowLeft) } else { 0.0 },
+                    if on { k(egui::Key::PageUp, egui::Key::PageDown) } else { 0.0 },
+                )
+            });
+            if fwd != 0.0 || side != 0.0 || rise != 0.0 {
+                let step = self.orbit.fly_speed() * dt;
+                self.orbit.fly(fwd * step, side * step, rise * step);
                 ctx.request_repaint();
             }
         }
@@ -2025,13 +2096,13 @@ fn entity_grid(ui: &mut egui::Ui, d: &Doc, e: &sumi_file::Entity, max: usize) {
                 .filter(|(_, v)| !v.is_empty() && max > 0)
                 .take(max)
             {
-                ui.label(k);
+                ui.label(t(&k));
                 ui.label(v);
                 ui.end_row();
             }
             if let Some(props) = &e.props {
                 for (k, v) in props.iter().take(max) {
-                    ui.label(k);
+                    ui.label(t(k));
                     ui.label(show(v));
                     ui.end_row();
                 }
@@ -2076,9 +2147,19 @@ struct Settings {
     /// Write the .glb for sumi-e with every Save (`Config.GlbOnSave`)
     #[serde(default)]
     glb_on_save: bool,
+    /// The size of the text and the whole interface (egui's zoom; Ctrl + / Ctrl - change it too)
+    #[serde(default)]
+    ui_scale: Option<f32>,
 }
 
+/// Text and interface a bit bigger than egui's own size unless the user chose another.
+pub const UI_SCALE: f32 = 1.2;
+
 impl Settings {
+    pub(crate) fn ui_scale(&self) -> f32 {
+        self.ui_scale.filter(|z| (0.5..=3.0).contains(z)).unwrap_or(UI_SCALE)
+    }
+
     fn path() -> Option<PathBuf> {
         config_dir().map(|d| d.join("rust-settings.json"))
     }

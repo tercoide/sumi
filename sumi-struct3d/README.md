@@ -15,10 +15,12 @@ the reference: the port runs with Gambas' errors fixed by default, `--gambas-com
 | `e3d-app` | `estru3d`, the window (egui): modeler, results, colour maps |
 | `e3d-cli` | `e3d info / calc / report / loads / design / fem / solvers <file.ce5>` |
 
+From `~/sumi` (the suite workspace):
+
 ```sh
-cargo run --release -p e3d-app -- Examples/test-APP93.ce5
-cargo run --release -p e3d-cli -- fem Examples/test-APP93.ce5     # grillage vs Hambly vs FEM
-cargo test --release
+cargo run --release -p e3d-app -- sumi-struct3d/Examples/test-APP93.ce5
+cargo run --release -p e3d-cli -- fem sumi-struct3d/Examples/test-APP93.ce5     # grillage vs Hambly vs FEM
+cargo test --release -p e3d-core -p e3d-solver -p e3d-design -p e3d-mesh -p e3d-report
 ```
 
 `Examples/` and `data/materiales.estru3d-lib` are copies of the Gambas tree's samples and material library.

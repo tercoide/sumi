@@ -27,6 +27,7 @@ use std::path::PathBuf;
 
 fn main() -> eframe::Result {
     sumi_i18n::init_from_env();
+    app::errors::start();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut take = |flag: &str| -> Option<String> {
         let i = args.iter().position(|a| a == flag)?;

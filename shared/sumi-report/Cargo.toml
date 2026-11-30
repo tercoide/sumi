@@ -1,0 +1,10 @@
+[package]
+name = "sumi-report"
+description = "The suite's log (AppLog) and error reports with crash recovery (ErrorReport), as the Gambas programs have them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
