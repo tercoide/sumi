@@ -56,6 +56,13 @@ fn num(x: f64) -> String {
 }
 
 impl App {
+    /// The selection's wall, when it is one wall alone.
+    pub(super) fn selected_wall(&self) -> Option<usize> {
+        let d = self.doc.as_ref()?;
+        let [i] = self.selection[..] else { return None };
+        matches!(d.entities().get(i)?.element(), Some(ElementData::Wall(_))).then_some(i)
+    }
+
     /// Opens the editor on wall i.
     pub(super) fn edit_wall(&mut self, i: usize) {
         let Some(d) = &self.doc else { return };

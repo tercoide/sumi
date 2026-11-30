@@ -20,7 +20,6 @@ const BACKGROUND: [f32; 3] = [0.0, 0.0, 0.0];
 const SKY: [f32; 3] = [0.50, 0.60, 0.72];
 const SELECT_TINT: [f32; 4] = [1.0, 0.55, 0.1, 0.55];
 const HOVER_TINT: [f32; 4] = [0.45, 0.8, 1.0, 0.18];
-const SNAP_PX: f32 = 10.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -96,6 +95,10 @@ pub struct App {
     history: History,
     grid_snap: bool,
     ortho: bool,
+    /// The snap the cursor took (`snaps::END`...), shown by it
+    snap_hit: Option<u32>,
+    /// The grip being dragged: (entity, its point)
+    grip: Option<(usize, usize)>,
     /// The Go to boxes being typed (x, y, z), None = showing the cursor's coordinates
     pub(crate) goto: Option<[String; 3]>,
     /// The Issues tab's state
@@ -199,6 +202,7 @@ impl App {
             .as_ref()
             .map(|rs| Renderer::new(&rs.device));
         let mut app = Self::with_renderer(renderer);
+        app.inspector = app.settings.inspector.unwrap_or(true);
         app.recovered = Some(sumi_report::report::recovered_files(&errors::recovery_dir(), sumi_file::FILE_EXTENSION));
         app
     }
@@ -269,6 +273,8 @@ impl App {
             history: History::default(),
             grid_snap: true,
             ortho: false,
+            snap_hit: None,
+            grip: None,
             inspector: true,
             slab_material: "H21".into(),
             slab_thickness: 0.12,
@@ -908,8 +914,33 @@ impl App {
         false
     }
 
-    /// The point of the plan's level under the cursor, snapped.
-    fn plan_point(&self, pos: egui::Pos2) -> Option<DVec3> {
+    /// The grips of what is selected in this plan: (entity, its point, where). At most 200 entities.
+    fn grip_points(&self) -> Vec<(usize, usize, DVec3)> {
+        let (View::Plan(l), Some(d)) = (self.view, &self.doc) else { return vec![] };
+        let on: std::collections::HashSet<usize> = d.items.iter().filter(|it| it.level == Some(l)).map(|it| it.entity).collect();
+        let y = d.levels.get(l).map(|x| x.elevation).unwrap_or(0.0);
+        self.selection
+            .iter()
+            .filter(|i| on.contains(i))
+            .take(200)
+            .filter_map(|&i| d.entities().get(i).map(|e| (i, e)))
+            .flat_map(|(i, e)| crate::snaps::grips(e).into_iter().map(move |(k, p)| (i, k, DVec3::new(p.x, y, p.z))))
+            .collect()
+    }
+
+    /// The grip under a point of the screen (within 7 pixels)
+    fn grip_at(&self, pos: egui::Pos2) -> Option<(usize, usize)> {
+        self.grip_points()
+            .into_iter()
+            .filter_map(|(i, k, p)| self.to_screen(p).map(|s| (i, k, s.distance(pos))))
+            .filter(|g| g.2 <= self.settings.grip_px() * 0.5 + 3.0)
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|g| (g.0, g.1))
+    }
+
+    /// The point of the plan's level under the cursor, snapped (the snap it took in `snap_hit`).
+    fn plan_point(&mut self, pos: egui::Pos2) -> Option<DVec3> {
+        self.snap_hit = None;
         let View::Plan(l) = self.view else {
             return None;
         };
@@ -921,32 +952,49 @@ impl App {
             return None;
         }
         let mut p = o + dir * ((y - o.y) / dir.y);
-        // ends and corners first
-        let mut snapped = false;
-        let mut best = SNAP_PX;
-        for q in tools::snap_points(d, l) {
-            if let Some(s) = self.to_screen(DVec3::new(q.x, y, q.z)) {
-                let dist = s.distance(pos);
-                if dist < best {
-                    best = dist;
-                    p = DVec3::new(q.x, y, q.z);
-                    snapped = true;
-                }
+        // the object snaps, among what the plan shows near the cursor (not the grip's own entity)
+        let reach = {
+            let k = self.to_screen(p + DVec3::X).map(|q| q.distance(pos)).unwrap_or(1.0).max(1e-3) as f64;
+            self.settings.snap_px() as f64 / k + 0.01
+        };
+        let skip = self.grip.map(|g| g.0);
+        let apparent = self.settings.snaps() & crate::snaps::APPARENT_INTERSECTION != 0;
+        let shapes: Vec<crate::snaps::Shape> = d
+            .items
+            .iter()
+            .filter(|it| it.level == Some(l) && Some(it.entity) != skip && self.shown(it))
+            .filter(|it| {
+                // near the cursor: its box grown by the snap's reach (the lines of apparent intersections go on)
+                apparent || (p.x >= it.lo.x - reach && p.x <= it.hi.x + reach && p.z >= it.lo.z - reach && p.z <= it.hi.z + reach)
+            })
+            .filter_map(|it| d.entities().get(it.entity))
+            .map(|e| crate::snaps::shape(e, y))
+            .collect();
+        let base = match self.grip {
+            // the grip's entity's other end: square to another wall from there
+            Some((e, k)) => d.entities().get(e).and_then(|e| {
+                let q: Vec<DVec3> = e.points().map(DVec3::from).collect();
+                (q.len() == 2).then(|| DVec3::new(q[1 - k.min(1)].x, y, q[1 - k.min(1)].z))
+            }),
+            None => self.tool_points.last().map(|q| DVec3::new(q.x, y, q.z)),
+        };
+        let screen = |q: DVec3| self.to_screen(q);
+        let hit = crate::snaps::find(&shapes, self.settings.snaps(), pos, self.settings.snap_px(), base, &screen);
+        if let Some((q, kind, _)) = hit {
+            self.snap_hit = Some(kind);
+            return Some(DVec3::new(q.x, y, q.z));
+        }
+        if let (true, Some(last)) = (self.ortho, base) {
+            if (p.x - last.x).abs() > (p.z - last.z).abs() {
+                p.z = last.z;
+            } else {
+                p.x = last.x;
             }
         }
-        if !snapped {
-            if let (true, Some(last)) = (self.ortho, self.tool_points.last()) {
-                if (p.x - last.x).abs() > (p.z - last.z).abs() {
-                    p.z = last.z;
-                } else {
-                    p.x = last.x;
-                }
-            }
-            if self.grid_snap {
-                let g = 0.05;
-                p.x = (p.x / g).round() * g;
-                p.z = (p.z / g).round() * g;
-            }
+        if self.grid_snap {
+            let g = 0.05;
+            p.x = (p.x / g).round() * g;
+            p.z = (p.z / g).round() * g;
         }
         Some(p)
     }
@@ -1389,7 +1437,14 @@ impl App {
 
         // input
         let plan = matches!(self.view, View::Plan(_));
-        if resp.dragged() {
+        // a grip of what is selected, dragged: its point follows the cursor (snapped) and goes there when let go
+        if plan && self.tool == Tool::Select && resp.drag_started_by(egui::PointerButton::Primary) {
+            self.grip = ui.input(|i| i.pointer.press_origin()).and_then(|q| self.grip_at(q));
+            if self.grip.is_some() {
+                self.window = None;
+            }
+        }
+        if resp.dragged() && self.grip.is_none() {
             let dlt = resp.drag_delta();
             let (dx, dy) = (dlt.x as f64, dlt.y as f64);
             let primary = resp.dragged_by(egui::PointerButton::Primary);
@@ -1441,8 +1496,20 @@ impl App {
                 self.vp = self.view_proj(self.aspect());
             }
         }
-        let pointer = resp.hover_pos();
-        self.cursor = pointer.and_then(|p| self.plan_point(p));
+        let pointer = resp.hover_pos().or_else(|| if self.grip.is_some() { ui.input(|i| i.pointer.hover_pos()) } else { None });
+        self.cursor = match pointer {
+            Some(p) => self.plan_point(p),
+            None => None,
+        };
+        if self.grip.is_some() && !resp.dragged() {
+            let (e, k) = self.grip.take().unwrap();
+            if let (Some(to), Some(d)) = (self.cursor, self.doc.as_mut()) {
+                if crate::snaps::grip_edit(d, &mut self.history, e, k, to) {
+                    self.mark_all();
+                    self.status = t("Point moved").to_string();
+                }
+            }
+        }
         if !resp.dragged() {
             let h = pointer.and_then(|p| self.pick(p));
             if h != self.hover {
@@ -1668,11 +1735,46 @@ impl App {
             painter.rect_filled(r, 0.0, col.gamma_multiply(0.12));
             painter.rect_stroke(r, 0.0, egui::Stroke::new(1.0, col), egui::StrokeKind::Inside);
         }
+        // the grips of what is selected: blue squares, the one under the cursor or dragged red
+        if self.tool == Tool::Select {
+            let under = ui.input(|i| i.pointer.hover_pos()).and_then(|q| self.grip_at(q));
+            for (i, k, p) in self.grip_points() {
+                let Some(sp) = self.to_screen(p) else { continue };
+                let hot = Some((i, k)) == self.grip || Some((i, k)) == under;
+                let col = if hot { egui::Color32::from_rgb(230, 60, 50) } else { egui::Color32::from_rgb(60, 120, 230) };
+                let g = self.settings.grip_px();
+                let r = egui::Rect::from_center_size(sp, egui::vec2(g, g));
+                painter.rect_filled(r, 0.0, col);
+                painter.rect_stroke(r, 0.0, egui::Stroke::new(1.0, egui::Color32::WHITE), egui::StrokeKind::Inside);
+            }
+        }
         let Some(c) = self.cursor else { return };
+        let Some(cs) = self.to_screen(c) else { return };
+        // the snap taken: its mark and its name
+        if let Some(kind) = self.snap_hit {
+            if self.tool != Tool::Select || self.grip.is_some() {
+                snap_mark(&painter, cs, kind);
+            }
+        }
+        if let Some((e, k)) = self.grip {
+            // the dragged point's rubber band from the entity's other points
+            if let Some(d) = &self.doc {
+                if let Some(ent) = d.entities().get(e) {
+                    let q: Vec<DVec3> = ent.points().map(DVec3::from).collect();
+                    for (j, p) in q.iter().enumerate() {
+                        if j != k && (j + 1 == k || k + 1 == j) {
+                            if let Some(ps) = self.to_screen(DVec3::new(p.x, c.y, p.z)) {
+                                painter.line_segment([ps, cs], stroke);
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
         if self.tool == Tool::Select {
             return;
         }
-        let Some(cs) = self.to_screen(c) else { return };
         painter.circle_stroke(cs, 4.0, stroke);
         let taken: Vec<egui::Pos2> = self.tool_points.iter().filter_map(|q| self.to_screen(*q)).collect();
         if taken.len() >= 2 {
@@ -2150,6 +2252,17 @@ struct Settings {
     /// The size of the text and the whole interface (egui's zoom; Ctrl + / Ctrl - change it too)
     #[serde(default)]
     ui_scale: Option<f32>,
+    /// The object snaps turned on (`snaps::END`...); none saved: `snaps::DEFAULT`
+    #[serde(default)]
+    pub(crate) snaps: Option<u32>,
+    /// How close the cursor must be to snap, and the grips' size (pixels)
+    #[serde(default)]
+    pub(crate) snap_px: Option<f32>,
+    #[serde(default)]
+    pub(crate) grip_px: Option<f32>,
+    /// The hover inspector on
+    #[serde(default)]
+    pub(crate) inspector: Option<bool>,
 }
 
 /// Text and interface a bit bigger than egui's own size unless the user chose another.
@@ -2158,6 +2271,18 @@ pub const UI_SCALE: f32 = 1.2;
 impl Settings {
     pub(crate) fn ui_scale(&self) -> f32 {
         self.ui_scale.filter(|z| (0.5..=3.0).contains(z)).unwrap_or(UI_SCALE)
+    }
+
+    pub(crate) fn snap_px(&self) -> f32 {
+        self.snap_px.filter(|v| (2.0..=100.0).contains(v)).unwrap_or(settings_win::SNAP_PX)
+    }
+
+    pub(crate) fn grip_px(&self) -> f32 {
+        self.grip_px.filter(|v| (3.0..=30.0).contains(v)).unwrap_or(settings_win::GRIP_PX)
+    }
+
+    pub(crate) fn snaps(&self) -> u32 {
+        self.snaps.unwrap_or(crate::snaps::DEFAULT)
     }
 
     fn path() -> Option<PathBuf> {
@@ -2408,6 +2533,79 @@ impl Default for Place {
     }
 }
 
+/// The installations a placing tool works for: what its boxes, fixtures and lines take
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Discipline {
+    Power,
+    Low,
+    Plumbing,
+    Hvac,
+}
+
+/// The kinds of electrical boxes, low-current systems, fixtures, HVAC units and lines the tabs offer
+pub const ELEC_KINDS: [&str; 10] = ["outlet", "special", "single", "switch", "light", "junction", "secondary", "main", "storey", "meter"];
+pub const LOW_SYSTEMS: [&str; 10] = ["alarm", "fire", "cctv", "data", "intercom", "tv", "audio", "access", "automation", "low"];
+pub const PLUMB_KINDS: [&str; 17] = ["toilet", "bidet", "basin", "shower", "bathtub", "sink", "laundry", "washer", "heater", "boiler", "tank", "cistern", "pump", "biodigester", "bed", "network", "chamber"];
+pub const HVAC_KINDS: [&str; 13] = ["split", "cassette", "ducted", "fancoil", "radiator", "manifold", "extractor", "grille", "diffuser", "condenser", "chiller", "heatboiler", "ahu"];
+pub const HVAC_LINES: [&str; 3] = ["refrigerant", "condensate", "heating"];
+pub const HVAC_TUBES: [&str; 4] = ["copper", "pvc", "pex", "steel"];
+
+impl Place {
+    /// Sets what the box, fixture and line tools place to the discipline's, keeping what was chosen there before.
+    pub fn ready(&mut self, d: Discipline) {
+        match d {
+            Discipline::Power => {
+                self.system = "power".into();
+                if !ELEC_KINDS.contains(&self.box_kind.as_str()) {
+                    self.box_kind = "outlet".into();
+                }
+                self.line_system = "power".into();
+                if !["pvc", "corrugated", "steel"].contains(&self.tube.as_str()) {
+                    self.tube = "pvc".into();
+                }
+            }
+            Discipline::Low => {
+                if !LOW_SYSTEMS.contains(&self.system.as_str()) {
+                    self.system = "alarm".into();
+                }
+                let kinds = crate::tools::low_kinds(&self.system);
+                if !kinds.contains(&self.box_kind.as_str()) {
+                    self.box_kind = kinds[0].to_string();
+                }
+                self.line_system = self.system.clone();
+                self.tube = "pvc".into();
+            }
+            Discipline::Plumbing => {
+                if !PLUMB_KINDS.contains(&self.fixture_kind.as_str()) {
+                    self.fixture_kind = "toilet".into();
+                }
+            }
+            Discipline::Hvac => {
+                if !HVAC_KINDS.contains(&self.fixture_kind.as_str()) {
+                    self.fixture_kind = "split".into();
+                }
+                if !HVAC_LINES.contains(&self.line_system.as_str()) {
+                    self.line_system = "refrigerant".into();
+                }
+                if !HVAC_TUBES.contains(&self.tube.as_str()) {
+                    self.tube = "copper".into();
+                }
+            }
+        }
+    }
+
+    /// Whether the tool now places for the discipline
+    pub fn is(&self, d: Discipline, tool: tools::Tool) -> bool {
+        let line = tool == tools::Tool::Conduit;
+        match d {
+            Discipline::Power => if line { self.line_system == "power" } else { self.system == "power" },
+            Discipline::Low => LOW_SYSTEMS.contains(&if line { &self.line_system } else { &self.system }.as_str()),
+            Discipline::Plumbing => PLUMB_KINDS.contains(&self.fixture_kind.as_str()),
+            Discipline::Hvac => if line { HVAC_LINES.contains(&self.line_system.as_str()) } else { HVAC_KINDS.contains(&self.fixture_kind.as_str()) },
+        }
+    }
+}
+
 pub struct Focus {
     /// Its tab is the one shown (the Model's button shows the whole model, the view stays open)
     pub active: bool,
@@ -2438,4 +2636,65 @@ impl Drop for Profile {
             eprintln!("{}: {:.0} ms", self.0, ms);
         }
     }
+}
+
+/// The mark of a snap at the cursor, as CAD programs draw them, with its name beside it.
+fn snap_mark(painter: &egui::Painter, c: egui::Pos2, kind: u32) {
+    use crate::snaps::*;
+    let col = egui::Color32::from_rgb(90, 220, 120);
+    let s = egui::Stroke::new(1.8, col);
+    let r = 6.0;
+    let v = egui::vec2;
+    match kind {
+        END => {
+            painter.rect_stroke(egui::Rect::from_center_size(c, v(2.0 * r, 2.0 * r)), 0.0, s, egui::StrokeKind::Middle);
+        }
+        MID => {
+            painter.add(egui::Shape::closed_line(vec![c + v(0.0, -r), c + v(r, r * 0.8), c + v(-r, r * 0.8)], s));
+        }
+        CENTER | APPARENT_CENTER => {
+            painter.circle_stroke(c, r, s);
+            if kind == APPARENT_CENTER {
+                painter.line_segment([c + v(-r * 0.5, 0.0), c + v(r * 0.5, 0.0)], s);
+                painter.line_segment([c + v(0.0, -r * 0.5), c + v(0.0, r * 0.5)], s);
+            }
+        }
+        QUADRANT => {
+            painter.add(egui::Shape::closed_line(vec![c + v(0.0, -r), c + v(r, 0.0), c + v(0.0, r), c + v(-r, 0.0)], s));
+        }
+        TANGENT => {
+            painter.circle_stroke(c + v(0.0, 2.0), r * 0.7, s);
+            painter.line_segment([c + v(-r, -r * 0.7), c + v(r, -r * 0.7)], s);
+        }
+        INTERSECTION | APPARENT_INTERSECTION => {
+            painter.line_segment([c + v(-r, -r), c + v(r, r)], s);
+            painter.line_segment([c + v(-r, r), c + v(r, -r)], s);
+            if kind == APPARENT_INTERSECTION {
+                painter.rect_stroke(egui::Rect::from_center_size(c, v(2.0 * r, 2.0 * r)), 0.0, s, egui::StrokeKind::Middle);
+            }
+        }
+        PERPENDICULAR => {
+            painter.add(egui::Shape::line(vec![c + v(-r, -r), c + v(-r, r), c + v(r, r)], s));
+            painter.add(egui::Shape::line(vec![c + v(-r, 0.0), c + v(0.0, 0.0), c + v(0.0, r)], s));
+        }
+        NEAREST => {
+            painter.add(egui::Shape::closed_line(vec![c + v(-r, -r), c + v(r, -r), c + v(-r, r), c + v(r, r)], s));
+        }
+        INSERT => {
+            painter.rect_stroke(egui::Rect::from_min_size(c + v(-r, -r), v(r, r)), 0.0, s, egui::StrokeKind::Middle);
+            painter.rect_stroke(egui::Rect::from_min_size(c, v(r, r)), 0.0, s, egui::StrokeKind::Middle);
+        }
+        _ => {
+            painter.circle_stroke(c, r, s);
+            painter.line_segment([c + v(-r, -r), c + v(r, r)], s);
+            painter.line_segment([c + v(-r, r), c + v(r, -r)], s);
+        }
+    }
+    painter.text(
+        c + v(r + 6.0, r + 4.0),
+        egui::Align2::LEFT_TOP,
+        sumi_i18n::t(name(kind)),
+        egui::FontId::proportional(12.0),
+        col,
+    );
 }

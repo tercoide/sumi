@@ -206,22 +206,6 @@ impl App {
                 self.do_run(k2, level, pts);
                 return;
             }
-            Kind::Solid | Kind::Cylinder | Kind::Sphere | Kind::Torus => {
-                let h = self.command_line.trim().replace(',', ".").parse::<f64>().ok().filter(|h| *h > 0.0);
-                if h.is_some() {
-                    self.command_line.clear();
-                }
-                let h = h.unwrap_or(1.0);
-                let (a, b) = (pts[0], pts[1]);
-                let r = DVec3::new(b.x - a.x, 0.0, b.z - a.z).length();
-                let e = match k {
-                    Kind::Solid => json!({"entity": "PARALLELEPIPED", "pts": [a.x, a.y, a.z, b.x, a.y, a.z, b.x, a.y, b.z, a.x, a.y, b.z], "props": {"dy": h}}),
-                    Kind::Cylinder => json!({"entity": "CILINDER", "pts": [a.x, a.y, a.z], "props": {"radius": r, "dy": h}}),
-                    Kind::Sphere => json!({"entity": "SPHERE", "pts": [a.x, a.y + r, a.z], "props": {"radius": r}}),
-                    _ => json!({"entity": "TORUS", "pts": [a.x, a.y, a.z], "props": {"radius": r, "tube": (r / 4.0).max(0.01)}}),
-                };
-                self.cmd("ADD", &json!({"entity": e}))
-            }
             Kind::DimHorizontal | Kind::DimVertical | Kind::DimAligned => {
                 // Gambas' layout: P[3], P[4] the measured points, P[0] on the dimension line, P[1] the text's center
                 let (a, b, p) = (pts[0], pts[1], pts[2]);
@@ -410,12 +394,6 @@ mod tests {
         click(&mut app, Kind::SelectPolygon, &[[-3.0, 0.0, 27.0], [3.0, 0.0, 27.0], [3.0, 0.0, 33.0], [-3.0, 0.0, 33.0]]);
         let sel: Vec<&str> = app.selection.iter().map(|&i| app.doc_ref().entities()[i].entity.as_str()).collect();
         assert_eq!(sel, vec!["CIRCLE"]);
-        // solids by two clicks: a 1 m box, a cylinder, a sphere and a torus, each a MESH
-        let n0 = app.doc_ref().entities().iter().filter(|e| e.entity == "MESH").count();
-        for k in [Kind::Solid, Kind::Cylinder, Kind::Sphere, Kind::Torus] {
-            click(&mut app, k, &[[50.0, 0.0, 0.0], [51.0, 0.0, 1.0]]);
-        }
-        assert_eq!(app.doc_ref().entities().iter().filter(|e| e.entity == "MESH").count(), n0 + 4);
         // copy and mirror the line
         let line = app.doc_ref().entities().iter().position(|e| e.entity == "LINE").unwrap();
         app.selection = vec![line];

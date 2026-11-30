@@ -498,7 +498,7 @@ fn wall_openings(ctx: &Ctx, s: &str) -> Vec<(f64, f64, f64, f64)> {
 
 /// The frames and glass of a wall's openings (drawing only: Gambas draws none yet). A window: a frame around the
 /// hole in the middle of the core, a glass pane in it; a door: its frame.
-fn opening_frames(ctx: &Ctx, g: &mut Geo, d: &WallData, at: &dyn Fn(f64, f64, f64) -> DVec3, core: f64) {
+fn opening_frames(ctx: &Ctx, g: &mut Geo, d: &WallData, at: &dyn Fn(f64, f64, f64) -> DVec3, core: f64, len: f64) {
     if d.openings.is_empty() || d.openings == "none" {
         return;
     }
@@ -510,6 +510,10 @@ fn opening_frames(ctx: &Ctx, g: &mut Geo, d: &WallData, at: &dyn Fn(f64, f64, f6
         let Some(&(w, h, sill)) = ctx.openings.get(*ty) else { continue };
         let Some(from) = f.get(1).and_then(|x| x.trim().parse::<f64>().ok()) else { continue };
         let sill = f.get(2).and_then(|x| x.trim().parse().ok()).unwrap_or(sill);
+        // one that no longer fits in its wall (shortened) isn't drawn hanging out of it
+        if from < -1e-6 || from + w > len + 1e-6 {
+            continue;
+        }
         let (kind, colour) = ctx.opening_looks.get(*ty).cloned().unwrap_or(("window".into(), [0.78, 0.79, 0.8, 1.0]));
         let (s0, s1, y0, y1) = (from, from + w, sill, sill + h);
         let fw = 0.05_f64.min(w / 4.0); // the frame's width
@@ -590,7 +594,7 @@ fn wall(ctx: &Ctx, g: &mut Geo, id: &str, pts: &[DVec3], d: &WallData) {
     }
     wall_edges(g, &grid, &at, start_n, start_n + total);
     g.own_tris = Some(g.tris.len());
-    opening_frames(ctx, g, d, &at, core_t);
+    opening_frames(ctx, g, d, &at, core_t, len);
 }
 
 /// One layer from `lo` to `hi` across (`cadWall.AddLayer`): each solid cell's two faces, and its sides where the

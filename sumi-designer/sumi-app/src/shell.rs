@@ -5,7 +5,7 @@
 use egui::{Color32, RichText, Vec2};
 use sumi_i18n::{t, tf};
 
-use super::{example_project, save_dialog, App, Pending, View};
+use super::{example_project, save_dialog, App, Discipline, Pending, View};
 use crate::icons::icon;
 use crate::render::Mode;
 use crate::tools::Tool;
@@ -50,6 +50,12 @@ enum Act {
     Props,
     /// A command to complete in the command line
     Prefill(&'static str),
+    /// A placing tool with what it places set for a discipline (as the discipline's tab does)
+    Place(Tool, Discipline),
+    /// Another main tab
+    Tab(&'static str),
+    /// The wall editor of the one selected wall (its openings)
+    EditWall,
     None,
 }
 
@@ -66,38 +72,62 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
             ],
         ),
         (
-            "3D",
+            "Structure",
             vec![
-                ("cad/view-wireframe.svg", "Show wireframe", Mode(crate::render::Mode::Wireframe)),
-                ("cad/set-colors.svg", "Show color", Mode(crate::render::Mode::Shaded)),
-                ("cad/set-styles.svg", "Show material", None),
-                ("cad/draw-pattern.svg", "Show texture", Mode(crate::render::Mode::Textured)),
-                ("solid.svg", "Parallelelpiped", Tool(crate::tools::Tool::Do(crate::tools::Kind::Solid))),
-                ("cad/draw-circle.svg", "Cylinder", Tool(crate::tools::Tool::Do(crate::tools::Kind::Cylinder))),
-                ("drawing.svg", "NURBS surface", None),
-                ("cad/draw-circle.svg", "Sphere", Tool(crate::tools::Tool::Do(crate::tools::Kind::Sphere))),
-                ("cad/draw-ellipse.svg", "Torus", Tool(crate::tools::Tool::Do(crate::tools::Kind::Torus))),
-                ("cad/draw-solid.svg", "Mesh", None),
-                ("cad/alter-rotate.svg", "Revolve: turn the selected profiles around an axis (completes REVOLVE in the command line)", Prefill("REVOLVE base=0,0,0 angle=360")),
-                ("cad/draw-spline.svg", "Sweep: move the selected profiles along a path (completes SWEEP in the command line: path = its id)", Prefill("SWEEP path=")),
-                ("block.svg", "Push/pull: a face of the selected mesh (completes PUSHPULL in the command line: at = a point on the face, distance)", Prefill("PUSHPULL at=0,0,0 distance=0.5")),
-                ("cad/alter-complex.svg", "NURBS from faces: the selected mesh (completes NURBSFIT in the command line: density, at = faces nearest points, replace)", Prefill("NURBSFIT density=8")),
+                ("cad/draw-point.svg", "Structural node", Tool(crate::tools::Tool::Do(crate::tools::Kind::Node))),
                 ("cad/bim-column.svg", "Column: on the current level, with the current section", Tool(crate::tools::Tool::Column)),
                 ("cad/bim-beam.svg", "Beams: from node to node, or on the current level, one after another", Tool(crate::tools::Tool::Beam)),
                 ("cad/bim-slab4p.svg", "Slab: four corners, on nodes or on the current level (Enter after two: a rectangle)", Tool(crate::tools::Tool::Slab)),
-                ("cad/bim-wallcolumn.svg", "Wall: on beams or slabs. Thickness and layers come from the current type, in the Walls tab", Tool(crate::tools::Tool::Wall)),
-                ("cad/bim-footing.svg", "Footing: under a node, usually a column's base", Tool(crate::tools::Tool::Do(crate::tools::Kind::Footing))),
                 ("cad/bim-shearwall.svg", "Shear wall: a concrete wall of the structure, its start and end in a plan; it goes down to where its storey starts", Tool(crate::tools::Tool::Do(crate::tools::Kind::ShearWall))),
+                ("cad/bim-footing.svg", "Footing: under a node, usually a column's base", Tool(crate::tools::Tool::Do(crate::tools::Kind::Footing))),
                 ("cad/bim-stripfooting.svg", "Strip footing: click a shear wall and it goes under its base", Tool(crate::tools::Tool::Do(crate::tools::Kind::StripFooting))),
-                ("cad/bim-lift.svg", "Lift: the center of its shaft in the plan of its lowest stop, then where its door faces. It builds its concrete core up to the highest level", Tool(crate::tools::Tool::Do(crate::tools::Kind::Lift))),
                 ("cad/bim-stair.svg", "Stair: the foot of its first riser in a plan, then where it climbs to. It goes up to the next level; shape and width from the Building tab", Tool(crate::tools::Tool::Do(crate::tools::Kind::Stair))),
-                ("cad/draw-point.svg", "Structural node", Tool(crate::tools::Tool::Do(crate::tools::Kind::Node))),
-                ("cad/elec-outlet.svg", "Electrical box: click on a wall (a light outlet also under a slab). Its kind, apartment and height come from the Electrical tab", Tool(crate::tools::Tool::Box)),
-                ("cad/plumb-fixture.svg", "Fixture: click by a wall and it goes against it (equipment also away from walls). Its kind, or a whole bathroom, is chosen in the Plumbing tab", Tool(crate::tools::Tool::Fixture)),
-                ("cad/plumb-duct.svg", "Duct: the vertical shaft for the pipes of every storey; it cuts the slabs it crosses", Tool(crate::tools::Tool::Do(crate::tools::Kind::Duct))),
-                ("cad/hvac-airduct.svg", "Air duct: the points of its axis in a plan, Enter to end. It hangs under the slab and cuts the walls and slabs it crosses; what it carries and its size are chosen in the HVAC tab", Tool(crate::tools::Tool::Do(crate::tools::Kind::AirDuct))),
+                ("cad/bim-lift.svg", "Lift: the center of its shaft in the plan of its lowest stop, then where its door faces. It builds its concrete core up to the highest level", Tool(crate::tools::Tool::Do(crate::tools::Kind::Lift))),
+            ],
+        ),
+        (
+            "Walls and openings",
+            vec![
+                ("cad/bim-wallcolumn.svg", "Wall: on beams or slabs. Thickness and layers come from the current type, in the Walls tab", Tool(crate::tools::Tool::Wall)),
+                ("cad/set-layers.svg", "Openings: select one wall and edit its doors and windows in the wall editor", EditWall),
+                ("cad/set-styles.svg", "Wall and opening types: the Walls tab", Tab("Walls")),
+            ],
+        ),
+        (
+            "Floors and roofs",
+            vec![
+                ("cad/draw-pattern.svg", "Floor types and their finishes, top and bottom: the Slabs tab", Tab("Slabs")),
+                ("cad/finish-paint.svg", "Paint: give the selected meshes' faces a finish (completes PAINT in the command line; at = the face nearest a point)", Prefill("PAINT finish=Painted")),
+            ],
+        ),
+        (
+            "Plumbing",
+            vec![
+                ("cad/plumb-fixture.svg", "Fixture: click by a wall and it goes against it (equipment also away from walls). Its kind, or a whole bathroom, is chosen in the Plumbing tab", Place(crate::tools::Tool::Fixture, Discipline::Plumbing)),
                 ("cad/plumb-pipe.svg", "Pipe: the fixture or duct where it starts, then where it ends. What it carries is chosen in the Plumbing tab", Tool(crate::tools::Tool::Pipe)),
-                ("cad/elec-conduit.svg", "Conduit: the box where it starts, then the box where it ends; points in between fix its path", Tool(crate::tools::Tool::Conduit)),
+                ("cad/plumb-duct.svg", "Duct: the vertical shaft for the pipes of every storey; it cuts the slabs it crosses", Tool(crate::tools::Tool::Do(crate::tools::Kind::Duct))),
+            ],
+        ),
+        (
+            "Electrical",
+            vec![
+                ("cad/elec-outlet.svg", "Electrical box: click on a wall (a light outlet also under a slab). Its kind, apartment and height come from the Electrical tab", Place(crate::tools::Tool::Box, Discipline::Power)),
+                ("cad/elec-conduit.svg", "Conduit: the box where it starts, then the box where it ends; points in between fix its path", Place(crate::tools::Tool::Conduit, Discipline::Power)),
+            ],
+        ),
+        (
+            "Low currents",
+            vec![
+                ("cad/low-box.svg", "Low-current device: click on a wall. Its system and kind come from the Low currents tab", Place(crate::tools::Tool::Box, Discipline::Low)),
+                ("cad/low-conduit.svg", "Low-current conduit: the device where it starts, then where it ends; points in between fix its path", Place(crate::tools::Tool::Conduit, Discipline::Low)),
+            ],
+        ),
+        (
+            "HVAC",
+            vec![
+                ("cad/hvac-indoor.svg", "HVAC unit: click by a wall (condensers also away from walls). Its kind is chosen in the HVAC tab", Place(crate::tools::Tool::Fixture, Discipline::Hvac)),
+                ("cad/hvac-line.svg", "HVAC line: the unit where it starts, then where it ends. What it carries, its tube and size are chosen in the HVAC tab", Place(crate::tools::Tool::Conduit, Discipline::Hvac)),
+                ("cad/hvac-airduct.svg", "Air duct: the points of its axis in a plan, Enter to end. It hangs under the slab and cuts the walls and slabs it crosses; what it carries and its size are chosen in the HVAC tab", Tool(crate::tools::Tool::Do(crate::tools::Kind::AirDuct))),
             ],
         ),
         (
@@ -145,7 +175,9 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
                 ("cad/alter-scale.svg", "Scale", Tool(crate::tools::Tool::Do(crate::tools::Kind::Scale))),
                 ("cad/alter-array.svg", "Array: completes ARRAY in the command line (nx, ny, nz copies spaced dx, dy, dz; or ARRAYPOLAR n base)", Prefill("ARRAY nx=3 ny=1 nz=1 dx=1 dy=0 dz=0")),
                 ("cad/alter-mirror.svg", "Mirror", Tool(crate::tools::Tool::Do(crate::tools::Kind::Mirror))),
-                ("cad/finish-paint.svg", "Paint: give the selected meshes' faces a finish (completes PAINT in the command line; at = the face nearest a point)", Prefill("PAINT finish=Painted")),
+                ("cad/alter-rotate.svg", "Revolve: turn the selected profiles around an axis (completes REVOLVE in the command line)", Prefill("REVOLVE base=0,0,0 angle=360")),
+                ("cad/draw-spline.svg", "Sweep: move the selected profiles along a path (completes SWEEP in the command line: path = its id)", Prefill("SWEEP path=")),
+                ("block.svg", "Push/pull: a face of the selected mesh (completes PUSHPULL in the command line: at = a point on the face, distance)", Prefill("PUSHPULL at=0,0,0 distance=0.5")),
             ],
         ),
         (
@@ -154,6 +186,9 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
                 ("cad/measure-ruler.svg", "Distance measure", Tool(crate::tools::Tool::Do(crate::tools::Kind::Ruler))),
                 ("cad/measure-protractor.svg", "Angle measure", Tool(crate::tools::Tool::Do(crate::tools::Kind::Protractor))),
                 ("cad/measure-area.svg", "Area measure", Tool(crate::tools::Tool::Do(crate::tools::Kind::Area))),
+                ("cad/view-wireframe.svg", "Show wireframe", Mode(crate::render::Mode::Wireframe)),
+                ("cad/view-colours.svg", "Show color", Mode(crate::render::Mode::Shaded)),
+                ("cad/view-textures.svg", "Show texture", Mode(crate::render::Mode::Textured)),
                 ("cad/isolate.svg", "Isolate: edit the selection alone, in its own tab", Isolate),
                 ("cad/alter-properties.svg", "Alter properties", Props),
             ],
@@ -276,7 +311,10 @@ impl App {
                     self.settings_win.open = true;
                 }
                 ui.separator();
-                ui.checkbox(&mut self.inspector, t("Hover inspector"));
+                if ui.checkbox(&mut self.inspector, t("Hover inspector")).changed() {
+                    self.settings.inspector = Some(self.inspector);
+                    self.settings.save();
+                }
                 if ui.checkbox(&mut self.settings.glb_on_save, t("Write the .glb for sumi-e with every Save")).changed() {
                     self.settings.save();
                 }
@@ -356,6 +394,9 @@ impl App {
                                 Act::Grid => (has, self.grid_snap),
                                 Act::Props => (has, self.side_tab == 0),
                                 Act::Prefill(_) => (!self.selection.is_empty(), false),
+                                Act::Place(tool, disc) => (has && plan, self.tool == tool && self.place.is(disc, tool)),
+                                Act::Tab(_) => (has, false),
+                                Act::EditWall => (self.selected_wall().is_some(), false),
                                 Act::None => (false, false),
                             };
                             if icon_button(ui, path, TOOL_ICON, tip, enabled, on).clicked() {
@@ -380,6 +421,18 @@ impl App {
                                     Act::Prefill(text) => {
                                         self.command_line = text.to_string();
                                         self.status = t("Complete the command and press Enter").to_string();
+                                    }
+                                    Act::Place(tool, disc) => {
+                                        self.place.ready(disc);
+                                        self.place.from = None;
+                                        self.tool = tool;
+                                        self.tool_points.clear();
+                                    }
+                                    Act::Tab(name) => self.main_tab = MAIN_TABS.iter().position(|x| *x == name).unwrap_or(0),
+                                    Act::EditWall => {
+                                        if let Some(i) = self.selected_wall() {
+                                            self.edit_wall(i);
+                                        }
                                     }
                                     Act::None => {}
                                 }
@@ -429,22 +482,13 @@ impl App {
                 }
             });
             ui.separator();
-            for (path, tip, on) in [
-                ("cad/snap-apparent_intersection.svg", "Snap apparent intersection", false),
-                ("cad/snap-center_point.svg", "Snap center", false),
-                ("cad/snap-end_point.svg", "Snap end point", true),
-                ("cad/snap-geometric_center.svg", "Snap apparent center", false),
-                ("cad/snap-insert.svg", "Snap insert point", false),
-                ("cad/snap-intersection.svg", "Snap intersection", false),
-                ("cad/snap-mid_point.svg", "Snap mid point", false),
-                ("cad/snap-nearest.svg", "Snap nearest", false),
-                ("cad/snap-node.svg", "Snap node", false),
-                ("cad/snap-perpendicular.svg", "Snap perpendicular", false),
-                ("cad/snap-quadrant.svg", "Snap quadrant", false),
-                ("cad/snap-tangent.svg", "Snap tangent", false),
-            ] {
-                // the end point snap is what the Rust tools do (ends, corners, nodes)
-                icon_button(ui, path, TOOL_ICON, tip, on, on);
+            // the object snaps, each on or off (remembered)
+            let snaps = self.settings.snaps();
+            for (bit, path, tip) in crate::snaps::BUTTONS {
+                if icon_button(ui, path, TOOL_ICON, tip, true, snaps & bit != 0).clicked() {
+                    self.settings.snaps = Some(snaps ^ bit);
+                    self.settings.save();
+                }
             }
             ui.separator();
             icon_button(ui, "actions/locks-dyn.svg", TOOL_ICON, "Dynamic input", false, false);

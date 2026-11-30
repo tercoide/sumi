@@ -1427,7 +1427,7 @@ impl App {
         ui.horizontal_wrapped(|ui| match name {
             "Electrical" => {
                 ui.label(t("New boxes"));
-                let kinds = ["outlet", "special", "single", "switch", "light", "junction", "secondary", "main", "storey", "meter"];
+                let kinds = super::ELEC_KINDS;
                 if !kinds.contains(&pl.box_kind.as_str()) {
                     pl.box_kind = "outlet".into();
                 }
@@ -1446,7 +1446,7 @@ impl App {
                 }
             }
             "Low currents" => {
-                let systems = ["alarm", "fire", "cctv", "data", "intercom", "tv", "audio", "access", "automation", "low"];
+                let systems = super::LOW_SYSTEMS;
                 if !systems.contains(&pl.system.as_str()) {
                     pl.system = "alarm".into();
                 }
@@ -1470,7 +1470,7 @@ impl App {
                 }
             }
             "Plumbing" => {
-                let kinds = ["toilet", "bidet", "basin", "shower", "bathtub", "sink", "laundry", "washer", "heater", "boiler", "tank", "cistern", "pump", "biodigester", "bed", "network", "chamber"];
+                let kinds = super::PLUMB_KINDS;
                 if !kinds.contains(&pl.fixture_kind.as_str()) {
                     pl.fixture_kind = "toilet".into();
                 }
@@ -1501,7 +1501,7 @@ impl App {
                 }
             }
             _ => {
-                let kinds = ["split", "cassette", "ducted", "fancoil", "radiator", "manifold", "extractor", "grille", "diffuser", "condenser", "chiller", "heatboiler", "ahu"];
+                let kinds = super::HVAC_KINDS;
                 if !kinds.contains(&pl.fixture_kind.as_str()) {
                     pl.fixture_kind = "split".into();
                 }

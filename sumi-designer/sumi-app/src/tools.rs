@@ -64,10 +64,6 @@ pub enum Kind {
     Stretch,
     SelectPolygon,
     DimLinear,
-    Solid,
-    Cylinder,
-    Sphere,
-    Torus,
 }
 
 impl Kind {
@@ -83,7 +79,6 @@ impl Kind {
             Kind::Stretch => 2,
             Kind::SelectPolygon => 0,
             Kind::DimLinear => 3,
-            Kind::Solid | Kind::Cylinder | Kind::Sphere | Kind::Torus => 2,
             Kind::AirDuct | Kind::Polyline | Kind::Ruler | Kind::Area | Kind::Spline => 0,
         }
     }
@@ -134,10 +129,6 @@ impl Tool {
                 Kind::Stretch => "Stretch",
                 Kind::SelectPolygon => "Select with polyline",
                 Kind::DimLinear => "Linear dimension",
-                Kind::Solid => "Parallelelpiped",
-                Kind::Cylinder => "Cylinder",
-                Kind::Sphere => "Sphere",
-                Kind::Torus => "Torus",
             },
         }
     }
@@ -210,10 +201,6 @@ impl Tool {
                 (Kind::DimLinear, 0) => "Click the first point to measure",
                 (Kind::DimLinear, 1) => "Click the second point",
                 (Kind::DimLinear, _) => "Click where the dimension line goes: horizontal or vertical by where it is",
-                (Kind::Solid, 0) => "Click a corner of the base (its height: a number in the command line, else 1 m)",
-                (Kind::Solid, _) => "Click the opposite corner",
-                (Kind::Cylinder | Kind::Sphere | Kind::Torus, 0) => "Click the center (a cylinder's height: a number in the command line, else 1 m)",
-                (Kind::Cylinder | Kind::Sphere | Kind::Torus, _) => "Click a point at its radius",
                 (Kind::SelectPolygon, _) => "Click the corners of the area, Enter selects what is inside",
             },
         }
@@ -660,25 +647,6 @@ fn non_empty(s: &str, default: &str) -> String {
     } else {
         s.into()
     }
-}
-
-/// The points a click can snap to on a plan: element ends and corners (nodes, wall and member ends,
-/// slab corners) at the plan's storey, as (x, z).
-pub fn snap_points(d: &Doc, level: usize) -> Vec<DVec3> {
-    let mut out = Vec::new();
-    for it in &d.items {
-        if it.level != Some(level) {
-            continue;
-        }
-        let e = &d.entities()[it.entity];
-        match e.entity.as_str() {
-            "NODE" | "WALL" | "COLUMN" | "BEAM" | "SLAB" | "LINE" | "POLYLINE" | "SHEARWALL" => {
-                out.extend(e.points().map(DVec3::from))
-            }
-            _ => {}
-        }
-    }
-    out
 }
 
 #[cfg(test)]

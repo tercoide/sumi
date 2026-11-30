@@ -22,6 +22,7 @@ mod props;
 mod props_table;
 mod ai_tools;
 mod tools;
+mod snaps;
 
 use std::path::PathBuf;
 
