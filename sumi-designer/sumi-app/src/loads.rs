@@ -343,7 +343,7 @@ mod tests {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check");
         let Ok(text) = std::fs::read_to_string(dir.join("checks-gambas.json")) else { return };
         let g: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let files = [("base", std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj")), ("hotel", dir.join("hotel016-v48.designer-proj"))];
+        let files = [("base", crate::app::test_base_project()), ("hotel", dir.join("hotel016-v48.designer-proj"))];
         let mut bad = Vec::new();
         for (name, f) in files {
             let Some(gl) = g.get(format!("{name} LOADS")) else { continue };
@@ -379,7 +379,7 @@ mod place_tests {
     /// the same boxes (host, side, along within 5 mm, height, device).
     #[test]
     fn placing_as_gambas() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         if !f.exists() {
             return;
         }

@@ -135,7 +135,7 @@ mod tests {
     /// Level 1 as three storeys, separated: single floors whose elements are real ones
     #[test]
     fn separate_storeys() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         if !f.exists() {
             return;
         }
@@ -163,7 +163,7 @@ mod tests {
     /// Level 1 as three storeys: its elements copied 3 and 6 m up, with their nodes; back to one, they go.
     #[test]
     fn storeys_get_copies() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         if !f.exists() {
             return;
         }

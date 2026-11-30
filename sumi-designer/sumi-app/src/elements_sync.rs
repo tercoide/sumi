@@ -631,7 +631,7 @@ mod tests {
     /// A file Gambas synced opens with its shear walls, strip footings, stairs and lifts as Gambas left them
     #[test]
     fn opening_keeps_them() {
-        let mut files = vec![std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj")];
+        let mut files = vec![crate::app::test_base_project()];
         files.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/hotel016-v48.designer-proj"));
         for f in files.into_iter().filter(|f| f.exists()) {
             let (p, _) = sumi_file::load(&f).unwrap();
@@ -665,7 +665,7 @@ mod tests {
     fn lift_core_as_gambas() {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check");
         let g = dir.join("lift-gambas.designer-proj");
-        let base = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let base = crate::app::test_base_project();
         if !g.exists() || !base.exists() {
             return;
         }

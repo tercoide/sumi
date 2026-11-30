@@ -1011,7 +1011,7 @@ mod tests {
     /// The base project's circuits and conduits as Gambas saved them, computed again here.
     #[test]
     fn size_as_gambas() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         if !f.exists() {
             return;
         }
@@ -1042,7 +1042,7 @@ mod tests {
     /// Building the circuits again gives the ones Gambas made (all the program's), with the same members.
     #[test]
     fn build_as_gambas() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         if !f.exists() {
             return;
         }

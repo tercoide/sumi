@@ -501,7 +501,7 @@ mod tests {
             (0..b.len()).map(|i| if b[i] == ',' && i > 0 && i + 1 < b.len() && b[i - 1].is_ascii_digit() && b[i + 1].is_ascii_digit() { '.' } else { b[i] }).collect::<String>()
         };
         let strs = |v: &serde_json::Value| -> Vec<String> { v.as_array().map(|a| a.iter().map(|x| norm(x.as_str().unwrap_or(""))).collect()).unwrap_or_default() };
-        let files = [("base", std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj")), ("hotel", dir.join("hotel016-v48.designer-proj"))];
+        let files = [("base", crate::app::test_base_project()), ("hotel", dir.join("hotel016-v48.designer-proj"))];
         let mut bad = Vec::new();
         for (name, f) in files {
             if !f.exists() {

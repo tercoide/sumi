@@ -700,7 +700,7 @@ mod tests {
     /// The base project's crossings as issues, exported: one topic folder per issue (markup and viewpoint).
     #[test]
     fn exports_the_base_project() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         if !f.exists() {
             return;
         }

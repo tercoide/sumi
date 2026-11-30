@@ -2207,6 +2207,13 @@ fn library_places() -> sumi_file::pack::Places {
         .unwrap_or_default()
 }
 
+/// The base project the tests compare with, in the config folder of each system (no HOME on Windows: a missing
+/// folder gives a path that doesn't exist, and the tests that need it skip)
+#[cfg(test)]
+pub(crate) fn test_base_project() -> PathBuf {
+    config_dir().unwrap_or_default().join("base").join("base.designer-proj")
+}
+
 pub fn config_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))

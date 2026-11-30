@@ -473,7 +473,7 @@ mod tests {
     /// The base project's automatic conduits and lines, routed again: the paths Gambas saved.
     #[test]
     fn routes_as_gambas() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         if !f.exists() {
             return;
         }

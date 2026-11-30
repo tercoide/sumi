@@ -330,7 +330,7 @@ mod tests {
     /// Each tool, by clicks on the base project's ground plan
     #[test]
     fn tools_by_clicks() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let Ok((p, _)) = sumi_file::load(&f) else { return };
         let mut app = App::test_with(crate::doc::Doc::from_project(p));
         app.view = View::Plan(0);
@@ -433,7 +433,7 @@ mod dim_file {
     #[test]
     #[ignore]
     fn write_dim_file() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let (p, _) = sumi_file::load(&f).unwrap();
         let mut app = App::test_with(crate::doc::Doc::from_project(p));
         app.view = View::Plan(0);

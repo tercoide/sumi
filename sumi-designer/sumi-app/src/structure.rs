@@ -290,7 +290,7 @@ mod level_tests {
     /// Level 1 raised to 3.5 m: the levels, nodes, columns, beams and slabs where Gambas' LEVEL puts them.
     #[test]
     fn level_height_as_gambas() {
-        let base = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/sumi-designer/base/base.designer-proj");
+        let base = crate::app::test_base_project();
         let gambas = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/level1-3.5.designer-proj");
         if !base.exists() || !gambas.exists() {
             return;

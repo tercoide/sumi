@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn copy_and_paste() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let Ok((p, _)) = sumi_file::load(&f) else { return };
         let mut app = App::test_with(crate::doc::Doc::from_project(p));
         let n = app.doc_ref().entities().len();

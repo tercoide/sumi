@@ -1933,7 +1933,7 @@ mod tests {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check");
         let (Ok(text), Ok(steps)) = (std::fs::read_to_string(dir.join("trace-gambas.txt")), std::fs::read_to_string(dir.join("trace-steps.json"))) else { return };
         let steps: Value = serde_json::from_str(&steps).unwrap();
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let (p, _) = sumi_file::load(&f).unwrap();
         let mut app = App::with_renderer(None);
         app.doc = Some(crate::doc::Doc::from_project(p));
@@ -2014,7 +2014,7 @@ mod sweep_tests {
     #[test]
     fn sweep_as_gambas() {
         let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/sweep-gambas.designer-proj");
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
         eprintln!("sweep: comparing with {}", g.display());
         let mut app = App::test_with(crate::doc::Doc::from_project(p));
@@ -2057,7 +2057,7 @@ mod imprint_tests {
     #[test]
     fn imprint_as_gambas() {
         let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/imprint-gambas.designer-proj");
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
         eprintln!("imprint: comparing with {}", g.display());
         let mut app = App::test_with(crate::doc::Doc::from_project(p));
@@ -2098,7 +2098,7 @@ mod cut_tests {
     /// DIVIDE and BREAK with at cut free curves as Gambas does
     #[test]
     fn cuts_as_gambas() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let Ok((p, _)) = sumi_file::load(&f) else { return };
         let mut app = App::test_with(crate::doc::Doc::from_project(p));
         let r = app.cmd("ADD", &json!({"entities": [
@@ -2135,7 +2135,7 @@ mod terrain_tests {
     #[test]
     fn terrain_as_gambas() {
         let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check");
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let (Ok((p, _)), true) = (sumi_file::load(&f), g.join("survey.csv").exists()) else { return };
         eprintln!("terrain: comparing with Gambas' report");
         let mut app = App::test_with(crate::doc::Doc::from_project(p));
@@ -2159,7 +2159,7 @@ mod measure_tests {
     /// AREA, ANGLE and DISTANCE give Gambas' numbers
     #[test]
     fn measures_as_gambas() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let Ok((p, _)) = sumi_file::load(&f) else { return };
         let mut app = App::test_with(crate::doc::Doc::from_project(p));
         let r = app.cmd("ADD", &json!({"entities": [
@@ -2204,7 +2204,7 @@ mod cut_plane_tests {
     #[test]
     fn cut_as_gambas() {
         let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/cut3-gambas.designer-proj");
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
         eprintln!("cut: comparing with {}", g.display());
         let mut app = App::test_with(crate::doc::Doc::from_project(p));
@@ -2262,7 +2262,7 @@ mod offset_tests {
     #[test]
     fn offset_as_gambas() {
         let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/off-gambas.designer-proj");
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
         eprintln!("offset: comparing with {}", g.display());
         let mut app = App::test_with(crate::doc::Doc::from_project(p));
@@ -2308,7 +2308,7 @@ mod stretch_tests {
     #[test]
     fn stretch_as_gambas() {
         let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/str-gambas.designer-proj");
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
         eprintln!("stretch: comparing with {}", g.display());
         let mut app = App::test_with(crate::doc::Doc::from_project(p));
@@ -2355,7 +2355,7 @@ mod fillet_tests {
     #[test]
     fn fillet_as_gambas() {
         let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/fil-gambas.designer-proj");
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
         eprintln!("fillet: comparing with {}", g.display());
         let mut app = App::test_with(crate::doc::Doc::from_project(p));
@@ -2392,7 +2392,7 @@ mod nurbs_tests {
     #[test]
     fn nurbsfit_as_gambas() {
         let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/nurbs-gambas.designer-proj");
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
         eprintln!("nurbs: comparing with {}", g.display());
         let mut app = App::test_with(crate::doc::Doc::from_project(p));
@@ -2429,7 +2429,7 @@ mod fixture_model_tests {
     /// packed with the project; back to the standard shape
     #[test]
     fn fixture_models() {
-        let base = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let base = crate::app::test_base_project();
         let Ok((p, _)) = sumi_file::load(&base) else { return };
         let tmp = std::env::temp_dir().join(format!("sumi-models-{}", std::process::id()));
         let src = std::env::temp_dir().join(format!("sumi-catalog-{}", std::process::id()));

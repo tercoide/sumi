@@ -1052,7 +1052,7 @@ mod tests {
     use super::*;
 
     fn base() -> Option<sumi_file::Project> {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         f.exists().then(|| sumi_file::load(&f).unwrap().0)
     }
 

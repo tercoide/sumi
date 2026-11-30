@@ -1104,7 +1104,7 @@ mod typed_tests {
     /// Typed lines as Gambas reads them
     #[test]
     fn typed_lines() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let Ok((p, _)) = sumi_file::load(&f) else { return };
         let mut app = App::test_with(crate::doc::Doc::from_project(p));
         let ok = |r: &Value| assert_eq!(r["ok"], json!(true), "{r}");
@@ -1232,7 +1232,7 @@ mod tests {
     use super::*;
 
     fn base_app() -> Option<App> {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let (p, _) = sumi_file::load(&f).ok()?;
         let mut app = App::with_renderer(None);
         app.doc = Some(crate::doc::Doc::from_project(p));
@@ -1376,7 +1376,7 @@ mod tests {
         near(&r["created"][0], [85.815502, -0.132782, 2.731493, 84.610471, 2.267855, 0.722802]);
         // CONDUIT by a route, along via, and a low-current one with its system and usual diameter, as Gambas
         {
-            let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+            let f = crate::app::test_base_project();
             let (p, _) = sumi_file::load(&f).unwrap();
             let mut b = App::test_with(crate::doc::Doc::from_project(p));
             let want = [
@@ -1451,7 +1451,7 @@ mod solids_tests {
     #[test]
     fn solids_as_gambas() {
         let g = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/solid-gambas.designer-proj");
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let (Ok((gp, _)), Ok((p, _))) = (sumi_file::load(&g), sumi_file::load(&f)) else { return };
         eprintln!("solids: comparing with {}", g.display());
         let mut app = App::test_with(crate::doc::Doc::from_project(p));

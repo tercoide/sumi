@@ -1115,7 +1115,7 @@ mod placing_tests {
     /// A click at each box and fixture Gambas placed on a wall gives the same point and heading.
     #[test]
     fn placing_as_gambas() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         if !f.exists() {
             return;
         }

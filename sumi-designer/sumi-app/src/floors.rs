@@ -488,7 +488,7 @@ mod tests {
     use super::*;
 
     fn base() -> Option<Doc> {
-        let f = std::path::PathBuf::from(std::env::var("HOME").ok()?).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let (p, _) = sumi_file::load(&f).ok()?;
         Some(Doc::from_project(p))
     }

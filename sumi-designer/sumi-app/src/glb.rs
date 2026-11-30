@@ -174,7 +174,7 @@ mod tests {
     /// The base project's .glb: a valid file whose nodes are its elements with their properties
     #[test]
     fn base_glb() {
-        let f = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".config/sumi-designer/base/base.designer-proj");
+        let f = crate::app::test_base_project();
         let Ok((p, _)) = sumi_file::load(&f) else { return };
         let d = Doc::from_project(p);
         let out = std::env::temp_dir().join(format!("sumi-test-{}.glb", std::process::id()));
