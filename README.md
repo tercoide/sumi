@@ -11,4 +11,5 @@ One cargo workspace: `cargo build --workspace` and `cargo test --workspace --rel
 | `sumi-struct3d/` | Structures (port of estru3D, `~/estru3d`); see its README |
 | `sumi-e/` | 3D CAD; still to port from Gambas (`~/sumi-e`) |
 | `sumi-contract/` | Still to port |
+| `docs/port-notes/` | The ports' plans, decisions and progress (from the Gambas tree's `.hidden/plans`) |
 | `tools/` | Scripts: screenshots and driving the window under Xvfb, tables generated from the Gambas sources |

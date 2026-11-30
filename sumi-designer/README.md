@@ -1,6 +1,6 @@
 # sumi-designer
-BIM: the Rust port of sumi-designer (the Gambas program in `~/sumi-designer`, whose
-`.hidden/plans/rust-port.md` has the plan and the progress).
+BIM: the Rust port of sumi-designer (the Gambas program in `~/sumi-designer`, kept as a reference). The port's
+plan, decisions and progress are in `../docs/port-notes/rust-port.md`.
 
 | Crate | What |
 |---|---|

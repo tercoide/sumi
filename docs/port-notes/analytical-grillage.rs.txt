@@ -1,0 +1,1810 @@
+//! The calculation model (`Analytical.Build`): what Estru3D sees, where everything is a bar between two nodes. Built
+//! each time from the elements, without touching them:
+//! - the nodes are the NODEs plus the grid of every slab, stair plate and shear wall (auxiliary, ids `<element>:...`);
+//!   nodes within the tolerance are one, and the first wins (a NODE before a grid's);
+//! - every column or beam is a bar (tipo 1 or 2) split at every node on its axis; its hinges stay on its ends;
+//! - every footing gives its node its support (restraints and soil springs, Estru3D's ex..efiz);
+//! - every slab is its grid of bars (tipo 3, Eje 1 or 2, PosX, PosZ as in Estru3D) of strip sections half a spacing
+//!   wide; where a slab bar falls on another bar (an edge over a beam) the other stays. Its holes cut the grid: pieces
+//!   inside go, a rim bar runs around each, and loads and weight go by the net part of each strip;
+//! - stairs are plates of slab bars; shear walls grids of tipo 4 bars; strip footings their base's springs;
+//! - the loads, as Estru3D's states: 1 self weight, 2 permanent (floors, walls, steps), 3 live; kN and m, down
+//!   positive.
+//!
+//! The order of everything is Gambas', so ids, handles and loads come out the same.
+
+use std::collections::{HashMap, HashSet};
+
+use glam::{DVec2, DVec3};
+use sumi_file::data::{ElementData, MemberData, ShearWallData, SlabData, StairData};
+use sumi_file::{Entity, Project};
+
+pub const TYPE_COLUMN: i64 = 1;
+pub const TYPE_BEAM: i64 = 2;
+pub const TYPE_SLAB: i64 = 3;
+pub const TYPE_WALL: i64 = 4;
+const KN_PER_KG: f64 = 0.00981;
+const CELL: f64 = 0.05;
+const COARSE: f64 = 1.0;
+const INDEX_CELL: f64 = 1.0;
+const SAMPLES: usize = 8;
+/// The spacing of a stair plate's and a shear wall's bars (`Stairs.PlateGrid`, `ShearWalls.Grid`)
+const PLATE_GRID: f64 = 0.5;
+
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub id: String,
+    pub pos: DVec3,
+    pub restraints: [bool; 6],
+    pub springs: [f64; 6],
+    pub auxiliary: bool,
+    pub footing: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Bar {
+    pub id: String,
+    pub ni: String,
+    pub nf: String,
+    pub tipo: i64,
+    /// The member's gender
+    pub gender: String,
+    pub member: String,
+    pub section: String,
+    pub material: String,
+    pub rotation: f64,
+    pub release_i: bool,
+    pub release_j: bool,
+    pub eje: i64,
+    pub posx: i64,
+    pub posz: i64,
+    pub auxiliary: bool,
+    /// The net part of its strip (holes)
+    pub fill: Option<f64>,
+    /// A shear wall bar's strip width and thickness
+    pub width: Option<f64>,
+    pub thickness: f64,
+    dead: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Load {
+    pub state: i64,
+    /// A bar's load (else a node's)
+    pub bar: Option<String>,
+    pub node: Option<String>,
+    /// 22 uniform, 3 partial (a, b in m from ni)
+    pub ty: i64,
+    /// kN/m on a bar, kN on a node
+    pub w: f64,
+    pub a: f64,
+    pub b: f64,
+    pub source: String,
+}
+
+/// A section's properties as Estru3D takes them (`Section.Update`)
+#[derive(Clone, Debug)]
+pub struct Props {
+    pub name: String,
+    pub shape: String,
+    pub area: f64,
+    pub ix: f64,
+    pub iy: f64,
+    pub j: f64,
+    pub wx: f64,
+    pub wy: f64,
+    pub b: f64,
+    pub h: f64,
+    pub tw: f64,
+    pub tf: f64,
+    pub material: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SlabRec {
+    pub id: String,
+    pub nodes: [String; 4],
+    pub thickness: f64,
+    pub material: String,
+    pub g_floor: f64,
+    pub p: f64,
+    pub lightened: f64,
+    pub nx: usize,
+    pub nz: usize,
+    pub dx: f64,
+    pub dz: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct WallRec {
+    pub id: String,
+    pub nodes: [String; 4],
+    pub thickness: f64,
+    pub material: String,
+}
+
+#[derive(Default)]
+pub struct Model {
+    pub nodes: Vec<Node>,
+    pub bars: Vec<Bar>,
+    /// The strips' sections, by name, in the order they were made
+    pub strips: Vec<Props>,
+    pub loads: Vec<Load>,
+    pub slabs: Vec<SlabRec>,
+    pub walls: Vec<WallRec>,
+    pub warnings: Vec<String>,
+}
+
+fn pair(a: &str, b: &str) -> (String, String) {
+    if a < b {
+        (a.to_string(), b.to_string())
+    } else {
+        (b.to_string(), a.to_string())
+    }
+}
+
+/// An insertion-ordered set of node ids (Gambas' Collection keyed by id)
+#[derive(Default)]
+struct OrderedSet {
+    list: Vec<String>,
+    seen: HashSet<String>,
+}
+
+impl OrderedSet {
+    fn add(&mut self, s: &str) {
+        if self.seen.insert(s.to_string()) {
+            self.list.push(s.to_string());
+        }
+    }
+}
+
+/// A slab's holes and what they cut (`SlabHoleNodes`)
+struct HoleInfo {
+    holes: Vec<Vec<DVec2>>,
+    /// grid pair -> the nodes from one to the other, and whether each piece stays
+    cuts: HashMap<(String, String), (Vec<String>, Vec<bool>)>,
+    rim: Vec<String>,
+    nodes: Vec<String>,
+}
+
+/// A stair plate (`Stairs.Plates`): its corners, counts across and along, the cosine of its slope
+struct Plate {
+    p: [DVec3; 4],
+    na: usize,
+    nb: usize,
+    cos: f64,
+}
+
+/// A shear wall's breaks along and up, and its grid of node ids ("" in an opening)
+struct WallGrid {
+    along: Vec<f64>,
+    ys: Vec<f64>,
+    grid: Vec<Vec<String>>,
+}
+
+struct Builder<'a> {
+    p: &'a Project,
+    ents: &'a [Entity],
+    ctx: sumi_geom::Ctx<'a>,
+    tol: f64,
+    nodes: HashMap<String, Node>,
+    order: Vec<String>,
+    cells: HashMap<(i64, i64, i64), Vec<String>>,
+    coarse: HashMap<(i64, i64, i64), Vec<String>>,
+    pairs: HashMap<(String, String), usize>,
+    bars: Vec<Bar>,
+    loads: Vec<Load>,
+    strips: Vec<Props>,
+    strip_index: HashMap<String, usize>,
+    holes: HashMap<String, HoleInfo>,
+    cut: usize,
+    floor_g: f64,
+    library: Option<Vec<sumi_file::model::Material>>,
+}
+
+fn cell(x: f64, y: f64, z: f64, size: f64) -> (i64, i64, i64) {
+    ((x / size).floor() as i64, (y / size).floor() as i64, (z / size).floor() as i64)
+}
+
+fn pts(e: &Entity) -> Vec<DVec3> {
+    e.points().map(DVec3::from).collect()
+}
+
+/// Inside a polygon (even-odd; `Stairs.Inside`)
+fn inside(f: &[DVec2], x: f64, z: f64) -> bool {
+    let mut b = false;
+    let mut j = f.len() - 1;
+    for i in 0..f.len() {
+        if (f[i].y > z) != (f[j].y > z) && x < (f[j].x - f[i].x) * (z - f[i].y) / (f[j].y - f[i].y) + f[i].x {
+            b = !b;
+        }
+        j = i;
+    }
+    b
+}
+
+impl<'a> Builder<'a> {
+    fn material(&mut self, name: &str) -> Option<sumi_file::model::Material> {
+        if let Some(m) = self.p.materials.iter().find(|m| m.name == name) {
+            return Some(m.clone());
+        }
+        let lib = self.library.get_or_insert_with(|| crate::app::materials::library().materials);
+        lib.iter().find(|m| m.name == name).cloned()
+    }
+
+    fn pos(&self, id: &str) -> DVec3 {
+        self.nodes[id].pos
+    }
+
+    fn dist(&self, a: &str, b: &str) -> f64 {
+        self.pos(a).distance(self.pos(b))
+    }
+
+    fn put(&mut self, n: Node) {
+        let p = n.pos;
+        let id = n.id.clone();
+        self.nodes.insert(id.clone(), n);
+        self.order.push(id.clone());
+        self.cells.entry(cell(p.x, p.y, p.z, CELL)).or_default().push(id.clone());
+        self.coarse.entry(cell(p.x, p.y, p.z, COARSE)).or_default().push(id);
+    }
+
+    /// The node at p (within the tolerance), or None (`Find`)
+    fn find(&self, p: DVec3) -> Option<String> {
+        let (ix, iy, iz) = cell(p.x, p.y, p.z, CELL);
+        let mut best: Option<(f64, &String)> = None;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(ids) = self.cells.get(&(ix + dx, iy + dy, iz + dz)) else { continue };
+                    for id in ids {
+                        let Some(n) = self.nodes.get(id) else { continue };
+                        let d = n.pos.distance(p);
+                        if d <= self.tol && best.is_none_or(|b| d < b.0) {
+                            best = Some((d, id));
+                        }
+                    }
+                }
+            }
+        }
+        best.map(|b| b.1.clone())
+    }
+
+    /// The node at p: the one there, or a new auxiliary one with this id (`NodeAtOrNew`)
+    fn node_at(&mut self, p: DVec3, id: String) -> String {
+        if let Some(f) = self.find(p) {
+            return f;
+        }
+        self.put(Node { id: id.clone(), pos: p, restraints: [false; 6], springs: [0.0; 6], auxiliary: true, footing: None });
+        id
+    }
+
+    fn nodes_in_box(&self, lo: DVec3, hi: DVec3) -> Vec<String> {
+        let (a, b) = (cell(lo.x, lo.y, lo.z, COARSE), cell(hi.x, hi.y, hi.z, COARSE));
+        let mut out = Vec::new();
+        for ix in a.0..=b.0 {
+            for iy in a.1..=b.1 {
+                for iz in a.2..=b.2 {
+                    if let Some(ids) = self.coarse.get(&(ix, iy, iz)) {
+                        out.extend(ids.iter().filter(|i| self.nodes.contains_key(*i)).cloned());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn bar_load(&mut self, state: i64, bar: &str, w: f64, from: &str) {
+        if w == 0.0 {
+            return;
+        }
+        self.loads.push(Load { state, bar: Some(bar.into()), node: None, ty: 22, w, a: 0.0, b: 0.0, source: from.into() });
+    }
+
+    fn node_load(&mut self, state: i64, node: &str, f: f64, from: &str) {
+        if f == 0.0 {
+            return;
+        }
+        self.loads.push(Load { state, bar: None, node: Some(node.into()), ty: 22, w: f, a: 0.0, b: 0.0, source: from.into() });
+    }
+
+    /// The rectangular section of a strip b x h, one per size and material (`StripSection`)
+    fn strip(&mut self, b: f64, h: f64, material: &str) -> String {
+        let name = format!("slab {}x{} {material}", fmt3(b), fmt3(h));
+        if !self.strip_index.contains_key(&name) {
+            self.strip_index.insert(name.clone(), self.strips.len());
+            self.strips.push(rect_props(&name, b, h, material));
+        }
+        name
+    }
+
+    fn add_bar(&mut self, b: Bar) {
+        self.pairs.insert(pair(&b.ni, &b.nf), self.bars.len());
+        self.bars.push(b);
+    }
+
+    // ---------------------------------------------------------------- nodes and supports
+
+    fn add_entity_node(&mut self, e: &Entity) {
+        let Some(ElementData::Node(n)) = e.element() else { return };
+        let Some(p) = pts(e).first().copied() else { return };
+        let r = n.restraints();
+        self.put(Node { id: e.id.clone(), pos: p, restraints: r.map(|x| x != 0), springs: [0.0; 6], auxiliary: false, footing: None });
+    }
+
+    fn add_footing(&mut self, e: &Entity, warnings: &mut Vec<String>) {
+        let Some(ElementData::Footing(f)) = e.element() else { return };
+        let Some(n) = self.nodes.get_mut(&f.node) else {
+            warnings.push(format!("FOOTING {} has no node", e.id));
+            return;
+        };
+        let (r, k): ([bool; 6], [f64; 6]) = if f.k <= 0.0 {
+            ([true; 6], [0.0; 6])
+        } else {
+            let kv = f.k * f.b * f.l;
+            let about_b = f.k * f.b * f.l.powi(3) / 12.0;
+            let about_l = f.k * f.l * f.b.powi(3) / 12.0;
+            let c2 = f.rotation.to_radians().cos().powi(2);
+            let s2 = 1.0 - c2;
+            ([true, false, true, false, true, false], [0.0, kv, 0.0, about_b * c2 + about_l * s2, 0.0, about_l * c2 + about_b * s2])
+        };
+        for i in 0..6 {
+            n.restraints[i] |= r[i];
+            if n.restraints[i] {
+                n.springs[i] = 0.0;
+            } else {
+                n.springs[i] += k[i];
+            }
+        }
+        n.footing = Some(e.id.clone());
+    }
+
+    // ---------------------------------------------------------------- slabs
+
+    fn grid_counts(q: &[DVec3], grid: f64) -> [usize; 2] {
+        let l1 = q[0].distance(q[1]).max(q[3].distance(q[2]));
+        let l2 = q[0].distance(q[3]).max(q[1].distance(q[2]));
+        if grid <= 0.0 {
+            return [1, 1];
+        }
+        [((l1 / grid - 1e-9).ceil() as usize).max(1), ((l2 / grid - 1e-9).ceil() as usize).max(1)]
+    }
+
+    fn grid_point(q: &[DVec3], i: usize, j: usize, n: [usize; 2]) -> DVec3 {
+        let (s, t) = (i as f64 / n[0] as f64, j as f64 / n[1] as f64);
+        let (a, b, c, d) = ((1.0 - s) * (1.0 - t), s * (1.0 - t), s * t, (1.0 - s) * t);
+        q[0] * a + q[1] * b + q[2] * c + q[3] * d
+    }
+
+    fn slab_nodes(&mut self, e: &Entity, d: &SlabData) -> Vec<Vec<String>> {
+        let q = pts(e);
+        if q.len() < 4 {
+            return vec![];
+        }
+        let n = Self::grid_counts(&q, d.grid);
+        (0..=n[1]).map(|j| (0..=n[0]).map(|i| self.node_at(Self::grid_point(&q, i, j, n), format!("{}:{i},{j}", e.id))).collect()).collect()
+    }
+
+    fn plane_y(q: &[DVec3], x: f64, z: f64) -> f64 {
+        let n = (q[1] - q[0]).cross(q[3] - q[0]);
+        if n.y.abs() < 1e-12 {
+            return q[0].y;
+        }
+        q[0].y - (n.x * (x - q[0].x) + n.z * (z - q[0].z)) / n.y
+    }
+
+    fn on_edge(&self, f: &[DVec2], x: f64, z: f64) -> bool {
+        let n = f.len();
+        for k in 0..n {
+            let (a, d) = (f[k], f[(k + 1) % n] - f[k]);
+            let l2 = d.length_squared();
+            if l2 <= 0.0 {
+                continue;
+            }
+            let t = (((x - a.x) * d.x + (z - a.y) * d.y) / l2).clamp(0.0, 1.0);
+            if (a.x + t * d.x - x).powi(2) + (a.y + t * d.y - z).powi(2) <= self.tol * self.tol {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn in_any_hole(&self, holes: &[Vec<DVec2>], x: f64, z: f64) -> bool {
+        holes.iter().any(|f| inside(f, x, z) && !self.on_edge(f, x, z))
+    }
+
+    fn add_cut(&self, at: &mut Vec<f64>, t: f64, l: f64) {
+        if t * l <= self.tol || (1.0 - t) * l <= self.tol {
+            return;
+        }
+        let mut q = 0;
+        while q < at.len() {
+            if (at[q] - t).abs() * l <= self.tol {
+                return;
+            }
+            if at[q] > t {
+                break;
+            }
+            q += 1;
+        }
+        at.insert(q, t);
+    }
+
+    /// Where the holes' edges cut the grid bar a-b: the new nodes, and which pieces stay (`CutBar`)
+    fn cut_bar(&mut self, e: &Entity, a_id: &str, b_id: &str, holes: &[Vec<DVec2>], cuts: &mut HashMap<(String, String), (Vec<String>, Vec<bool>)>, rim: &mut OrderedSet) {
+        if a_id == b_id {
+            return;
+        }
+        let (a, b) = (self.pos(a_id), self.pos(b_id));
+        let (rx, rz) = (b.x - a.x, b.z - a.z);
+        let l = (rx * rx + rz * rz).sqrt();
+        if l <= 0.0 {
+            return;
+        }
+        let mut at: Vec<f64> = Vec::new();
+        for f in holes {
+            let n = f.len();
+            for k in 0..n {
+                let (px, pz) = (f[k].x, f[k].y);
+                let (sx, sz) = (f[(k + 1) % n].x - px, f[(k + 1) % n].y - pz);
+                let den = rx * sz - rz * sx;
+                if den.abs() > 1e-12 {
+                    let t = ((px - a.x) * sz - (pz - a.z) * sx) / den;
+                    let u = ((px - a.x) * rz - (pz - a.z) * rx) / den;
+                    if (-1e-9..=1.0 + 1e-9).contains(&u) {
+                        self.add_cut(&mut at, t, l);
+                    }
+                }
+                // a corner on the bar (a side along it)
+                let t = ((px - a.x) * rx + (pz - a.z) * rz) / (l * l);
+                if (a.x + t * rx - px).powi(2) + (a.z + t * rz - pz).powi(2) <= self.tol * self.tol {
+                    self.add_cut(&mut at, t, l);
+                }
+            }
+        }
+        if at.is_empty() && !self.in_any_hole(holes, (a.x + b.x) / 2.0, (a.z + b.z) / 2.0) {
+            return;
+        }
+        let mut ids = vec![a_id.to_string()];
+        for &t in &at {
+            self.cut += 1;
+            let id = self.node_at(DVec3::new(a.x + t * rx, a.y + t * (b.y - a.y), a.z + t * rz), format!("{}:h{}", e.id, self.cut));
+            rim.add(&id);
+            ids.push(id);
+        }
+        ids.push(b_id.to_string());
+        let keep: Vec<bool> = (0..ids.len() - 1)
+            .map(|q| {
+                let t0 = if q > 0 { at[q - 1] } else { 0.0 };
+                let t1 = if q < at.len() { at[q] } else { 1.0 };
+                let t = (t0 + t1) / 2.0;
+                !self.in_any_hole(holes, a.x + t * rx, a.z + t * rz)
+            })
+            .collect();
+        cuts.insert(pair(a_id, b_id), (ids, keep));
+    }
+
+    /// Prepares the cuts of a slab's grid by its holes, before the members (`SlabHoleNodes`)
+    fn slab_hole_nodes(&mut self, e: &Entity, grid: &[Vec<String>]) {
+        let q = pts(e);
+        if q.len() < 4 {
+            return;
+        }
+        let holes = self.ctx.holes.of_slab_calc(&q);
+        if holes.is_empty() {
+            return;
+        }
+        let mut cuts = HashMap::new();
+        let mut rim = OrderedSet::default();
+        let (ny, nx) = (grid.len() - 1, grid[0].len() - 1);
+        for j in 0..=ny {
+            for i in 0..=nx {
+                if i < nx {
+                    self.cut_bar(e, &grid[j][i], &grid[j][i + 1], &holes, &mut cuts, &mut rim);
+                }
+                if j < ny {
+                    self.cut_bar(e, &grid[j][i], &grid[j + 1][i], &holes, &mut cuts, &mut rim);
+                }
+            }
+        }
+        // the holes' corners (those not inside another)
+        for (h, f) in holes.iter().enumerate() {
+            for (k, c) in f.iter().enumerate() {
+                if self.in_any_hole(&holes, c.x, c.y) {
+                    continue;
+                }
+                let id = self.node_at(DVec3::new(c.x, Self::plane_y(&q, c.x, c.y), c.y), format!("{}:c{h},{k}", e.id));
+                rim.add(&id);
+            }
+        }
+        // and the grid's nodes right on an edge
+        for row in grid {
+            for id in row {
+                let p = self.pos(id);
+                if holes.iter().any(|f| self.on_edge(f, p.x, p.z)) {
+                    rim.add(id);
+                }
+            }
+        }
+        // each side of each hole, node to node
+        let mut rim_pairs = Vec::new();
+        for f in &holes {
+            let n = f.len();
+            for k in 0..n {
+                let (a, b) = (f[k], f[(k + 1) % n]);
+                let l2 = (b - a).length_squared();
+                if l2 <= 0.0 {
+                    continue;
+                }
+                let mut edge: Vec<String> = Vec::new();
+                let mut ts: Vec<f64> = Vec::new();
+                for id in &rim.list {
+                    let p = self.pos(id);
+                    let t = ((p.x - a.x) * (b.x - a.x) + (p.z - a.y) * (b.y - a.y)) / l2;
+                    if !(-1e-9..=1.0 + 1e-9).contains(&t) {
+                        continue;
+                    }
+                    let (px, pz) = (a.x + t * (b.x - a.x) - p.x, a.y + t * (b.y - a.y) - p.z);
+                    if px * px + pz * pz > self.tol * self.tol {
+                        continue;
+                    }
+                    let q = ts.iter().position(|&x| x > t).unwrap_or(ts.len());
+                    ts.insert(q, t);
+                    edge.insert(q, id.clone());
+                }
+                for w in edge.windows(2) {
+                    if w[0] == w[1] {
+                        continue;
+                    }
+                    let (p, r) = (self.pos(&w[0]), self.pos(&w[1]));
+                    if self.in_any_hole(&holes, (p.x + r.x) / 2.0, (p.z + r.z) / 2.0) {
+                        continue;
+                    }
+                    rim_pairs.push(w[0].clone());
+                    rim_pairs.push(w[1].clone());
+                }
+            }
+        }
+        self.holes.insert(e.id.clone(), HoleInfo { holes, cuts, rim: rim_pairs, nodes: rim.list });
+    }
+
+    /// The part of a bar's strip (s0..s1, t0..t1 in grid spans) that is no hole (`NetShare`)
+    fn net_share(&self, e: &Entity, n: [usize; 2], s0: f64, s1: f64, t0: f64, t1: f64) -> f64 {
+        let Some(h) = self.holes.get(&e.id) else { return 1.0 };
+        let q = pts(e);
+        let (s0, s1) = (s0.max(0.0) / n[0] as f64, s1.min(n[0] as f64) / n[0] as f64);
+        let (t0, t1) = (t0.max(0.0) / n[1] as f64, t1.min(n[1] as f64) / n[1] as f64);
+        let (mut inn, mut all) = (0, 0);
+        for j in 0..SAMPLES {
+            let t = t0 + (t1 - t0) * (j as f64 + 0.5) / SAMPLES as f64;
+            for i in 0..SAMPLES {
+                let s = s0 + (s1 - s0) * (i as f64 + 0.5) / SAMPLES as f64;
+                let (a, b, c, d) = ((1.0 - s) * (1.0 - t), s * (1.0 - t), s * t, (1.0 - s) * t);
+                all += 1;
+                let x = a * q[0].x + b * q[1].x + c * q[2].x + d * q[3].x;
+                let z = a * q[0].z + b * q[1].z + c * q[2].z + d * q[3].z;
+                if !self.in_any_hole(&h.holes, x, z) {
+                    inn += 1;
+                }
+            }
+        }
+        inn as f64 / all as f64
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn slab_bar(&mut self, e: &Entity, d: &SlabData, i: &str, j: &str, section: &str, axis: i64, px: i64, pz: i64, suffix: &str) {
+        if i == j || self.pairs.contains_key(&pair(i, j)) {
+            return;
+        }
+        self.add_bar(Bar {
+            id: format!("{}:{axis}:{px},{pz}{suffix}", e.id),
+            ni: i.into(),
+            nf: j.into(),
+            tipo: TYPE_SLAB,
+            gender: e.entity.clone(),
+            member: e.id.clone(),
+            section: section.into(),
+            material: d.material.clone(),
+            eje: axis,
+            posx: px,
+            posz: pz,
+            auxiliary: true,
+            ..Default::default()
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn slab_grid_bar(&mut self, e: &Entity, d: &SlabData, i: &str, j: &str, section: &str, axis: i64, px: i64, pz: i64) {
+        let cut = self.holes.get(&e.id).and_then(|h| h.cuts.get(&pair(i, j)).cloned());
+        match cut {
+            Some((ids, keep)) => {
+                for k in 0..keep.len() {
+                    if keep[k] {
+                        self.slab_bar(e, d, &ids[k], &ids[k + 1], section, axis, px, pz, &format!("/{k}"));
+                    }
+                }
+            }
+            None => self.slab_bar(e, d, i, j, section, axis, px, pz, ""),
+        }
+    }
+
+    fn floor_kg(&self, d: &SlabData) -> Option<f64> {
+        let ft = self.p.floor_types.iter().find(|t| !d.floor_type.is_empty() && t["Name"].as_str() == Some(d.floor_type.as_str()))?;
+        let layers = |fin: &str| self.p.finishes.iter().find(|f| f.name == fin).map(|f| f.layers.clone()).unwrap_or_default();
+        let (top, bottom) = (ft["FinishTop"].as_str().unwrap_or(""), ft["FinishBottom"].as_str().unwrap_or(""));
+        let mut kg = 0.0;
+        for name in layers(top).iter().chain(layers(bottom).iter()) {
+            if let Some(c) = self.p.coats.iter().find(|c| c["Name"].as_str() == Some(name.as_str())) {
+                kg += crate::app::quantities::coat_mass(self.p, c);
+            }
+        }
+        Some(kg)
+    }
+
+    fn add_slab(&mut self, e: &Entity, d: &SlabData, grid: &[Vec<String>]) -> Option<SlabRec> {
+        let q = pts(e);
+        if q.len() < 4 || grid.is_empty() {
+            return None;
+        }
+        let n = Self::grid_counts(&q, d.grid);
+        let sp = [(q[0].distance(q[1]) + q[3].distance(q[2])) / 2.0 / n[0] as f64, (q[0].distance(q[3]) + q[1].distance(q[2])) / 2.0 / n[1] as f64];
+        let sec1 = self.strip(sp[1] / 2.0, d.thickness, &d.material);
+        let sec2 = self.strip(sp[0] / 2.0, d.thickness, &d.material);
+        for j in 0..=n[1] {
+            for i in 0..=n[0] {
+                if i < n[0] {
+                    self.slab_grid_bar(e, d, &grid[j][i], &grid[j][i + 1], &sec1, 1, i as i64 + 1, j as i64);
+                }
+                if j < n[1] {
+                    self.slab_grid_bar(e, d, &grid[j][i], &grid[j + 1][i], &sec2, 2, i as i64, j as i64 + 1);
+                }
+            }
+        }
+        // each hole's rim: a bar with no load nor weight
+        if let Some(rim) = self.holes.get(&e.id).map(|h| h.rim.clone()) {
+            let sr = self.strip(sp[0].min(sp[1]) / 4.0, d.thickness, &d.material);
+            for k in (0..rim.len().saturating_sub(1)).step_by(2) {
+                if self.pairs.contains_key(&pair(&rim[k], &rim[k + 1])) {
+                    continue;
+                }
+                self.slab_bar(e, d, &rim[k], &rim[k + 1], &sr, 0, 0, 0, &format!(":r{}", k / 2));
+                if let Some(&b) = self.pairs.get(&pair(&rim[k], &rim[k + 1])) {
+                    self.bars[b].fill = Some(0.0);
+                }
+            }
+        }
+        // the loads: each bar takes half the other direction's spacing, an edge bar half of that
+        let g = match self.floor_kg(d) {
+            Some(kg) => kg * KN_PER_KG,
+            None => d.g,
+        };
+        self.floor_g = g;
+        for j in 0..=n[1] {
+            for i in 0..=n[0] {
+                if i < n[0] {
+                    let w = sp[1] / if j == 0 || j == n[1] { 4.0 } else { 2.0 };
+                    let net = self.net_share(e, n, i as f64, i as f64 + 1.0, j as f64 - 0.5, j as f64 + 0.5);
+                    self.slab_bar_load(e, d, &grid[j][i], &grid[j][i + 1], w, g, net);
+                }
+                if j < n[1] {
+                    let w = sp[0] / if i == 0 || i == n[0] { 4.0 } else { 2.0 };
+                    let net = self.net_share(e, n, i as f64 - 0.5, i as f64 + 0.5, j as f64, j as f64 + 1.0);
+                    self.slab_bar_load(e, d, &grid[j][i], &grid[j + 1][i], w, g, net);
+                }
+            }
+        }
+        Some(SlabRec {
+            id: e.id.clone(),
+            nodes: [d.node1.clone(), d.node2.clone(), d.node3.clone(), d.node4.clone()],
+            thickness: d.thickness,
+            material: d.material.clone(),
+            g_floor: self.floor_g,
+            p: d.p,
+            lightened: d.lightened,
+            nx: n[0],
+            nz: n[1],
+            dx: sp[0],
+            dz: sp[1],
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn slab_bar_load(&mut self, e: &Entity, d: &SlabData, i: &str, j: &str, width: f64, g: f64, net: f64) {
+        if i == j {
+            return;
+        }
+        let (ids, keep) = match self.holes.get(&e.id).and_then(|h| h.cuts.get(&pair(i, j))) {
+            Some((a, b)) => (a.clone(), b.clone()),
+            None => (vec![i.to_string(), j.to_string()], vec![true]),
+        };
+        let l = self.dist(i, j);
+        let kept: f64 = (0..keep.len()).filter(|&k| keep[k]).map(|k| self.dist(&ids[k], &ids[k + 1])).sum();
+        if kept <= 0.0 || l <= 0.0 {
+            return;
+        }
+        let fill = net * l / kept;
+        let has_holes = self.holes.contains_key(&e.id);
+        for k in 0..keep.len() {
+            if !keep[k] {
+                continue;
+            }
+            let Some(&b) = self.pairs.get(&pair(&ids[k], &ids[k + 1])) else { continue };
+            if self.bars[b].member == e.id && has_holes {
+                self.bars[b].fill = Some(fill);
+            }
+            let id = self.bars[b].id.clone();
+            self.bar_load(2, &id, g * width * fill, &e.id);
+            self.bar_load(3, &id, d.p * width * fill, &e.id);
+        }
+    }
+
+    // ---------------------------------------------------------------- members
+
+    fn add_member(&mut self, e: &Entity, d: &MemberData, tipo: i64, warnings: &mut Vec<String>) {
+        let (si, sj) = (d.node_i.clone(), d.node_j.clone());
+        if !self.nodes.contains_key(&si) || !self.nodes.contains_key(&sj) {
+            warnings.push(format!("{} {} has no nodes", e.entity, e.id));
+            return;
+        }
+        let (a, b) = (self.pos(&si), self.pos(&sj));
+        let l2 = a.distance_squared(b);
+        if l2 <= 0.0 {
+            return;
+        }
+        let t = self.tol;
+        let (lo, hi) = (a.min(b) - DVec3::splat(t), a.max(b) + DVec3::splat(t));
+        let mut on: Vec<(String, String)> = Vec::new();
+        for id in self.nodes_in_box(lo, hi) {
+            if id == si || id == sj {
+                continue;
+            }
+            let f = self.pos(&id);
+            if f.x < lo.x || f.x > hi.x || f.y < lo.y || f.y > hi.y || f.z < lo.z || f.z > hi.z {
+                continue;
+            }
+            let s = (f - a).dot(b - a) / l2;
+            if s <= 0.0 || s >= 1.0 {
+                continue;
+            }
+            if (a + (b - a) * s - f).length() > t {
+                continue;
+            }
+            // in order along it, by Gambas' sort key
+            on.push((format!("{s:.12}|{id}"), id));
+        }
+        on.sort();
+        on.dedup_by(|x, y| x.0 == y.0);
+        let mut ids = vec![si.clone()];
+        ids.extend(on.into_iter().map(|x| x.1));
+        ids.push(sj);
+        let material = self.p.sections.iter().find(|s| s.name == d.section).map(|s| s.material.clone()).unwrap_or_default();
+        let n = ids.len() - 1;
+        for k in 0..n {
+            if self.pairs.contains_key(&pair(&ids[k], &ids[k + 1])) {
+                continue;
+            }
+            self.add_bar(Bar {
+                id: if n > 1 { format!("{}:{}", e.id, k + 1) } else { e.id.clone() },
+                ni: ids[k].clone(),
+                nf: ids[k + 1].clone(),
+                tipo,
+                gender: e.entity.clone(),
+                member: e.id.clone(),
+                section: d.section.clone(),
+                material: material.clone(),
+                rotation: d.rotation,
+                release_i: k == 0 && d.release_i != 0,
+                release_j: k == n - 1 && d.release_j != 0,
+                auxiliary: n > 1,
+                ..Default::default()
+            });
+        }
+    }
+
+    // ---------------------------------------------------------------- stairs
+
+    fn plates(&self, e: &Entity, d: &StairData) -> Vec<Plate> {
+        let Some(p0) = pts(e).first().copied() else { return vec![] };
+        let n = sumi_geom::holes::stair_count(d);
+        if d.height <= 0.0 || n < 1 {
+            return vec![];
+        }
+        let riser = d.height / n as f64;
+        let tread = 0.63 - 2.0 * riser;
+        let w = d.width;
+        let nw = ((w / PLATE_GRID - 1e-6).ceil() as usize).max(1);
+        let cnt = |l: f64| ((l / PLATE_GRID - 1e-6).ceil() as usize).max(1);
+        let mut out = Vec::new();
+        for pc in sumi_geom::stairs::pieces(p0, d) {
+            match pc {
+                sumi_geom::stairs::Piece::Flight { o, dir, y, n, .. } => {
+                    let run = (n as f64 - 1.0) * tread;
+                    let y1 = y + n as f64 * riser;
+                    let len = (run * run + (y1 - y).powi(2)).sqrt();
+                    let cos = if len > 0.0 { run / len } else { 1.0 };
+                    let r = DVec2::new(-dir.y, dir.x);
+                    let q = [o + r * (-w / 2.0), o + r * (w / 2.0), o + r * (w / 2.0) + dir * run, o + r * (-w / 2.0) + dir * run];
+                    out.push(Plate {
+                        p: [DVec3::new(q[0].x, y, q[0].y), DVec3::new(q[1].x, y, q[1].y), DVec3::new(q[2].x, y1, q[2].y), DVec3::new(q[3].x, y1, q[3].y)],
+                        na: nw,
+                        nb: cnt(len),
+                        cos,
+                    });
+                }
+                sumi_geom::stairs::Piece::Landing { y, parts, .. } => {
+                    for f in parts {
+                        let p = [0, 1, 2, 3].map(|k| DVec3::new(f[k].x, y, f[k].y));
+                        out.push(Plate { na: cnt(p[0].distance(p[1])), nb: cnt(p[0].distance(p[3])), p, cos: 1.0 });
+                    }
+                }
+                sumi_geom::stairs::Piece::Wedge { .. } => {}
+            }
+        }
+        out
+    }
+
+    fn plate_point(pl: &Plate, i: usize, j: usize) -> DVec3 {
+        let (u, v) = (i as f64 / pl.na as f64, j as f64 / pl.nb as f64);
+        pl.p[0] * ((1.0 - u) * (1.0 - v)) + pl.p[1] * (u * (1.0 - v)) + pl.p[2] * (u * v) + pl.p[3] * ((1.0 - u) * v)
+    }
+
+    fn stair_nodes(&mut self, e: &Entity, d: &StairData) -> Vec<(Plate, Vec<Vec<String>>)> {
+        if d.height <= 0.0 {
+            return vec![];
+        }
+        let mut out = Vec::new();
+        for (k, pl) in self.plates(e, d).into_iter().enumerate() {
+            let grid = (0..=pl.nb).map(|j| (0..=pl.na).map(|i| self.node_at(Self::plate_point(&pl, i, j), format!("{}:{k}:{i},{j}", e.id))).collect()).collect();
+            out.push((pl, grid));
+        }
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stair_bar(&mut self, e: &Entity, d: &StairData, k: usize, i: &str, j: &str, section: &str, axis: i64, px: i64, pz: i64) {
+        if i == j || self.pairs.contains_key(&pair(i, j)) {
+            return;
+        }
+        self.add_bar(Bar {
+            id: format!("{}:{k}:{axis}:{px},{pz}", e.id),
+            ni: i.into(),
+            nf: j.into(),
+            tipo: TYPE_SLAB,
+            gender: e.entity.clone(),
+            member: e.id.clone(),
+            section: section.into(),
+            material: d.material.clone(),
+            eje: axis,
+            posx: px,
+            posz: pz,
+            auxiliary: true,
+            ..Default::default()
+        });
+    }
+
+    fn stair_bar_load(&mut self, e: &Entity, i: &str, j: &str, g: f64, p: f64) {
+        if i == j {
+            return;
+        }
+        let Some(&b) = self.pairs.get(&pair(i, j)) else { return };
+        let id = self.bars[b].id.clone();
+        if g > 0.0 {
+            self.bar_load(2, &id, g, &e.id);
+        }
+        if p > 0.0 {
+            self.bar_load(3, &id, p, &e.id);
+        }
+    }
+
+    fn add_stair(&mut self, e: &Entity, d: &StairData, plates: &[(Plate, Vec<Vec<String>>)]) {
+        let n = sumi_geom::holes::stair_count(d).max(1);
+        let riser = d.height / n as f64;
+        let density = self.material(&d.material).map(|m| m.density);
+        for (k, (pl, grid)) in plates.iter().enumerate() {
+            let (na, nb) = (pl.na, pl.nb);
+            let da = pl.p[0].distance(pl.p[1]) / na as f64;
+            let db = pl.p[0].distance(pl.p[3]) / nb as f64;
+            let sa = self.strip(db / 2.0, d.waist, &d.material);
+            let sb = self.strip(da / 2.0, d.waist, &d.material);
+            let steps = match density {
+                Some(dn) if pl.cos < 0.9999 => riser / 2.0 * dn * 0.00981,
+                _ => 0.0,
+            };
+            let g = (steps + d.g) * pl.cos;
+            let p = d.p * pl.cos;
+            for j in 0..=nb {
+                for i in 0..=na {
+                    if i < na {
+                        self.stair_bar(e, d, k, &grid[j][i], &grid[j][i + 1], &sa, 1, i as i64 + 1, j as i64);
+                        let w = db / if j == 0 || j == nb { 4.0 } else { 2.0 };
+                        self.stair_bar_load(e, &grid[j][i], &grid[j][i + 1], w * g, w * p);
+                    }
+                    if j < nb {
+                        self.stair_bar(e, d, k, &grid[j][i], &grid[j + 1][i], &sb, 2, i as i64, j as i64 + 1);
+                        let w = da / if i == 0 || i == na { 4.0 } else { 2.0 };
+                        self.stair_bar_load(e, &grid[j][i], &grid[j + 1][i], w * g, w * p);
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- shear walls
+
+    fn wall_holes(&self, e: &Entity, d: &ShearWallData) -> Vec<[f64; 4]> {
+        let q = pts(e);
+        // ShearWalls.StoreyBase: its level's base, else its bottom plus below
+        let lv = self
+            .ctx
+            .levels
+            .iter()
+            .position(|l| !d.level.is_empty() && l.name == d.level)
+            .or_else(|| self.ctx.levels.iter().position(|l| (l.elevation - q[0].y).abs() < 0.01))
+            .or_else(|| self.ctx.levels.iter().position(|l| l.elevation > q[0].y - 0.01));
+        let base = lv.map(|i| self.ctx.level_base(i)).unwrap_or(q[0].y + d.below);
+        d.openings
+            .split('|')
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "none")
+            .filter_map(|s| {
+                let v: Vec<f64> = s.split(';').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
+                (v.len() >= 4).then(|| [v[0], base + v[1], v[0] + v[2], base + v[1] + v[3]])
+            })
+            .collect()
+    }
+
+    fn in_wall_hole(holes: &[[f64; 4]], s: f64, y: f64) -> bool {
+        holes.iter().any(|f| s > f[0] + 1e-6 && s < f[2] - 1e-6 && y > f[1] + 1e-6 && y < f[3] - 1e-6)
+    }
+
+    fn fill_breaks(f: &[f64], a: f64, b: f64) -> Vec<f64> {
+        let mut g: Vec<f64> = f.iter().filter(|x| **x >= a - 1e-9 && **x <= b + 1e-9).map(|x| x.clamp(a, b)).collect();
+        g.sort_by(f64::total_cmp);
+        let mut r: Vec<f64> = Vec::new();
+        for &x in &g {
+            match r.last().copied() {
+                None => r.push(x),
+                Some(last) if x - last > 0.005 => {
+                    let n = (((x - last) / PLATE_GRID - 1e-6).ceil() as usize).max(1);
+                    for k in 1..=n {
+                        r.push(last + (x - last) * k as f64 / n as f64);
+                    }
+                }
+                _ => {}
+            }
+        }
+        r
+    }
+
+    fn wall_nodes(&mut self, e: &Entity, d: &ShearWallData) -> WallGrid {
+        let q = pts(e);
+        let empty = WallGrid { along: vec![], ys: vec![], grid: vec![] };
+        if q.len() < 2 {
+            return empty;
+        }
+        let l = DVec2::new(q[1].x - q[0].x, q[1].z - q[0].z).length();
+        let (y0, y1) = (q[0].y, if q.len() >= 4 { q[2].y } else { q[0].y });
+        let holes = self.wall_holes(e, d);
+        let mut along = vec![0.0, l];
+        let mut ys = vec![y0, y1];
+        for f in &holes {
+            along.extend([f[0], f[2]]);
+            ys.extend([f[1], f[3]]);
+        }
+        for lv in &self.p.levels {
+            if lv.elevation > y0 + 0.01 && lv.elevation < y1 - 0.01 {
+                ys.push(lv.elevation);
+            }
+        }
+        let along = Self::fill_breaks(&along, 0.0, l);
+        let ys = Self::fill_breaks(&ys, y0, y1);
+        if along.len() < 2 || ys.len() < 2 {
+            return WallGrid { along, ys, grid: vec![] };
+        }
+        let at = |s: f64, y: f64| {
+            if l <= 0.0 {
+                DVec3::new(q[0].x, y, q[0].z)
+            } else {
+                DVec3::new(q[0].x + (q[1].x - q[0].x) * s / l, y, q[0].z + (q[1].z - q[0].z) * s / l)
+            }
+        };
+        let mut grid = Vec::new();
+        for (j, &y) in ys.iter().enumerate() {
+            let mut row = Vec::new();
+            for (i, &s) in along.iter().enumerate() {
+                if Self::in_wall_hole(&holes, s, y) {
+                    row.push(String::new());
+                } else {
+                    row.push(self.node_at(at(s, y), format!("{}:{i},{j}", e.id)));
+                }
+            }
+            grid.push(row);
+        }
+        WallGrid { along, ys, grid }
+    }
+
+    fn half(f: &[f64], i: usize) -> f64 {
+        let a = if i > 0 { f[i] - f[i - 1] } else { 0.0 };
+        let b = if i + 1 < f.len() { f[i + 1] - f[i] } else { 0.0 };
+        (a + b) / 4.0
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn wall_bar(&mut self, e: &Entity, i: &str, j: &str, w: f64, t: f64, mat: &str, axis: i64, px: i64, pz: i64) {
+        if i.is_empty() || j.is_empty() || i == j || w <= 0.0 {
+            return;
+        }
+        if let Some(&b) = self.pairs.get(&pair(i, j)) {
+            let c = &self.bars[b];
+            if c.gender == "SHEARWALL" && c.width.is_some() && (c.thickness - t).abs() < 1e-9 && c.material == mat {
+                let nw = c.width.unwrap() + w;
+                let s = self.strip(nw, t, mat);
+                let c = &mut self.bars[b];
+                c.width = Some(nw);
+                c.section = s;
+            }
+            return;
+        }
+        let section = self.strip(w, t, mat);
+        self.add_bar(Bar {
+            id: format!("{}:{axis}:{px},{pz}", e.id),
+            ni: i.into(),
+            nf: j.into(),
+            tipo: TYPE_WALL,
+            gender: e.entity.clone(),
+            member: e.id.clone(),
+            section,
+            width: Some(w),
+            thickness: t,
+            material: mat.into(),
+            eje: axis,
+            posx: px,
+            posz: pz,
+            auxiliary: true,
+            ..Default::default()
+        });
+    }
+
+    fn add_shear_wall(&mut self, e: &Entity, d: &ShearWallData, v: &WallGrid) -> Option<WallRec> {
+        if v.grid.len() < 2 {
+            return None;
+        }
+        let holes = self.wall_holes(e, d);
+        let (a, y) = (&v.along, &v.ys);
+        for j in 0..y.len() {
+            for i in 0..a.len() {
+                if i + 1 < a.len() && !Self::in_wall_hole(&holes, (a[i] + a[i + 1]) / 2.0, y[j]) {
+                    self.wall_bar(e, &v.grid[j][i], &v.grid[j][i + 1], Self::half(y, j), d.thickness, &d.material, 1, i as i64 + 1, j as i64);
+                }
+                if j + 1 < y.len() && !Self::in_wall_hole(&holes, a[i], (y[j] + y[j + 1]) / 2.0) {
+                    self.wall_bar(e, &v.grid[j][i], &v.grid[j + 1][i], Self::half(a, i), d.thickness, &d.material, 2, i as i64, j as i64 + 1);
+                }
+            }
+        }
+        let (na, ny) = (a.len() - 1, y.len() - 1);
+        Some(WallRec {
+            id: e.id.clone(),
+            nodes: [v.grid[0][0].clone(), v.grid[0][na].clone(), v.grid[ny][0].clone(), v.grid[ny][na].clone()],
+            thickness: d.thickness,
+            material: d.material.clone(),
+        })
+    }
+
+    // ---------------------------------------------------------------- stitching
+
+    fn index_bar(&self, index: &mut HashMap<(i64, i64, i64), Vec<usize>>, i: usize) {
+        let (a, b) = (self.pos(&self.bars[i].ni), self.pos(&self.bars[i].nf));
+        let t = self.tol;
+        let lo = cell(a.x.min(b.x) - t, a.y.min(b.y) - t, a.z.min(b.z) - t, INDEX_CELL);
+        let hi = cell(a.x.max(b.x) + t, a.y.max(b.y) + t, a.z.max(b.z) + t, INDEX_CELL);
+        for ix in lo.0..=hi.0 {
+            for iy in lo.1..=hi.1 {
+                for iz in lo.2..=hi.2 {
+                    index.entry((ix, iy, iz)).or_default().push(i);
+                }
+            }
+        }
+    }
+
+    fn stitch(&mut self, ids: &[String], owner: &str, only: &str, index: &mut HashMap<(i64, i64, i64), Vec<usize>>, by_bar: &mut HashMap<String, Vec<usize>>) {
+        for id in ids {
+            if id.is_empty() {
+                continue;
+            }
+            let p = self.pos(id);
+            let Some(cand) = index.get(&cell(p.x, p.y, p.z, INDEX_CELL)).cloned() else { continue };
+            for k in cand {
+                let c = &self.bars[k];
+                if c.dead || c.member == owner || (!only.is_empty() && c.gender != only) || c.ni == *id || c.nf == *id {
+                    continue;
+                }
+                let (a, b) = (self.pos(&c.ni), self.pos(&c.nf));
+                let l2 = a.distance_squared(b);
+                if l2 <= 0.0 {
+                    continue;
+                }
+                let t = (p - a).dot(b - a) / l2;
+                if t <= 1e-9 || t >= 1.0 - 1e-9 {
+                    continue;
+                }
+                if (a + (b - a) * t - p).length_squared() > self.tol * self.tol {
+                    continue;
+                }
+                self.split_bar(k, id, index, by_bar);
+            }
+        }
+    }
+
+    fn move_loads(&mut self, by_bar: &HashMap<String, Vec<usize>>, from: &str, to: &str) {
+        if let Some(l) = by_bar.get(from) {
+            for &x in l {
+                self.loads[x].bar = Some(to.into());
+            }
+        }
+    }
+
+    /// Splits bar k at node id: it goes from ni to id and a new one from id to nf, with its loads (`SplitBar`)
+    fn split_bar(&mut self, k: usize, id: &str, index: &mut HashMap<(i64, i64, i64), Vec<usize>>, by_bar: &mut HashMap<String, Vec<usize>>) {
+        let c = self.bars[k].clone();
+        self.pairs.remove(&pair(&c.ni, &c.nf));
+        let c2 = Bar {
+            id: format!("{}+{id}", c.id),
+            ni: id.into(),
+            nf: c.nf.clone(),
+            release_i: false,
+            release_j: c.release_j,
+            auxiliary: true,
+            width: None,
+            dead: false,
+            ..c.clone()
+        };
+        {
+            let b = &mut self.bars[k];
+            b.nf = id.into();
+            b.release_j = false;
+            b.auxiliary = true;
+        }
+        // the uniform loads go to both pieces
+        if let Some(list) = by_bar.get(&c.id).cloned() {
+            let mut l = Vec::new();
+            for x in list {
+                if self.loads[x].ty != 22 {
+                    continue;
+                }
+                let mut n = self.loads[x].clone();
+                n.bar = Some(c2.id.clone());
+                l.push(n);
+            }
+            let mut idx = Vec::new();
+            for n in l {
+                idx.push(self.loads.len());
+                self.loads.push(n);
+            }
+            by_bar.insert(c2.id.clone(), idx);
+        }
+        // a piece that already exists (two edges on each other) is left over
+        let key = pair(&c.ni, id);
+        if let Some(&other) = self.pairs.get(&key) {
+            self.bars[k].dead = true;
+            let to = self.bars[other].id.clone();
+            self.move_loads(by_bar, &c.id, &to);
+        } else {
+            self.pairs.insert(key, k);
+        }
+        let key = pair(id, &c.nf);
+        if let Some(&other) = self.pairs.get(&key) {
+            let to = self.bars[other].id.clone();
+            self.move_loads(by_bar, &c2.id, &to);
+            return;
+        }
+        self.pairs.insert(key, self.bars.len());
+        self.bars.push(c2);
+        let n = self.bars.len() - 1;
+        self.index_bar(index, n);
+    }
+
+    fn stitch_all(&mut self, grids: &[(String, Vec<Vec<String>>)], stairs: &[(String, Vec<(Plate, Vec<Vec<String>>)>)], walls: &[(String, WallGrid)]) {
+        if walls.is_empty() && stairs.is_empty() {
+            return;
+        }
+        let mut index = HashMap::new();
+        for i in 0..self.bars.len() {
+            self.index_bar(&mut index, i);
+        }
+        let mut by_bar: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, l) in self.loads.iter().enumerate() {
+            if let Some(b) = &l.bar {
+                by_bar.entry(b.clone()).or_default().push(i);
+            }
+        }
+        // the shear walls' edges, and their rows at the levels they cross
+        for (id, v) in walls {
+            if v.grid.is_empty() {
+                continue;
+            }
+            let mut ids = Vec::new();
+            let last = v.grid.len() - 1;
+            for (j, row) in v.grid.iter().enumerate() {
+                let level = j == 0 || j == last || self.p.levels.iter().any(|lv| (lv.elevation - v.ys[j]).abs() < 0.001);
+                for (i, s) in row.iter().enumerate() {
+                    if s.is_empty() {
+                        continue;
+                    }
+                    if level || i == 0 || i == row.len() - 1 {
+                        ids.push(s.clone());
+                    }
+                }
+            }
+            self.stitch(&ids, id, "", &mut index, &mut by_bar);
+        }
+        // the foot and the top of the stairs
+        for (id, plates) in stairs {
+            if plates.is_empty() {
+                continue;
+            }
+            let first = plates[0].1[0].clone();
+            self.stitch(&first, id, "", &mut index, &mut by_bar);
+            let g = &plates[plates.len() - 1].1;
+            let last = g[g.len() - 1].clone();
+            self.stitch(&last, id, "", &mut index, &mut by_bar);
+        }
+        // the slabs' edges over the shear walls
+        if !walls.is_empty() {
+            for (id, grid) in grids {
+                let mut ids = Vec::new();
+                for (j, row) in grid.iter().enumerate() {
+                    for (i, s) in row.iter().enumerate() {
+                        if j == 0 || j == grid.len() - 1 || i == 0 || i == row.len() - 1 {
+                            ids.push(s.clone());
+                        }
+                    }
+                }
+                if let Some(h) = self.holes.get(id) {
+                    ids.extend(h.nodes.iter().cloned());
+                }
+                self.stitch(&ids, id, "SHEARWALL", &mut index, &mut by_bar);
+            }
+        }
+        // the bars left over by the splits
+        let bars = std::mem::take(&mut self.bars);
+        self.bars = bars.into_iter().filter(|b| !b.dead).collect();
+        self.pairs = self.bars.iter().enumerate().map(|(i, b)| (pair(&b.ni, &b.nf), i)).collect();
+    }
+
+    // ---------------------------------------------------------------- supports of stairs and walls
+
+    fn support_stairs(&mut self, stairs: &[(String, Vec<(Plate, Vec<Vec<String>>)>)], warnings: &mut Vec<String>) {
+        let other: HashSet<String> = self.bars.iter().filter(|b| b.gender != "STAIR").flat_map(|b| [b.ni.clone(), b.nf.clone()]).collect();
+        for (id, plates) in stairs {
+            if plates.is_empty() {
+                continue;
+            }
+            if self.free_edge(&plates[0].1[0].clone(), &other) {
+                warnings.push(format!("Stair {id}: its foot rests on nothing in the model, pinned there"));
+            }
+            let g = &plates[plates.len() - 1].1;
+            if self.free_edge(&g[g.len() - 1].clone(), &other) {
+                warnings.push(format!("Stair {id}: its top rests on nothing in the model, pinned there"));
+            }
+        }
+    }
+
+    fn free_edge(&mut self, row: &[String], other: &HashSet<String>) -> bool {
+        let mut free = false;
+        for s in row {
+            if other.contains(s) {
+                continue;
+            }
+            let n = self.nodes.get_mut(s).unwrap();
+            if !n.auxiliary {
+                continue;
+            }
+            n.restraints = [true, true, true, false, false, false];
+            free = true;
+        }
+        free
+    }
+
+    fn add_strip_footings(&mut self, walls: &[(String, WallGrid)], warnings: &mut Vec<String>) {
+        for e in self.ents {
+            let Some(ElementData::StripFooting(f)) = e.element() else { continue };
+            let wall = self.ents.iter().find(|w| w.id == f.wall);
+            let v = walls.iter().find(|x| x.0 == f.wall);
+            let (Some(w), Some((_, v))) = (wall, v) else {
+                warnings.push(format!("Strip footing {} has no shear wall", e.id));
+                continue;
+            };
+            if v.grid.is_empty() {
+                continue;
+            }
+            let q = pts(w);
+            let l = DVec2::new(q[1].x - q[0].x, q[1].z - q[0].z).length();
+            let (ux, uz) = ((q[1].x - q[0].x) / l, (q[1].z - q[0].z) / l);
+            let a = &v.along;
+            for i in 0..a.len() {
+                let id = &v.grid[0][i];
+                if id.is_empty() {
+                    continue;
+                }
+                let mut trib = 0.0;
+                if i > 0 {
+                    trib += (a[i] - a[i - 1]) / 2.0;
+                }
+                if i + 1 < a.len() {
+                    trib += (a[i + 1] - a[i]) / 2.0;
+                }
+                if i == 0 || i == a.len() - 1 {
+                    trib += f.ext;
+                }
+                let (add, r) = if f.k > 0.0 {
+                    let rock = f.k * trib * f.b.powi(3) / 12.0;
+                    ([0.0, f.k * f.b * trib, 0.0, rock * ux * ux, 0.0, rock * uz * uz], [true, false, true, false, true, false])
+                } else {
+                    ([0.0; 6], [true; 6])
+                };
+                let n = self.nodes.get_mut(id).unwrap();
+                for k in 0..6 {
+                    n.restraints[k] |= r[k];
+                    if n.restraints[k] {
+                        n.springs[k] = 0.0;
+                    } else {
+                        n.springs[k] += add[k];
+                    }
+                }
+                n.footing = Some(e.id.clone());
+            }
+        }
+    }
+
+    fn support_walls(&mut self, walls: &[(String, WallGrid)], warnings: &mut Vec<String>) {
+        let mut other: HashMap<String, Vec<String>> = HashMap::new();
+        for b in &self.bars {
+            other.entry(b.ni.clone()).or_default().push(b.member.clone());
+            other.entry(b.nf.clone()).or_default().push(b.member.clone());
+        }
+        for (id, v) in walls {
+            if v.grid.is_empty() {
+                continue;
+            }
+            let mut free = false;
+            for s in &v.grid[0] {
+                if s.is_empty() {
+                    continue;
+                }
+                let n = self.nodes.get_mut(s).unwrap();
+                if n.footing.is_some() || !n.auxiliary {
+                    continue;
+                }
+                if other.get(s).is_some_and(|l| l.iter().any(|m| m != id)) {
+                    continue;
+                }
+                n.restraints = [true; 6];
+                free = true;
+            }
+            if free {
+                warnings.push(format!("Shear wall {id} stands on nothing in the model: fixed at its base"));
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- weights and walls
+
+    fn section_area(&self, name: &str) -> Option<f64> {
+        if let Some(&i) = self.strip_index.get(name) {
+            return Some(self.strips[i].area);
+        }
+        self.p.sections.iter().find(|s| s.name == name).map(|s| section_props(s).area)
+    }
+
+    fn add_self_weight(&mut self) {
+        let mut areas: HashMap<String, Option<f64>> = HashMap::new();
+        let lightened: HashMap<&str, f64> = self
+            .ents
+            .iter()
+            .filter_map(|e| match e.element() {
+                Some(ElementData::Slab(s)) => Some((e.id.as_str(), s.lightened)),
+                _ => None,
+            })
+            .collect();
+        let mut out = Vec::new();
+        for i in 0..self.bars.len() {
+            let c = &self.bars[i];
+            let area = match areas.get(&c.section) {
+                Some(a) => *a,
+                None => {
+                    let a = self.section_area(&c.section);
+                    areas.insert(c.section.clone(), a);
+                    a
+                }
+            };
+            if area.is_none() || c.material.is_empty() {
+                continue;
+            }
+            out.push((i, area.unwrap()));
+        }
+        for (i, area) in out {
+            let (mat, tipo, gender, member, fill, id) = {
+                let c = &self.bars[i];
+                (c.material.clone(), c.tipo, c.gender.clone(), c.member.clone(), c.fill, c.id.clone())
+            };
+            let Some(m) = self.material(&mat) else { continue };
+            let mut f = area * m.density * KN_PER_KG;
+            if tipo == TYPE_SLAB && gender == "SLAB" {
+                f *= lightened.get(member.as_str()).copied().unwrap_or(1.0);
+            }
+            if let Some(x) = fill {
+                f *= x;
+            }
+            if f == 0.0 {
+                continue;
+            }
+            self.bar_load(1, &id, f, &member);
+        }
+    }
+
+    fn add_footing_weights(&mut self) {
+        for e in self.ents {
+            let Some(ElementData::Footing(f)) = e.element() else { continue };
+            if !self.nodes.contains_key(&f.node) {
+                continue;
+            }
+            if let Some(m) = self.material(&f.material) {
+                self.node_load(1, &f.node, f.b * f.l * f.h * m.density * KN_PER_KG, &e.id);
+            }
+        }
+    }
+
+    fn prune_nodes(&mut self) {
+        if self.holes.is_empty() {
+            return;
+        }
+        let used: HashSet<&String> = self.bars.iter().flat_map(|b| [&b.ni, &b.nf]).collect();
+        let gone: Vec<String> = self.order.iter().filter(|id| self.nodes[*id].auxiliary && !used.contains(id)).cloned().collect();
+        for id in &gone {
+            self.nodes.remove(id);
+        }
+        let gone: HashSet<String> = gone.into_iter().collect();
+        self.order.retain(|id| !gone.contains(id));
+    }
+
+    /// The bar of that beam through the point, and where (m from ni) (`BarAt`)
+    fn bar_at(&self, member: &str, p: DVec3) -> Option<(usize, f64)> {
+        for (i, c) in self.bars.iter().enumerate() {
+            if c.member != member {
+                continue;
+            }
+            let (a, b) = (self.pos(&c.ni), self.pos(&c.nf));
+            let l2 = a.distance_squared(b);
+            if l2 <= 0.0 {
+                continue;
+            }
+            let t = (p - a).dot(b - a) / l2;
+            if (-1e-9..=1.0 + 1e-9).contains(&t) {
+                return Some((i, t * l2.sqrt()));
+            }
+        }
+        None
+    }
+
+    fn nearest_joint(&self, grid: &[Vec<String>], p: DVec3) -> String {
+        let mut best = (1e100, String::new());
+        for row in grid {
+            for id in row {
+                let Some(n) = self.nodes.get(id) else { continue };
+                let d = n.pos.distance_squared(p);
+                if d < best.0 {
+                    best = (d, id.clone());
+                }
+            }
+        }
+        best.1
+    }
+
+    /// What carries the wall at x, z: a beam before a slab (`Walls.SupportAt`)
+    fn support_at(&self, cand: &[&Entity], x: f64, y: f64, z: f64) -> Option<&'a Entity> {
+        let t = self.tol;
+        let level = |e: &Entity| pts(e).iter().all(|p| (p.y - y).abs() <= t);
+        for e in cand {
+            if e.entity != "BEAM" || !level(e) {
+                continue;
+            }
+            let Some(ElementData::Member(d)) = e.element() else { continue };
+            let q = pts(e);
+            let (ux, uz) = (q[1].x - q[0].x, q[1].z - q[0].z);
+            let l = (ux * ux + uz * uz).sqrt();
+            if l <= 0.0 {
+                continue;
+            }
+            let (ux, uz) = (ux / l, uz / l);
+            let s = (x - q[0].x) * ux + (z - q[0].z) * uz;
+            if s < -t || s > l + t {
+                continue;
+            }
+            let dist = ((x - q[0].x) * uz - (z - q[0].z) * ux).abs();
+            let half = self.p.sections.iter().find(|s| s.name == d.section).map(|s| s.b / 2.0).unwrap_or(0.0);
+            if dist <= half + t {
+                return self.ents.iter().find(|x| x.id == e.id);
+            }
+        }
+        for e in cand {
+            if e.entity != "SLAB" || !level(e) {
+                continue;
+            }
+            let q = pts(e);
+            if q.len() < 4 {
+                continue;
+            }
+            let mut sign = 0.0f64;
+            let mut ok = true;
+            for k in 0..4 {
+                let (a, b) = (q[k], q[(k + 1) % 4]);
+                let c = (b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x);
+                if c.abs() <= t {
+                    continue;
+                }
+                if sign == 0.0 {
+                    sign = c.signum();
+                }
+                if c.signum() != sign {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                return self.ents.iter().find(|x| x.id == e.id);
+            }
+        }
+        None
+    }
+
+    fn add_wall_bar(&mut self, bar: usize, a: f64, b: f64, w: f64, from: &str) {
+        let c = &self.bars[bar];
+        let l = self.dist(&c.ni, &c.nf);
+        let id = c.id.clone();
+        let (a, b) = (a.max(0.0), b.min(l));
+        if a <= 1e-6 && b >= l - 1e-6 {
+            self.bar_load(2, &id, w, from);
+        } else if w != 0.0 {
+            self.loads.push(Load { state: 2, bar: Some(id), node: None, ty: 3, w, a, b, source: from.into() });
+        }
+    }
+
+    fn add_wall_loads(&mut self, grids: &[(String, Vec<Vec<String>>)], warnings: &mut Vec<String>) {
+        let cand: Vec<&Entity> = self.ents.iter().filter(|e| matches!(e.entity.as_str(), "BEAM" | "SLAB" | "COLUMN" | "WALL")).collect();
+        let grid_of: HashMap<&str, &Vec<Vec<String>>> = grids.iter().map(|(k, g)| (k.as_str(), g)).collect();
+        for e in self.ents {
+            if e.entity != "WALL" {
+                continue;
+            }
+            let q = pts(e);
+            if q.len() < 2 {
+                continue;
+            }
+            let Some((kg, pieces)) = crate::app::wall_edit::wall_weight(self.p, &self.ctx, e) else { continue };
+            if pieces.is_empty() {
+                continue;
+            }
+            let (from, to) = (pieces[0].0, pieces[pieces.len() - 1].1);
+            if to <= from {
+                continue;
+            }
+            let w = kg * KN_PER_KG / (to - from);
+            let n = (((to - from) / 0.05).ceil() as usize).max(2);
+            let ds = (to - from) / n as f64;
+            let l = DVec2::new(q[1].x - q[0].x, q[1].z - q[0].z).length();
+            let (ux, uz) = ((q[1].x - q[0].x) / l, (q[1].z - q[0].z) / l);
+            let mut bars: Vec<(usize, [f64; 3])> = Vec::new();
+            let mut at_nodes: Vec<(String, f64)> = Vec::new();
+            let mut lost = 0;
+            for k in 0..n {
+                let s = from + (k as f64 + 0.5) * ds;
+                let (x, z) = (q[0].x + ux * s, q[0].z + uz * s);
+                let o = self.support_at(&cand, x, q[0].y, z);
+                let on_bar = o.filter(|o| o.entity == "BEAM").and_then(|o| self.bar_at(&o.id, DVec3::new(x, q[0].y, z)));
+                if let Some((b, at)) = on_bar {
+                    match bars.iter_mut().find(|x| x.0 == b) {
+                        Some(f) => {
+                            f.1[0] = f.1[0].min(at);
+                            f.1[1] = f.1[1].max(at);
+                            f.1[2] += 1.0;
+                        }
+                        None => bars.push((b, [at, at, 1.0])),
+                    }
+                } else if let Some(g) = o.filter(|o| o.entity == "SLAB").and_then(|o| grid_of.get(o.id.as_str())) {
+                    let id = self.nearest_joint(g, DVec3::new(x, q[0].y, z));
+                    match at_nodes.iter_mut().find(|x| x.0 == id) {
+                        Some(f) => f.1 += w * ds,
+                        None => at_nodes.push((id, w * ds)),
+                    }
+                } else {
+                    lost += 1;
+                }
+            }
+            if lost > 0 {
+                warnings.push(format!("WALL {}: {:.2} m have nothing under them to carry the load", e.id, lost as f64 * ds));
+            }
+            for (b, f) in bars {
+                self.add_wall_bar(b, f[0] - ds / 2.0, f[0] - ds / 2.0 + f[2] * ds, w, &e.id);
+            }
+            for (id, f) in at_nodes {
+                self.node_load(2, &id, f, &e.id);
+            }
+        }
+    }
+}
+
+/// Gambas' `Format(x, "0.###")`: up to three decimals, no trailing zeros
+fn fmt3(x: f64) -> String {
+    let s = format!("{:.3}", x);
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.into() }
+}
+
+fn rect_props(name: &str, b: f64, h: f64, material: &str) -> Props {
+    let (ix, iy) = (b * h.powi(3) / 12.0, h * b.powi(3) / 12.0);
+    Props { name: name.into(), shape: "rect".into(), area: b * h, ix, iy, j: ix + iy, wx: ix / (h / 2.0), wy: iy / (b / 2.0), b, h, tw: 0.0, tf: 0.0, material: material.into() }
+}
+
+/// A section's properties (`Section.Update`): area and moments from its outline about the centroid (rounds exact),
+/// J = Ix + Iy, W = I over the farthest fibre.
+pub fn section_props(s: &sumi_file::model::Section) -> Props {
+    let mut r = Props { name: s.name.clone(), shape: s.shape.clone(), area: 0.0, ix: 0.0, iy: 0.0, j: 0.0, wx: 0.0, wy: 0.0, b: s.b, h: s.h, tw: s.tw, tf: s.tf, material: s.material.clone() };
+    let p = sumi_geom::elements::outline_of(s);
+    let n = p.len();
+    if n < 3 {
+        return r;
+    }
+    let (mut a, mut sx, mut sy, mut ixx, mut iyy) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for i in 0..n {
+        let (q, t) = (p[i], p[(i + 1) % n]);
+        let c = q.x * t.y - t.x * q.y;
+        a += c / 2.0;
+        sx += (q.x + t.x) * c / 6.0;
+        sy += (q.y + t.y) * c / 6.0;
+        ixx += (q.y * q.y + q.y * t.y + t.y * t.y) * c / 12.0;
+        iyy += (q.x * q.x + q.x * t.x + t.x * t.x) * c / 12.0;
+    }
+    // the outline may wind either way: Gambas' contours are counterclockwise
+    if a < 0.0 {
+        (a, sx, sy, ixx, iyy) = (-a, -sx, -sy, -ixx, -iyy);
+    }
+    if a <= 0.0 {
+        return r;
+    }
+    let (cx, cy) = (sx / a, sy / a);
+    let (mut mx, mut my) = (0.0f64, 0.0f64);
+    for q in &p {
+        mx = mx.max((q.x - cx).abs());
+        my = my.max((q.y - cy).abs());
+    }
+    r.area = a;
+    r.ix = ixx - a * cy * cy;
+    r.iy = iyy - a * cx * cx;
+    if s.shape == "circle" || s.shape == "CHS" {
+        mx = s.b / 2.0;
+        my = mx;
+        let c = if s.shape == "CHS" { s.b / 2.0 - s.tw } else { 0.0 };
+        r.area = std::f64::consts::PI * (mx * mx - c * c);
+        r.ix = std::f64::consts::PI * (mx.powi(4) - c.powi(4)) / 4.0;
+        r.iy = r.ix;
+    }
+    r.j = r.ix + r.iy;
+    if my > 0.0 {
+        r.wx = r.ix / my;
+    }
+    if mx > 0.0 {
+        r.wy = r.iy / mx;
+    }
+    r
+}
+
+/// The calculation model of these entities (`Analytical.Build`).
+pub fn build(p: &Project, ents: &[Entity]) -> Model {
+    let mut b = Builder {
+        p,
+        ents,
+        ctx: sumi_geom::Ctx::with_entities(p, ents),
+        tol: 0.001,
+        nodes: HashMap::new(),
+        order: Vec::new(),
+        cells: HashMap::new(),
+        coarse: HashMap::new(),
+        pairs: HashMap::new(),
+        bars: Vec::new(),
+        loads: Vec::new(),
+        strips: Vec::new(),
+        strip_index: HashMap::new(),
+        holes: HashMap::new(),
+        cut: 0,
+        floor_g: 0.0,
+        library: None,
+    };
+    let mut warnings = Vec::new();
+    for e in ents {
+        if e.entity == "NODE" {
+            b.add_entity_node(e);
+        }
+    }
+    for e in ents {
+        if e.entity == "FOOTING" {
+            b.add_footing(e, &mut warnings);
+        }
+    }
+    let mut grids: Vec<(String, Vec<Vec<String>>)> = Vec::new();
+    for e in ents {
+        if let Some(ElementData::Slab(d)) = e.element() {
+            let g = b.slab_nodes(e, &d);
+            if !g.is_empty() {
+                b.slab_hole_nodes(e, &g);
+            }
+            grids.push((e.id.clone(), g));
+        }
+    }
+    let mut stairs = Vec::new();
+    for e in ents {
+        if let Some(ElementData::Stair(d)) = e.element() {
+            let s = b.stair_nodes(e, &d);
+            stairs.push((e.id.clone(), s));
+        }
+    }
+    let mut walls = Vec::new();
+    for e in ents {
+        if let Some(ElementData::ShearWall(d)) = e.element() {
+            let v = b.wall_nodes(e, &d);
+            walls.push((e.id.clone(), v));
+        }
+    }
+    // columns first, then beams: where they meet, the first stays
+    for e in ents {
+        if e.entity == "COLUMN" {
+            if let Some(ElementData::Member(d)) = e.element() {
+                b.add_member(e, &d, TYPE_COLUMN, &mut warnings);
+            }
+        }
+    }
+    for e in ents {
+        if e.entity == "BEAM" {
+            if let Some(ElementData::Member(d)) = e.element() {
+                b.add_member(e, &d, TYPE_BEAM, &mut warnings);
+            }
+        }
+    }
+    // the shear walls before the slabs: where they meet, the wall stays (as in Estru3D)
+    let mut wall_recs = Vec::new();
+    for e in ents {
+        if let Some(ElementData::ShearWall(d)) = e.element() {
+            let v = walls.iter().find(|w| w.0 == e.id).map(|w| &w.1).unwrap();
+            let v = WallGrid { along: v.along.clone(), ys: v.ys.clone(), grid: v.grid.clone() };
+            if let Some(r) = b.add_shear_wall(e, &d, &v) {
+                wall_recs.push(r);
+            }
+        }
+    }
+    let mut slabs = Vec::new();
+    for e in ents {
+        if let Some(ElementData::Slab(d)) = e.element() {
+            let g = grids.iter().find(|g| g.0 == e.id).map(|g| g.1.clone()).unwrap_or_default();
+            if let Some(r) = b.add_slab(e, &d, &g) {
+                slabs.push(r);
+            }
+        }
+    }
+    for e in ents {
+        if let Some(ElementData::Stair(d)) = e.element() {
+            let s = stairs.iter().position(|s| s.0 == e.id).unwrap();
+            let plates = std::mem::take(&mut stairs[s].1);
+            b.add_stair(e, &d, &plates);
+            stairs[s].1 = plates;
+        }
+    }
+    b.stitch_all(&grids, &stairs, &walls);
+    b.support_stairs(&stairs, &mut warnings);
+    b.add_strip_footings(&walls, &mut warnings);
+    b.support_walls(&walls, &mut warnings);
+    b.add_self_weight();
+    b.add_footing_weights();
+    b.prune_nodes();
+    b.add_wall_loads(&grids, &mut warnings);
+    let nodes = b.order.iter().map(|id| b.nodes[id].clone()).collect();
+    Model { nodes, bars: b.bars, strips: b.strips, loads: b.loads, slabs, walls: wall_recs, warnings }
+}
