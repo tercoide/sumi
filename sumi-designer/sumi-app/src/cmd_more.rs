@@ -1510,8 +1510,9 @@ impl App {
                         (Some(a), Some(b)) => sumi_geom::elements::member_axes(a, b, m.rotation).map(|x| x.map(|v| [v.x, v.y, v.z])),
                         _ => None,
                     };
-                    members.push(json!({"id": e.id, "type": e.entity, "nodes": [m.node_i, m.node_j], "section": m.section, "rotation": m.rotation,
-                        "releaseI": m.release_i != 0, "releaseJ": m.release_j != 0, "length": a.zip(b).map(|(a, b)| a.distance(b)), "axes": axes}));
+                    let physics = crate::structure::member_physics(p, &ctx, &m);
+                    members.push(json!({"id": e.id, "type": e.entity, "nodes": [m.node_i, m.node_j], "section": m.section, "material": m.material, "rotation": m.rotation,
+                        "releaseI": m.release_i != 0, "releaseJ": m.release_j != 0, "length": a.zip(b).map(|(a, b)| a.distance(b)), "axes": axes, "physics": physics}));
                 }
                 Some(ElementData::Slab(s)) => {
                     slabs.push(json!({"id": e.id, "nodes": [s.node1, s.node2, s.node3, s.node4], "props": crate::props::all(e)}));
@@ -1527,7 +1528,7 @@ impl App {
             .iter()
             .map(|s| {
                 let (a, ix, iy, j) = super::tabs::section_props(&ctx, s);
-                json!({"name": s.name, "shape": s.shape, "b": s.b, "h": s.h, "tw": s.tw, "tf": s.tf, "material": s.material, "area": a, "Ix": ix, "Iy": iy, "J": j})
+                json!({"name": s.name, "shape": s.shape, "b": s.b, "h": s.h, "tw": s.tw, "tf": s.tf, "area": a, "Ix": ix, "Iy": iy, "J": j})
             })
             .collect();
         let mut r = json!({"ok": true,
@@ -1798,7 +1799,7 @@ impl App {
                 let q: Vec<DVec3> = e.points().map(DVec3::from).collect();
                 c.push(if q[1].y >= q[0].y { q[1] } else { q[0] });
                 if mat.is_empty() {
-                    mat = d.project.sections.iter().find(|s| s.name == m.section).map(|s| s.material.clone()).unwrap_or_default();
+                    mat = m.material.clone();
                 }
             }
         }
@@ -1875,7 +1876,8 @@ impl App {
             let v = (f * 1000.0).round() / 10.0;
             if v == v.trunc() { format!("{}", v as i64) } else { format!("{v}") }
         };
-        let sec = format!("N{}x{} {mat}", cm(b), cm(h));
+        // only geometry: the material goes on each rib
+        let sec = format!("N{}x{}", cm(b), cm(h));
         let gp = |i: usize, j: usize| {
             let (s, t) = (i as f64 / n[0] as f64, j as f64 / n[1] as f64);
             c[0] * ((1.0 - s) * (1.0 - t)) + c[1] * (s * (1.0 - t)) + c[2] * (s * t) + c[3] * ((1.0 - s) * t)
@@ -1884,7 +1886,7 @@ impl App {
         let mut rib = 0;
         let mut add_rib = |p: DVec3, q: DVec3, list: &mut Vec<Value>| {
             rib += 1;
-            list.push(json!({"entity": "BEAM", "pts": [p.x, p.y, p.z, q.x, q.y, q.z], "props": {"section": sec, "hang": true, "label": format!("N{rib}")}}));
+            list.push(json!({"entity": "BEAM", "pts": [p.x, p.y, p.z, q.x, q.y, q.z], "props": {"section": sec, "material": mat, "hang": true, "label": format!("N{rib}")}}));
         };
         if ba {
             for k in 1..n[1] {
@@ -1907,7 +1909,7 @@ impl App {
         list.push(json!({"entity": "SLAB", "pts": [c[0].x, c[0].y, c[0].z, c[1].x, c[1].y, c[1].z, c[2].x, c[2].y, c[2].z, c[3].x, c[3].y, c[3].z], "props": props}));
         // its section, if missing
         if !d.project.sections.iter().any(|s| s.name == sec) {
-            let r = self.cmd("SECTION", &json!({"name": sec, "create": true, "shape": "rect", "b": b, "h": h, "material": mat}));
+            let r = self.cmd("SECTION", &json!({"name": sec, "create": true, "shape": "rect", "b": b, "h": h}));
             if r["ok"] != json!(true) {
                 return r;
             }

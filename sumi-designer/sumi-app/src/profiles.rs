@@ -1,5 +1,5 @@
 //! The Iron profiles tab (`fProfiles`, `SteelProfiles`): the steel catalog by family; a profile goes into the
-//! design's sections with the metal material chosen (Cmd SECTION create). Nominal sizes in mm, without root radii
+//! design's sections, only its geometry (Cmd SECTION create; the material is each member's). Nominal sizes in mm, without root radii
 //! or flange slopes, as Gambas: area and inertias come out a little under the makers' tables.
 
 use egui_extras::{Column, TableBuilder};
@@ -49,28 +49,17 @@ pub fn make_section(family: &str, row: &str) -> Section {
 #[derive(Default)]
 pub struct ProfilesUi {
     pub family: usize,
-    pub material: String,
 }
 
 impl App {
     pub(super) fn profiles_tab(&mut self, ui: &mut egui::Ui) {
         let Some(d) = &mut self.doc else { return };
-        let metals: Vec<String> = d.project.materials.iter().filter(|m| m.category == "metal").map(|m| m.name.clone()).collect();
         let pu = &mut self.profiles_ui;
-        if !metals.contains(&pu.material) {
-            pu.material = if metals.iter().any(|m| m == "F24") { "F24".into() } else { metals.first().cloned().unwrap_or_default() };
-        }
         ui.horizontal(|ui| {
             ui.label(t("Family"));
             egui::ComboBox::from_id_salt("family").selected_text(FAMILIES[pu.family]).show_ui(ui, |ui| {
                 for (k, f) in FAMILIES.iter().enumerate() {
                     ui.selectable_value(&mut pu.family, k, *f);
-                }
-            });
-            ui.label(t("Material"));
-            egui::ComboBox::from_id_salt("metal").selected_text(pu.material.clone()).show_ui(ui, |ui| {
-                for m in &metals {
-                    ui.selectable_value(&mut pu.material, m.clone(), m);
                 }
             });
             ui.label(t("Double click a profile to add it to the design's sections."));
@@ -130,13 +119,10 @@ impl App {
                 });
             });
         if let Some(k) = add {
-            let mut s = list[k].0.clone();
+            let s = list[k].0.clone();
             if have[k] {
                 self.message = Some(tf("{0} is already in the design", &[&s.name]));
-            } else if self.profiles_ui.material.is_empty() {
-                self.message = Some(t("Add a metal material first").to_string());
             } else {
-                s.material = self.profiles_ui.material.clone();
                 self.status = tf("{0} added to the sections", &[&s.name]);
                 d.project.sections.push(s);
                 d.dirty = true;

@@ -153,3 +153,20 @@ dialogs, Settings, .glb export, GambasCAD copy/paste, textures, assets. Slab pla
 These notes (and the other plans here) moved from the Gambas tree's `.hidden/plans` into the suite, `~/sumi/docs/port-notes`.
 The old `~/sumi-rust` workspace was deleted (its history is in `~/sumi`); the user considers the Rust sumi-designer to match and
 go beyond the Gambas one, which stays in `~/sumi-designer` (and on GitHub) as a reference.
+
+## 2026-12-01: sections are only geometry; the Gambas program retired
+- The user: a section has no material; each COLUMN / BEAM has its own (`MemberData.material`, `"Material"` in `"data"`),
+  and the calculation joins the two (`structure::member_physics`: area, inertias, E, G, density, EA, EIx, EIy, GJ,
+  weight kN/m; STRUCTURE's members carry `material` and `physics`). File version 49: `upgrade_classes` gives each
+  member its old section's material, the current sections' one to `current.column_material` / `beam_material`, and
+  drops the sections' `Material`. SECTION's `material` is ignored with a warning; MATERIAL takes `current_column` /
+  `current_beam`; ADD / SET refuse an unknown member material and bring a library one in; materials in use count
+  members; the Sections tab picks the new members' materials and has no material column; the column / beam tools
+  have a material combo; the quick section form and Iron profiles are geometry only; the grillage's sections are
+  `N<b>x<h>` with the material on each rib. Done the same in Gambas first (its smoke test 4171/0); hotel version 026
+  (`~/hotel/026-hbh-ros-secciones sin material.designer-proj`) was made by Gambas from 025: members kept their
+  materials, 97 sections became 81.
+- The user then retired the Gambas program (`~/sumi-designer` to be deleted): `props_table.rs` and `ai_tools.rs`
+  are hand-edited now and the `tools/*-from-gambas.py` scripts have nothing to read. The Gambas reference outputs
+  stay in `target/gambas-check` (git-ignored), with the base project Gambas built (`base-gambas.designer-proj`; the
+  tests read `~/.config/sumi-designer/base/base.designer-proj`, which nothing here rebuilds).

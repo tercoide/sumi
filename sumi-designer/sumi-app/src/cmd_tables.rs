@@ -251,7 +251,8 @@ impl App {
         let name = args["name"].as_str().unwrap_or("").to_string();
         let users = users_of(d, &["COLUMN", "BEAM"], "Section", &name);
         let mut list = typed(&d.project.sections);
-        let r = edit(&mut list, "Section", args, &[("shape", "Shape", false), ("b", "B", true), ("h", "H", true), ("tw", "Tw", true), ("tf", "Tf", true), ("material", "Material", false)], users);
+        // a section is only geometry: `material` is ignored with a warning (the user 2026-12-01)
+        let r = edit(&mut list, "Section", args, &[("shape", "Shape", false), ("b", "B", true), ("h", "H", true), ("tw", "Tw", true), ("tf", "Tf", true)], users);
         let mut e = match r {
             Ok(e) => e,
             Err(why) => return fail(why),
@@ -287,14 +288,16 @@ impl App {
         }
         let mut out = ok();
         out["section"] = e.entry;
+        if !args["material"].is_null() {
+            out["warnings"] = json!(["A section has no material (only its shape and sizes): give it to the columns and beams, their prop material"]);
+        }
         out
     }
 
     fn t_material(&mut self, args: &Value) -> Value {
         let d = self.doc.as_mut().unwrap();
         let name = args["name"].as_str().unwrap_or("").to_string();
-        let users = users_of(d, &["SLAB", "FOOTING", "STAIR", "SHEARWALL", "STRIPFOOTING", "LIFT"], "Material", &name)
-            + d.project.sections.iter().filter(|s| s.material == name).count()
+        let users = users_of(d, &["SLAB", "FOOTING", "STAIR", "SHEARWALL", "STRIPFOOTING", "LIFT", "COLUMN", "BEAM"], "Material", &name)
             + d.project.wall_types.iter().filter(|t| t.material == name).count();
         let mut list = typed(&d.project.materials);
         // a library material comes with its values
@@ -319,15 +322,30 @@ impl App {
             Err(why) => return fail(why),
         }
         if let Some((old, new)) = &e.renamed {
-            rename_in(d, &["SLAB", "FOOTING", "STAIR", "SHEARWALL", "STRIPFOOTING", "LIFT"], "Material", old, new);
-            for s in &mut d.project.sections {
-                if s.material == *old {
-                    s.material = new.clone();
+            rename_in(d, &["SLAB", "FOOTING", "STAIR", "SHEARWALL", "STRIPFOOTING", "LIFT", "COLUMN", "BEAM"], "Material", old, new);
+            for c in [&mut d.project.current.column_material, &mut d.project.current.beam_material] {
+                if *c == *old {
+                    *c = new.clone();
                 }
             }
             for t in &mut d.project.wall_types {
                 if t.material == *old {
                     t.material = new.clone();
+                }
+            }
+        }
+        if !e.deleted {
+            let n = e.entry["Name"].as_str().unwrap_or("").to_string();
+            if args["current_column"].as_bool() == Some(true) {
+                d.project.current.column_material = n.clone();
+            }
+            if args["current_beam"].as_bool() == Some(true) {
+                d.project.current.beam_material = n;
+            }
+        } else {
+            for c in [&mut d.project.current.column_material, &mut d.project.current.beam_material] {
+                if *c == name {
+                    c.clear();
                 }
             }
         }

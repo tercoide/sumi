@@ -90,8 +90,8 @@ fn file_value(bytes: &[u8]) -> Value {
     assert!(info.version >= 1);
     let mut v: Map<String, Value> = serde_json::from_slice(bytes).unwrap();
     sumi_file::upgrade::upgrade(&mut v, info.version);
-    if info.version < 33 {
-        // the steps on the classes (old columns' axes, level heights) change what they change
+    if info.version < 49 {
+        // the steps on the classes (old columns' axes, level heights, members' materials) change what they change
         let mut q: sumi_file::Project = serde_json::from_value(Value::Object(v)).unwrap();
         sumi_file::upgrade::upgrade_classes(&mut q, info.version);
         v = match serde_json::to_value(&q).unwrap() {
@@ -178,6 +178,9 @@ fn small_project_round_trip() {
     assert_eq!(io::written_version(46), sumi_file::FILE_VERSION);
     assert_eq!(io::written_version(13), sumi_file::FILE_VERSION); // every step done on load
     assert_eq!(io::written_version(60), 60);
+    // version 49: the section's material went to its members, the current section's to new columns
+    assert!(p.sections[0].extra.get("Material").is_none());
+    assert_eq!(p.current.column_material, "H21");
     let m = p.model().unwrap();
     assert_eq!(m.entities.len(), 3);
     assert_eq!(m.entities[0].iparam, Some(vec![1; 6]));

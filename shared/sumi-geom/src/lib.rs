@@ -273,7 +273,7 @@ impl<'a> Ctx<'a> {
         use sumi_file::ElementData as D;
         let material = match e.element() {
             Some(D::Wall(d)) => self.wall_types.iter().find(|t| t.name == d.type_name).map(|t| t.material.clone()),
-            Some(D::Member(d)) => self.sections.get(d.section.as_str()).map(|s| s.material.clone()),
+            Some(D::Member(d)) => Some(d.material),
             Some(D::Slab(d)) => Some(d.material),
             Some(D::Footing(d)) => Some(d.material),
             Some(D::ShearWall(d)) => Some(d.material),

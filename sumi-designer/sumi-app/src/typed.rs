@@ -40,7 +40,7 @@ pub const TEXT_HELP: &[(&str, &str)] = &[
     ("SHEARWALL", "SHEARWALL x,y,z x,y,z   [thickness=M openings=\"from;sill;width;height|...\" level=NAME below=M above=M]   (a concrete wall of the structure on that line, from where its storey starts up to its level)"),
     ("GRILLAGE", "GRILLAGE type=one|central|waffle width=M height=M thickness=M   [direction=x|z count=N spacing=M material=NAME ids=a,b,c,d]   (ribs as beams and the compression layer as a slab on four columns, default the selected ones)"),
     ("STAIRS", "STAIRS   (each stair: shape, levels, risers, riser, tread, 2R+T, headroom, volume, problem; and the rules)"),
-    ("STAIR", "STAIR x,y,z   [shape=straight|L|U|spiral width=M turn=right|left rotation=DEG split=N risers=N landing=M gap=M radius=M top=LEVEL]   (the foot of its first riser: to the next level up)"),
+    ("STAIR", "STAIR x,y,z   [shape=straight|L|U|spiral width=M turn=right|left rotation=DEG split=N risers=N riser=M tread=M landing=M gap=M radius=M top=LEVEL]   (the foot of its first riser: to the next level up; riser= and tread= fix them, 0 = worked out)"),
     ("ELECTRICAL", "ELECTRICAL [level=NAME area=NAME system=power|alarm|fire|cctv|data|intercom|tv|audio|access|automation|low]"),
     ("PLUMBING", "PLUMBING [level=NAME supply=top|bottom|combined hotwater=individual|central|none sewage=network|biodigester distribution=ceiling|roof bidet=yes|no use=NAME count=N liters=N]"),
     ("BATHROOM", "BATHROOM wall=ID along=M [side=A|B bidet=yes|no area=NAME]"),
@@ -658,7 +658,7 @@ impl App {
                 let keys: &[&str] = if word == "LIFT" {
                     &["bottom", "top", "machine", "label", "material", "width", "depth", "wall", "rotation", "pit", "overhead", "door_width", "door_height", "car_width", "car_depth", "power", "foot_b", "foot_h", "k", "persons", "phases"]
                 } else {
-                    &["material", "shape", "bottom", "top", "turn", "label", "width", "tread", "waist", "landing", "gap", "rotation", "radius", "g", "p", "risers", "split"]
+                    &["material", "shape", "bottom", "top", "turn", "label", "width", "riser", "tread", "waist", "landing", "gap", "rotation", "radius", "g", "p", "risers", "split"]
                 };
                 let c = with_props(c, keys);
                 self.cmd("ADD", &json!({"entities": [c]}))

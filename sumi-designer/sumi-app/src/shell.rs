@@ -197,7 +197,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
     ]
 }
 
-/// An icon button: greyed when it can't be used, framed when it is on.
+/// An icon button: greyed when it can't be used, framed when it is on, and while hovered or pressed.
 fn icon_button(ui: &mut egui::Ui, path: &str, size: f32, tip: &str, enabled: bool, on: bool) -> egui::Response {
     let img = egui::Image::new(icon(path)).fit_to_exact_size(Vec2::splat(size));
     let img = if enabled { img } else { img.tint(Color32::from_rgba_unmultiplied(170, 170, 170, 120)) };
@@ -206,7 +206,7 @@ fn icon_button(ui: &mut egui::Ui, path: &str, size: f32, tip: &str, enabled: boo
             .fill(Color32::from_rgb(58, 70, 88))
             .stroke(egui::Stroke::new(1.0, Color32::from_rgb(90, 130, 190)))
     } else {
-        egui::Button::image(img).frame(false)
+        egui::Button::image(img).frame(true).frame_when_inactive(false)
     };
     let r = ui.add_enabled(enabled, b);
     let tip = t(tip).to_string();
@@ -243,6 +243,11 @@ impl App {
         v.selection.bg_fill = ORANGE;
         v.selection.stroke = egui::Stroke::new(1.0, Color32::WHITE);
         v.widgets.hovered.weak_bg_fill = Color32::from_rgb(70, 70, 70);
+        // pressed: sunk and tinted, so a click shows while the button is held
+        v.widgets.active.weak_bg_fill = Color32::from_rgb(38, 50, 68);
+        v.widgets.active.bg_fill = Color32::from_rgb(38, 50, 68);
+        v.widgets.active.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(90, 130, 190));
+        v.widgets.active.expansion = 0.0;
         crate::icons::set_dark(v.dark_mode);
         ctx.set_visuals(v);
         egui_extras::install_image_loaders(ctx);
@@ -448,7 +453,8 @@ impl App {
     /// The bar over the view (`fModels.hbTop`): views, the shading mode, snaps, DYN, DXY, ORTHO and the coordinates.
     pub(super) fn view_bar(&mut self, ui: &mut egui::Ui) {
         let model = self.view == View::Model && self.doc.is_some();
-        ui.horizontal(|ui| {
+        // wrapped: on a narrow window the snaps, ORTHO and the rest go to a second row instead of out of sight
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             icon_button(ui, "cad/set-view-orthographic.svg", TOOL_ICON, "Toggle orthogonal / perspective", false, false);
             for (k, path, tip) in [
@@ -472,7 +478,7 @@ impl App {
                 for m in [Some(Mode::Wireframe), Some(Mode::Hidden), Some(Mode::XRay), Some(Mode::Shaded), Some(Mode::Shadows), Some(Mode::Textured), Some(Mode::Rendered)] {
                     match m {
                         Some(m) => {
-                            if ui.add(egui::Button::new(t(mode_icon(m).1)).selected(self.mode == m).frame(false)).clicked() {
+                            if ui.add(egui::Button::new(t(mode_icon(m).1)).selected(self.mode == m).frame(true).frame_when_inactive(self.mode == m)).clicked() {
                                 self.mode = m;
                                 self.scene_dirty = true;
                             }
@@ -499,6 +505,12 @@ impl App {
             }
             if icon_button(ui, "cad/locks-grid.svg", TOOL_ICON, "Grid snap", true, self.grid_snap).clicked() {
                 self.grid_snap = !self.grid_snap;
+            }
+            // the hover inspector, on or off (remembered, as in Preferences)
+            if icon_button(ui, "cad/inspector.svg", TOOL_ICON, "Hover inspector: what is under the cursor", true, self.inspector).clicked() {
+                self.inspector = !self.inspector;
+                self.settings.inspector = Some(self.inspector);
+                self.settings.save();
             }
             ui.separator();
             ui.label(t("Coords:"));
@@ -568,6 +580,7 @@ impl App {
                 }
                 if let Some(f) = &self.focus {
                     // the special view, as Gambas' extra tab: its name and its x
+                    let ghost = f.ghost;
                     let title = format!("{}: {}", t("View"), f.title);
                     if ui.selectable_label(self.view == View::Model && f.active, title).clicked() {
                         self.set_view(View::Model);
@@ -579,6 +592,19 @@ impl App {
                     if ui.small_button("x").on_hover_text(t("Close")).clicked() {
                         self.focus = None;
                         self.scene_dirty = true;
+                    }
+                    // how see-through the rest is, when it is shown (remembered)
+                    if ghost && self.focus.is_some() {
+                        let mut pct = self.settings.ghost_opacity() * 100.0;
+                        let r = ui
+                            .add(egui::Slider::new(&mut pct, crate::app::GHOST_RANGE.0 * 100.0..=crate::app::GHOST_RANGE.1 * 100.0).logarithmic(true).suffix(" %").max_decimals(1))
+                            .on_hover_text(t("Opacity of the rest, drawn see-through"));
+                        if r.changed() {
+                            self.settings.ghost_opacity = Some(pct / 100.0);
+                        }
+                        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                            self.settings.save();
+                        }
                     }
                 }
                 for (k, name) in &others {
@@ -655,18 +681,7 @@ impl App {
                         if crate::parts::panel(ui, d, &mut self.vis) {
                             self.scene_dirty = true;
                             // locking drops it from the selection (designer.ToggleLock)
-                            let keep: Vec<usize> = self
-                                .selection
-                                .iter()
-                                .copied()
-                                .filter(|&e| {
-                                    d.by_entity.get(e).copied().flatten().is_none_or(|k| self.vis.pickable(&d.items[k].layer, d.items[k].level))
-                                })
-                                .collect();
-                            if keep.len() != self.selection.len() {
-                                self.selection = keep;
-                                self.selection_dirty = true;
-                            }
+                            self.drop_locked_selection();
                             if let Some(d) = &mut self.doc {
                                 self.vis.store(d);
                             }

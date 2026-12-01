@@ -1,5 +1,6 @@
 # sumi-designer
-BIM: the Rust port of sumi-designer (the Gambas program in `~/sumi-designer`, kept as a reference). The port's
+BIM: sumi-designer, ported from Gambas (the Gambas program was retired on 2026-12-01; its reference outputs are in
+`../target/gambas-check`, the base project it built as `base-gambas.designer-proj`). The port's
 plan, decisions and progress are in `../docs/port-notes/rust-port.md`.
 
 | Crate | What |

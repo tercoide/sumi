@@ -71,6 +71,24 @@ fn parse_cell(d: &Doc, key: &str) -> Option<(Scope, String)> {
     Some((s, layer.to_string()))
 }
 
+/// The entities whose part is locked on their storey, as the project keeps it (`parts`, the layers' locks):
+/// they are not moved or changed by anything the user does, nor dragged along by what is joined to them
+pub fn locked_entities(d: &Doc) -> std::collections::HashSet<usize> {
+    let vis = Visibility::from_doc(d);
+    if vis.locked.values().all(|s| s.is_empty()) {
+        return Default::default();
+    }
+    d.entities()
+        .iter()
+        .enumerate()
+        .filter(|(i, e)| {
+            let level = d.by_entity.get(*i).copied().flatten().and_then(|k| d.items[k].level);
+            vis.is_locked(level, &e.layer)
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
 impl Visibility {
     pub fn from_doc(d: &Doc) -> Visibility {
         let mut v = Visibility::default();

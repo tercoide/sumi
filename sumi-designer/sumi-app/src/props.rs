@@ -20,8 +20,28 @@ pub fn defs(gender: &str) -> Vec<Def> {
     crate::props_table::PROPS
         .iter()
         .filter(|r| r.0 == gender)
-        .map(|r| Def { name: r.1, ty: r.2, slot: r.3, default: r.4, help: r.5, read_only: r.6 })
+        .map(|r| match own_input(gender, r.1) {
+            // a stair's riser and tread: Gambas derives them; here they can be its own (`riser_set`, `tread_set`)
+            Some(_) if r.1 == "riser" => Def { name: r.1, ty: r.2, slot: r.3, default: r.4, help: "Height of each riser, m; set it to fix it (the stair then climbs as many of them as fit, maybe short of the level above), 0 = from its height", read_only: false },
+            Some(_) => Def { name: r.1, ty: r.2, slot: r.3, default: r.4, help: "Going of each step, m; set it to fix it, 0 = 2 risers + tread = 0.63 (a spiral's on its walking line, mid width)", read_only: false },
+            None => Def { name: r.1, ty: r.2, slot: r.3, default: r.4, help: r.5, read_only: r.6 },
+        })
         .collect()
+}
+
+/// A derived value that can also be the user's own: the field that keeps it. Shown is what it came to
+/// (`Riser`), written is the user's (`RiserSet`, 0 = derived again)
+pub fn own_input(gender: &str, name: &str) -> Option<&'static str> {
+    match (gender, name.to_ascii_lowercase().as_str()) {
+        ("STAIR", "riser") => Some("RiserSet"),
+        ("STAIR", "tread") => Some("TreadSet"),
+        _ => None,
+    }
+}
+
+/// The data fields of a type that the program works out (read only), by their field name
+pub fn derived_fields(gender: &str) -> Vec<&'static str> {
+    defs(gender).into_iter().filter(|d| d.read_only).filter_map(|d| d.slot.strip_prefix("d.")).collect()
 }
 
 /// The writable property names of a type: a drawing entity's from its typed data, else Gambas' table
@@ -42,6 +62,20 @@ pub fn has(gender: &str, name: &str) -> bool {
 
 pub fn find(gender: &str, name: &str) -> Option<Def> {
     defs(gender).into_iter().find(|d| d.name.eq_ignore_ascii_case(name))
+}
+
+/// A property's name as the inspector shows it, in the current language: the data field it is stored in
+/// (`waist` -> `Waist` -> "Espesor de losa"), else the name itself
+pub fn label(gender: &str, name: &str) -> String {
+    let field = find(gender, name).and_then(|d| d.slot.strip_prefix("d.").map(str::to_string));
+    let field = field.unwrap_or_else(|| {
+        let mut c = name.chars();
+        c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+    });
+    match sumi_i18n::t(&field) {
+        x if x != field => x.to_string(),
+        _ => sumi_i18n::t(name).to_string(),
+    }
 }
 
 fn data(e: &Entity) -> Map<String, Value> {
@@ -119,7 +153,7 @@ pub fn set(e: &mut Entity, name: &str, v: &Value, force: bool) -> Result<(), Str
         return Err(format!("{} is read only", d.name));
     }
     let val = convert(&d, v)?;
-    if let Some(field) = d.slot.strip_prefix("d.") {
+    if let Some(field) = own_input(&e.entity, d.name).or_else(|| d.slot.strip_prefix("d.")) {
         let mut m = data(e);
         m.insert(field.to_string(), val);
         let el = sumi_file::data::ElementData::from_json(&e.entity, &m).ok_or_else(|| format!("{}: bad data", e.entity))?;

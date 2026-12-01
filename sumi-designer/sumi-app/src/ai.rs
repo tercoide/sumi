@@ -168,7 +168,8 @@ The design context (levels, rooms, parts, how many of each type, the view) comes
   DUCT, AIRDUCT...), levels (level names), rooms (room names), parts (part layers like Electrical/Conduits or a whole
   discipline like Electrical), where ({"kind": "light"}, {"system": ["cold", "hot"]}: the elements' data, by the
   names the context gives). ghost: true also draws everything else on the same levels see-through (the usual way to
-  show an installation inside the building). mode: wireframe, hidden, xray, colours, shadows (colours and the sun's
+  show an installation inside the building); ghost_opacity (0.005 to 0.3, 0.055 by default, kept for the next views)
+  makes that rest fainter or stronger: "more transparent" is a lower one, such as 0.02. mode: wireframe, hidden, xray, colours, shadows (colours and the sun's
   shadows), textures, rendered (textures without edges). title: the tab's name,
   short. close: true closes it. It returns how many it shows.
 - room_view: {"room": name}: the room seen from inside, the eye 1.6 m over its floor in its middle, looking at its
@@ -208,6 +209,7 @@ fn tool_schemas() -> Value {
     });
     let mut sv = filters.clone();
     sv["ghost"] = json!({"type": "boolean"});
+    sv["ghost_opacity"] = json!({"type": "number", "description": "Opacity of the see-through rest, 0.005 to 0.3 (0.055 by default); kept for the next views"});
     sv["mode"] = json!({"type": "string", "enum": ["wireframe", "hidden", "xray", "colours", "shadows", "textures", "rendered"]});
     sv["title"] = json!({"type": "string"});
     sv["close"] = json!({"type": "boolean"});
@@ -513,6 +515,10 @@ impl App {
                     let ids = self.ai_find(input);
                     let n = ids.len();
                     let ghost = input["ghost"].as_bool().unwrap_or(false);
+                    if let Some(o) = input["ghost_opacity"].as_f64() {
+                        self.settings.ghost_opacity = Some((o as f32).clamp(super::GHOST_RANGE.0, super::GHOST_RANGE.1));
+                        self.settings.save();
+                    }
                     let title = input["title"].as_str().unwrap_or("View").to_string();
                     let Some(d) = &self.doc else { return "no design open".into() };
                     let f = Focus::new(d, ids.into_iter().collect(), ghost, title);

@@ -271,11 +271,8 @@ fn member(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3], d: &MemberData) {
         .iter()
         .map(|p| a + z * p.x + y * (p.y + shift))
         .collect();
-    let colour = ctx
-        .sections
-        .get(d.section.as_str())
-        .map(|s| ctx.material_colour(&s.material))
-        .unwrap_or([0.7, 0.7, 0.7, 1.0]);
+    // its own material (a section is only geometry)
+    let colour = if d.material.is_empty() { [0.7, 0.7, 0.7, 1.0] } else { ctx.material_colour(&d.material) };
     let colour = if e.entity == "BEAM" {
         tint(colour, 0.95)
     } else {

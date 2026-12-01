@@ -105,6 +105,11 @@ pub struct Current {
     pub section: String,
     #[serde(default, deserialize_with = "nstr")]
     pub beam_section: String,
+    /// The material of new columns and beams (version 49: a section has none)
+    #[serde(default, deserialize_with = "nstr", skip_serializing_if = "String::is_empty")]
+    pub column_material: String,
+    #[serde(default, deserialize_with = "nstr", skip_serializing_if = "String::is_empty")]
+    pub beam_material: String,
     #[serde(default, deserialize_with = "nstr")]
     pub wall_type: String,
     #[serde(flatten)]
@@ -198,8 +203,6 @@ pub struct Section {
     pub tw: f64,
     #[serde(rename = "Tf", default)]
     pub tf: f64,
-    #[serde(rename = "Material", default, deserialize_with = "nstr")]
-    pub material: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

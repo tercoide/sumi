@@ -237,12 +237,16 @@ fn two_flights(d: &StairData) -> bool {
     }
 }
 
-/// `Stairs.Count`
+/// `Stairs.Count`; with a riser of its own, as many as fit its height (an even number for two flights)
 pub fn stair_count(d: &StairData) -> usize {
     if d.risers > 0 {
         return d.risers.max(2) as usize;
     }
     let h = d.height;
+    if d.riser_set > 0.0 {
+        let n = (h / d.riser_set).round() as i64;
+        return if two_flights(d) { (2 * ((n + 1) / 2)).max(2) as usize } else { n.max(2) as usize };
+    }
     if two_flights(d) {
         let mut n = 2 * ((h / TARGET_RISER / 2.0).round() as i64).max(1);
         if h / n as f64 > MAX_RISER + 1e-9 {
@@ -258,6 +262,15 @@ pub fn stair_count(d: &StairData) -> usize {
     }
 }
 
+/// The going of each step: its own, else Blondel's 2R + T = 0.63 from its height and n risers
+pub fn stair_tread(d: &StairData, n: usize) -> f64 {
+    if d.tread_set > 0.0 {
+        d.tread_set
+    } else {
+        BLONDEL - 2.0 * d.height / n.max(1) as f64
+    }
+}
+
 /// `Stairs.Outline`: what it takes in plan (x, z).
 /// A stair's opening outline in plan (`Stairs.Outline`)
 pub fn stair_outline_pub(p: DVec3, d: &StairData) -> Vec<DVec2> {
@@ -267,7 +280,7 @@ pub fn stair_outline_pub(p: DVec3, d: &StairData) -> Vec<DVec2> {
 fn stair_outline(p: DVec3, d: &StairData) -> Vec<DVec2> {
     let w = d.width;
     let n = stair_count(d);
-    let t = BLONDEL - 2.0 * d.height / n as f64;
+    let t = stair_tread(d, n);
     let n1 = if two_flights(d) { (n / 2).max(1) } else { n };
     let n2 = n - n1;
     let (ux, uz) = (d.rotation.to_radians().sin(), d.rotation.to_radians().cos());
@@ -328,7 +341,7 @@ fn stair_outline(p: DVec3, d: &StairData) -> Vec<DVec2> {
 pub fn stair_footprint(p: DVec3, d: &StairData) -> Vec<Vec<DVec2>> {
     let w = d.width;
     let n = stair_count(d);
-    let t = BLONDEL - 2.0 * d.height / n as f64;
+    let t = stair_tread(d, n);
     let n1 = if two_flights(d) { (n / 2).max(1) } else { n };
     let n2 = n - n1;
     let (ux, uz) = (d.rotation.to_radians().sin(), d.rotation.to_radians().cos());

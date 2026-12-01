@@ -567,7 +567,8 @@ fn nodes_of(e: &Entity) -> Vec<String> {
 }
 
 /// Moves point k of entity i to `to` in the plan (its height stays). A column moves whole, staying vertical. A
-/// point on a structural node moves the node and the points of every element standing on it, so they stay joined.
+/// point on a structural node moves the node and the points of every element standing on it, so they stay joined,
+/// but for what is locked: it and its nodes stay, and the point leaves them.
 /// The changes as one undo step; false if nothing moved.
 pub fn grip_edit(d: &mut Doc, hist: &mut crate::tools::History, i: usize, k: usize, to: DVec3) -> bool {
     // a wall's corner: its end goes where that face's corner lands on `to` (the wall's other end stays)
@@ -603,9 +604,15 @@ pub fn grip_edit(d: &mut Doc, hist: &mut crate::tools::History, i: usize, k: usi
         vec![(from, node_of(e, k))]
     };
     let close = |a: DVec3, b: DVec3| (a - b).length() < 1e-3;
+    // what is locked stays, and so do the nodes it stands on: what moved leaves them (the sync gives it new ones)
+    let locked = crate::parts::locked_entities(d);
+    let held: std::collections::HashSet<String> = locked.iter().flat_map(|&j| nodes_of(&ents[j])).collect();
     let mut step = Vec::new();
     for (j, x) in ents.iter().enumerate() {
         let mine = j == i;
+        if !mine && (locked.contains(&j) || (x.entity == "NODE" && held.contains(&x.id))) {
+            continue;
+        }
         let refs = nodes_of(x);
         let mut new = x.clone();
         let mut changed = false;
@@ -726,6 +733,34 @@ mod tests {
         let h = find(&shapes, TANGENT, egui::pos2(50.0, -86.0), 10.0, Some(b), &screen).unwrap();
         assert_eq!(h.1, TANGENT);
         assert!((h.0 - DVec3::new(0.5, 0.0, -0.75f64.sqrt())).length() < 1e-9);
+    }
+
+    /// Columns locked: a beam's end dragged off a column head leaves it (a new node for it); the column and its
+    /// node stay
+    #[test]
+    fn a_grip_leaves_what_is_locked() {
+        let Some(f) = crate::app::config_dir().map(|c| c.join("base/base.designer-proj")).filter(|p| p.exists()) else { return };
+        let mut d = Doc::open(&f, None).unwrap();
+        d.project.parts.get_or_insert_with(Default::default).locked.push("Structure/Columns".into());
+        let mut h = crate::tools::History::default();
+        let ents = d.entities();
+        let col_nodes: std::collections::HashSet<String> = ents.iter().filter(|e| e.entity == "COLUMN").flat_map(nodes_of).collect();
+        let bi = ents.iter().position(|e| e.entity == "BEAM" && node_of(e, 1).is_some_and(|n| col_nodes.contains(&n))).expect("a beam on a column");
+        let nid = node_of(&ents[bi], 1).unwrap();
+        let cols: Vec<(usize, Vec<f64>)> = ents.iter().enumerate().filter(|(_, e)| e.entity == "COLUMN").map(|(i, e)| (i, e.pts.clone())).collect();
+        let node_at = ents.iter().find(|e| e.id == nid).unwrap().pts.clone();
+        let end = DVec3::from(ents[bi].points().nth(1).unwrap());
+        assert!(grip_edit(&mut d, &mut h, bi, 1, end + DVec3::new(0.4, 0.0, 0.3)));
+        let beam = &d.entities()[bi];
+        let p = DVec3::from(beam.points().nth(1).unwrap());
+        assert!(p.distance(end + DVec3::new(0.4, 0.0, 0.3)) < 1e-9, "the beam's end moved");
+        let new = node_of(beam, 1).unwrap();
+        assert_ne!(new, nid, "it left the column's node");
+        assert!(DVec3::from(d.entities().iter().find(|e| e.id == new).unwrap().points().next().unwrap()).distance(p) < 1e-9);
+        assert_eq!(d.entities().iter().find(|e| e.id == nid).unwrap().pts, node_at, "the column's node stayed");
+        for (i, pts) in &cols {
+            assert_eq!(&d.entities()[*i].pts, pts, "a locked column moved");
+        }
     }
 
     #[test]

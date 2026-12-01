@@ -179,6 +179,7 @@ fn bytes(path: &str) -> &'static [u8] {
         "cad/hvac-indoor.svg" => include_bytes!("../icons/cad/hvac-indoor.svg"),
         "cad/hvac-line.svg" => include_bytes!("../icons/cad/hvac-line.svg"),
         "cad/hvac-outdoor.svg" => include_bytes!("../icons/cad/hvac-outdoor.svg"),
+        "cad/inspector.svg" => include_bytes!("../icons/cad/inspector.svg"),
         "cad/isolate.svg" => include_bytes!("../icons/cad/isolate.svg"),
         "cad/locks-grid.svg" => include_bytes!("../icons/cad/locks-grid.svg"),
         "cad/locks-ortho.svg" => include_bytes!("../icons/cad/locks-ortho.svg"),

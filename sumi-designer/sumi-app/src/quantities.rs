@@ -313,9 +313,9 @@ fn class_name(g: &str) -> &'static str {
 }
 
 /// The material an element is made of (`Materials.NameOf`).
-fn material_of(ctx: &Ctx, e: &Entity) -> String {
+fn material_of(e: &Entity) -> String {
     match e.element() {
-        Some(ElementData::Member(d)) => ctx.sections.get(d.section.as_str()).map(|s| s.material.clone()).unwrap_or_default(),
+        Some(ElementData::Member(d)) => d.material,
         Some(ElementData::Slab(d)) => d.material,
         Some(ElementData::Footing(d)) => d.material,
         Some(ElementData::ShearWall(d)) => d.material,
@@ -420,7 +420,7 @@ pub fn build(d: &Doc, level: &str) -> Bill {
         if a[i].free {
             bill.not_discounted += 1;
         }
-        let name = material_of(&ctx, e);
+        let name = material_of(e);
         let mat = p.materials.iter().find(|x| x.name == name);
         let shown = if name.is_empty() { "no material".to_string() } else { name.clone() };
         let solid = match e.element() {

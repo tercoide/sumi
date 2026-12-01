@@ -8,7 +8,6 @@ use sumi_file::data::StairData;
 
 use crate::builder::{darker, Geo};
 
-const BLONDEL: f64 = 0.63;
 const ARC_STEP: f64 = 0.2618;
 
 pub enum Piece {
@@ -39,7 +38,7 @@ pub fn pieces(p: DVec3, d: &StairData) -> Vec<Piece> {
         return vec![];
     }
     let r = d.height / n as f64;
-    let t = BLONDEL - 2.0 * r;
+    let t = crate::holes::stair_tread(d, n);
     let two = matches!(shape(d), "L" | "U") || (shape(d) == "straight" && d.split > 0);
     let n1 = if two { (n / 2).max(1) } else { n };
     let n2 = n - n1;
@@ -183,7 +182,7 @@ pub fn volume(p: DVec3, d: &StairData) -> f64 {
         return 0.0;
     }
     let r = d.height / n as f64;
-    let tread = BLONDEL - 2.0 * r;
+    let tread = crate::holes::stair_tread(d, n);
     let area = |q: &[DVec2]| {
         let m = q.len();
         ((0..m).map(|i| q[i].perp_dot(q[(i + 1) % m])).sum::<f64>() / 2.0).abs()
@@ -206,7 +205,7 @@ pub fn build(g: &mut Geo, p: DVec3, d: &StairData, colour: [f32; 4]) -> bool {
     }
     let (w, waist) = (d.width, d.waist);
     let r = d.height / n as f64;
-    let tread = BLONDEL - 2.0 * r;
+    let tread = crate::holes::stair_tread(d, n);
     let edge = darker(colour);
     for piece in pieces(p, d) {
         match piece {
@@ -256,7 +255,7 @@ pub fn plan_symbol(p: DVec3, d: &StairData) -> PlanSymbol {
         return s;
     }
     let w = d.width;
-    let t = BLONDEL - 2.0 * d.height / n_all as f64;
+    let t = crate::holes::stair_tread(d, n_all);
     let mut walk: Vec<DVec2> = Vec::new();
     let mut prev: Option<(DVec2, DVec2, f64)> = None; // the last flight's top, its direction and landing ahead
     for piece in pieces(p, d) {

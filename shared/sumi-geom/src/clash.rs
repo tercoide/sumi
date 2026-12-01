@@ -118,7 +118,7 @@ pub fn runs(ents: &[Entity]) -> Vec<Run> {
 fn concrete(ctx: &Ctx, e: &Entity) -> bool {
     let is_concrete = |m: &str| ctx.materials.get(m).is_none_or(|m| m.category.eq_ignore_ascii_case("concrete"));
     match e.element() {
-        Some(ElementData::Member(d)) => ctx.sections.get(d.section.as_str()).is_none_or(|s| is_concrete(&s.material)),
+        Some(ElementData::Member(d)) => is_concrete(&d.material),
         Some(ElementData::Slab(d)) => is_concrete(&d.material),
         Some(ElementData::ShearWall(d)) => is_concrete(&d.material),
         Some(ElementData::Footing(d)) => is_concrete(&d.material),

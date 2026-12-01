@@ -261,7 +261,9 @@ minus its height (Level 0 at 0 with 1 m: footings at -1, short columns up to
   give exact coordinates when members must connect.
 - A COLUMN goes from its bottom node to its top node, along the centroid of
   its section: `pts` = the two node points (bottom first). `props`:
-  `section` (a name from the sections table), `rotation` (degrees around its
+  `section` (a name from the sections table: only its shape and sizes),
+  `material` (from the materials table or the library, default H21: steel
+  columns need F24 or another metal), `rotation` (degrees around its
   axis; 0 = the section's x along +Z), `flip`, `releaseI` / `releaseJ`
   (hinges).
   To put a column in an outline drawn in a plan (a closed polyline or four
@@ -277,7 +279,8 @@ minus its height (Level 0 at 0 with 1 m: footings at -1, short columns up to
 - A BEAM goes from its start node to its end node: `pts` = the two node
   points. Put its ends exactly on the column tops so they share the nodes.
   `props`: `section` (its `h` is the depth of the beam; the default beam
-  section is V20x50), `rotation`, `flip`, `releaseI` / `releaseJ`, `hang`
+  section is V20x50), `material` (default H21), `rotation`, `flip`,
+  `releaseI` / `releaseJ`, `hang`
   (default true: drawn hanging below its axis, its top at the nodes; the axis
   used by the calculation stays at the nodes).
 - A SLAB is a plate on four corner nodes: `pts` = the four corners, in order
@@ -309,8 +312,14 @@ minus its height (Level 0 at 0 with 1 m: footings at -1, short columns up to
 - Supports are restraints of nodes. In a script you do not know the new
   node ids: use `at` (the node points) or `level` (all the nodes of a level).
 - Sections and materials are tables: create sections with set_section before
-  using their names. `current` makes a section the one of new columns,
-  `current_beam` the one of new beams.
+  using their names. A section is only geometry (shape and sizes): the
+  material is each column's and beam's own, and the calculation takes the
+  section's area and inertias with that material's E, G and density
+  (structure_info gives each member's `physics`: EA, EI, GJ, weight kN/m).
+  One section serves concrete and steel members alike. `current` makes a
+  section the one of new columns, `current_beam` the one of new beams;
+  set_material's `current_column` / `current_beam` do the same for their
+  material.
 - Materials are real ones (concrete, brick, wood, steel, plaster,
   insulation...): density, thermal conductivity, specific heat, a texture
   and, for the calculation, E, G and strength. A library name (H21, H30, F24,
@@ -318,8 +327,8 @@ minus its height (Level 0 at 0 with 1 m: footings at -1, short columns up to
   brought into the design. Other names need set_material with `create`.
   2D entities have no material; a PARALLELEPIPED or a CILINDER can
   have one, and a MESH only when closed (their `material` property,
-  with set_properties or in `props`); columns and beams take their
-  section's.
+  with set_properties or in `props`); columns and beams have their own
+  (`material`), slabs and footings too.
 
 Four columns of 3 m on a 5 x 4 m grid, fixed at the base:
 
@@ -377,7 +386,8 @@ own; it can't be undone:
 A level above and a steel section:
 
     {"tool": "set_level", "input": {"name": "Level 10", "create": true, "elevation": 30, "height": 3}}
-    {"tool": "set_section", "input": {"name": "HEB200", "create": true, "shape": "I", "b": 0.2, "h": 0.2, "tw": 0.009, "tf": 0.015, "material": "F24"}}
+    {"tool": "set_section", "input": {"name": "HEB200", "create": true, "shape": "I", "b": 0.2, "h": 0.2, "tw": 0.009, "tf": 0.015}}
+    {"tool": "set_material", "input": {"name": "F24", "current_column": true}}
 
 ### set_core_type, set_opening_type, place_opening
 
@@ -580,7 +590,7 @@ main board": the room's power boxes from `electrical_info` (or `special_view`'s
 
 A beam grillage on four corners: `pts`, any four points x,y,z at one height
 (a NODE is made at each corner that has none, in the same step), or `ids`, four
-columns (default the selected ones). Ribs as `BEAM`s with a rectangular section `N<b>x<h> <material>`
+columns (default the selected ones). Ribs as `BEAM`s with a rectangular section `N<b>x<h>` and the `material`
 (created if missing; `height` is the whole depth, layer included) hanging from
 the corners' level, and the compression layer as a `SLAB` on the corners whose
 calculation grid falls on the ribs. `type` one (ribs along `direction` x or z),

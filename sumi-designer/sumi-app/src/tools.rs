@@ -392,8 +392,15 @@ pub fn translate(d: &mut Doc, hist: &mut History, which: &[usize], delta: DVec3)
         .flatten()
         .filter(|s| !s.is_empty())
         .collect();
+    // ...or one of them is locked: it keeps its node and the moved member leaves it (the sync gives it a new one)
+    let locked = crate::parts::locked_entities(d);
+    let held: std::collections::HashSet<String> = locked
+        .iter()
+        .filter_map(|&i| d.entities().get(i))
+        .flat_map(|e| crate::structure::node_ids(e))
+        .collect();
     for (i, e) in d.entities().iter().enumerate() {
-        if e.entity == "NODE" && ids.contains(&e.id) && !set.contains(&i) {
+        if e.entity == "NODE" && ids.contains(&e.id) && !held.contains(&e.id) && !set.contains(&i) {
             set.push(i);
         }
     }
@@ -546,10 +553,12 @@ pub fn column(d: &mut Doc, level: usize, p: DVec3) -> Vec<Entity> {
     let ni = node_at(d, &mut new, pa, &below);
     let nj = node_at(d, &mut new, pb, &lname);
     let section = non_empty(&d.project.current.section, "R30x30");
+    let material = non_empty(&d.project.current.column_material, "H21");
     let id = d.new_id();
     let mut e = base_entity("COLUMN", "Structure/Columns", id, &[pa, pb]);
     e.set_element(&ElementData::Member(MemberData {
         section,
+        material,
         node_i: ni,
         node_j: nj,
         hang: 0,
@@ -567,10 +576,12 @@ pub fn beam(d: &mut Doc, level: usize, a: DVec3, b: DVec3) -> Vec<Entity> {
     let ni = node_at(d, &mut new, pa, &lname);
     let nj = node_at(d, &mut new, pb, &lname);
     let section = non_empty(&d.project.current.beam_section, "V20x50");
+    let material = non_empty(&d.project.current.beam_material, "H21");
     let id = d.new_id();
     let mut e = base_entity("BEAM", "Structure/Beams", id, &[pa, pb]);
     e.set_element(&ElementData::Member(MemberData {
         section,
+        material,
         node_i: ni,
         node_j: nj,
         hang: 1,

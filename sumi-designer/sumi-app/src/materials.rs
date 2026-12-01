@@ -519,7 +519,7 @@ impl App {
                         for (i, l) in x.layers.iter().enumerate() {
                             ui.horizontal(|ui| {
                                 ui.label(format!("{}. {l}", i + 1));
-                                if ui.add(egui::Button::image(egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0))).frame(false)).clicked() {
+                                if ui.add(egui::Button::image(egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0))).frame(true).frame_when_inactive(false)).clicked() {
                                     remove = Some(i);
                                 }
                                 if i > 0 && ui.small_button(t("In")).clicked() {
@@ -561,14 +561,13 @@ impl App {
     }
 }
 
-/// How many elements and tables use it (a material: elements, sections, coats, wall types; a coat: finishes; a
+/// How many elements and tables use it (a material: elements (columns and beams too), coats, wall types; a coat: finishes; a
 /// finish: wall and floor types).
 fn uses(d: &crate::doc::Doc, g: u8, name: &str) -> usize {
     use sumi_file::ElementData as D;
     let p = &d.project;
     match g {
         0 => {
-            let sections: Vec<&str> = p.sections.iter().filter(|x| x.material == name).map(|x| x.name.as_str()).collect();
             let els = d
                 .entities()
                 .iter()
@@ -579,11 +578,11 @@ fn uses(d: &crate::doc::Doc, g: u8, name: &str) -> usize {
                     Some(D::StripFooting(x)) => x.material == name,
                     Some(D::Stair(x)) => x.material == name,
                     Some(D::Lift(x)) => x.material == name,
-                    Some(D::Member(x)) => sections.contains(&x.section.as_str()),
+                    Some(D::Member(x)) => x.material == name,
                     _ => false,
                 })
                 .count();
-            els + sections.len() + p.coats.iter().filter(|c| s(c, "Material") == name).count() + p.wall_types.iter().filter(|w| w.material == name).count()
+            els + p.coats.iter().filter(|c| s(c, "Material") == name).count() + p.wall_types.iter().filter(|w| w.material == name).count()
         }
         1 => p.finishes.iter().filter(|x| x.layers.iter().any(|l| l == name)).count(),
         _ => {
@@ -593,14 +592,13 @@ fn uses(d: &crate::doc::Doc, g: u8, name: &str) -> usize {
     }
 }
 
-/// What `fMaterials` says of who uses it (`Structure.Users`: the elements naming it, apart from the sections; a
+/// What `fMaterials` says of who uses it (`Structure.Users`: the elements naming it; a
 /// coat's finishes; a finish's types).
 fn users_text(d: &crate::doc::Doc, g: u8, name: &str) -> String {
     use sumi_file::ElementData as D;
     let p = &d.project;
     match g {
         0 => {
-            let sections = p.sections.iter().filter(|x| x.material == name).count();
             let els = d
                 .entities()
                 .iter()
@@ -611,10 +609,11 @@ fn users_text(d: &crate::doc::Doc, g: u8, name: &str) -> String {
                     Some(D::StripFooting(x)) => x.material == name,
                     Some(D::Stair(x)) => x.material == name,
                     Some(D::Lift(x)) => x.material == name,
+                    Some(D::Member(x)) => x.material == name,
                     _ => false,
                 })
                 .count();
-            tf("Used by {0} elements and {1} sections", &[&els, &sections])
+            tf("Used by {0} elements", &[&els])
         }
         1 => {
             let f: Vec<&str> = p.finishes.iter().filter(|x| x.layers.iter().any(|l| l == name)).map(|x| x.name.as_str()).collect();

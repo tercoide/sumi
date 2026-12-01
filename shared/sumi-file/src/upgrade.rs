@@ -4,7 +4,7 @@
 //! 14 (render materials -> textures), 15 (material names; the library fill-in is the caller's, see
 //! [`upgrade_materials`]), 18 (scene ground off), and the old `"p"` points.
 //! On the typed project after it ([`upgrade_classes`]): 10's `StructMember.UpgradeAxes` and 33's
-//! `Floors.UpgradeHeights`. Left to the classes when the file is read: 8's `DeExtrude` (the `_deextrude` mark stays
+//! `Floors.UpgradeHeights`, and 49's `UpgradeMemberMaterials`. Left to the classes when the file is read: 8's `DeExtrude` (the `_deextrude` mark stays
 //! in the entity and Gambas applies it at any version), 46's parts (read from the layers, `designer.LoadParts`,
 //! as `parts::Visibility` does) and 48's `FromParams` (`Entity::element`, written as `"data"` on save).
 
@@ -193,8 +193,13 @@ fn entities_mut(c: &mut Map<String, Value>) -> impl Iterator<Item = &mut Map<Str
 /// * 10 (`StructMember.UpgradeAxes`): a COLUMN marked `_oldaxes` gets its rotation in Estru3D's axes, and its
 ///   section flipped unless the shape is symmetric;
 /// * 33 (`Floors.UpgradeHeights`, `ClearLostLevels`): a level's height goes down to the level below, the
-///   foundation levels go (the lowest level reaching the deepest of them) and their nodes are left without level.
+///   foundation levels go (the lowest level reaching the deepest of them) and their nodes are left without level;
+/// * 49 (`JsonFile.UpgradeMemberMaterials`): a section is only geometry, so each COLUMN and BEAM without its own
+///   material takes the one its section had, new members the current sections' one, and the sections lose it.
 pub fn upgrade_classes(p: &mut Project, version: i64) {
+    if version < 49 {
+        upgrade_member_materials(p);
+    }
     if version < 10 {
         let shapes: std::collections::HashMap<String, String> =
             p.sections.iter().map(|s| (s.name.clone(), s.shape.clone())).collect();
@@ -260,6 +265,39 @@ fn old_axes(a: [f64; 3], b: [f64; 3], rotation: f64, shape: Option<&String>) -> 
     let rot = (-dot(sx, y0)).atan2(dot(sx, z0)).to_degrees();
     let symmetric = shape.is_some_and(|s| ["rect", "circle", "I", "T", "RHS", "CHS"].contains(&s.as_str()));
     Some((rot, symmetric))
+}
+
+fn upgrade_member_materials(p: &mut Project) {
+    let mats: std::collections::HashMap<String, String> = p
+        .sections
+        .iter_mut()
+        .filter_map(|s| match s.extra.remove("Material") {
+            Some(Value::String(m)) if !m.is_empty() => Some((s.name.clone(), m)),
+            _ => None,
+        })
+        .collect();
+    for m in &mut p.models {
+        for e in &mut m.entities {
+            if e.entity != "COLUMN" && e.entity != "BEAM" {
+                continue;
+            }
+            let Some(ElementData::Member(mut d)) = e.element() else { continue };
+            if !d.material.is_empty() {
+                continue;
+            }
+            if let Some(mat) = mats.get(&d.section) {
+                d.material = mat.clone();
+                e.set_element(&ElementData::Member(d));
+            }
+        }
+    }
+    let known = |n: &str| p.materials.iter().any(|m| m.name == n);
+    if let Some(m) = mats.get(&p.current.section).filter(|m| known(m)) {
+        p.current.column_material = m.clone();
+    }
+    if let Some(m) = mats.get(&p.current.beam_section).filter(|m| known(m)) {
+        p.current.beam_material = m.clone();
+    }
 }
 
 fn upgrade_heights(p: &mut Project) {

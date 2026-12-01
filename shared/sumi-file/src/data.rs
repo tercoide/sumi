@@ -185,9 +185,10 @@ entity_data! {
 }
 
 entity_data! {
-    /// COLUMN and BEAM (`MemberData`)
+    /// COLUMN and BEAM (`MemberData`); `Material` is its own (version 49: a section is only geometry)
     MemberData {
         section: String = String::new(), "Section", s 0;
+        material: String = String::new(), "Material";
         node_i: String = String::new(), "NodeI", s 1;
         node_j: String = String::new(), "NodeJ", s 2;
         rotation: f64 = 0.0, "Rotation", f 0;
@@ -419,6 +420,9 @@ entity_data! {
         risers: i64 = 0, "Risers", i 0;
         split: i64 = 0, "Split", i 1;
         count: i64 = 0, "Count", i 2;
+        // the user's own riser and tread, not Gambas' (0 = from the levels and Blondel's 2R + T = 0.63)
+        riser_set: f64 = 0.0, "RiserSet";
+        tread_set: f64 = 0.0, "TreadSet";
     }
 }
 

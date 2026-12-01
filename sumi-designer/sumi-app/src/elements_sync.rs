@@ -15,7 +15,8 @@ use crate::doc::Doc;
 
 const MAX_RISER: f64 = 0.18;
 const MIN_TREAD: f64 = 0.26;
-const BLONDEL: f64 = 0.63;
+const BLONDEL_MIN: f64 = 0.60;
+const BLONDEL_MAX: f64 = 0.66;
 const MIN_WIDTH: f64 = 1.0;
 const MAX_FLIGHT: usize = 18;
 const MIN_HEADROOM: f64 = 2.0;
@@ -244,7 +245,7 @@ fn two_flights(d: &StairData) -> bool {
 fn surface_at(p0: DVec3, d: &StairData, x: f64, z: f64) -> Option<f64> {
     let n = sumi_geom::holes::stair_count(d).max(1);
     let r = d.height / n as f64;
-    let t = BLONDEL - 2.0 * r;
+    let t = sumi_geom::holes::stair_tread(d, n);
     let mut v = None;
     for pc in sumi_geom::stairs::pieces(p0, d) {
         match pc {
@@ -292,15 +293,22 @@ fn update_stair(p: &Project, ents: &[Entity], e: &mut Entity) -> bool {
     if let Some(b) = bottom {
         q[0].y = lv[b].1;
     }
-    if let Some(t) = top {
-        s.height = lv[t].1 - q[0].y;
+    // the level above it, when it gets there
+    let reach = top.map(|t| lv[t].1 - q[0].y);
+    if let Some(h) = reach {
+        s.height = h;
     }
-    // Derive
-    let n = sumi_geom::holes::stair_count(&s);
+    // Derive. A riser of its own sets its height: as many risers as fit up to the level (or its own number of
+    // them), which may stop short of the level (a mezzanine, a landing, a raised floor)
+    let mut n = sumi_geom::holes::stair_count(&s);
+    if s.riser_set > 0.0 && (s.height > 0.0 || s.risers > 0) {
+        s.height = n as f64 * s.riser_set;
+        n = sumi_geom::holes::stair_count(&s);
+    }
     let r = if n > 0 { s.height / n as f64 } else { 0.0 };
     s.count = n as i64;
     s.riser = r;
-    s.tread = BLONDEL - 2.0 * r;
+    s.tread = sumi_geom::holes::stair_tread(&s, n);
     s.blondel = 2.0 * r + s.tread;
     s.sweep = if shape(&s) == "spiral" && s.radius + s.width / 2.0 > 0.0 { ((n as f64 - 1.0) * s.tread / (s.radius + s.width / 2.0)).to_degrees() } else { 0.0 };
     // the rules
@@ -316,6 +324,13 @@ fn update_stair(p: &Project, ents: &[Entity], e: &mut Entity) -> bool {
         }
         if s.tread < MIN_TREAD - 1e-6 {
             a.push(format!("treads of {:.3} m, under {MIN_TREAD}", s.tread));
+        }
+        // with its own riser or tread, Blondel's rule is no longer kept by construction
+        if (s.riser_set > 0.0 || s.tread_set > 0.0) && !(BLONDEL_MIN - 1e-6..=BLONDEL_MAX + 1e-6).contains(&s.blondel) {
+            a.push(format!("2 risers + tread = {:.3} m, outside {BLONDEL_MIN} to {BLONDEL_MAX}", s.blondel));
+        }
+        if let Some(h) = reach.filter(|&h| s.height > h + 0.005) {
+            a.push(format!("it climbs {:.3} m, past the level above ({h:.3} m)", s.height));
         }
         if two_flights(&s) && n1 != n2 {
             a.push(format!("flights of {n1} and {n2} risers: they must be equal (an even number of risers)"));
@@ -658,6 +673,51 @@ mod tests {
             }
             assert!(bad.is_empty(), "{}: {} differ\n{}", f.display(), bad.len(), bad.iter().take(4).cloned().collect::<Vec<_>>().join("\n"));
         }
+    }
+
+    /// A stair between levels 0 and 3 m, with or without a riser and tread of its own
+    fn stair_after(set: impl Fn(&mut StairData)) -> StairData {
+        let mut p = Project::default();
+        for (n, y) in [("Level 0", 0.0), ("Level 1", 3.0)] {
+            p.levels.push(sumi_file::model::Level { name: n.into(), elevation: y, height: 3.0, ..Default::default() });
+        }
+        let mut s = StairData::default();
+        set(&mut s);
+        let mut e = Entity { entity: "STAIR".into(), id: "1".into(), pts: vec![0.0, 0.0, 0.0], ..Default::default() };
+        e.set_element(&ElementData::Stair(s));
+        update_stair(&p, &[], &mut e);
+        match e.element() {
+            Some(ElementData::Stair(s)) => s,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn a_stair_reaches_its_level_unless_its_riser_is_its_own() {
+        // worked out: to the level, Blondel's tread
+        let s = stair_after(|_| {});
+        assert!((s.height - 3.0).abs() < 1e-9 && s.count == 17);
+        assert!((s.riser - 3.0 / 17.0).abs() < 1e-9 && (s.tread - (0.63 - 6.0 / 17.0)).abs() < 1e-9);
+        // its own riser: as many as fit up to the level
+        let s = stair_after(|s| s.riser_set = 0.16);
+        assert_eq!(s.count, 19);
+        assert!((s.height - 19.0 * 0.16).abs() < 1e-9 && (s.riser - 0.16).abs() < 1e-9);
+        assert!((s.tread - 0.31).abs() < 1e-9);
+        // its own riser and number of them: short of the level, and its own tread; 2R + T outside 0.60-0.66
+        let s = stair_after(|s| {
+            s.riser_set = 0.17;
+            s.risers = 8;
+            s.tread_set = 0.25;
+        });
+        assert!((s.height - 1.36).abs() < 1e-9 && (s.tread - 0.25).abs() < 1e-9);
+        assert!(s.problem.contains("2 risers + tread") && s.problem.contains("treads of"), "{}", s.problem);
+        assert!(!s.problem.contains("past the level"), "{}", s.problem);
+        // more risers than the storey holds: past the level above
+        let s = stair_after(|s| {
+            s.riser_set = 0.18;
+            s.risers = 18;
+        });
+        assert!(s.problem.contains("past the level above"), "{}", s.problem);
     }
 
     /// A lift added to the base project builds the core Gambas builds (its walls and footings, by id, points and data)

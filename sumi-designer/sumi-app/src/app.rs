@@ -137,6 +137,8 @@ pub struct App {
     edit: Option<(usize, Vec<(String, char, String)>)>,
     /// Several selected: their common named properties (selection, [(name, value, as it was)])
     multi: Option<(Vec<usize>, Vec<(String, String, String)>)>,
+    /// The quick form adding a rectangular section for the selected beams or columns
+    quick_section: Option<crate::prop_widgets::QuickSection>,
     mode: Mode,
     settings: Settings,
     /// The saved interface size was applied
@@ -213,6 +215,7 @@ impl App {
     #[cfg(test)]
     pub(crate) fn test_with(d: crate::doc::Doc) -> Self {
         let mut a = Self::with_renderer(None);
+        a.vis = Visibility::from_doc(&d);
         a.doc = Some(d);
         a
     }
@@ -289,6 +292,7 @@ impl App {
             shown_count: 0,
             needs_fit: false,
             edit: None,
+            quick_section: None,
             multi: None,
             mode: Mode::Textured,
             settings: Settings::load(),
@@ -1237,11 +1241,15 @@ impl App {
                 let names: Vec<String> =
                     d.project.sections.iter().map(|s| s.name.clone()).collect();
                 combo(ui, t("Section"), &mut cur.section, &names);
+                let mats: Vec<String> = d.project.materials.iter().filter(|m| m.e > 0.0).map(|m| m.name.clone()).collect();
+                combo(ui, t("Material"), &mut cur.column_material, &mats);
             }
             Tool::Beam => {
                 let names: Vec<String> =
                     d.project.sections.iter().map(|s| s.name.clone()).collect();
                 combo(ui, t("Beam section"), &mut cur.beam_section, &names);
+                let mats: Vec<String> = d.project.materials.iter().filter(|m| m.e > 0.0).map(|m| m.name.clone()).collect();
+                combo(ui, t("Material"), &mut cur.beam_material, &mats);
             }
             Tool::Slab => {
                 let names: Vec<String> =
@@ -1318,15 +1326,48 @@ impl App {
         }
         ui.separator();
         let mut apply = false;
+        let gender = sel.first().and_then(|&i| d.entities().get(i)).map(|e| e.entity.clone()).unwrap_or_default();
+        let mut new_section = false;
         egui::Grid::new("multi-editor").num_columns(2).striped(true).show(ui, |ui| {
             for (n, v, _) in rows.iter_mut() {
-                ui.label(n.as_str());
-                if ui.add(egui::TextEdit::singleline(v).desired_width(150.0)).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    apply = true;
+                ui.label(crate::props::label(&gender, n));
+                let w = crate::prop_widgets::widget_for_prop(d, &gender, n);
+                match crate::prop_widgets::edit(ui, ("multi", n.as_str()), &w, v) {
+                    Some(p) => {
+                        apply |= p.changed;
+                        new_section |= p.new_section;
+                    }
+                    None => {
+                        if ui.add(egui::TextEdit::singleline(v).desired_width(150.0)).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            apply = true;
+                        }
+                    }
                 }
                 ui.end_row();
             }
         });
+        if new_section {
+            let cur = rows.iter().find(|r| r.0 == "section").map(|r| r.1.clone()).unwrap_or_default();
+            self.quick_section = Some(crate::prop_widgets::QuickSection::for_member(d, &gender, &cur));
+        }
+        if let Some(q) = &mut self.quick_section {
+            match q.ui(ui, d) {
+                Some(true) => {
+                    let q = self.quick_section.take().unwrap();
+                    let name = q.add(self.doc.as_mut().unwrap());
+                    if let Some((_, rows)) = &mut self.multi {
+                        if let Some(r) = rows.iter_mut().find(|r| r.0 == "section") {
+                            r.1 = name;
+                        }
+                    }
+                    apply = true;
+                }
+                Some(false) => self.quick_section = None,
+                None => {}
+            }
+        }
+        let Some(d) = &self.doc else { return };
+        let Some((_, rows)) = &self.multi else { return };
         if ui.button(t("Apply")).clicked() {
             apply = true;
         }
@@ -1364,23 +1405,57 @@ impl App {
                     (
                         k.to_string(),
                         *c,
-                        json.get(*k).map(show_full).unwrap_or_default(),
+                        // a float to 6 decimals: 0.19, not 0.18999999999999997
+                        json.get(*k)
+                            .map(|v| match v.as_f64().filter(|_| v.is_f64()) {
+                                Some(f) => format!("{}", (f * 1e6).round() / 1e6 + 0.0),
+                                None => show_full(v),
+                            })
+                            .unwrap_or_default(),
                     )
                 })
                 .collect();
             self.edit = Some((i, fields));
         }
+        // what the program works out is shown, not edited (its sync would undo it), but for the values that can
+        // also be the user's own (a stair's riser and tread)
+        let gender = e.entity.clone();
+        let derived = crate::props::derived_fields(&gender);
         let Some((_, fields)) = &mut self.edit else {
             return;
         };
         ui.separator();
         let mut apply = false;
+        let mut new_section = false;
         egui::Grid::new("data-editor")
             .num_columns(2)
             .striped(true)
             .show(ui, |ui| {
                 for (k, kind, v) in fields.iter_mut() {
-                    ui.label(k.as_str());
+                    let own = crate::props::own_input(&gender, k).is_some();
+                    let label = ui.label(t(k));
+                    if own {
+                        label.on_hover_text(t("Worked out by the program; type a value to fix it, 0 to work it out again"));
+                    } else if derived.contains(&k.as_str()) {
+                        label.on_hover_text(t("Worked out by the program"));
+                        // as wide as the boxes, wrapped: a long problem would widen the panel for good
+                        ui.scope(|ui| {
+                            ui.set_max_width(150.0);
+                            // a float as 0.7, not -0.7000000000000002
+                            let shown = v.trim().parse::<f64>().map(|f| format!("{}", (f * 1e4).round() / 1e4 + 0.0)).unwrap_or_else(|_| v.clone());
+                            ui.add(egui::Label::new(egui::RichText::new(shown).weak()).wrap());
+                        });
+                        ui.end_row();
+                        continue;
+                    }
+                    // a name from the project's tables from a list, yes / no as a checkbox; chosen, it is applied
+                    let w = crate::prop_widgets::widget_for(d, &gender, k);
+                    if let Some(p) = crate::prop_widgets::edit(ui, ("data", k.as_str()), &w, v) {
+                        apply |= p.changed;
+                        new_section |= p.new_section;
+                        ui.end_row();
+                        continue;
+                    }
                     let ok = *kind == 's' || v.trim().parse::<f64>().is_ok();
                     let r = ui.add(
                         egui::TextEdit::singleline(v)
@@ -1393,12 +1468,33 @@ impl App {
                     ui.end_row();
                 }
             });
+        if new_section {
+            let cur = fields.iter().find(|f| f.0 == "Section").map(|f| f.2.clone()).unwrap_or_default();
+            self.quick_section = Some(crate::prop_widgets::QuickSection::for_member(d, &gender, &cur));
+        }
+        if let Some(q) = &mut self.quick_section {
+            match q.ui(ui, d) {
+                Some(true) => {
+                    let q = self.quick_section.take().unwrap();
+                    let name = q.add(self.doc.as_mut().unwrap());
+                    if let Some((_, fields)) = &mut self.edit {
+                        if let Some(f) = fields.iter_mut().find(|f| f.0 == "Section") {
+                            f.2 = name;
+                        }
+                    }
+                    apply = true;
+                }
+                Some(false) => self.quick_section = None,
+                None => {}
+            }
+        }
         ui.horizontal(|ui| {
             if ui.button(t("Apply")).clicked() {
                 apply = true;
             }
             if ui.button(t("Cancel")).clicked() {
                 self.edit = None;
+                self.quick_section = None;
             }
         });
         if apply {
@@ -1415,6 +1511,7 @@ impl App {
             return;
         };
         let mut map = old.element().map(|x| x.to_json()).unwrap_or_default();
+        let derived = crate::props::derived_fields(&old.entity);
         for (k, kind, v) in fields {
             let value = match kind {
                 's' => serde_json::Value::String(v),
@@ -1423,7 +1520,19 @@ impl App {
                     Err(_) => continue,
                 },
             };
-            map.insert(k, value);
+            match crate::props::own_input(&old.entity, &k) {
+                // a derived value typed over becomes the user's own: kept in its own field, the shown one follows
+                Some(own) => {
+                    let was = map.get(&k).and_then(|x| x.as_f64());
+                    if value.as_f64().is_some_and(|f| was.is_none_or(|w| (f - w).abs() > 1e-6)) {
+                        map.insert(own.to_string(), value);
+                    }
+                }
+                None if derived.contains(&k.as_str()) => {}
+                None => {
+                    map.insert(k, value);
+                }
+            }
         }
         let Some(data) = sumi_file::ElementData::from_json(&old.entity, &map) else {
             return;
@@ -1661,7 +1770,7 @@ impl App {
                 Uniforms::new(vp, light, c, plan, SELECT_TINT, 1.0).with_textures(tx).with_eye(eye_f, headlight, haze),
                 Uniforms::new(vp, light, c, plan, HOVER_TINT, 1.0).with_textures(tx).with_eye(eye_f, headlight, haze),
                 // the see-through rest: pale faces, edges half faded
-                Uniforms::new(vp, light, c, plan, [0.55, 0.6, 0.68, 0.4], 0.055).with_eye(eye_f, headlight, haze),
+                Uniforms::new(vp, light, c, plan, [0.55, 0.6, 0.68, 0.4], self.settings.ghost_opacity()).with_eye(eye_f, headlight, haze),
             ];
             // ambient occlusion: 3D, lit modes; inside a small radius, from afar one that grows with distance
             let mut ao_params = crate::render::AoParams::default();
@@ -1874,9 +1983,27 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Whether an entity's part is locked on its storey: it can't be picked, moved or edited
+    pub(crate) fn entity_locked(&self, i: usize) -> bool {
+        let Some(d) = &self.doc else { return false };
+        match d.by_entity.get(i).copied().flatten() {
+            Some(k) => !self.vis.pickable(&d.items[k].layer, d.items[k].level),
+            None => d.entities().get(i).is_some_and(|e| !self.vis.pickable(&e.layer, None)),
+        }
+    }
+
+    /// What is locked leaves the selection, however it got there (a click, a table, the issues, a command)
+    pub(crate) fn drop_locked_selection(&mut self) {
+        if self.selection.iter().any(|&i| self.entity_locked(i)) {
+            self.selection = self.selection.iter().copied().filter(|&i| !self.entity_locked(i)).collect();
+            self.selection_dirty = true;
+        }
+    }
+
     fn frame(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let _frame_t = Profile::new("frame");
         let ctx = ui.ctx().clone();
+        self.drop_locked_selection();
         if ctx.input(|i| i.viewport().close_requested())
             && !self.allow_close
             && self.doc.as_ref().is_some_and(|d| d.dirty)
@@ -2207,7 +2334,7 @@ fn entity_grid(ui: &mut egui::Ui, d: &Doc, e: &sumi_file::Entity, max: usize) {
                     .filter(|(k, _)| {
                         !matches!(
                             k.as_str(),
-                            "Sign" | "Under" | "Over" | "Start" | "EndAt" | "Ducts" | "Cuts"
+                            "Sign" | "Under" | "Over" | "Start" | "EndAt" | "Ducts" | "Cuts" | "RiserSet" | "TreadSet"
                         )
                     })
                     .map(|(k, v)| (k, show(&v)))
@@ -2249,7 +2376,7 @@ fn entity_grid(ui: &mut egui::Ui, d: &Doc, e: &sumi_file::Entity, max: usize) {
 }
 
 /// The sync's bookkeeping: not the user's to edit.
-const HIDDEN_FIELDS: [&str; 7] = ["Sign", "Under", "Over", "Start", "EndAt", "Ducts", "Cuts"];
+const HIDDEN_FIELDS: [&str; 9] = ["Sign", "Under", "Over", "Start", "EndAt", "Ducts", "Cuts", "RiserSet", "TreadSet"];
 
 pub(super) fn show_full(v: &serde_json::Value) -> String {
     match v {
@@ -2276,6 +2403,10 @@ fn show(v: &serde_json::Value) -> String {
 
 /// What the program remembers between sessions (`settings.json` in [`config_dir`]; the Gambas program keeps its
 /// own `config.json` there, which this one doesn't touch).
+/// The see-through rest of a special view: its opacity by default, and how far it goes
+pub(crate) const GHOST_OPACITY: f32 = 0.055;
+pub(crate) const GHOST_RANGE: (f32, f32) = (0.005, 0.3);
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Settings {
     #[serde(default)]
@@ -2299,6 +2430,9 @@ struct Settings {
     /// The hover inspector on
     #[serde(default)]
     pub(crate) inspector: Option<bool>,
+    /// How opaque the rest is in a special view with ghost (0.005 to 0.3)
+    #[serde(default)]
+    pub(crate) ghost_opacity: Option<f32>,
     /// The desktop theme's icons for the common buttons
     #[serde(default)]
     pub(crate) system_icons: Option<bool>,
@@ -2308,6 +2442,10 @@ struct Settings {
 pub const UI_SCALE: f32 = 1.2;
 
 impl Settings {
+    pub(crate) fn ghost_opacity(&self) -> f32 {
+        self.ghost_opacity.unwrap_or(GHOST_OPACITY).clamp(GHOST_RANGE.0, GHOST_RANGE.1)
+    }
+
     pub(crate) fn ui_scale(&self) -> f32 {
         self.ui_scale.filter(|z| (0.5..=3.0).contains(z)).unwrap_or(UI_SCALE)
     }

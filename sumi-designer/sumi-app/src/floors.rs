@@ -151,6 +151,8 @@ pub fn reconcile_pub(d: &mut Doc) {
 /// After a change: the tables, the plans, the drawing
 fn done(d: &mut Doc) {
     reconcile(d);
+    // the levels move what is locked too: its nodes don't go back
+    crate::structure::release_locks_once(d);
     d.dirty = true;
     d.refresh_levels();
     d.rebuild_all();

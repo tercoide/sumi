@@ -24,7 +24,7 @@ pub const FILE_FORMAT: &str = "designer-e";
 /// `JsonFile.SumiFormat`: a sumi-e project opens too.
 pub const SUMI_FORMAT: &str = "sumi-e";
 /// `JsonFile.FileVersion`: the newest version this port understands.
-pub const FILE_VERSION: i64 = 48;
+pub const FILE_VERSION: i64 = 49;
 
 pub const FILE_EXTENSION: &str = "designer-proj";
 pub const ZIP_EXTENSION: &str = "designer-projz";

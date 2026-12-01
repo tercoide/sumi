@@ -20,6 +20,7 @@ mod glb;
 mod checks;
 mod loads;
 mod props;
+mod prop_widgets;
 mod props_table;
 mod ai_tools;
 mod tools;

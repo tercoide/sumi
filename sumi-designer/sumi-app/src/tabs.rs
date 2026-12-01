@@ -16,6 +16,21 @@ pub struct Table {
     rows: Vec<(Option<usize>, Vec<String>)>,
 }
 
+/// A text box over a value kept elsewhere (a section's name, a room's apartment): what is typed stays in egui's
+/// memory while it has the focus, and comes back changed when it loses it (Enter, Tab or a click away); Escape
+/// drops it. A box over a copy made each frame loses each key typed.
+pub(crate) fn commit_edit(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, value: &str, width: f32) -> Option<String> {
+    let id = ui.make_persistent_id(id);
+    let mut buf = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| value.to_string());
+    let r = ui.add_sized([width, ui.spacing().interact_size.y], egui::TextEdit::singleline(&mut buf).id(id.with("box")));
+    if r.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, buf));
+        return None;
+    }
+    ui.data_mut(|d| d.remove::<String>(id));
+    (r.lost_focus() && buf != value && !ui.input(|i| i.key_pressed(egui::Key::Escape))).then_some(buf)
+}
+
 fn or<'a>(a: &'a str, b: &'a str) -> &'a str {
     if a.is_empty() { b } else { a }
 }
@@ -608,12 +623,14 @@ pub fn section_props(ctx: &sumi_geom::Ctx, s: &sumi_file::model::Section) -> (f6
 const SHAPES: [&str; 9] = ["rect", "circle", "I", "T", "L", "C", "RHS", "CHS", "poly"];
 
 impl App {
-    /// The Sections tab (`fSections`): the current ones for new columns and beams, the table (a cell edits it),
-    /// Add section, Delete (refused while used).
+    /// The Sections tab (`fSections`): the current section and material for new columns and beams, the table (a
+    /// cell edits it; a section is only geometry, each member has its own material), Add section, Delete (refused
+    /// while used).
     pub(super) fn sections_tab(&mut self, ui: &mut egui::Ui) {
         let Some(d) = &mut self.doc else { return };
         let names: Vec<String> = d.project.sections.iter().map(|s| s.name.clone()).collect();
-        let mats: Vec<String> = d.project.materials.iter().map(|m| m.name.clone()).collect();
+        // the structural ones, for new members
+        let mats: Vec<String> = d.project.materials.iter().filter(|m| m.e > 0.0).map(|m| m.name.clone()).collect();
         let mut changed = false;
         ui.horizontal(|ui| {
             let cur = &mut d.project.current;
@@ -627,7 +644,22 @@ impl App {
                 ui.add_space(12.0);
             }
         });
-        ui.label(t("Click a cell to change it. Sizes in meters."));
+        ui.horizontal(|ui| {
+            let cur = &mut d.project.current;
+            for (v, id, tip) in [
+                (&mut cur.column_material, "scm", "Material of the new columns: a section is only its shape and sizes"),
+                (&mut cur.beam_material, "sbm", "Material of the new beams: a section is only its shape and sizes"),
+            ] {
+                ui.label(t("Their material"));
+                egui::ComboBox::from_id_salt(id).selected_text(v.clone()).width(160.0).show_ui(ui, |ui| {
+                    for n in &mats {
+                        changed |= ui.selectable_value(v, n.clone(), n).changed();
+                    }
+                }).response.on_hover_text(t(tip));
+                ui.add_space(12.0);
+            }
+        });
+        ui.label(t("Click a cell to change it. Sizes in meters. A section is only geometry: each column and beam has its own material."));
         let props: Vec<(f64, f64, f64, f64)> = {
             let ctx = sumi_geom::Ctx::new(&d.project);
             d.project.sections.iter().map(|s| section_props(&ctx, s)).collect()
@@ -635,14 +667,13 @@ impl App {
         let mut delete = None;
         let mut renamed: Option<(String, String)> = None;
         egui::ScrollArea::vertical().max_height(ui.available_height() - 40.0).show(ui, |ui| {
-            egui::Grid::new("sections").striped(true).num_columns(12).show(ui, |ui| {
-                for h in ["Name", "Shape", "B (m)", "H (m)", "Tw (m)", "Tf (m)", "Material", "Area (m2)", "Ix (m4)", "Iy (m4)", "J (m4)", ""] {
+            egui::Grid::new("sections").striped(true).num_columns(11).show(ui, |ui| {
+                for h in ["Name", "Shape", "B (m)", "H (m)", "Tw (m)", "Tf (m)", "Area (m2)", "Ix (m4)", "Iy (m4)", "J (m4)", ""] {
                     ui.strong(t(h));
                 }
                 ui.end_row();
                 for (k, s) in d.project.sections.iter_mut().enumerate() {
-                    let mut name = s.name.clone();
-                    if ui.add_sized([110.0, 20.0], egui::TextEdit::singleline(&mut name)).lost_focus() && name != s.name && !name.is_empty() {
+                    if let Some(name) = commit_edit(ui, ("section-name", k), &s.name, 110.0).map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
                         renamed = Some((s.name.clone(), name));
                     }
                     egui::ComboBox::from_id_salt(("shape", k)).selected_text(s.shape.clone()).width(70.0).show_ui(ui, |ui| {
@@ -653,18 +684,13 @@ impl App {
                     for v in [&mut s.b, &mut s.h, &mut s.tw, &mut s.tf] {
                         changed |= ui.add(egui::DragValue::new(v).speed(0.005).max_decimals(4).range(0.0..=5.0)).changed();
                     }
-                    egui::ComboBox::from_id_salt(("smat", k)).selected_text(s.material.clone()).width(90.0).show_ui(ui, |ui| {
-                        for m in &mats {
-                            changed |= ui.selectable_value(&mut s.material, m.clone(), m).changed();
-                        }
-                    });
                     let (a, ix, iy, j) = props[k];
                     ui.monospace(format!("{a:.5}"));
                     for v in [ix, iy, j] {
                         ui.monospace(format!("{v:.3e}"));
                     }
                     let del = egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0));
-                    if ui.add(egui::Button::image(del).frame(false)).on_hover_text(t("Delete")).clicked() {
+                    if ui.add(egui::Button::image(del).frame(true).frame_when_inactive(false)).on_hover_text(t("Delete")).clicked() {
                         delete = Some(k);
                     }
                     ui.end_row();
@@ -683,7 +709,6 @@ impl App {
                 };
                 let mut s: sumi_file::model::Section = serde_json::from_value(serde_json::json!({"Shape": "rect", "B": 0.2, "H": 0.3})).unwrap();
                 s.name = name;
-                s.material = mats.first().cloned().unwrap_or_default();
                 d.project.sections.push(s);
                 changed = true;
             }
@@ -845,7 +870,7 @@ impl App {
                 ui.label(format!("{:.3}", build[k].0));
                 ui.label(format!("{:.0}", build[k].1));
                 ui.label(type_used[k].to_string());
-                if ui.add(egui::Button::image(egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0))).frame(false)).on_hover_text(t("Delete")).clicked() {
+                if ui.add(egui::Button::image(egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0))).frame(true).frame_when_inactive(false)).on_hover_text(t("Delete")).clicked() {
                     del_type = Some(k);
                 }
                 ui.end_row();
@@ -875,7 +900,7 @@ impl App {
                     changed = true;
                 }
                 ui.label(dest_used[k].to_string());
-                if ui.add(egui::Button::image(egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0))).frame(false)).on_hover_text(t("Delete")).clicked() {
+                if ui.add(egui::Button::image(egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0))).frame(true).frame_when_inactive(false)).on_hover_text(t("Delete")).clicked() {
                     del_dest = Some(k);
                 }
                 ui.end_row();
@@ -1006,8 +1031,7 @@ impl App {
                     run = Some(serde_json::json!({"name": name, "use": u}));
                 }
                 ui.label(t("Apartment"));
-                let mut a = area.clone();
-                if ui.add(egui::TextEdit::singleline(&mut a).desired_width(60.0)).lost_focus() && a != *area {
+                if let Some(a) = commit_edit(ui, ("room-area", &name), area, 60.0) {
                     run = Some(serde_json::json!({"name": name, "area": if a.trim().is_empty() { "none".to_string() } else { a.trim().to_string() }}));
                 }
                 if ui.add_enabled(!self.room_name.trim().is_empty(), egui::Button::new(t("Rename"))).clicked() {

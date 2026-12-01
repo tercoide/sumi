@@ -33,7 +33,7 @@ fn combo(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, v: &mut 
 
 fn del_button(ui: &mut egui::Ui) -> bool {
     let img = egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0));
-    ui.add(egui::Button::image(img).frame(false)).on_hover_text(t("Delete")).clicked()
+    ui.add(egui::Button::image(img).frame(true).frame_when_inactive(false)).on_hover_text(t("Delete")).clicked()
 }
 
 

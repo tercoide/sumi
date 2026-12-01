@@ -81,6 +81,13 @@ pub const LIST: &[(&str, &str)] = &[
     ("LIST", "These commands"),
 ];
 
+/// The commands that change or copy the entities they are given (`ids`): refused on locked ones. A level's change
+/// (LEVEL) still moves what is locked on it: it is the building's, not the element's
+const EDITS: &[&str] = &[
+    "DELETE", "MOVE", "ROTATE", "SCALE", "MIRROR", "SET", "STRETCH", "FILLET", "CHAMFER", "BREAK", "DIVIDE", "PAINT", "PUSHPULL", "FIXTUREMODEL",
+    "COPY", "ARRAY", "ARRAYPOLAR", "ARRAYPATH", "OFFSET",
+];
+
 fn ok() -> Value {
     json!({"ok": true, "created": [], "modified": [], "deleted": []})
 }
@@ -119,6 +126,16 @@ impl App {
             return fail("No design open");
         }
         let name = name.to_uppercase();
+        // what is locked is not changed by any command (the selection never holds it)
+        if EDITS.contains(&name.as_str()) {
+            let ids = ids_of(args);
+            if let Some(d) = &self.doc {
+                let locked: Vec<&str> = d.entities().iter().enumerate().filter(|(i, e)| ids.contains(&e.id) && self.entity_locked(*i)).map(|(_, e)| e.id.as_str()).collect();
+                if !locked.is_empty() {
+                    return fail(format!("Locked, not changed: {} (unlock its part in Parts)", locked.join(", ")));
+                }
+            }
+        }
         match name.as_str() {
             "INFO" => self.cmd_info(),
             "LAYERS" => self.cmd_layers(),
@@ -201,7 +218,7 @@ impl App {
             "levels": p.levels.iter().map(|l| json!({"name": l.name, "elevation": l.elevation, "height": l.height})).collect::<Vec<_>>(),
             "floors": p.floors.iter().map(|f| json!({"name": f.name, "kind": f.kind, "levels": f.levels})).collect::<Vec<_>>(),
             "section_names": p.sections.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
-            "current": {"level": p.current.level, "section": p.current.section},
+            "current": {"level": p.current.level, "section": p.current.section, "beam_section": p.current.beam_section, "column_material": p.current.column_material, "beam_material": p.current.beam_material},
             "installations": {
                 "rooms": p.rooms.len(),
                 "boxes": count("ELECBOX"), "conduits": count("CONDUIT"),
@@ -423,6 +440,7 @@ impl App {
         }
         let ids: Vec<String> = new.iter().filter(|e| e.entity != "NODE" || list.iter().any(|c| c["entity"].as_str() == Some("NODE"))).map(|e| e.id.clone()).collect();
         let d = self.doc.as_mut().unwrap();
+        bring_member_materials(d, &new);
         let idx = crate::tools::append(d, &mut self.history, new);
         self.selection = idx;
         let mut r = ok();
@@ -626,6 +644,7 @@ impl App {
             }
             out.push((i, e));
         }
+        bring_member_materials(d, &out.iter().map(|(_, e)| e.clone()).collect::<Vec<_>>());
         let step: Vec<Change> = out.into_iter().map(|(i, e)| Change::Set { at: i, old: Box::new(d.entities()[i].clone()), new: Box::new(e) }).collect();
         crate::tools::apply(d, &step);
         self.history.push(step);
@@ -1192,13 +1211,32 @@ fn path_matrices(path: &[DVec3], closed: bool, n: usize, dist: f64, base: DVec3,
     Ok(out)
 }
 
+/// A member's material that is only in the library comes into the design (`Materials.Find`)
+pub fn bring_member_materials(d: &mut crate::doc::Doc, ents: &[Entity]) {
+    for e in ents {
+        let Some(ElementData::Member(m)) = e.element() else { continue };
+        if m.material.is_empty() || d.project.materials.iter().any(|x| x.name == m.material) {
+            continue;
+        }
+        if let Some(x) = crate::app::materials::library().materials.into_iter().find(|x| x.name == m.material) {
+            d.project.materials.push(x);
+            d.dirty = true;
+        }
+    }
+}
+
 /// Why a new or changed element can't be so (part of each class's `Prepare` and `SetProblem`)
 fn add_problem(d: &crate::doc::Doc, e: &Entity, g: &str, props: &Map<String, Value>) -> Option<String> {
     let p = &d.project;
     let has = |k: &str| props.keys().any(|x| x.eq_ignore_ascii_case(k));
     match e.element()? {
-        ElementData::Member(m) if has("section") || !p.sections.iter().any(|s| s.name == m.section) => {
-            (!p.sections.iter().any(|s| s.name == m.section)).then(|| format!("Unknown section {}", m.section))
+        ElementData::Member(m) => {
+            if !p.sections.iter().any(|s| s.name == m.section) {
+                return Some(format!("Unknown section {}", m.section));
+            }
+            // its own material (a section is only geometry): the design's or the library's
+            let known = |n: &str| p.materials.iter().any(|x| x.name == n) || crate::app::materials::library().materials.iter().any(|x| x.name == n);
+            (has("material") && !known(&m.material)).then(|| format!("Unknown material {}", m.material))
         }
         ElementData::Wall(w) => {
             if !p.wall_types.iter().any(|t| t.name == w.type_name) {
@@ -1230,6 +1268,33 @@ fn add_problem(d: &crate::doc::Doc, e: &Entity, g: &str, props: &Map<String, Val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is locked is not moved, changed or copied by a command
+    #[test]
+    fn commands_leave_what_is_locked() {
+        let base = crate::app::test_base_project();
+        if !base.exists() {
+            return;
+        }
+        let (mut p, _) = sumi_file::load(&base).unwrap();
+        p.parts.get_or_insert_with(Default::default).locked.push("Structure/Columns".into());
+        let mut app = crate::app::App::test_with(crate::doc::Doc::from_project(p));
+        let col = app.doc_ref().entities().iter().find(|e| e.entity == "COLUMN").unwrap().clone();
+        let n = app.doc_ref().entities().len();
+        for (c, a) in [
+            ("MOVE", serde_json::json!({"ids": [col.id], "from": [0, 0, 0], "to": [1, 0, 0]})),
+            ("COPY", serde_json::json!({"ids": [col.id], "from": [0, 0, 0], "to": [1, 0, 0]})),
+            ("DELETE", serde_json::json!({"ids": [col.id]})),
+            ("SET", serde_json::json!({"ids": [col.id], "props": {"section": "V20x50"}})),
+            ("ARRAY", serde_json::json!({"ids": [col.id], "rows": 2, "cols": 2})),
+        ] {
+            let r = app.cmd(c, &a);
+            assert_eq!(r["ok"], serde_json::json!(false), "{c}: {r}");
+            assert!(r["error"].as_str().unwrap().contains("Locked"), "{c}: {r}");
+        }
+        assert_eq!(app.doc_ref().entities().len(), n);
+        assert_eq!(app.doc_ref().entities().iter().find(|e| e.id == col.id).unwrap(), &col);
+    }
 
     fn base_app() -> Option<App> {
         let f = crate::app::test_base_project();
@@ -1306,6 +1371,39 @@ mod tests {
     }
 
     /// ADD, GET, SET, MOVE, DELETE and UNDO on the base project
+    /// A section is only geometry; each column and beam has its own material, and the calculation joins the two
+    /// (the user 2026-12-01)
+    #[test]
+    fn members_have_their_own_material() {
+        let Some(mut app) = base_app() else { return };
+        // the base project's members took their old sections' material on load
+        assert!(app.doc_ref().entities().iter().filter(|e| e.entity == "COLUMN" || e.entity == "BEAM").all(|e| matches!(e.element(), Some(ElementData::Member(m)) if !m.material.is_empty())));
+        assert!(app.doc_ref().project.sections.iter().all(|s| !s.extra.contains_key("Material")));
+        let r = app.cmd("ADD", &json!({"entities": [{"entity": "BEAM", "pts": [30.0, 3.0, 0.0, 35.0, 3.0, 0.0], "props": {"section": "IPE200", "material": "F24"}},
+            {"entity": "BEAM", "pts": [30.0, 3.0, 2.0, 35.0, 3.0, 2.0], "props": {"section": "IPE200", "material": "Pine"}}]}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        let (steel, pine) = (r["created"][0].as_str().unwrap().to_string(), r["created"][1].as_str().unwrap().to_string());
+        assert!(app.doc_ref().project.materials.iter().any(|m| m.name == "Pine"), "a library material comes into the design");
+        assert_eq!(app.cmd("GET", &json!({"id": pine}))["entity"]["props"]["material"], json!("Pine"));
+        // one section, two materials: STRUCTURE gives each member's physics
+        let s = app.cmd("STRUCTURE", &json!({}));
+        let phys = |id: &str| s["members"].as_array().unwrap().iter().find(|m| m["id"] == json!(id)).unwrap()["physics"].clone();
+        let (ps, pp) = (phys(&steel), phys(&pine));
+        assert_eq!(ps["area"], pp["area"]);
+        let mat = |n: &str| app.doc_ref().project.materials.iter().find(|m| m.name == n).unwrap().clone();
+        let a = ps["area"].as_f64().unwrap();
+        assert!((ps["EA"].as_f64().unwrap() - mat("F24").e * 1000.0 * a).abs() < 1e-6);
+        assert!((pp["weight"].as_f64().unwrap() - a * mat("Pine").density * 0.00981).abs() < 1e-9);
+        // an unknown material is refused; a material in use by a member can't be deleted
+        assert_eq!(app.cmd("SET", &json!({"ids": [pine], "props": {"material": "Unobtainium"}}))["ok"], json!(false));
+        assert_eq!(app.cmd("MATERIAL", &json!({"name": "Pine", "delete": true}))["ok"], json!(false));
+        // SECTION has no material: it warns; MATERIAL current_column sets the new columns' one
+        let r = app.cmd("SECTION", &json!({"name": "IPE200", "material": "F24"}));
+        assert!(r["ok"] == json!(true) && r["warnings"].is_array(), "{r}");
+        assert_eq!(app.cmd("MATERIAL", &json!({"name": "F24", "current_column": true}))["ok"], json!(true));
+        assert_eq!(app.doc_ref().project.current.column_material, "F24");
+    }
+
     #[test]
     fn edit_commands() {
         let Some(mut app) = base_app() else { return };
