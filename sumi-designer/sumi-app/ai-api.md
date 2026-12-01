@@ -487,6 +487,10 @@ Read-only. Use them with `continue`: the context only has entity data for the
 selection or for small Models, so to work on the rest read what you need, for
 example `{"layer": "EXTERIOR"}` or `{"entity": "POLYLINE"}`. Each result you
 get back is cut at 12000 characters: ask for little at a time.
+`structure_info` lists at most `limit` nodes and members (1000 by default):
+when `members_omitted` or `nodes_omitted` is there, the list is not the whole
+structure; ask again with a larger `limit` before acting on all of them. Each
+section says how many `members` use it, counted over all of them.
 
 ### terrain
 

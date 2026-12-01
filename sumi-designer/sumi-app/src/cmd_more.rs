@@ -1499,12 +1499,21 @@ impl App {
         let ents = d.entities();
         let pos = |id: &str| ents.iter().find(|e| e.id == id).and_then(|e| e.points().next()).map(DVec3::from);
         let (mut nodes, mut members, mut slabs, mut footings) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        // what the limit left out, said (a cut list read as the whole made the assistant miss members), and the
+        // members of each section counted over all of them
+        let (mut nodes_omitted, mut members_omitted) = (0usize, 0usize);
+        let mut section_users: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for e in ents {
+            if let Some(ElementData::Member(m)) = e.element() {
+                *section_users.entry(m.section.to_string()).or_default() += 1;
+            }
             match e.element() {
-                Some(ElementData::Node(n)) if nodes.len() < limit => {
+                Some(ElementData::Node(_)) if nodes.len() >= limit => nodes_omitted += 1,
+                Some(ElementData::Member(_)) if members.len() >= limit => members_omitted += 1,
+                Some(ElementData::Node(n)) => {
                     nodes.push(json!({"id": e.id, "position": e.pts, "level": n.level, "label": n.label, "restraints": n.restraints()}));
                 }
-                Some(ElementData::Member(m)) if members.len() < limit => {
+                Some(ElementData::Member(m)) => {
                     let (a, b) = (pos(&m.node_i), pos(&m.node_j));
                     let axes = match (a, b) {
                         (Some(a), Some(b)) => sumi_geom::elements::member_axes(a, b, m.rotation).map(|x| x.map(|v| [v.x, v.y, v.z])),
@@ -1528,13 +1537,23 @@ impl App {
             .iter()
             .map(|s| {
                 let (a, ix, iy, j) = super::tabs::section_props(&ctx, s);
-                json!({"name": s.name, "shape": s.shape, "b": s.b, "h": s.h, "tw": s.tw, "tf": s.tf, "area": a, "Ix": ix, "Iy": iy, "J": j})
+                json!({"name": s.name, "shape": s.shape, "b": s.b, "h": s.h, "tw": s.tw, "tf": s.tf, "area": a, "Ix": ix, "Iy": iy, "J": j,
+                    "members": section_users.get(s.name.as_str()).copied().unwrap_or(0)})
             })
             .collect();
         let mut r = json!({"ok": true,
             "levels": p.levels.iter().map(|l| json!({"name": l.name, "elevation": l.elevation, "height": l.height})).collect::<Vec<_>>(),
             "materials": p.materials.iter().map(|m| json!({"name": m.name, "category": m.category, "density": m.density, "e": m.e, "g": m.g, "strength": m.strength})).collect::<Vec<_>>(),
             "sections": sections, "nodes": nodes, "members": members, "slabs": slabs, "footings": footings});
+        if nodes_omitted > 0 {
+            r["nodes_omitted"] = json!(nodes_omitted);
+        }
+        if members_omitted > 0 {
+            r["members_omitted"] = json!(members_omitted);
+        }
+        if nodes_omitted + members_omitted > 0 {
+            r["note"] = json!(format!("Only the first {limit} nodes and members: ask again with a larger limit for all of them"));
+        }
         if args["analytical"].as_bool() == Some(true) {
             r["analytical"] = json!("The calculation model is not in this version yet");
         }

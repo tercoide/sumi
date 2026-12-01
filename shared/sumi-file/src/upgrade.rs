@@ -195,7 +195,9 @@ fn entities_mut(c: &mut Map<String, Value>) -> impl Iterator<Item = &mut Map<Str
 /// * 33 (`Floors.UpgradeHeights`, `ClearLostLevels`): a level's height goes down to the level below, the
 ///   foundation levels go (the lowest level reaching the deepest of them) and their nodes are left without level;
 /// * 49 (`JsonFile.UpgradeMemberMaterials`): a section is only geometry, so each COLUMN and BEAM without its own
-///   material takes the one its section had, new members the current sections' one, and the sections lose it.
+///   material takes the one its section had, new members the current sections' one, and the sections lose it;
+///   a section named after its material too ("C80x30 H35") keeps only its sizes ("C80x30"), and one that then
+///   matches another of the same geometry is merged into it (its members take that one).
 pub fn upgrade_classes(p: &mut Project, version: i64) {
     if version < 49 {
         upgrade_member_materials(p);
@@ -298,6 +300,58 @@ fn upgrade_member_materials(p: &mut Project) {
     if let Some(m) = mats.get(&p.current.beam_section).filter(|m| known(m)) {
         p.current.beam_material = m.clone();
     }
+    drop_material_names(p, &mats);
+}
+
+/// The sections named after their old material ("C80x30 H35" with H35) keep only their sizes ("C80x30"); where
+/// that name is taken by a section of the same geometry, they are merged into it; by a different one, they stay.
+fn drop_material_names(p: &mut Project, mats: &std::collections::HashMap<String, String>) {
+    let geometry = |s: &crate::model::Section| {
+        (s.shape.clone(), s.b, s.h, s.tw, s.tf, s.extra.get("Points").cloned().unwrap_or(Value::Null))
+    };
+    // old name -> new name
+    let mut to: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut k = 0;
+    while k < p.sections.len() {
+        let name = p.sections[k].name.clone();
+        let base = mats.get(&name).and_then(|m| name.strip_suffix(m.as_str())).map(str::trim_end).unwrap_or("").to_string();
+        if base.is_empty() || base == name {
+            k += 1;
+            continue;
+        }
+        match p.sections.iter().position(|s| s.name == base) {
+            None => {
+                p.sections[k].name = base.to_string();
+                to.insert(name, base.to_string());
+                k += 1;
+            }
+            Some(j) if geometry(&p.sections[j]) == geometry(&p.sections[k]) => {
+                p.sections.remove(k);
+                to.insert(name, base.to_string());
+            }
+            Some(_) => k += 1,
+        }
+    }
+    if to.is_empty() {
+        return;
+    }
+    for m in &mut p.models {
+        for e in &mut m.entities {
+            if e.entity != "COLUMN" && e.entity != "BEAM" {
+                continue;
+            }
+            let Some(ElementData::Member(mut d)) = e.element() else { continue };
+            if let Some(n) = to.get(&d.section) {
+                d.section = n.clone();
+                e.set_element(&ElementData::Member(d));
+            }
+        }
+    }
+    for c in [&mut p.current.section, &mut p.current.beam_section] {
+        if let Some(n) = to.get(c.as_str()) {
+            *c = n.clone();
+        }
+    }
 }
 
 fn upgrade_heights(p: &mut Project) {
@@ -365,5 +419,37 @@ mod class_tests {
         assert!(!keep);
         let (_, keep) = old_axes([0.0; 3], [0.0, 3.0, 0.0], 0.0, Some(&"rect".to_string())).unwrap();
         assert!(keep);
+    }
+
+    #[test]
+    fn section_names_without_material() {
+        // C80x30 H35 and C80x30 H45: one C80x30 for both, its members keeping their concrete; V20x50 H30 has a
+        // V20x50 of other sizes beside it, so it keeps its name; R30x30 was never named after its material
+        let mut p: Project = serde_json::from_value(serde_json::json!({
+            "current": {"section": "C80x30 H45", "beam_section": "V20x50 H30"},
+            "materials": [{"Name": "H35"}, {"Name": "H45"}, {"Name": "H30"}],
+            "sections": [
+                {"Name": "C80x30 H35", "Shape": "rect", "B": 0.3, "H": 0.8, "Material": "H35"},
+                {"Name": "C80x30 H45", "Shape": "rect", "B": 0.3, "H": 0.8, "Material": "H45"},
+                {"Name": "V20x50", "Shape": "rect", "B": 0.2, "H": 0.6, "Material": "H30"},
+                {"Name": "V20x50 H30", "Shape": "rect", "B": 0.2, "H": 0.5, "Material": "H30"},
+                {"Name": "R30x30", "Shape": "rect", "B": 0.3, "H": 0.3, "Material": "H21"}],
+            "Models": [{"name": "M", "entities": [
+                {"entity": "COLUMN", "id": "1", "data": {"Section": "C80x30 H35"}},
+                {"entity": "COLUMN", "id": "2", "data": {"Section": "C80x30 H45"}},
+                {"entity": "BEAM", "id": "3", "data": {"Section": "V20x50 H30"}}]}]
+        }))
+        .unwrap();
+        upgrade_classes(&mut p, 48);
+        let names: Vec<&str> = p.sections.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["C80x30", "V20x50", "V20x50 H30", "R30x30"]);
+        let member = |i: usize| match p.models[0].entities[i].element() {
+            Some(ElementData::Member(d)) => (d.section, d.material),
+            _ => panic!(),
+        };
+        assert_eq!(member(0), ("C80x30".into(), "H35".into()));
+        assert_eq!(member(1), ("C80x30".into(), "H45".into()));
+        assert_eq!(member(2), ("V20x50 H30".into(), "H30".into()));
+        assert_eq!((p.current.section.as_str(), p.current.beam_section.as_str()), ("C80x30", "V20x50 H30"));
     }
 }
