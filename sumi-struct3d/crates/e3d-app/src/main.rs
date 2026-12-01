@@ -2,6 +2,9 @@
 //!
 //!   estru3d [file.ce5] [--diagram N|Qy|Qz|T|My|Mz] [--gambas-compat]
 
+// A release build on Windows opens no console window behind the program
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod doc;
 mod editors;
 mod modeler;

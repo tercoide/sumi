@@ -2,6 +2,9 @@
 //! Options: `--plan <n>` opens in the n-th plan (bottom up, from 0), `--view top|front|back|left|right|iso`
 //! sets the 3D view, `--mode shaded|wireframe|xray`, `--focus Electrical` (one installation solid, the rest see-through), `--eye x,y,z --at x,y,z` (a point of view), `--en` / `--es` the language (else `SUMI_LANG`, Spanish by default).
 
+// A release build on Windows opens no console window behind the program
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod camera;
 mod doc;
