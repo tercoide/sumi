@@ -1,6 +1,7 @@
 # Builds ready-to-run downloads for users on Windows and macOS (no Rust or tools needed on their side).
-# Pushing a tag such as v0.1.0 publishes a GitHub Release with them; "Run workflow" on the Actions page builds
-# them as downloadable artifacts only.
+# Pushing a tag such as v0.1.0 publishes them as a release of the public repository tercoide/sumi-suite (downloads
+# only, no code), so this one can stay private; "Run workflow" on the Actions page builds them as artifacts only.
+# Needs the secret RELEASES_TOKEN: a fine-grained token with Contents: read and write on tercoide/sumi-suite.
 name: Release
 on:
   push:
@@ -8,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
@@ -93,9 +94,15 @@ jobs:
     needs: [windows, macos]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/release-notes.md
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
       - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" sumi-windows-x64-setup.exe sumi-windows-x64.zip sumi-macos.dmg --repo "${{ github.repository }}" --title "${{ github.ref_name }}" --generate-notes
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" sumi-windows-x64-setup.exe sumi-windows-x64.zip sumi-macos.dmg \
+            --repo tercoide/sumi-suite --title "sumi ${{ github.ref_name }}" --notes-file tools/release-notes.md
