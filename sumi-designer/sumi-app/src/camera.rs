@@ -63,14 +63,11 @@ impl Orbit {
         self.target += (-right * dx + up * dy) * k;
     }
 
-    /// Zooms towards the point under the cursor (`toward`, if any).
-    pub fn zoom(&mut self, factor: f64, toward: Option<DVec3>) {
-        let old = self.distance;
-        self.distance = (self.distance * factor).clamp(0.05, 1e6);
-        if let Some(p) = toward {
-            let k = 1.0 - self.distance / old;
-            self.target += (p - self.target) * k;
-        }
+    /// Moves the camera (eye and target together) `meters` along `dir` (back if negative), the way it looks
+    /// staying: along the line through the cursor, what is under the cursor stays under it, as a zoom at the
+    /// cursor in 2D CAD, and the camera can go through what is in front of it.
+    pub fn dolly(&mut self, dir: DVec3, meters: f64) {
+        self.target += dir.normalize_or_zero() * meters;
     }
 
     /// Moves the camera (eye and target together), in meters: `forward` level with the ground where it looks,

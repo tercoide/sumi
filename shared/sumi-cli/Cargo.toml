@@ -11,4 +11,5 @@ path = "src/main.rs"
 
 [dependencies]
 sumi-file = { path = "../sumi-file" }
+sumi-ifc = { path = "../sumi-ifc" }
 serde_json.workspace = true

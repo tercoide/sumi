@@ -147,6 +147,8 @@ pub struct App {
     tex_cache: HashMap<PathBuf, Option<image::RgbaImage>>,
     /// The texture ids whose maps are on the GPU
     tex_uploaded: std::collections::BTreeSet<u32>,
+    /// `--shot <file.png>`: the window saved there once it has drawn, then the program ends (for checks)
+    pub shot: Option<(std::path::PathBuf, u32)>,
 }
 
 #[path = "shell.rs"]
@@ -299,12 +301,17 @@ impl App {
             zoom_set: false,
             tex_cache: HashMap::new(),
             tex_uploaded: Default::default(),
+            shot: None,
         }
     }
 
     // ------------------------------------------------------------------ files
 
     pub fn open(&mut self, path: &Path) {
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifc")) {
+            self.import_ifc(path);
+            return;
+        }
         let t0 = std::time::Instant::now();
         let work = config_dir().map(|c| c.join("work"));
         match Doc::open(path, work.as_deref()) {
@@ -327,6 +334,61 @@ impl App {
             }
             Err(e) => {
                 sumi_report::log::warning(&format!("Could not open {}: {e}", path.display()), "App::open");
+                self.message = Some(tf("Could not open {0}: {1}", &[&path.display(), &e]));
+            }
+        }
+    }
+
+    /// An IFC file (Revit, ArchiCAD...) as a new project: not saved until it is given a name.
+    fn import_ifc(&mut self, path: &Path) {
+        let t0 = std::time::Instant::now();
+        let read = std::fs::read(path).map_err(|e| e.to_string());
+        match read.and_then(|b| sumi_ifc::import(&b).map_err(|e| e.to_string())) {
+            Ok((project, r)) => {
+                let mut d = Doc::from_project(project);
+                // its name for Save as (an .ifc is never written over)
+                d.path = Some(path.to_path_buf());
+                d.dirty = true;
+                for l in r.lines() {
+                    sumi_report::log::info(&l, "App::import_ifc");
+                }
+                self.status = tf(
+                    "Imported {0} in {1} s",
+                    &[&path.display(), &format!("{:.2}", t0.elapsed().as_secs_f64())],
+                );
+                let mut lines = vec![
+                    tf("{0} from {1}", &[&r.schema, &r.origin]),
+                    tf(
+                        "{0} storeys, {1} walls with {2} openings, {3} slabs, {4} columns, {5} beams, {6} rooms",
+                        &[&r.storeys, &r.walls, &r.openings, &r.slabs, &r.columns, &r.beams, &r.rooms],
+                    ),
+                ];
+                if let Some(n) = r.restored {
+                    lines.push(tf("A sumi-designer file: the project rebuilt as it was ({0} elements)", &[&n]));
+                }
+                if r.shear_walls > 0 {
+                    lines.push(tf("{0} shear walls", &[&r.shear_walls]));
+                }
+                if r.curved > 0 {
+                    lines.push(tf("{0} curved walls as straight ones along their chords", &[&r.curved]));
+                }
+                lines.extend(r.notes.iter().cloned());
+                if r.meshes > 0 {
+                    let what: Vec<String> = r.meshed.iter().map(|(k, n)| format!("{k} {n}")).collect();
+                    lines.push(tf("{0} other elements as meshes: {1}", &[&r.meshes, &what.join(", ")]));
+                }
+                if let Some((x, y)) = r.moved {
+                    lines.push(tf("Far from the origin: moved by ({0}, {1}) m", &[&format!("{:.1}", -x), &format!("{:.1}", -y)]));
+                }
+                if !r.skipped.is_empty() {
+                    let what: Vec<String> = r.skipped.iter().map(|(k, n)| format!("{k} {n}")).collect();
+                    lines.push(tf("Not read: {0}", &[&what.join(", ")]));
+                }
+                self.message = Some(lines.join("\n"));
+                self.set_doc(d);
+            }
+            Err(e) => {
+                sumi_report::log::warning(&format!("Could not import {}: {e}", path.display()), "App::import_ifc");
                 self.message = Some(tf("Could not open {0}: {1}", &[&path.display(), &e]));
             }
         }
@@ -408,6 +470,37 @@ impl App {
         match crate::glb::export(d, &path) {
             Ok(n) => self.status = tf("{0} elements written to {1}", &[&n, &path.with_extension("glb").display()]),
             Err(e) => self.message = Some(tf("Could not write the .glb: {0}", &[&e])),
+        }
+    }
+
+    /// The design as an IFC file (IFC4 or IFC4.3), where the user says (`File > Export > IFC`)
+    pub(super) fn export_ifc(&mut self, schema: sumi_ifc::export::Schema) {
+        let Some(d) = &self.doc else { return };
+        let mut dlg = rfd::FileDialog::new().add_filter("IFC", &["ifc"]);
+        if let Some(cur) = d.path.as_deref() {
+            if let Some(dir) = cur.parent() {
+                dlg = dlg.set_directory(dir);
+            }
+            if let Some(stem) = cur.file_stem() {
+                dlg = dlg.set_file_name(format!("{}.ifc", stem.to_string_lossy()));
+            }
+        }
+        let Some(path) = dlg.save_file() else { return };
+        let path = if path.extension().is_none() { path.with_extension("ifc") } else { path };
+        let t0 = std::time::Instant::now();
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let (text, x) = sumi_ifc::export::export(&d.project, &name, schema);
+        // written beside and renamed: a reader never gets half a file
+        let part = path.with_extension("ifc.part");
+        match std::fs::write(&part, text).and_then(|_| std::fs::rename(&part, &path)) {
+            Ok(()) => {
+                self.status = tf(
+                    "IFC written to {0}: {1} walls, {2} slabs, {3} columns and beams, {4} rooms, {5} others ({6} s)",
+                    &[&path.display(), &x.walls, &x.slabs, &x.members, &x.spaces, &x.others, &format!("{:.2}", t0.elapsed().as_secs_f64())],
+                );
+                sumi_report::log::info(&format!("IFC export to {}", path.display()), "App::export_ifc");
+            }
+            Err(e) => self.message = Some(tf("Could not write {0}: {1}", &[&path.display(), &e])),
         }
     }
 
@@ -1609,6 +1702,19 @@ impl App {
             }
             self.vp = self.view_proj(self.aspect());
         }
+        if resp.hovered() && matches!(self.view, View::Model) && self.walk.is_none() {
+            // the wheel moves the camera toward the cursor or away from it (what is under the cursor stays under it, as
+            // a zoom at the cursor in 2D CAD), 0.2 m a notch whatever is there, so it goes through walls; Shift is 4
+            // notches. From the wheel's own events, not the smoothed scroll, which Shift may turn sideways
+            let notches = ui.input(|i| wheel_notches(&i.events));
+            if let (true, Some(pos)) = (notches != 0.0, ui.input(|i| i.pointer.hover_pos())) {
+                let (nx, ny) = self.ndc(pos);
+                let (_, dir) = camera::ray(self.vp, nx, ny);
+                let n = notches * if ui.input(|i| i.modifiers.shift) { 4.0 } else { 1.0 };
+                self.orbit.dolly(dir, 0.2 * n);
+                self.vp = self.view_proj(self.aspect());
+            }
+        }
         if resp.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y) as f64;
             if scroll.abs() > 0.0 {
@@ -1619,10 +1725,8 @@ impl App {
                         // the wheel walks
                         self.walk.as_mut().unwrap().0.walk(scroll * 0.004, 0.0);
                     }
-                    View::Model => {
-                        let toward = pos.and_then(|p| self.pick_point(p));
-                        self.orbit.zoom(factor, toward);
-                    }
+                    // above
+                    View::Model => {}
                     View::Plan(l) => {
                         // around the cursor
                         let before =
@@ -1979,6 +2083,32 @@ impl eframe::App for App {
             self.crashed(c);
             ui.ctx().request_repaint();
         }
+        self.shot_step(ui.ctx());
+    }
+}
+
+impl App {
+    /// `--shot`: after some frames (the scene built and fitted), the window as a PNG, and out.
+    fn shot_step(&mut self, ctx: &egui::Context) {
+        let Some((path, n)) = &mut self.shot else { return };
+        *n += 1;
+        ctx.request_repaint();
+        if *n == 20 {
+            // a message would hide the view: it is in the log
+            self.message = None;
+        }
+        if *n == 30 {
+            let path = path.clone();
+            ctx.request_screenshot(move |img| {
+                let [w, h] = img.size;
+                let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+                let r = image::RgbaImage::from_raw(w as u32, h as u32, rgba).map(|b| b.save(&path));
+                if !matches!(r, Some(Ok(()))) {
+                    eprintln!("could not write {}", path.display());
+                }
+                std::process::exit(0);
+            });
+        }
     }
 }
 
@@ -2137,6 +2267,29 @@ impl App {
             if fwd != 0.0 || side != 0.0 || rise != 0.0 {
                 let step = self.orbit.fly_speed() * dt;
                 self.orbit.fly(fwd * step, side * step, rise * step);
+                ctx.request_repaint();
+            }
+            // W / S as the wheel, held: toward the cursor (straight ahead if it is not on the view) and back; A / D
+            // sideways, square to where it looks and to the vertical; 3 m/s, Shift 3 times that
+            let (ws, ad, pointer) = ctx.input(|i| {
+                let k = |a: egui::Key, b: egui::Key| (i.key_down(a) as i32 - i.key_down(b) as i32) as f64;
+                let on = !i.modifiers.command && !i.modifiers.alt;
+                (
+                    if on { k(egui::Key::W, egui::Key::S) } else { 0.0 },
+                    if on { k(egui::Key::D, egui::Key::A) } else { 0.0 },
+                    i.pointer.hover_pos().filter(|p| self.rect.contains(*p)),
+                )
+            });
+            if ws != 0.0 || ad != 0.0 {
+                let ahead = (self.orbit.target - self.orbit.eye()).normalize_or_zero();
+                let toward = pointer.map(|p| {
+                    let (nx, ny) = self.ndc(p);
+                    camera::ray(self.vp, nx, ny).1
+                });
+                let step = 3.0 * dt;
+                self.orbit.dolly(toward.unwrap_or(ahead), ws * step);
+                self.orbit.dolly(ahead.cross(glam::DVec3::Y), ad * step);
+                self.vp = self.view_proj(self.aspect());
                 ctx.request_repaint();
             }
         }
@@ -2549,8 +2702,10 @@ fn open_dialog() -> Option<PathBuf> {
                 "designer-projx",
                 "sumi-proj",
                 "gcd",
+                "ifc",
             ],
         )
+        .add_filter(t("IFC (Revit, ArchiCAD, Allplan...)"), &["ifc", "IFC"])
         .add_filter(t("All files"), &["*"])
         .pick_file()
 }
@@ -2899,4 +3054,21 @@ fn stair_symbol(e: &sumi_file::Entity, y: f64) -> Vec<sumi_geom::Vertex> {
         out.push(v(b, walk));
     }
     out
+}
+
+/// The wheel's notches in this frame's events (+ forward): a mouse sends lines; a touchpad sends points, about 40 a
+/// notch. Shift may turn the wheel sideways, so the larger of the two directions counts.
+fn wheel_notches(events: &[egui::Event]) -> f64 {
+    let mut n = 0.0;
+    for e in events {
+        if let egui::Event::MouseWheel { unit, delta, .. } = e {
+            let d = if delta.y.abs() >= delta.x.abs() { delta.y } else { delta.x } as f64;
+            n += match unit {
+                egui::MouseWheelUnit::Line => d,
+                egui::MouseWheelUnit::Point => d / 40.0,
+                egui::MouseWheelUnit::Page => d * 10.0,
+            };
+        }
+    }
+    n
 }

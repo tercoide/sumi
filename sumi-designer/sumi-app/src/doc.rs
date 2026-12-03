@@ -298,7 +298,12 @@ impl Doc {
                 }
             }
             if lo.x <= hi.x {
-                out.push((r.name.clone(), (lo + hi) / 2.0));
+                // its own place when it has one (an imported space's middle), at the height of its walls here
+                let own = r.extra.get("Label").and_then(|v| v.as_array()).and_then(|a| {
+                    let v: Vec<f64> = a.iter().filter_map(|x| x.as_f64()).collect();
+                    (v.len() == 3).then(|| DVec3::new(v[0], (lo.y + hi.y) / 2.0, v[2]))
+                });
+                out.push((r.name.clone(), own.unwrap_or((lo + hi) / 2.0)));
             }
         }
         out

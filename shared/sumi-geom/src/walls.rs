@@ -268,13 +268,17 @@ fn distance_to_axis(a: DVec3, b: DVec3, x: f64, z: f64) -> f64 {
     ((x - a.x) * uz - (z - a.z) * ux).abs()
 }
 
-/// The level above the wall's base (`Walls.HeadOf`).
-fn head_of(ctx: &Ctx, base: f64) -> f64 {
+/// The level above the wall's base (`Walls.HeadOf`); with none above it, its own height when it has one (a top
+/// storey's gable), else the storey's below's.
+fn head_of(ctx: &Ctx, base: f64, height: f64) -> f64 {
     let Some(i) = ctx.levels.iter().position(|l| (l.elevation - base).abs() <= TOL) else {
-        return base + 3.0;
+        return base + if height > 0.0 { height } else { 3.0 };
     };
     if let Some(up) = ctx.levels.get(i + 1) {
         return up.elevation;
+    }
+    if height > 0.0 {
+        return base + height;
     }
     if i > 0 {
         return base + ctx.levels[i].height;
@@ -342,7 +346,7 @@ pub fn analyze(ctx: &Ctx, id: &str, a: DVec3, b: DVec3, d: &WallData) -> Analysi
     }
     let (p0, p1) = (DVec2::new(a.x, a.z), DVec2::new(b.x, b.z));
     let base = a.y;
-    let head = head_of(ctx, base);
+    let head = head_of(ctx, base, d.height);
     let (mut s_a, mut s_b) = (0.0f64, len);
     let mut breaks = vec![0.0, len];
     let mut spans: Vec<(f64, f64, f64)> = Vec::new();

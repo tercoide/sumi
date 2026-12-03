@@ -52,6 +52,7 @@ fn main() -> eframe::Result {
     let focus = take("--focus");
     let eye = take("--eye");
     let at = take("--at");
+    let shot = take("--shot").filter(|s| !s.is_empty());
     if take("--en").is_some() {
         sumi_i18n::set(sumi_i18n::Lang::En);
     }
@@ -71,6 +72,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             let mut app = app::App::new(cc);
+            app.shot = shot.map(|s| (PathBuf::from(s), 0));
             if let Some(f) = file {
                 app.open(&f);
             }

@@ -299,7 +299,7 @@ impl App {
                 let name = s(o, "Name");
                 ui.label(&name);
                 let mut kind = s(o, "Kind");
-                if combo(ui, ("ok", k), &mut kind, &["window".into(), "door".into()], false, 90.0) {
+                if combo(ui, ("ok", k), &mut kind, &["window".into(), "door".into(), "hole".into()], false, 90.0) {
                     o["Kind"] = Value::String(kind);
                     changed = true;
                 }

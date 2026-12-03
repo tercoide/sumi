@@ -16,6 +16,7 @@ ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 sumi-file = { path = "../../shared/sumi-file" }
 sumi-geom = { path = "../../shared/sumi-geom" }
+sumi-ifc = { path = "../../shared/sumi-ifc" }
 sumi-i18n = { path = "../../shared/sumi-i18n" }
 sumi-report = { path = "../../shared/sumi-report" }
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11", "accesskit"] }

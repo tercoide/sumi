@@ -3215,6 +3215,49 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "s2d-app"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "egui-wgpu",
+ "glam",
+ "rfd",
+ "s2d-core",
+ "s2d-dxf",
+ "s2d-render",
+]
+
+[[package]]
+name = "s2d-core"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "indexmap",
+]
+
+[[package]]
+name = "s2d-dxf"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "s2d-core",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "s2d-render"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "egui",
+ "egui-wgpu",
+ "glam",
+ "s2d-core",
+]
+
+[[package]]
 name = "same-file"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3532,6 +3575,7 @@ dependencies = [
  "sumi-file",
  "sumi-geom",
  "sumi-i18n",
+ "sumi-ifc",
  "sumi-report",
  "ureq",
  "zip",
@@ -3543,6 +3587,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "sumi-file",
+ "sumi-ifc",
 ]
 
 [[package]]
@@ -3571,6 +3616,17 @@ dependencies = [
 [[package]]
 name = "sumi-i18n"
 version = "0.1.0"
+
+[[package]]
+name = "sumi-ifc"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde_json",
+ "sumi-file",
+ "sumi-geom",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "sumi-report"

@@ -2,6 +2,8 @@
 //! `sumi convert <in> <out>`: reads any project file and writes it by the out file's extension
 //! (.designer-proj, .designer-projz, or a .designer-projx with the texture maps and mesh files it uses, found next to
 //! the input and in the libraries of `SUMI_CONFIG` or ~/.config/sumi-designer/config.json).
+//! `sumi import-ifc <in.ifc> <out>`: an IFC file (IFC4.3, IFC4, IFC2x3) as a project, and what came in.
+//! `sumi export-ifc <project> <out.ifc> [--ifc4x3]`: a project as an IFC4 file (IFC4.3 with `--ifc4x3`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -17,8 +19,11 @@ fn main() -> ExitCode {
     {
         ["info", f] => info(Path::new(f)),
         ["convert", a, b] => convert(Path::new(a), Path::new(b)),
+        ["import-ifc", a, b] => import_ifc(Path::new(a), Path::new(b)),
+        ["export-ifc", a, b] => export_ifc(Path::new(a), Path::new(b), sumi_ifc::export::Schema::Ifc4),
+        ["export-ifc", a, b, "--ifc4x3"] => export_ifc(Path::new(a), Path::new(b), sumi_ifc::export::Schema::Ifc4x3),
         _ => {
-            eprintln!("use: sumi info <project> | sumi convert <in> <out>");
+            eprintln!("use: sumi info <project> | sumi convert <in> <out> | sumi import-ifc <in.ifc> <out> | sumi export-ifc <project> <out.ifc> [--ifc4x3]");
             return ExitCode::from(2);
         }
     };
@@ -67,6 +72,32 @@ fn info(path: &Path) -> sumi_file::Result<()> {
             println!("  {g:<14} {n}");
         }
     }
+    Ok(())
+}
+
+fn import_ifc(a: &Path, b: &Path) -> sumi_file::Result<()> {
+    let t = std::time::Instant::now();
+    let bytes = std::fs::read(a)?;
+    let (p, report) = sumi_ifc::import(&bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
+    sumi_file::save(b, &p)?;
+    for l in report.lines() {
+        println!("{l}");
+    }
+    println!("{} -> {} in {:.2} s", a.display(), b.display(), t.elapsed().as_secs_f64());
+    Ok(())
+}
+
+fn export_ifc(a: &Path, b: &Path, schema: sumi_ifc::export::Schema) -> sumi_file::Result<()> {
+    let t = std::time::Instant::now();
+    let (p, _) = sumi_file::load(a)?;
+    let name = b.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (text, x) = sumi_ifc::export::export(&p, &name, schema);
+    std::fs::write(b, text)?;
+    println!(
+        "{} storeys, {} walls with {} openings, {} slabs, {} columns and beams, {} spaces, {} others",
+        x.storeys, x.walls, x.openings, x.slabs, x.members, x.spaces, x.others
+    );
+    println!("{} -> {} in {:.2} s", a.display(), b.display(), t.elapsed().as_secs_f64());
     Ok(())
 }
 

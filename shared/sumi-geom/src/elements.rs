@@ -5,7 +5,7 @@ use glam::{DVec2, DVec3};
 use sumi_file::data::*;
 use sumi_file::{ElementData, Entity};
 
-use crate::builder::{darker, ear_clip, rgb, Geo};
+use crate::builder::{darker, ear_clip, rgb, to_d, to_f, Geo};
 use crate::Ctx;
 
 const EDGE: [f32; 4] = [0.12, 0.12, 0.12, 1.0];
@@ -36,8 +36,8 @@ pub fn build(ctx: &Ctx, e: &Entity) -> Geo {
     };
     match e.element() {
         Some(ElementData::Member(d)) => member(ctx, &mut g, e, &pts, &d),
-        Some(ElementData::Slab(d)) => slab(ctx, &mut g, &pts, &d),
-        Some(ElementData::Wall(d)) => wall(ctx, &mut g, &e.id, &pts, &d),
+        Some(ElementData::Slab(d)) => slab(ctx, &mut g, &pts, &d, own_colour(e)),
+        Some(ElementData::Wall(d)) => wall(ctx, &mut g, &e.id, &pts, &d, &wall_head(e)),
         Some(ElementData::Node(d)) => node(&mut g, &pts, &d),
         Some(ElementData::Footing(d)) => footing(ctx, &mut g, &pts, &d),
         Some(ElementData::ShearWall(d)) => shear_wall(ctx, &mut g, &pts, &d),
@@ -271,8 +271,12 @@ fn member(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3], d: &MemberData) {
         .iter()
         .map(|p| a + z * p.x + y * (p.y + shift))
         .collect();
-    // its own material (a section is only geometry)
-    let colour = if d.material.is_empty() { [0.7, 0.7, 0.7, 1.0] } else { ctx.material_colour(&d.material) };
+    // its own colour (imported), else its own material's (a section is only geometry)
+    let colour = match own_colour(e) {
+        Some(c) => c,
+        None if d.material.is_empty() => [0.7, 0.7, 0.7, 1.0],
+        None => ctx.material_colour(&d.material),
+    };
     let colour = if e.entity == "BEAM" {
         tint(colour, 0.95)
     } else {
@@ -285,7 +289,12 @@ fn tint(c: [f32; 4], k: f32) -> [f32; 4] {
     [c[0] * k, c[1] * k, c[2] * k, c[3]]
 }
 
-fn slab(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &SlabData) {
+/// An element's own colour (`"rgb"`: an imported one coloured apart from its material).
+fn own_colour(e: &Entity) -> Option<[f32; 4]> {
+    e.extra.get("rgb").and_then(|v| v.as_i64()).map(rgb)
+}
+
+fn slab(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &SlabData, own: Option<[f32; 4]>) {
     if pts.len() < 4 {
         return;
     }
@@ -301,7 +310,7 @@ fn slab(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &SlabData) {
     let t = if d.thickness > 0.0 { d.thickness } else { 0.001 };
     // hanging: the top face at the nodes; else centred on them
     let off = if d.hang != 0 { -t } else { -t / 2.0 };
-    let colour = ctx.material_colour(&d.material);
+    let colour = own.unwrap_or_else(|| ctx.material_colour(&d.material));
     let holes = ctx.holes.of_slab(quad);
     if !holes.is_empty() {
         let y0 = quad[0].y + off;
@@ -512,6 +521,10 @@ fn opening_frames(ctx: &Ctx, g: &mut Geo, d: &WallData, at: &dyn Fn(f64, f64, f6
             continue;
         }
         let (kind, colour) = ctx.opening_looks.get(*ty).cloned().unwrap_or(("window".into(), [0.78, 0.79, 0.8, 1.0]));
+        // a hole (a passage, a niche): the wall's void, nothing in it
+        if kind == "hole" {
+            continue;
+        }
         let (s0, s1, y0, y1) = (from, from + w, sill, sill + h);
         let fw = 0.05_f64.min(w / 4.0); // the frame's width
         let depth = (core * 0.6).clamp(0.04, 0.12);
@@ -554,7 +567,25 @@ fn opening_frames(ctx: &Ctx, g: &mut Geo, d: &WallData, at: &dyn Fn(f64, f64, f6
     g.tex = tex;
 }
 
-fn wall(ctx: &Ctx, g: &mut Geo, id: &str, pts: &[DVec3], d: &WallData) {
+/// A wall's head as drawn (`"head"`: an imported gable, a wall under a sloped roof): (along it from its start,
+/// height over its base) points; empty for a wall whose head is level.
+pub fn wall_head(e: &Entity) -> Vec<(f64, f64)> {
+    e.extra
+        .get("head")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|p| {
+                    let p = p.as_array()?;
+                    Some((p.first()?.as_f64()?, p.get(1)?.as_f64()?))
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|v| v.len() >= 2)
+        .unwrap_or_default()
+}
+
+fn wall(ctx: &Ctx, g: &mut Geo, id: &str, pts: &[DVec3], d: &WallData, head: &[(f64, f64)]) {
     if pts.len() < 2 {
         return;
     }
@@ -583,15 +614,141 @@ fn wall(ctx: &Ctx, g: &mut Geo, id: &str, pts: &[DVec3], d: &WallData) {
     let total: f64 = layers.iter().map(|l| l.0).sum();
     let start_n = -core_t / 2.0 - b_side;
     let at = |s: f64, y: f64, off: f64| a + u * s + n * off + DVec3::Y * y;
+    let (t0, l0) = (g.tris.len(), g.lines.len());
     let mut off = start_n;
+    let mut bands = Vec::new();
     for (t, colour, tex) in &layers {
         g.tex = *tex;
         wall_layer(g, &grid, &at, off, off + t, *colour);
+        bands.push((off, off + t, *colour, *tex));
         off += t;
     }
     wall_edges(g, &grid, &at, start_n, start_n + total);
+    if !head.is_empty() {
+        cut_under_head(g, t0, l0, &at, head, &pieces, &bands);
+    }
     g.own_tris = Some(g.tris.len());
     opening_frames(ctx, g, d, &at, core_t, len);
+}
+
+/// A wall cut under its head: its triangles and edges from `t0` / `l0` kept below the line through the head's points
+/// (its first and last runs go on beyond them), and the cut closed, each layer (`bands`: from, to across, colour,
+/// texture) in its own, where the wall rose above it.
+fn cut_under_head(
+    g: &mut Geo,
+    t0: usize,
+    l0: usize,
+    at: &dyn Fn(f64, f64, f64) -> DVec3,
+    head: &[(f64, f64)],
+    pieces: &[(f64, f64, f64)],
+    bands: &[(f64, f64, [f32; 4], u32)],
+) {
+    let o = at(0.0, 0.0, 0.0);
+    let u = (at(1.0, 0.0, 0.0) - o).normalize();
+    let s_of = |p: DVec3| (p - o).dot(u);
+    let y_of = |p: DVec3| p.y - o.y;
+    // each run: from, to along, and its line y = h + k (s - s0)
+    let runs: Vec<(f64, f64, f64, f64, f64)> = head
+        .windows(2)
+        .enumerate()
+        .filter(|(_, w)| (w[1].0 - w[0].0).abs() > 1e-9)
+        .map(|(i, w)| {
+            let k = (w[1].1 - w[0].1) / (w[1].0 - w[0].0);
+            let lo = if i == 0 { f64::NEG_INFINITY } else { w[0].0 };
+            let hi = if i + 2 == head.len() { f64::INFINITY } else { w[1].0 };
+            (lo, hi, w[0].0, w[0].1, k)
+        })
+        .collect();
+    if runs.is_empty() {
+        return;
+    }
+    // a polygon of vertices kept where f <= 0
+    fn clip(poly: Vec<crate::Vertex>, f: &dyn Fn(DVec3) -> f64) -> Vec<crate::Vertex> {
+        let mut out = Vec::new();
+        for i in 0..poly.len() {
+            let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+            let (fp, fq) = (f(to_d(p.pos)), f(to_d(q.pos)));
+            if fp <= 0.0 {
+                out.push(p);
+            }
+            if (fp <= 0.0) != (fq <= 0.0) {
+                let t = fp / (fp - fq);
+                let mut v = p;
+                v.pos = to_f(to_d(p.pos) + (to_d(q.pos) - to_d(p.pos)) * t);
+                out.push(v);
+            }
+        }
+        out
+    }
+    let tris: Vec<crate::Vertex> = g.tris.split_off(t0);
+    let lines: Vec<crate::Vertex> = g.lines.split_off(l0);
+    for t in tris.as_chunks::<3>().0 {
+        for &(lo, hi, s0, h0, k) in &runs {
+            let mut p = t.to_vec();
+            p = clip(p, &|q| lo - s_of(q));
+            p = clip(p, &|q| s_of(q) - hi);
+            p = clip(p, &|q| y_of(q) - (h0 + k * (s_of(q) - s0)) - 1e-9);
+            for i in 1..p.len().saturating_sub(1) {
+                g.tris.extend([p[0], p[i], p[i + 1]]);
+            }
+        }
+    }
+    for l in lines.as_chunks::<2>().0 {
+        for &(lo, hi, s0, h0, k) in &runs {
+            let f = |q: DVec3| [lo - s_of(q), s_of(q) - hi, y_of(q) - (h0 + k * (s_of(q) - s0)) - 1e-9];
+            let (a, b) = (to_d(l[0].pos), to_d(l[1].pos));
+            let (fa, fb) = (f(a), f(b));
+            // the part of the segment where all three are <= 0
+            let (mut t_lo, mut t_hi) = (0.0f64, 1.0f64);
+            for i in 0..3 {
+                let (x, y) = (fa[i], fb[i]);
+                if x > 0.0 && y > 0.0 {
+                    t_lo = 1.0;
+                    t_hi = 0.0;
+                } else if x > 0.0 {
+                    t_lo = t_lo.max(x / (x - y));
+                } else if y > 0.0 {
+                    t_hi = t_hi.min(x / (x - y));
+                }
+            }
+            if t_hi - t_lo > 1e-9 {
+                let (mut va, mut vb) = (l[0], l[1]);
+                va.pos = to_f(a + (b - a) * t_lo);
+                vb.pos = to_f(a + (b - a) * t_hi);
+                g.lines.extend([va, vb]);
+            }
+        }
+    }
+    // the cut's top, where the wall rose above the head
+    let (n0, n1) = (bands.first().map(|b| b.0).unwrap_or(0.0), bands.last().map(|b| b.1).unwrap_or(0.0));
+    let tex = g.tex;
+    for &(from, to, h) in pieces {
+        for &(lo, hi, s0, h0, k) in &runs {
+            let (mut a, mut b) = (from.max(lo), to.min(hi));
+            if b - a <= 1e-6 {
+                continue;
+            }
+            // where the head is under the piece's top: y(s) < h
+            let y = |s: f64| h0 + k * (s - s0);
+            if k.abs() > 1e-12 {
+                let cross = s0 + (h - h0) / k;
+                if k > 0.0 { b = b.min(cross) } else { a = a.max(cross) }
+            } else if h0 >= h {
+                continue;
+            }
+            if b - a <= 1e-6 || y(a) >= h && y(b) >= h {
+                continue;
+            }
+            for &(lo_n, hi_n, colour, t) in bands {
+                g.tex = t;
+                g.quad(at(a, y(a), lo_n), at(a, y(a), hi_n), at(b, y(b), hi_n), at(b, y(b), lo_n), colour);
+            }
+            g.tex = tex;
+            for off in [n0, n1] {
+                g.line(at(a, y(a), off), at(b, y(b), off), EDGE);
+            }
+        }
+    }
 }
 
 /// One layer from `lo` to `hi` across (`cadWall.AddLayer`): each solid cell's two faces, and its sides where the
@@ -1103,10 +1260,17 @@ fn mesh(ctx: &Ctx, g: &mut Geo, e: &Entity) {
     let Some(faces) = e.extra.get("faces").and_then(|v| v.as_array()) else {
         return;
     };
-    let colour = match e.color {
+    let mut colour = match e.color {
         c if c > 0 && c < 256 => [0.8, 0.75, 0.65, 1.0],
         _ => [0.78, 0.68, 0.55, 1.0],
     };
+    // an imported one's own colour (IFC's styles), see-through when it has an alpha (glass)
+    if let Some(c) = e.extra.get("rgb").and_then(|v| v.as_i64()) {
+        colour = rgb(c);
+        if let Some(a) = e.extra.get("alpha").and_then(|v| v.as_f64()) {
+            colour[3] = a.clamp(0.05, 1.0) as f32;
+        }
+    }
     for f in faces {
         let v: Vec<f64> = f
             .as_array()

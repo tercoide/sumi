@@ -2,7 +2,7 @@
 resolver = "2"
 members = [
     # shared by the suite's programs
-    "shared/sumi-file", "shared/sumi-geom", "shared/sumi-i18n", "shared/sumi-cli", "shared/sumi-report",
+    "shared/sumi-file", "shared/sumi-geom", "shared/sumi-ifc", "shared/sumi-i18n", "shared/sumi-cli", "shared/sumi-report",
     # sumi-designer (BIM)
     "sumi-designer/sumi-app",
     # sumi-struct3d (structures, estru3D's port)

@@ -452,6 +452,29 @@ mod tests {
     }
 
     #[test]
+    fn wall_cut_under_its_head() {
+        use sumi_file::data::{ElementData, WallData};
+        // a 10 m wall 4 m high (no levels above to stop it), its head a gable: 1 m at its ends, 4 m at its middle
+        let mut p = Project::default();
+        p.levels.push(Level { name: "L0".into(), elevation: 0.0, height: 1.0, ..Default::default() });
+        let mut e = sumi_file::Entity { entity: "WALL".into(), id: "1".into(), visible: true, pts: vec![0.0, 0.0, 0.0, 10.0, 0.0, 0.0], ..Default::default() };
+        e.set_element(&ElementData::Wall(WallData { height: 4.0, ..Default::default() }));
+        let whole = elements::build(&Ctx::new(&p), &e);
+        e.extra.insert("head".into(), serde_json::json!([[0.0, 1.0], [5.0, 4.0], [10.0, 1.0]]));
+        let cut = elements::build(&Ctx::new(&p), &e);
+        let top = |g: &Geo, x: f64| {
+            g.tris.iter().map(|v| v.pos).filter(|q| (q[0] as f64 - x).abs() < 0.01).map(|q| q[1] as f64).fold(f64::MIN, f64::max)
+        };
+        assert!((top(&whole, 0.0) - 4.0).abs() < 1e-4);
+        assert!((top(&cut, 0.0) - 1.0).abs() < 1e-4, "{}", top(&cut, 0.0));
+        assert!((top(&cut, 5.0) - 4.0).abs() < 1e-4);
+        assert!(cut.tris.iter().all(|v| {
+            let (x, y) = (v.pos[0] as f64, v.pos[1] as f64);
+            y <= 1.0 + 3.0 * (1.0 - (x - 5.0).abs() / 5.0) + 1e-4
+        }));
+    }
+
+    #[test]
     fn shear_wall_with_openings() {
         // 4 m long, 0 to 3 high, on Level 0 (base 0): a door 0.9 x 2.1 at 0.5 (a notch), a window 1 x 1 at 2.5, sill 1
         let mut p = Project::default();

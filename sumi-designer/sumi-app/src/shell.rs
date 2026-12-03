@@ -292,6 +292,12 @@ impl App {
                 if ui.button(t(".glb for sumi-e")).clicked() {
                     self.export_glb();
                 }
+                if ui.button(t("IFC4 (Revit, ArchiCAD, Allplan...)…")).clicked() {
+                    self.export_ifc(sumi_ifc::export::Schema::Ifc4);
+                }
+                if ui.button(t("IFC4.3…")).clicked() {
+                    self.export_ifc(sumi_ifc::export::Schema::Ifc4x3);
+                }
                 if ui.button(t("Issues as BCF…")).clicked() {
                     self.main_tab = MAIN_TABS.iter().position(|x| *x == "Issues").unwrap_or(0);
                 }
@@ -741,7 +747,7 @@ impl App {
             View::Model if self.walk.is_none() => format!(
                 "{} {}",
                 tf("3D view. {0} entities.", &[&d.entities().len()]),
-                t("Arrows move forward, back and sideways, PageUp / PageDown up and down (Shift faster); Ctrl + drag looks around from where it stands.")
+                t("Arrows move forward, back and sideways, PageUp / PageDown up and down; W / S toward the cursor and back, A / D sideways (Shift faster); Ctrl + drag looks around from where it stands.")
             ),
             View::Model => tf("3D view. {0} entities.", &[&d.entities().len()]),
             View::Plan(l) => tf("Plan {0}. {1} entities shown.", &[&d.levels.get(l).map(|x| x.name.as_str()).unwrap_or(""), &self.shown_count]),
@@ -769,7 +775,7 @@ impl App {
         v.push(t(if matches!(self.view, View::Plan(_)) {
             "Drag: pan · wheel: zoom"
         } else {
-            "Left drag: orbit · right or middle drag: pan · wheel: zoom"
+            "Left drag: orbit · right or middle drag: pan · wheel: toward the cursor and back"
         })
         .to_string());
         v

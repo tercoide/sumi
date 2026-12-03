@@ -18,7 +18,8 @@ tools/drive.sh "focus; move 700 450; click; key Escape; shot out.png" -- <app ar
 ```
 
 Using it: the views bar has 3D and one button per floor (its plan). In 3D: left drag orbits, right or middle drag
-pans, the wheel zooms. In a plan any drag pans. Click selects (Shift adds), Delete deletes, Ctrl+Z / Ctrl+Y undo
+pans, the wheel moves the camera toward the cursor and back, as a zoom at the cursor in 2D CAD (0.2 m a notch, so it goes
+through walls; Shift 0.8 m); W / S do the same held, A / D move sideways (3 m/s, Shift faster). In a plan the wheel zooms; any drag pans. Click selects (Shift adds), Delete deletes, Ctrl+Z / Ctrl+Y undo
 and redo, Ctrl+S saves, Esc ends a tool. Drawing tools (wall, column, beam, slab) work in the plans, as in Gambas;
 Move works anywhere. The left panel switches parts and storeys; the right one has the tools and the selected
 element's data, editable (Apply = one undo step).
