@@ -1,0 +1,21 @@
+[package]
+name = "s2d-app"
+description = "sumi-2d desktop application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "sumi-2d"
+path = "src/main.rs"
+
+[dependencies]
+s2d-core = { path = "../s2d-core" }
+s2d-dxf = { path = "../s2d-dxf" }
+s2d-render = { path = "../s2d-render" }
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11", "accesskit"] }
+egui = "0.37"
+egui-wgpu = "0.37"
+rfd = "0.18"
+glam.workspace = true

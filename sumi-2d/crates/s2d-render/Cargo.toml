@@ -1,0 +1,14 @@
+[package]
+name = "s2d-render"
+description = "sumi-2d's drawing on the GPU (wgpu): what GambasCAD's glx, VBO and shaders do"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+s2d-core = { path = "../s2d-core" }
+egui = "0.37"
+egui-wgpu = "0.37"
+glam.workspace = true
+bytemuck.workspace = true

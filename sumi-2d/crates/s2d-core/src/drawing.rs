@@ -1,0 +1,142 @@
+//! The drawing: tables, blocks, sheets (Model and paper layouts) and settings.
+//!
+//! Entities live in the block that contains them, in drawing order, found by handle. The Model and each paper
+//! sheet have their own block (`*Model_Space`, `*Paper_Space…`), as in DXF and Gambas.
+
+use glam::DVec3;
+use indexmap::IndexMap;
+
+use crate::entity::Entity;
+use crate::tables::{DimStyle, Layer, LineType, MLineStyle, TextStyle};
+use crate::{Handle, RawRecord};
+
+#[derive(Debug, Clone, Default)]
+pub struct Drawing {
+    pub settings: Settings,
+    /// By name, in file order
+    pub layers: IndexMap<String, Layer>,
+    pub line_types: IndexMap<String, LineType>,
+    pub text_styles: IndexMap<String, TextStyle>,
+    pub dim_styles: IndexMap<String, DimStyle>,
+    pub mline_styles: IndexMap<String, MLineStyle>,
+    /// Every block, the sheets' own included, by name
+    pub blocks: IndexMap<String, Block>,
+    /// Model first, then the paper sheets in tab order
+    pub sheets: Vec<Sheet>,
+    /// VIEW, UCS, APPID and VPORT records, which the program doesn't use: written back as read
+    pub raw_tables: Vec<(String, Vec<RawRecord>)>,
+    /// The next free handle ($HANDSEED)
+    pub next_handle: u64,
+}
+
+impl Drawing {
+    /// An empty drawing; its handles start where Gambas' do (`HandSeed` = 128 × 128).
+    pub fn new() -> Drawing {
+        Drawing { next_handle: 128 * 128, ..Default::default() }
+    }
+
+    /// A new handle, never used before in this drawing.
+    pub fn new_handle(&mut self) -> Handle {
+        self.next_handle += 1;
+        Handle(self.next_handle)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Block {
+    /// The BLOCK entity's handle
+    pub handle: Handle,
+    /// Its BLOCK_RECORD's handle: entities name their block by it (code 330)
+    pub record: Handle,
+    /// The LAYOUT of a sheet's block (BLOCK_RECORD code 340)
+    pub layout: Handle,
+    pub name: String,
+    pub description: String,
+    pub base: DVec3,
+    /// DXF 70: 1 anonymous, 2 has attributes, 4 external reference...
+    pub flags: i32,
+    pub layer: String,
+    pub units: i32,
+    pub explodable: bool,
+    pub scale_uniformly: bool,
+    /// Its entities in drawing order, by handle
+    pub entities: IndexMap<Handle, Entity>,
+}
+
+/// The Model or a paper sheet (a LAYOUT object).
+#[derive(Debug, Clone, Default)]
+pub struct Sheet {
+    pub name: String,
+    /// The LAYOUT object's handle
+    pub handle: Handle,
+    pub is_model: bool,
+    /// Its block (`*Model_Space`, `*Paper_Space`...)
+    pub block: String,
+    pub tab_order: i32,
+    /// LAYOUT 70
+    pub layout_flags: i32,
+    /// Paper size (plot settings 44, 45), in the paper's units
+    pub paper_width: f64,
+    pub paper_height: f64,
+    /// The LAYOUT limits (the sheet's border), when the file gives a valid box
+    pub limits: Option<(glam::DVec2, glam::DVec2)>,
+    /// The plot settings of this sheet (Gambas' `PrintStyle`, the AcDbPlotSettings part), as read; typed in
+    /// phase 4
+    pub plot_settings: RawRecord,
+}
+
+/// Gambas' `DrawingSettings`: what the program uses of the DXF header. Everything else is dropped.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    /// $INSUNITS
+    pub units: i32,
+    /// $MEASUREMENT
+    pub metric: bool,
+    pub text_height: f64,
+    pub line_type_scale: f64,
+    pub show_line_widths: bool,
+    pub fillet_radius: f64,
+    pub chamfer_distance1: f64,
+    pub chamfer_distance2: f64,
+    pub mline_style: String,
+    pub mline_scale: f64,
+    pub mline_justification: i32,
+    pub dim_arrow: String,
+    /// The paper sheets' colour style (written as the layouts' `.ctb`)
+    pub plot_color_style: i32,
+    pub current_layer: String,
+    pub current_line_type: String,
+    pub current_text_style: String,
+    pub current_dim_style: String,
+    pub current_color: i32,
+    pub current_line_width: i32,
+    /// $FINGERPRINTGUID
+    pub guid: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            units: 4,
+            metric: true,
+            text_height: 2.5,
+            line_type_scale: 1.0,
+            show_line_widths: false,
+            fillet_radius: 0.0,
+            chamfer_distance1: 0.0,
+            chamfer_distance2: 0.0,
+            mline_style: "Standard".into(),
+            mline_scale: 1.0,
+            mline_justification: 0,
+            dim_arrow: String::new(),
+            plot_color_style: 0,
+            current_layer: "0".into(),
+            current_line_type: String::new(),
+            current_text_style: String::new(),
+            current_dim_style: String::new(),
+            current_color: 256,
+            current_line_width: -1,
+            guid: String::new(),
+        }
+    }
+}
