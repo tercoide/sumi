@@ -1,0 +1,42 @@
+//! sumi-e, the Rust port: `sumi-e [project.sumi-proj] [--mode shaded|shadows|hidden|wireframe|xray]
+//! [--shot out.png]`. `--shot` saves the first frame of the view and quits (for checks).
+
+// A release build on Windows opens no console window behind the program
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod app;
+
+use std::path::PathBuf;
+
+fn main() -> eframe::Result {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut take = |flag: &str| -> Option<String> {
+        let i = args.iter().position(|a| a == flag)?;
+        let v = args.get(i + 1).cloned();
+        args.drain(i..(i + 2).min(args.len()));
+        v
+    };
+    let mode = take("--mode");
+    let shot = take("--shot").map(PathBuf::from);
+    let file = args.first().map(PathBuf::from);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 900.0]).with_title("sumi-e"),
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "sumi-e",
+        options,
+        Box::new(move |cc| {
+            let mut app = app::App::new(cc);
+            if let Some(m) = mode.as_deref().and_then(app::mode_named) {
+                app.mode = m;
+            }
+            app.shot = shot;
+            if let Some(f) = file {
+                app.open(&f);
+            }
+            Ok(Box::new(app))
+        }),
+    )
+}

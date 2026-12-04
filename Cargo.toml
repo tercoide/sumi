@@ -12,7 +12,7 @@ members = [
     # sumi-2d (2D CAD, GambasCAD's port)
     "sumi-2d/crates/s2d-core", "sumi-2d/crates/s2d-dxf", "sumi-2d/crates/s2d-render", "sumi-2d/crates/s2d-app",
     # sumi-e (3D design and renders, its Gambas namesake's port)
-    "sumi-e/crates/se-core",
+    "sumi-e/crates/se-core", "sumi-e/crates/se-app",
 ]
 
 [workspace.package]

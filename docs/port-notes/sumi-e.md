@@ -152,5 +152,20 @@ Json 1.5k, Sounds 0.2k.
   - Pre-existing failures seen, not from this work: sumi-file's `real_projects` stops at
     `~/hotel/24-03-26 IC_EST.dwg.gcd` (format `"GambasCAD"`), sumi-app's `edit_commands` (a ceiling route's
     lengths) and `measures_as_gambas` (AREA).
-- **Next:** phase 2's extraction: a module-by-module list of what moves out of `sumi-app` into shared crates,
-  for the user to review before moving. (The Assets' anchors and mesh files wait for phase 6.)
+- **Phase 2 started (2026-12-04).**
+  - `shared/sumi-render` (new): the 3D view both Models tabs use, moved out of `sumi-app` with its history
+    (`render.rs`, `shader.wgsl`, `camera.rs`), plus `nav.rs`, the camera's movement (the user: "share the camera
+    movement in both"), and `view.rs`, a frame's sun, background, tints, dot grid, axes, uniforms and ambient
+    occlusion. sumi-designer calls them; its view is pixel-identical before and after (test1, shaded and
+    shadows) and its tests are as before.
+  - The movement is sumi-designer's: left drag orbits, Ctrl + left looks, other buttons pan, the wheel goes
+    toward the cursor 0.2 m a notch, arrows / PageUp / PageDown fly, W / S toward the cursor, A / D aside.
+    Gambas sumi-e's `MouseNav` differs (left on nothing orbits, right pans, middle always pans, a 4 px threshold,
+    the wheel zooms the orbit distance): one copy now, so a change to it reaches both programs.
+  - `sumi-e/crates/se-app` (new, binary `sumi-e`): `fMain`'s tabs (only Models works), File Open / Save /
+    Save as (byte-identical to Gambas' save), View modes and Zoom to all, the Model drawn with
+    `sumi_geom::build_model` and the shared view and movement, a status line counting what is not drawn yet.
+    `sumi-e file.sumi-proj --mode shaded --shot out.png` saves the view and quits. The user's four projects
+    draw.
+- **Next:** in the Models tab, the Assets placed in the Model (`3DAsset`: `AssetMesh`, `cad3DBlock`), then
+  selection and the tools (moving more of `sumi-app`'s CAD core out to shared crates), textures.

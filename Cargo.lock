@@ -3294,6 +3294,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "se-app"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "egui-wgpu",
+ "glam",
+ "image",
+ "rfd",
+ "se-core",
+ "sumi-file",
+ "sumi-geom",
+ "sumi-render",
+]
+
+[[package]]
 name = "se-core"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,23 @@
+[package]
+name = "se-app"
+description = "sumi-e's window: the Models tab first, on the suite's shared 3D view (sumi-render)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "sumi-e"
+path = "src/main.rs"
+
+[dependencies]
+se-core = { path = "../se-core" }
+sumi-file = { path = "../../../shared/sumi-file" }
+sumi-geom = { path = "../../../shared/sumi-geom" }
+sumi-render = { path = "../../../shared/sumi-render" }
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11", "accesskit"] }
+egui-wgpu = "0.37"
+egui = "0.37"
+rfd = "0.18"
+image = { version = "0.25", default-features = false, features = ["png"] }
+glam.workspace = true
