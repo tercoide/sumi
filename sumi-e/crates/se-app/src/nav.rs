@@ -31,6 +31,8 @@ pub struct MouseNav {
     dragging: bool,
     start: egui::Pos2,
     last: egui::Pos2,
+    /// The buttons of a press in the view, until they are let go.
+    held: Option<Buttons>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -79,34 +81,56 @@ impl MouseNav {
     }
 
     /// One frame of the mouse over the view (`resp`): presses, drags and releases, as fModels' MouseDown /
-    /// MouseMove / MouseUp do with `MouseNav` and `glCamera`. True if the camera moved.
-    pub fn frame(&mut self, cam: &mut Orbit, ui: &egui::Ui, resp: &egui::Response, selecting: bool, on_something: bool) -> bool {
+    /// MouseMove / MouseUp do with `MouseNav` and `glCamera`. `selecting` and `on_something` as `press` takes
+    /// them. What happened: the camera moved, and a click (a press in the view released without dragging it),
+    /// which is the tool's.
+    pub fn frame(&mut self, cam: &mut Orbit, ui: &egui::Ui, resp: &egui::Response, selecting: bool, on_something: bool) -> Events {
         let (pressed, released, down, pos) = ui.input(|i| {
             let p = &i.pointer;
-            let down = Buttons {
-                left: p.button_down(egui::PointerButton::Primary),
-                right: p.button_down(egui::PointerButton::Secondary),
-                middle: p.button_down(egui::PointerButton::Middle),
+            let which = |f: &dyn Fn(egui::PointerButton) -> bool| Buttons {
+                left: f(egui::PointerButton::Primary),
+                right: f(egui::PointerButton::Secondary),
+                middle: f(egui::PointerButton::Middle),
             };
-            (p.any_pressed(), p.any_released(), down, p.latest_pos())
+            (
+                which(&|b| p.button_pressed(b)),
+                p.any_released(),
+                which(&|b| p.button_down(b)),
+                p.latest_pos(),
+            )
         });
-        let Some(pos) = pos else { return false };
-        if pressed && resp.hovered() {
-            self.press(down, selecting, on_something, pos);
+        let mut ev = Events::default();
+        let Some(pos) = pos else { return ev };
+        if (pressed.left || pressed.right || pressed.middle) && resp.hovered() {
+            self.press(pressed, selecting, on_something, pos);
+            self.held = Some(pressed);
         }
-        let mut moved = false;
         if self.armed && pos != self.last && self.moved(pos) {
             // glCamera.MouseMove: from where the mouse was last
             let (dx, dy) = ((pos.x - self.last.x) as f64, (pos.y - self.last.y) as f64);
             mouse_move(cam, down, dx, dy);
             self.last = pos;
-            moved = true;
+            ev.moved = true;
         }
         if released && !(down.left || down.right || down.middle) {
-            self.release();
+            let dragged = self.release();
+            if let Some(b) = self.held.take() {
+                if !dragged {
+                    ev.click = Some((b, pos));
+                }
+            }
         }
-        moved
+        ev
     }
+}
+
+/// What the mouse did in a frame.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Events {
+    /// The camera moved.
+    pub moved: bool,
+    /// A click: the buttons pressed, and where it was let go.
+    pub click: Option<(Buttons, egui::Pos2)>,
 }
 
 /// `glCamera.MouseMove`: what a drag of (dx, dy) pixels does with the buttons held.

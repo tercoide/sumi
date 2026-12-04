@@ -181,5 +181,34 @@ Json 1.5k, Sounds 0.2k.
   the box). Not yet: `.dwg` / `.dxf` Assets (`DxfMesh`, `DwgConvert`), the files' materials on their UVs
   (`Materials()`, with textures), `sway`, the lamps' light, the binary caches Gambas keeps next to big files.
   Pre-existing, not from this: sumi-geom's `storeys_of_slabs` fails before and after.
-- **Next:** selection and the tools in the Models tab (moving more of `sumi-app`'s CAD core out to shared
-  crates), then textures (which also give mesh Assets their own materials).
+- **Selection and the transform tools (2026-12-04).** New shared crate `shared/sumi-cad` (committed first,
+  with sumi-designer moved onto it): the Undo `History` (from `sumi-app`'s `tools.rs`; the program implements
+  `Target`), `xform` (each Gambas class's `Transform`: points and normal, MESH faces reversed by a mirror,
+  3DAsset matrices, CIRCLE, ARC, TEXT, 3D SPLINE, NURBSSURFACE; INSERT refused) and `select` (`ScreenSelect`:
+  window and crossing on the screen, nothing behind the camera; `SelectionCombine`). `se_core::edit`: DELETE
+  and MOVE / COPY / ROTATE / SCALE / MIRROR as `Cmd` runs them, one Undo step each, copies with new handles at
+  the end. `se-app/src/edit.rs`: the tools as `cadMove`, `cadCopy` (`M`: copies until Esc, each from a base
+  point again), `cadRotate` (base, axis point or Enter: vertical, angle by the mouse in the axis' plane or
+  typed, 90 by default), `cadScale` (base, distance or typed factor), `cadMirror` (two points, a third or
+  Enter, keep Y/N, Y by default), `cadErase`; started with nothing selected they ask for the selection first,
+  Enter goes on; when done they let the selection go. In the window (`app.rs`): hover (the nearest face under
+  the ray, else a line within 5 px), click with Ctrl adding and Shift removing, a click on nothing starts the
+  window and the next click ends it (`RectActive`; over 10 px, left to right a window in green, right to left
+  a crossing in red), Esc (text, orbit mode, window, then tool or selection), Delete, Ctrl+Z / Ctrl+Y or
+  Ctrl+Shift+Z, the right button as Enter with a tool and as the last tool again on a hovered entity
+  (`RepeatLastTool`). Tool points: an end point (the entities' points and their faces' corners) within 10 px,
+  else the face under the mouse, else the drawing plane (y = 0); typed `x,y,z`, `@dx,dy,dz` (from the last
+  point), a number, or a word, then Enter; the prompt and the text follow the cursor. The selection is drawn
+  with the renderer's highlight, moved by the tool's preview matrix as the mouse goes; "Modified" in the status
+  line until saved. `MouseNav.frame` now reports clicks (a press released without a drag). Tests: the editor
+  (`edit.rs`) and the Models tab driven headless with egui events (hover, click, Ctrl / Shift, Esc, window and
+  crossing, Move by a snapped click and a typed `@`, Undo, Rotate, the right button, Delete).
+  `--select id,id` selects before `--shot`, to see the highlight.
+  Deviations: a drag that orbits from nothing drops a started window (in Gambas `RectActive` stays and the
+  next click ends it); the grid and Gambas' other snaps (mid, center, perpendicular, intersection...), grips,
+  the property panel and the 3D panel's other tools are not here yet.
+  Screenshots with the session locked: the compositor presents no frames, so `--shot` waits forever; use
+  `xvfb-run` with lavapipe: `env -u WAYLAND_DISPLAY WGPU_BACKEND=vulkan
+  VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a -s "-screen 0 1400x900x24" ...`.
+- **Next:** the drawing tools (line, polyline, box and the solids by `ADD`) and the snaps, then textures (which
+  also give mesh Assets their own materials).

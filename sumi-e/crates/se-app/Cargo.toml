@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 se-core = { path = "../se-core" }
+sumi-cad = { path = "../../../shared/sumi-cad" }
 sumi-file = { path = "../../../shared/sumi-file" }
 sumi-geom = { path = "../../../shared/sumi-geom" }
 sumi-render = { path = "../../../shared/sumi-render" }
@@ -21,3 +22,6 @@ egui = "0.37"
 rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["png"] }
 glam.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

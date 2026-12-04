@@ -3304,6 +3304,8 @@ dependencies = [
  "image",
  "rfd",
  "se-core",
+ "serde_json",
+ "sumi-cad",
  "sumi-file",
  "sumi-geom",
  "sumi-render",
@@ -3313,7 +3315,9 @@ dependencies = [
 name = "se-core"
 version = "0.1.0"
 dependencies = [
+ "glam",
  "serde_json",
+ "sumi-cad",
  "sumi-file",
 ]
 

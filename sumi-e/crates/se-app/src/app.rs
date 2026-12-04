@@ -5,14 +5,22 @@
 //! The Assets placed in the Model (`3DAsset`) are drawn with `sumi_geom::asset3d`: mesh Assets from their files
 //! (`AssetMesh`), found where `Asset.FindSource` looks, a magenta box for a file that isn't there.
 //!
-//! Not yet: tools and selection (the shared CAD core comes out of sumi-app next), textures, and the other tabs.
+//! Selection and the transform tools (`edit`): hover, click, window (left to right) or crossing (right to left)
+//! with Ctrl adding and Shift removing, Esc, Delete, Undo / Redo; Move, Copy, Rotate, Scale, Mirror, Erase, with
+//! points from the end points under the mouse (a few pixels), a face under it, or the drawing plane (XZ), or typed
+//! (`x,y,z`, `@dx,dy,dz`, a number) and Enter.
+//!
+//! Not yet: Gambas' other snaps and the grid, grips, the drawing tools and the modelling ones, the property
+//! panel, textures, and the other tabs.
 
 use std::path::{Path, PathBuf};
 
 use glam::{DMat4, DVec3};
 use se_core::Design;
 use sumi_render::camera::Orbit;
+use crate::edit::{Editor, Kind};
 use crate::nav::{self, MouseNav};
+use sumi_cad::select::{self, Combine};
 use sumi_render::render::{GpuVertex, Mode, Renderer};
 use sumi_render::view;
 
@@ -76,6 +84,17 @@ pub struct App {
     missing: Vec<(String, String)>,
     orbit: Orbit,
     mouse: MouseNav,
+    editor: Editor,
+    /// The entity under the mouse (`Model.HoveredEntity`), while selecting.
+    hover: Option<usize>,
+    /// A window being marked: its first corner (`cadSelection.RectActive`, `SelStartX/Y`).
+    window: Option<egui::Pos2>,
+    /// What is typed at the cursor (`ScreenEntry`).
+    typed: String,
+    /// The point under the mouse and the snap that gave it (`CurentTrackedPoint`, `CurrentPoint`).
+    point: Option<(DVec3, Option<&'static str>)>,
+    /// What is highlighted changed: the selection's and the hover's meshes are made again.
+    marks_dirty: bool,
     renderer: Option<Renderer>,
     scene_dirty: bool,
     needs_fit: bool,
@@ -100,6 +119,12 @@ impl App {
             missing: Vec::new(),
             orbit: gl_camera(),
             mouse: MouseNav::default(),
+            editor: Editor::default(),
+            hover: None,
+            window: None,
+            typed: String::new(),
+            point: None,
+            marks_dirty: true,
             renderer,
             scene_dirty: true,
             needs_fit: true,
@@ -122,6 +147,9 @@ impl App {
             Ok(d) => {
                 self.path = Some(path.to_path_buf());
                 self.design = Some(d);
+                self.editor = Editor::default();
+                self.hover = None;
+                self.window = None;
                 self.build();
                 self.needs_fit = true;
                 self.status = format!("{} read in {:.2} s", path.display(), t0.elapsed().as_secs_f64());
@@ -135,6 +163,9 @@ impl App {
         match d.save(path) {
             Ok(()) => {
                 self.path = Some(path.to_path_buf());
+                if let Some(d) = &mut self.design {
+                    d.dirty = false;
+                }
                 self.status = format!("Saved {}", path.display());
             }
             Err(e) => self.status = format!("{}: {e}", path.display()),
@@ -145,7 +176,10 @@ impl App {
     fn build(&mut self) {
         self.items.clear();
         self.not_drawn.clear();
-        let Some(d) = &self.design else { return };
+        self.marks_dirty = true;
+        let Some(d) = &mut self.design else { return };
+        d.rebuild = false;
+        let d = &*d;
         let p = &d.project;
         let Some(m) = p.model() else { return };
         // Config.AssetFolders: the user's library
@@ -208,8 +242,6 @@ impl App {
         r.scene.upload(&rs.device, &tris, &lines);
         r.glass.upload(&rs.device, &glass, &[]);
         r.ghost.upload(&rs.device, &[], &[]);
-        r.selected.upload(&rs.device, &[], &[]);
-        r.hovered.upload(&rs.device, &[], &[]);
         let (lo, hi) = self.bounds.unwrap_or((DVec3::splat(-10.0), DVec3::splat(10.0)));
         let (dots, axes) = view::helpers(lo, hi);
         r.helpers.upload(&rs.device, &dots, &axes);
@@ -218,8 +250,340 @@ impl App {
         self.scene_dirty = false;
     }
 
+    /// Selects entities by id, `a,b,c` (`--select`, for a shot of the highlight).
+    pub fn select_ids(&mut self, ids: &str) {
+        let Some(d) = &self.design else { return };
+        let want: Vec<&str> = ids.split(',').map(str::trim).collect();
+        self.editor.selection = d.entities().iter().enumerate().filter(|(_, e)| want.contains(&e.id.as_str())).map(|(i, _)| i).collect();
+        self.marks_dirty = true;
+    }
+
+    /// The selection's and the hover's meshes, the selection as the tool's preview moves it.
+    fn upload_marks(&mut self, rs: &egui_wgpu::RenderState) {
+        if !self.marks_dirty {
+            return;
+        }
+        let Some(r) = &mut self.renderer else { return };
+        let preview = self.editor.tool.as_ref().and_then(|t| t.preview);
+        let mesh = |which: &dyn Fn(usize) -> bool, m: Option<DMat4>| {
+            let (mut tris, mut lines) = (Vec::new(), Vec::new());
+            for it in self.items.iter().filter(|it| which(it.entity)) {
+                let moved = |v: &sumi_geom::Vertex| {
+                    let mut v = *v;
+                    if let Some(m) = m {
+                        let p = m.transform_point3(DVec3::new(v.pos[0] as f64, v.pos[1] as f64, v.pos[2] as f64));
+                        v.pos = [p.x as f32, p.y as f32, p.z as f32];
+                        let n = m.transform_vector3(DVec3::new(v.normal[0] as f64, v.normal[1] as f64, v.normal[2] as f64)).normalize_or_zero();
+                        v.normal = [n.x as f32, n.y as f32, n.z as f32];
+                    }
+                    GpuVertex::from(&v)
+                };
+                tris.extend(it.geo.tris.iter().map(moved));
+                lines.extend(it.geo.lines.iter().map(moved));
+            }
+            (tris, lines)
+        };
+        let sel = &self.editor.selection;
+        let (t, l) = mesh(&|i| sel.contains(&i), preview);
+        r.selected.upload(&rs.device, &t, &l);
+        let hover = self.hover.filter(|h| !sel.contains(h));
+        let (t, l) = mesh(&|i| Some(i) == hover, None);
+        r.hovered.upload(&rs.device, &t, &l);
+        r.fresh = true;
+        self.marks_dirty = false;
+    }
+
+    /// The ray under a point of the view.
+    fn ray_at(&self, pos: egui::Pos2) -> (DVec3, DVec3) {
+        let (nx, ny) = nav_ndc(self.rect, pos);
+        sumi_render::camera::ray(self.vp, nx, ny)
+    }
+
+    /// The entity under a point of the view (`Model.HoveredEntity`) and how far along the ray: the nearest face
+    /// the ray meets, else the nearest line within a few pixels of it on the screen.
+    fn hit(&self, pos: egui::Pos2) -> Option<(usize, f64)> {
+        let (o, dir) = self.ray_at(pos);
+        let face = self
+            .items
+            .iter()
+            .filter_map(|it| sumi_geom::ray_hit(it, o, dir, None).map(|s| (it.entity, s)))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if face.is_some() {
+            return face;
+        }
+        let screen = self.screen();
+        let m = glam::DVec2::new(pos.x as f64, pos.y as f64);
+        let mut best: Option<(f64, usize, f64)> = None;
+        for it in &self.items {
+            for l in it.geo.lines.chunks_exact(2) {
+                let (a, b) = (to_d(l[0].pos), to_d(l[1].pos));
+                let (Some(pa), Some(pb)) = (screen.project(a), screen.project(b)) else { continue };
+                let ab = pb - pa;
+                let t = if ab.length_squared() > 1e-12 { ((m - pa).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+                let px = (pa + ab * t - m).length();
+                if px <= PICK_PIXELS && best.is_none_or(|(bp, _, _)| px < bp) {
+                    best = Some((px, it.entity, (a.lerp(b, t) - o).dot(dir)));
+                }
+            }
+        }
+        best.map(|(_, e, s)| (e, s))
+    }
+
+    /// The point a tool gets from the mouse (`ToolsBase.MousePoint`): an end point within a few pixels (the
+    /// entities' own points and their mesh faces' corners), else where the ray meets a face, else the drawing
+    /// plane (XZ through the origin).
+    fn mouse_point(&self, pos: egui::Pos2) -> Option<(DVec3, Option<&'static str>)> {
+        let d = self.design.as_ref()?;
+        let screen = self.screen();
+        let mut best: Option<(f64, DVec3)> = None;
+        let mut near = |p: DVec3| {
+            if let Some(q) = screen.project(p) {
+                let dist = (q - glam::DVec2::new(pos.x as f64, pos.y as f64)).length();
+                if dist <= SNAP_PIXELS && best.is_none_or(|(b, _)| dist < b) {
+                    best = Some((dist, p));
+                }
+            }
+        };
+        for (i, e) in d.entities().iter().enumerate() {
+            if !e.visible || self.editor.tool.as_ref().is_some_and(|t| t.preview.is_some() && self.editor.selection.contains(&i)) {
+                continue;
+            }
+            e.points().for_each(|p| near(DVec3::from(p)));
+            if let Some(faces) = e.extra.get("faces").and_then(|f| f.as_array()) {
+                for f in faces.iter().filter_map(|f| f.as_array()) {
+                    for q in f.chunks_exact(3) {
+                        near(DVec3::new(q[0].as_f64().unwrap_or(0.0), q[1].as_f64().unwrap_or(0.0), q[2].as_f64().unwrap_or(0.0)));
+                    }
+                }
+            }
+        }
+        if let Some((_, p)) = best {
+            return Some((p, Some("End point")));
+        }
+        let (o, dir) = self.ray_at(pos);
+        if let Some((_, s)) = self.hit(pos) {
+            return Some((o + dir * s, None));
+        }
+        // the drawing plane, y = 0
+        (dir.y.abs() > 1e-12).then(|| -o.y / dir.y).filter(|t| *t > 0.0).map(|t| (o + dir * t, None))
+    }
+
+    fn screen(&self) -> select::Screen {
+        select::Screen {
+            vp: self.vp,
+            origin: glam::DVec2::new(self.rect.left() as f64, self.rect.top() as f64),
+            size: glam::DVec2::new(self.rect.width() as f64, self.rect.height() as f64),
+        }
+    }
+
+    /// The entities a window from `a` to `b` takes: left to right all inside, right to left crossing.
+    fn window_select(&self, a: egui::Pos2, b: egui::Pos2) -> Vec<usize> {
+        let screen = self.screen();
+        let v = |p: egui::Pos2| glam::DVec2::new(p.x as f64, p.y as f64);
+        let w = select::Window::new(select::rect(v(a), v(b)), b.x <= a.x);
+        let pts = |vs: &[sumi_geom::Vertex]| -> Vec<DVec3> { vs.iter().map(|v| DVec3::new(v.pos[0] as f64, v.pos[1] as f64, v.pos[2] as f64)).collect() };
+        let mut out: Vec<usize> = Vec::new();
+        for it in &self.items {
+            let (tris, lines) = (pts(&it.geo.tris), pts(&it.geo.lines));
+            if w.hit(&screen, select::Shape { lines: &lines, tris: &tris, points: &[] }) && !out.contains(&it.entity) {
+                out.push(it.entity);
+            }
+        }
+        out
+    }
+
+    /// The keys of the Models tab: what is typed at the cursor, Enter, Esc, Delete, Undo and Redo, F5.
+    fn keys(&mut self, ui: &egui::Ui) {
+        let events = ui.input(|i| i.events.clone());
+        for ev in events {
+            match ev {
+                egui::Event::Text(t) => {
+                    if self.editor.tool.is_some() {
+                        self.typed.push_str(&t);
+                    }
+                }
+                egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                    let Some(d) = self.design.as_mut() else { return };
+                    match key {
+                        egui::Key::F5 => self.mouse.orbit = !self.mouse.orbit,
+                        egui::Key::Z if modifiers.command && modifiers.shift => {
+                            self.editor.redo(d);
+                        }
+                        egui::Key::Z if modifiers.command => {
+                            self.editor.undo(d);
+                        }
+                        egui::Key::Y if modifiers.command => {
+                            self.editor.redo(d);
+                        }
+                        egui::Key::Backspace => {
+                            self.typed.pop();
+                        }
+                        egui::Key::Enter => {
+                            let t = std::mem::take(&mut self.typed);
+                            self.editor.typed(&t, d);
+                        }
+                        egui::Key::Escape => {
+                            // the text first, then orbit mode, then the window, then the tool or the selection
+                            if !self.typed.is_empty() {
+                                self.typed.clear();
+                            } else if self.mouse.orbit {
+                                self.mouse.orbit = false;
+                            } else if self.window.is_some() {
+                                self.window = None;
+                            } else {
+                                self.editor.cancel();
+                            }
+                        }
+                        egui::Key::Delete if self.typed.is_empty() && !modifiers.command && !modifiers.alt => {
+                            self.editor.start(Kind::Erase, d);
+                        }
+                        _ => {}
+                    }
+                    self.marks_dirty = true;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The mouse over the view: hover, the tool's points, clicks.
+    fn mouse_events(&mut self, ui: &egui::Ui, resp: &egui::Response) -> bool {
+        let pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| self.rect.contains(*p));
+        let selecting = self.editor.selecting();
+        // the entity under the mouse, while selecting and not moving the view
+        let hover = match pos {
+            Some(p) if selecting && self.window.is_none() && !ui.input(|i| i.pointer.any_down()) => {
+                self.hit(p).map(|(e, _)| e)
+            }
+            _ if ui.input(|i| i.pointer.any_down()) => self.hover,
+            _ => None,
+        };
+        if hover != self.hover {
+            self.hover = hover;
+            self.marks_dirty = true;
+        }
+        let ev = self.mouse.frame(&mut self.orbit, ui, resp, selecting, self.hover.is_some() || self.window.is_some());
+        if ev.moved {
+            self.vp = self.view_proj();
+            // a window that was started is let go when the view moves
+            self.window = None;
+        }
+        self.point = pos.and_then(|p| self.mouse_point(p));
+        let Some(d) = self.design.as_mut() else { return ev.moved };
+        // the tool follows the mouse (`ToolsBase3D.MouseMove`)
+        if let (Some((p, _)), Some(t)) = (self.point, &self.editor.tool) {
+            if t.stage > 0 && pos.is_some() {
+                self.editor.point(p, false, d);
+                self.marks_dirty = true;
+            }
+        }
+        let Some((b, at)) = ev.click else { return ev.moved };
+        let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+        if b.right {
+            // with a tool, Enter (Gambas' menu has it); on an entity, the last tool again on it (`RepeatLastTool`)
+            if self.editor.tool.is_some() {
+                self.editor.enter(d);
+            } else if let (Some(h), Some(k)) = (self.hover, self.editor.last) {
+                if !self.editor.selection.contains(&h) {
+                    self.editor.selection = vec![h];
+                }
+                self.editor.start(k, d);
+            }
+        } else if b.left {
+            if !selecting {
+                if let Some((p, _)) = self.point {
+                    self.editor.point(p, true, d);
+                }
+            } else if let Some(a) = self.window.take() {
+                // the window ends: big enough to take something, else a click that takes nothing
+                let taken = if (at.x - a.x).abs() + (at.y - a.y).abs() > 10.0 { self.window_select(a, at) } else { Vec::new() };
+                self.editor.pick_window(&taken, Combine::of(shift, ctrl));
+            } else if let Some(h) = self.hover {
+                self.editor.pick(h, Combine::of(shift, ctrl));
+            } else {
+                self.window = Some(at);
+            }
+        }
+        self.marks_dirty = true;
+        ev.moved
+    }
+
+    /// Drawn over the view: the window, the tool's line from its base point, the snap, the text at the cursor.
+    fn overlay(&self, ui: &egui::Ui) {
+        let painter = ui.painter().with_clip_rect(self.rect);
+        let pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| self.rect.contains(*p));
+        if let (Some(a), Some(b)) = (self.window, pos) {
+            // green a window, red a crossing (`cadSelection.DrawOverlay`)
+            let crossing = b.x <= a.x;
+            let c = if crossing { egui::Color32::from_rgb(230, 60, 60) } else { egui::Color32::from_rgb(60, 200, 80) };
+            let r = egui::Rect::from_two_pos(a, b);
+            painter.rect_filled(r, 0.0, c.gamma_multiply(0.12));
+            painter.rect_stroke(r, 0.0, egui::Stroke::new(1.0, c), egui::StrokeKind::Inside);
+        }
+        let screen = self.screen();
+        let to = |p: DVec3| screen.project(p).map(|q| egui::pos2(q.x as f32, q.y as f32));
+        if let (Some(t), Some((p, _))) = (&self.editor.tool, self.point) {
+            if let (Some(a), Some(b)) = (t.base.and_then(to), to(p)) {
+                painter.line_segment([a, b], egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 170, 40)));
+            }
+        }
+        if let Some((p, Some(kind))) = self.point {
+            if let Some(q) = to(p) {
+                let s = 5.0;
+                painter.rect_stroke(egui::Rect::from_center_size(q, egui::vec2(2.0 * s, 2.0 * s)), 0.0, egui::Stroke::new(1.5, egui::Color32::YELLOW), egui::StrokeKind::Middle);
+                painter.text(q + egui::vec2(8.0, 8.0), egui::Align2::LEFT_TOP, kind, egui::FontId::proportional(11.0), egui::Color32::YELLOW);
+            }
+        }
+        // the prompt and what is typed, by the cursor (`DrawingAids.Helper`, `ScreenEntry`)
+        if let Some(p) = pos {
+            let mut lines = Vec::new();
+            if !self.editor.prompt.is_empty() {
+                lines.push(self.editor.prompt.clone());
+            }
+            if !self.typed.is_empty() {
+                lines.push(format!("{}_", self.typed));
+            }
+            if !lines.is_empty() {
+                painter.text(p + egui::vec2(16.0, 18.0), egui::Align2::LEFT_TOP, lines.join("\n"), egui::FontId::proportional(12.0), egui::Color32::from_rgb(235, 235, 210));
+            }
+        }
+    }
+
+    /// The tools' bar over the view.
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let Some(d) = self.design.as_mut() else {
+                ui.label("");
+                return;
+            };
+            for k in Kind::ALL {
+                let on = self.editor.tool.as_ref().is_some_and(|t| t.kind == k);
+                if ui.add(egui::Button::selectable(on, k.name())).clicked() {
+                    self.editor.start(k, d);
+                    self.marks_dirty = true;
+                }
+            }
+            ui.separator();
+            if ui.add_enabled(self.editor.history.can_undo(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
+                self.editor.undo(d);
+                self.marks_dirty = true;
+            }
+            if ui.add_enabled(self.editor.history.can_redo(), egui::Button::new("Redo")).on_hover_text("Ctrl+Y").clicked() {
+                self.editor.redo(d);
+                self.marks_dirty = true;
+            }
+            ui.separator();
+            ui.label(format!("{} selected", self.editor.selection.len()));
+        });
+    }
+
     /// The Models tab: the 3D view.
     fn models_tab(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.models_view(ui, frame.wgpu_render_state());
+    }
+
+    /// The view, drawn when there is a GPU (`rs`); without one (the tests) it does all but drawing.
+    fn models_view(&mut self, ui: &mut egui::Ui, rs: Option<&egui_wgpu::RenderState>) {
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         self.rect = rect;
         if self.design.is_none() {
@@ -240,17 +604,28 @@ impl App {
             self.needs_fit = false;
         }
         self.vp = self.view_proj();
-        // the camera's movement, Gambas sumi-e's (nav): the tool is the selection and nothing is hovered yet
-        if ui.input(|i| i.key_pressed(egui::Key::F5)) {
-            self.mouse.orbit = !self.mouse.orbit;
+        // the keys, then the mouse: the camera's movement (Gambas sumi-e's, nav), hover, the tools
+        if resp.hovered() || resp.has_focus() {
+            self.keys(ui);
         }
-        let moved = self.mouse.frame(&mut self.orbit, ui, &resp, true, false) | nav::wheel(&mut self.orbit, ui, &resp);
+        let moved = self.mouse_events(ui, &resp) | nav::wheel(&mut self.orbit, ui, &resp);
         if moved {
             self.vp = self.view_proj();
             ui.ctx().request_repaint();
         }
-        let Some(rs) = frame.wgpu_render_state() else { return };
+        // an edit changed the Model: built again, and what is selected is still there
+        if self.design.as_ref().is_some_and(|d| d.rebuild) {
+            self.build();
+            let n = self.design.as_ref().map_or(0, |d| d.entities().len());
+            self.editor.selection.retain(|&i| i < n);
+            self.hover = None;
+        }
+        let Some(rs) = rs else {
+            self.overlay(ui);
+            return;
+        };
         self.upload(rs);
+        self.upload_marks(rs);
         let ppp = ui.ctx().pixels_per_point();
         let size = [(rect.width() * ppp).round() as u32, (rect.height() * ppp).round() as u32];
         let f = view::Frame {
@@ -290,6 +665,7 @@ impl App {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
+        self.overlay(ui);
     }
 
     fn menu(&mut self, ui: &mut egui::Ui) {
@@ -339,6 +715,42 @@ impl App {
     }
 }
 
+#[cfg(test)]
+impl App {
+    /// A window without GPU, for the tests: the Models tab with this design.
+    fn headless(d: Design) -> App {
+        let mut app = App {
+            tab: Tab::Models,
+            mode: Mode::Shaded,
+            shot: None,
+            path: None,
+            design: None,
+            items: Vec::new(),
+            bounds: None,
+            not_drawn: Vec::new(),
+            missing: Vec::new(),
+            orbit: gl_camera(),
+            mouse: MouseNav::default(),
+            editor: Editor::default(),
+            hover: None,
+            window: None,
+            typed: String::new(),
+            point: None,
+            marks_dirty: true,
+            renderer: None,
+            scene_dirty: true,
+            needs_fit: true,
+            rect: egui::Rect::NOTHING,
+            vp: DMat4::IDENTITY,
+            status: String::new(),
+            frames: 0,
+        };
+        app.design = Some(d);
+        app.build();
+        app
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
@@ -353,8 +765,19 @@ impl eframe::App for App {
                 }
             });
         });
+        if self.tab == Tab::Models {
+            egui::Panel::top("tools").show(ui, |ui| self.toolbar(ui));
+        }
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
+                if !self.editor.message.is_empty() {
+                    ui.colored_label(egui::Color32::from_rgb(240, 180, 90), &self.editor.message);
+                    ui.separator();
+                }
+                if self.design.as_ref().is_some_and(|d| d.dirty) {
+                    ui.label("Modified");
+                    ui.separator();
+                }
                 ui.label(&self.status);
                 if !self.missing.is_empty() {
                     ui.separator();
@@ -374,6 +797,19 @@ impl eframe::App for App {
             _ => {}
         });
     }
+}
+
+/// How near (pixels) an end point catches the mouse.
+const SNAP_PIXELS: f64 = 10.0;
+/// How near (pixels) a line is under the mouse.
+const PICK_PIXELS: f64 = 5.0;
+
+fn to_d(p: [f32; 3]) -> DVec3 {
+    DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64)
+}
+
+fn nav_ndc(rect: egui::Rect, pos: egui::Pos2) -> (f64, f64) {
+    (((pos.x - rect.left()) / rect.width() * 2.0 - 1.0) as f64, (1.0 - (pos.y - rect.top()) / rect.height() * 2.0) as f64)
 }
 
 /// The Models tab's camera as `glCamera._new` leaves it: yaw 45, pitch 20 degrees, 45 degrees of field.
@@ -410,4 +846,193 @@ pub fn config_dir() -> Option<PathBuf> {
 fn save_png(path: &Path, w: u32, h: u32, px: &[u8]) -> Result<(), String> {
     let img = image::RgbaImage::from_raw(w, h, px.to_vec()).ok_or("bad image size")?;
     img.save(path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    //! The Models tab driven as a user would: the mouse and the keys as egui events, one frame each, no GPU.
+    use super::*;
+    use sumi_file::library;
+
+    struct Run {
+        ctx: egui::Context,
+        app: App,
+        pos: egui::Pos2,
+        mods: egui::Modifiers,
+    }
+
+    impl Run {
+        fn new(d: Design) -> Run {
+            let mut r = Run { ctx: egui::Context::default(), app: App::headless(d), pos: egui::pos2(400.0, 300.0), mods: Default::default() };
+            r.frame(vec![]);
+            r.frame(vec![]);
+            r
+        }
+
+        fn frame(&mut self, mut events: Vec<egui::Event>) {
+            events.insert(0, egui::Event::ModifiersChanged(self.mods));
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let app = &mut self.app;
+            let mut out = self.ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| app.models_view(ui, None));
+            });
+            out.textures_delta.clear();
+        }
+
+        /// Where a world point is on the screen now.
+        fn at(&self, p: DVec3) -> egui::Pos2 {
+            let q = self.app.screen().project(p).unwrap();
+            egui::pos2(q.x as f32, q.y as f32)
+        }
+
+        fn hover(&mut self, p: egui::Pos2) {
+            self.pos = p;
+            self.frame(vec![egui::Event::PointerMoved(p)]);
+            self.frame(vec![]);
+        }
+
+        fn click_with(&mut self, p: egui::Pos2, button: egui::PointerButton) {
+            self.hover(p);
+            let mods = self.mods;
+            let ev = |pressed| egui::Event::PointerButton { pos: p, button, pressed, modifiers: mods };
+            self.frame(vec![ev(true)]);
+            self.frame(vec![ev(false)]);
+            self.frame(vec![]);
+        }
+
+        fn click(&mut self, p: egui::Pos2) {
+            self.click_with(p, egui::PointerButton::Primary);
+        }
+
+        fn key(&mut self, key: egui::Key) {
+            let mods = self.mods;
+            let ev = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: mods };
+            self.frame(vec![ev(true), ev(false)]);
+        }
+
+        fn typed(&mut self, s: &str) {
+            self.frame(vec![egui::Event::Text(s.into())]);
+            self.key(egui::Key::Enter);
+        }
+
+        fn ids(&self) -> Vec<String> {
+            let d = self.app.design.as_ref().unwrap();
+            self.app.editor.selection.iter().map(|&i| d.entities()[i].id.clone()).collect()
+        }
+    }
+
+    /// Two boxes side by side on the ground, 1 m each, 3 m apart, and a line in front of them.
+    fn design() -> Design {
+        let cube = |x: f64| {
+            let f = |a: [f64; 12]| serde_json::json!(a);
+            let (x0, x1) = (x, x + 1.0);
+            serde_json::json!([
+                f([x0, 0., 0., x1, 0., 0., x1, 0., 1., x0, 0., 1.]), f([x0, 1., 0., x0, 1., 1., x1, 1., 1., x1, 1., 0.]),
+                f([x0, 0., 0., x0, 1., 0., x1, 1., 0., x1, 0., 0.]), f([x0, 0., 1., x1, 0., 1., x1, 1., 1., x0, 1., 1.]),
+                f([x0, 0., 0., x0, 0., 1., x0, 1., 1., x0, 1., 0.]), f([x1, 0., 0., x1, 1., 0., x1, 1., 1., x1, 0., 1.])
+            ])
+        };
+        let j = serde_json::json!({"format": "sumi-e", "version": 30, "Models": [{"name": "Model", "entities": [
+            {"entity": "MESH", "id": "B1", "layer": "0", "visible": true, "pts": [0, 0, 0], "faces": cube(0.0)},
+            {"entity": "MESH", "id": "B2", "layer": "0", "visible": true, "pts": [3, 0, 0], "faces": cube(3.0)},
+            {"entity": "LINE", "id": "L1", "layer": "0", "visible": true, "pts": [2, 0, 3, 3, 0, 3]}
+        ]}]});
+        Design::load_bytes(j.to_string().as_bytes(), &library::defaults()).unwrap()
+    }
+
+    #[test]
+    fn hover_click_window_and_esc() {
+        let mut r = Run::new(design());
+        assert!(r.app.items.len() >= 3);
+        // the mouse over the first box's middle: hovered; a click selects it
+        let b1 = r.at(DVec3::new(0.5, 0.5, 0.5));
+        r.hover(b1);
+        assert_eq!(r.app.hover, Some(0));
+        r.click(b1);
+        assert_eq!(r.ids(), ["B1"]);
+        // Ctrl adds the second, Shift takes the first away
+        r.mods = egui::Modifiers::COMMAND;
+        r.click(r.at(DVec3::new(3.5, 0.5, 0.5)));
+        assert_eq!(r.ids(), ["B1", "B2"]);
+        r.mods = egui::Modifiers::SHIFT;
+        r.click(b1);
+        assert_eq!(r.ids(), ["B2"]);
+        r.mods = Default::default();
+        r.key(egui::Key::Escape);
+        assert!(r.ids().is_empty(), "Esc lets the selection go");
+        // a window around the first box only, left to right: two clicks on nothing
+        let (lo, hi) = (r.at(DVec3::new(-0.6, -0.6, 1.6)), r.at(DVec3::new(1.6, 1.6, -0.6)));
+        let (a, b) = (egui::pos2(lo.x.min(hi.x) - 30.0, lo.y.max(hi.y) + 30.0), egui::pos2(lo.x.max(hi.x) + 30.0, lo.y.min(hi.y) - 30.0));
+        r.click(a);
+        assert!(r.app.window.is_some(), "a click on nothing starts the window");
+        r.click(b);
+        assert_eq!(r.ids(), ["B1"]);
+        // right to left, crossing: the same window from its right end over half the second box takes both
+        r.key(egui::Key::Escape);
+        let half = r.at(DVec3::new(3.5, 0.5, 0.5));
+        r.click(egui::pos2(half.x, b.y));
+        r.click(egui::pos2(a.x, a.y));
+        let mut got = r.ids();
+        got.sort();
+        assert_eq!(got, ["B1", "B2"]);
+    }
+
+    #[test]
+    fn move_by_clicks_and_typed_then_undo() {
+        let mut r = Run::new(design());
+        // Move started with nothing selected asks for the selection; Enter goes on
+        r.app.editor.start(Kind::Move, r.app.design.as_mut().unwrap());
+        assert!(r.app.editor.selecting());
+        r.click(r.at(DVec3::new(0.5, 0.5, 0.5)));
+        assert_eq!(r.ids(), ["B1"]);
+        r.key(egui::Key::Enter);
+        assert_eq!(r.app.editor.prompt, "1 elements -> Base point");
+        // the base point snaps to the box's corner near the mouse
+        let corner = r.at(DVec3::new(1.0, 1.0, 1.0));
+        r.click(corner + egui::vec2(3.0, 2.0));
+        assert_eq!(r.app.editor.tool.as_ref().unwrap().base, Some(DVec3::new(1.0, 1.0, 1.0)));
+        // typed: 2 m along X from it
+        r.typed("@2,0,0");
+        let d = r.app.design.as_ref().unwrap();
+        assert_eq!(d.entities()[0].pts, [2.0, 0.0, 0.0]);
+        assert!(d.dirty);
+        assert!(r.app.editor.tool.is_none() && r.app.editor.selection.is_empty());
+        // the view was built again: hovering where the box went finds it
+        r.hover(r.at(DVec3::new(2.5, 0.5, 0.5)));
+        assert_eq!(r.app.hover, Some(0));
+        // Ctrl+Z puts it back
+        r.mods = egui::Modifiers::COMMAND;
+        r.key(egui::Key::Z);
+        r.mods = Default::default();
+        r.frame(vec![]);
+        assert_eq!(r.app.design.as_ref().unwrap().entities()[0].pts, [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn rotate_with_the_mouse_delete_and_the_right_button() {
+        let mut r = Run::new(design());
+        let line = r.at(DVec3::new(2.5, 0.0, 3.0));
+        r.click(line);
+        assert_eq!(r.ids(), ["L1"]);
+        r.app.editor.start(Kind::Rotate, r.app.design.as_mut().unwrap());
+        // base at the line's start (snapped), Enter: the vertical axis, then the angle typed
+        r.click(r.at(DVec3::new(2.0, 0.0, 3.0)));
+        r.key(egui::Key::Enter);
+        r.typed("90");
+        let p = r.app.design.as_ref().unwrap().entities()[2].pts.clone();
+        assert!((p[3] - 2.0).abs() < 1e-9 && (p[5] - 2.0).abs() < 1e-9, "{p:?}");
+        // the right button on an entity: the last tool again, on it
+        r.click_with(r.at(DVec3::new(0.5, 0.5, 0.5)), egui::PointerButton::Secondary);
+        assert_eq!(r.app.editor.tool.as_ref().map(|t| t.kind), Some(Kind::Rotate));
+        assert_eq!(r.ids(), ["B1"]);
+        r.key(egui::Key::Escape);
+        // Delete erases the selection
+        r.click(r.at(DVec3::new(3.5, 0.5, 0.5)));
+        r.key(egui::Key::Delete);
+        assert_eq!(r.app.design.as_ref().unwrap().entities().len(), 2);
+    }
 }

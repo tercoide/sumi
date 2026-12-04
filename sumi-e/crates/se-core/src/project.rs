@@ -39,6 +39,10 @@ pub struct Design {
     pub project: Project,
     pub scenes: SceneData,
     pub info: LoadInfo,
+    /// Changed since it was read or saved (`RequiresSaving`).
+    pub dirty: bool,
+    /// The Model's entities changed: what is drawn of them is built again.
+    pub rebuild: bool,
 }
 
 impl Design {
@@ -63,7 +67,7 @@ impl Design {
         load_entities(&mut p, &mut ids);
         let scenes = SceneData::load(&p, &mut || ids.new_id());
         ids.store(&mut p);
-        Design { project: p, scenes, info }
+        Design { project: p, scenes, info, dirty: false, rebuild: true }
     }
 
     /// `sumi.NewId`: the next handle, in hexadecimal.

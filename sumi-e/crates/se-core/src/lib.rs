@@ -3,6 +3,7 @@
 //! `docs/port-notes/sumi-e.md`.
 
 pub mod design;
+pub mod edit;
 pub mod json;
 pub mod project;
 pub mod scene;

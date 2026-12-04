@@ -9,3 +9,5 @@ authors.workspace = true
 [dependencies]
 serde_json.workspace = true
 sumi-file = { path = "../../../shared/sumi-file" }
+sumi-cad = { path = "../../../shared/sumi-cad" }
+glam.workspace = true
