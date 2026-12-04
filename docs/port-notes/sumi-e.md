@@ -234,5 +234,16 @@ Json 1.5k, Sounds 0.2k.
   `TakePlane`, and `AutoDivide`), the drawing plane other than XZ, the grid and its rounding (`sumi.Near`),
   ortho with Ctrl, the dynamic input, ellipse, spline, text, 3D face, mesh, NURBS, polygon, the other snaps
   (perpendicular, intersection, quadrant, tangent).
-- **Next:** drawing on faces (the plane under the mouse, auto-divide), then textures (which also give mesh Assets
-  their own materials).
+- **Drawing on faces (2026-12-04).** A circle, arc or rectangle takes the plane of the mesh face under the mouse
+  until its first point (`TakePlane` with `Model.CurrentNormal`), else the drawing plane. A curve drawn closed
+  inside a face, or open from edge to edge, divides it and is used up, in the same Undo step
+  (`MeshImprint.AutoDivide`; `se_core::draw::add` with `sumi_geom::imprint`, which sumi-designer's DIVIDE already
+  used); "Divide faces" in the bar turns it off (`Config.AutoDivide`, on by default), and the status line says
+  which mesh was divided. Shared: `mesh_of`, `mesh_with` and `curve_points` moved from sumi-designer's
+  `cmd_more.rs` to `sumi_geom::imprint`; `sweep::arc_points` lays a circle's or arc's points in its own plane
+  (`ArcPoints` with `NormalOf`; without an `extrusion`, on the ground as before) and `profile_points` takes a
+  RECTANGLE as closed. sumi-designer's tests as before (the same two failures with the same values).
+  Not yet: `FindFace`'s skipping of meshes on locked or frozen layers or hidden by isolation (only invisible
+  entities are skipped), the drawing plane other than XZ.
+- **Next:** textures (the Textures and Materials tabs' data drawn on faces, which also gives mesh Assets their own
+  materials).

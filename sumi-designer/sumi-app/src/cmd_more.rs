@@ -1984,48 +1984,7 @@ fn point_of(v: &Value) -> Option<DVec3> {
     (a.len() >= 3).then(|| DVec3::new(a[0], a[1], a[2]))
 }
 
-/// A MESH's faces and each face's look (finish, texture)
-fn mesh_of(e: &sumi_file::Entity) -> (Vec<Vec<DVec3>>, Vec<sumi_geom::imprint::Look>) {
-    let faces: Vec<Vec<DVec3>> = e.extra.get("faces").and_then(Value::as_array).map(|a| a.iter().map(|f| f.as_array().map(|q| q.iter().filter_map(Value::as_f64).collect::<Vec<_>>()).unwrap_or_default().chunks_exact(3).map(|c| DVec3::new(c[0], c[1], c[2])).collect()).collect()).unwrap_or_default();
-    let name = |k: &str, i: usize| e.extra.get(k).and_then(|a| a.get(i)).and_then(Value::as_str).unwrap_or("").to_string();
-    let looks = (0..faces.len()).map(|i| (name("face_finishes", i), name("face_textures", i))).collect();
-    (faces, looks)
-}
-
-/// The entity with the mesh's faces and looks
-fn mesh_with(e: &sumi_file::Entity, m: &mut sumi_geom::imprint::Mesh) -> sumi_file::Entity {
-    let (faces, looks) = m.faces();
-    let mut x = e.clone();
-    x.extra.insert("faces".into(), json!(faces.iter().map(|f| f.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>()).collect::<Vec<_>>()));
-    for (k, pick) in [("face_finishes", 0), ("face_textures", 1)] {
-        let names: Vec<String> = looks.iter().map(|l| if pick == 0 { l.0.clone() } else { l.1.clone() }).collect();
-        if names.iter().any(|s| !s.is_empty()) {
-            x.extra.insert(k.into(), json!(names));
-        } else {
-            x.extra.remove(k);
-        }
-    }
-    x
-}
-
-/// A curve's points (a LINE, or a POLYLINE, or what becomes one) and whether it is closed (`CurvePoints`)
-fn curve_points(e: &sumi_file::Entity) -> Option<(Vec<DVec3>, bool)> {
-    if e.entity == "LINE" {
-        let p: Vec<DVec3> = e.points().take(2).map(DVec3::from).collect();
-        return (p.len() == 2).then_some((p, false));
-    }
-    let (mut a, mut closed) = sumi_geom::sweep::profile_points(e).ok()?;
-    if e.entity == "SPLINE" {
-        return None;
-    }
-    closed = closed && a.len() > 2;
-    if a.len() > 3 && (a[0] - a[a.len() - 1]).length() < 1e-4 {
-        a.pop();
-        closed = true;
-    }
-    Some((a, closed))
-}
-
+use sumi_geom::imprint::{curve_points, mesh_of, mesh_with};
 
 #[cfg(test)]
 mod sweep_tests {

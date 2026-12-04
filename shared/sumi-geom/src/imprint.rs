@@ -11,7 +11,9 @@
 //! The faces keep their look (finish and texture, by index); new faces take the look of the face they came from.
 
 use glam::{DVec2, DVec3};
+use serde_json::{json, Value};
 use std::collections::HashMap;
+use sumi_file::Entity;
 
 /// A point closer than this to a face is on it, m
 const TOL: f64 = 1e-4;
@@ -716,4 +718,46 @@ pub fn find_face<'a>(meshes: impl Iterator<Item = (usize, &'a [Vec<DVec3>])>, cu
         }
     }
     None
+}
+
+/// A MESH's faces and each face's look (finish, texture)
+pub fn mesh_of(e: &Entity) -> (Vec<Vec<DVec3>>, Vec<Look>) {
+    let faces: Vec<Vec<DVec3>> = e.extra.get("faces").and_then(Value::as_array).map(|a| a.iter().map(|f| f.as_array().map(|q| q.iter().filter_map(Value::as_f64).collect::<Vec<_>>()).unwrap_or_default().chunks_exact(3).map(|c| DVec3::new(c[0], c[1], c[2])).collect()).collect()).unwrap_or_default();
+    let name = |k: &str, i: usize| e.extra.get(k).and_then(|a| a.get(i)).and_then(Value::as_str).unwrap_or("").to_string();
+    let looks = (0..faces.len()).map(|i| (name("face_finishes", i), name("face_textures", i))).collect();
+    (faces, looks)
+}
+
+/// The entity with the mesh's faces and looks
+pub fn mesh_with(e: &Entity, m: &mut Mesh) -> Entity {
+    let (faces, looks) = m.faces();
+    let mut x = e.clone();
+    x.extra.insert("faces".into(), json!(faces.iter().map(|f| f.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>()).collect::<Vec<_>>()));
+    for (k, pick) in [("face_finishes", 0), ("face_textures", 1)] {
+        let names: Vec<String> = looks.iter().map(|l| if pick == 0 { l.0.clone() } else { l.1.clone() }).collect();
+        if names.iter().any(|s| !s.is_empty()) {
+            x.extra.insert(k.into(), json!(names));
+        } else {
+            x.extra.remove(k);
+        }
+    }
+    x
+}
+
+/// A curve's points (a LINE, or a POLYLINE, or what becomes one) and whether it is closed (`CurvePoints`)
+pub fn curve_points(e: &Entity) -> Option<(Vec<DVec3>, bool)> {
+    if e.entity == "LINE" {
+        let p: Vec<DVec3> = e.points().take(2).map(DVec3::from).collect();
+        return (p.len() == 2).then_some((p, false));
+    }
+    let (mut a, mut closed) = crate::sweep::profile_points(e).ok()?;
+    if e.entity == "SPLINE" {
+        return None;
+    }
+    closed = closed && a.len() > 2;
+    if a.len() > 3 && (a[0] - a[a.len() - 1]).length() < 1e-4 {
+        a.pop();
+        closed = true;
+    }
+    Some((a, closed))
 }

@@ -19,8 +19,10 @@ pub fn segments(r: f64) -> usize {
     ((std::f64::consts::PI / (1.0 - CURVE_TOLERANCE / r).acos()).ceil() as usize).clamp(12, 360)
 }
 
-/// An arc's points in plan (x along +X, y along -Z, as `puntos.LocalToGlobal` with a vertical normal)
-pub fn arc_points(c: DVec3, r: f64, start: f64, end: f64, full: bool) -> Vec<DVec3> {
+/// An arc's points in the plane of `normal` (`cadPolyline.ArcPoints`): angles from the plane's local x toward its
+/// y (`puntos.LocalToGlobal`; with a vertical normal x is +X and y is -Z)
+pub fn arc_points(c: DVec3, normal: DVec3, r: f64, start: f64, end: f64, full: bool) -> Vec<DVec3> {
+    let (ax, ay) = crate::imprint::axes(normal.try_normalize().unwrap_or(DVec3::Y));
     let mut sweep = if full { 360.0 } else { end - start };
     while sweep <= 0.0 {
         sweep += 360.0;
@@ -30,7 +32,7 @@ pub fn arc_points(c: DVec3, r: f64, start: f64, end: f64, full: bool) -> Vec<DVe
     (0..=last)
         .map(|i| {
             let t = (start + sweep * i as f64 / n as f64).to_radians();
-            c + DVec3::new(r * t.cos(), 0.0, -r * t.sin())
+            c + ax * (r * t.cos()) + ay * (r * t.sin())
         })
         .collect()
 }
@@ -38,11 +40,15 @@ pub fn arc_points(c: DVec3, r: f64, start: f64, end: f64, full: bool) -> Vec<DVe
 /// A profile's or a path's points without repeats (`ProfilePoints`, `PathPoints`), and whether it is closed
 pub fn profile_points(e: &Entity) -> Result<(Vec<DVec3>, bool), String> {
     let pts: Vec<DVec3> = e.points().map(DVec3::from).collect();
+    // its plane: a plan's circles have none, they lie on the ground
+    let n = e.extrusion.map(DVec3::from).unwrap_or(DVec3::Y);
     let (mut a, mut closed) = match (e.entity.as_str(), e.drawing()) {
         ("LINE", _) => (pts, false),
+        // a rectangle is always closed (`cadPolyline.ClosedOf`)
+        ("RECTANGLE", _) => (pts, true),
         (_, Some(Drawing::Polyline { closed })) => (pts, closed),
-        (_, Some(Drawing::Circle { radius })) => (arc_points(*pts.first().ok_or("no center")?, radius, 0.0, 360.0, true), true),
-        (_, Some(Drawing::Arc { radius, start, end })) => (arc_points(*pts.first().ok_or("no center")?, radius, start, end, false), false),
+        (_, Some(Drawing::Circle { radius })) => (arc_points(*pts.first().ok_or("no center")?, n, radius, 0.0, 360.0, true), true),
+        (_, Some(Drawing::Arc { radius, start, end })) => (arc_points(*pts.first().ok_or("no center")?, n, radius, start, end, false), false),
         _ => return Err(format!("{} {} is not a profile: use a line, a polyline (circles, arcs and rectangles are polylines) or a spline", e.entity, e.id)),
     };
     a.dedup_by(|x, y| (*x - *y).length() < 1e-9);

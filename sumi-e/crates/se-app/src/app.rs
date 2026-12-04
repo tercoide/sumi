@@ -304,6 +304,19 @@ impl App {
         self.marks_dirty = false;
     }
 
+    /// The normal of the mesh face under the mouse, if there is one.
+    fn face_normal(&self, pos: egui::Pos2) -> Option<DVec3> {
+        let (i, s) = self.hit(pos)?;
+        let e = self.design.as_ref()?.entities().get(i)?;
+        if e.entity != "MESH" {
+            return None;
+        }
+        let (o, dir) = self.ray_at(pos);
+        let faces = snaps::faces(e);
+        let f = sumi_geom::imprint::face_near(&faces, o + dir * s)?;
+        sumi_geom::imprint::face_normal(&faces[f])
+    }
+
     /// What is drawn of the shape being drawn.
     fn drawing_preview(&self) -> Vec<sumi_geom::Item> {
         let (Some(d), Some(b)) = (&self.design, &self.editor.drawing) else { return Vec::new() };
@@ -475,9 +488,16 @@ impl App {
             }
         }
         if let (Some((p, _)), true) = (self.point, self.editor.drawing.is_some()) {
+            // the plane of the face under the mouse (`fModels`' `Model.CurrentNormal`), else the drawing plane
+            let n = pos.and_then(|q| self.face_normal(q)).unwrap_or(crate::edit::PLANE_NORMAL);
+            let Some(d) = self.design.as_mut() else { return ev.moved };
+            if let Some(b) = &mut self.editor.drawing {
+                b.take_plane(n);
+            }
             self.editor.point(p, false, d);
             self.marks_dirty = true;
         }
+        let Some(d) = self.design.as_mut() else { return ev.moved };
         let Some((b, at)) = ev.click else { return ev.moved };
         let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
         if b.right {
@@ -599,6 +619,9 @@ impl App {
                     self.marks_dirty = true;
                 }
             }
+            ui.checkbox(&mut self.editor.auto_divide, "Divide faces").on_hover_text(
+                "A curve drawn closed inside a face of a mesh, or across it from edge to edge, divides the face and is used up",
+            );
             ui.separator();
             ui.label("Snap:");
             for (bit, name) in snaps::ALL {
@@ -1089,6 +1112,32 @@ mod tests {
         r.key(egui::Key::Z);
         r.mods = Default::default();
         assert_eq!(r.app.design.as_ref().unwrap().entities().len(), n);
+    }
+
+    #[test]
+    fn a_circle_on_a_wall_divides_it() {
+        let mut r = Run::new(design());
+        let faces = |r: &Run| r.app.design.as_ref().unwrap().entities()[0].extra["faces"].as_array().unwrap().len();
+        assert_eq!(faces(&r), 6);
+        r.app.editor.start_draw(Shape::Circle, r.app.design.as_ref().unwrap());
+        // the center on the first box's +X wall: the circle takes the wall's plane
+        r.click(r.at(DVec3::new(1.0, 0.5, 0.5)));
+        let b = r.app.editor.drawing.as_ref().unwrap();
+        assert!((b.spec.normal - DVec3::X).length() < 1e-9, "{}", b.spec.normal);
+        assert!((b.spec.pts[0] - DVec3::new(1.0, 0.5, 0.5)).length() < 1e-3, "on the wall: {}", b.spec.pts[0]);
+        // the radius typed
+        r.typed("0.2");
+        let n = r.app.design.as_ref().unwrap().entities().len();
+        assert_eq!(n, 3, "the circle was used up");
+        assert_eq!(faces(&r), 8, "the wall is now the disc and the ring around it");
+        assert!(r.app.editor.message.starts_with("Divided a face of B1"), "{}", r.app.editor.message);
+        // with Divide faces off, a circle stays one
+        r.app.editor.auto_divide = false;
+        r.app.editor.start_draw(Shape::Circle, r.app.design.as_ref().unwrap());
+        r.click(r.at(DVec3::new(1.0, 0.5, 0.2)));
+        r.typed("0.05");
+        assert_eq!(r.app.design.as_ref().unwrap().entities().len(), 4);
+        assert_eq!(r.app.design.as_ref().unwrap().entities()[3].entity, "CIRCLE");
     }
 
     #[test]

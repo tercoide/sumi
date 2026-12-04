@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 use sumi_cad::history::{self, Change, History};
 use sumi_cad::xform;
 use sumi_file::Entity;
+use sumi_geom::imprint;
 use sumi_geom::solids::{Plane, Solid};
 
 use crate::Design;
@@ -175,14 +176,48 @@ pub fn make(shape: Shape, s: &Spec, layer: &str, linetype: &str) -> Option<Entit
     serde_json::from_value(j).ok()
 }
 
-/// Adds a drawn entity to the Model, one Undo step ("Draw a ..."): its index.
-pub fn add(d: &mut Design, hist: &mut History, mut e: Entity) -> usize {
+/// What adding a drawn entity did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Added {
+    /// It is in the Model, at this index.
+    Entity(usize),
+    /// It was a curve on a face of this MESH, which it divided, and it was used up.
+    Divided(usize),
+}
+
+/// Adds a drawn entity to the Model, one Undo step ("Draw a ..."). With `divide` (`Config.AutoDivide`), a curve
+/// drawn on a face of a visible MESH (closed inside it, or open from edge to edge) divides the face instead and
+/// is used up, in the same step (`MeshImprint.AutoDivide`, which runs `DIVIDE` and groups it with the drawing).
+pub fn add(d: &mut Design, hist: &mut History, mut e: Entity, divide: bool) -> Added {
+    if divide {
+        if let Some(i) = auto_divide(d, hist, &e) {
+            return Added::Divided(i);
+        }
+    }
     e.id = d.new_id();
     let at = d.entities().len();
     let step = vec![Change::Insert { at, e: Box::new(e) }];
     history::apply(d, &step);
     hist.push(step);
-    at
+    Added::Entity(at)
+}
+
+/// The face the curve lies on is divided by it: the mesh's index.
+fn auto_divide(d: &mut Design, hist: &mut History, e: &Entity) -> Option<usize> {
+    let (curve, closed) = imprint::curve_points(e)?;
+    // `FindFace` skips meshes that aren't shown
+    let meshes: Vec<(usize, Vec<Vec<DVec3>>)> =
+        d.entities().iter().enumerate().filter(|(_, m)| m.entity == "MESH" && m.visible).map(|(i, m)| (i, imprint::mesh_of(m).0)).collect();
+    let (mi, f) = imprint::find_face(meshes.iter().map(|(i, f)| (*i, f.as_slice())), &curve, closed)?;
+    let old = d.entities()[mi].clone();
+    let (faces, looks) = imprint::mesh_of(&old);
+    let mut m = imprint::Mesh::new(&faces, &looks);
+    m.imprint(f, &curve, closed).ok()?;
+    let new = imprint::mesh_with(&old, &mut m);
+    let step = vec![Change::Set { at: mi, old: Box::new(old), new: Box::new(new) }];
+    history::apply(d, &step);
+    hist.push(step);
+    Some(mi)
 }
 
 #[cfg(test)]
@@ -257,11 +292,43 @@ mod tests {
         let mut d = Design::load_bytes(text.as_bytes(), &library::defaults()).unwrap();
         let mut h = History::default();
         let e = make(Shape::Circle, &spec(&[[0.0, 0.0, 0.0]], &[1.0]), "0", "CONTINUOUS").unwrap();
-        assert_eq!(add(&mut d, &mut h, e), 0);
+        assert_eq!(add(&mut d, &mut h, e, true), Added::Entity(0), "nothing under it to divide");
         assert!(!d.entities()[0].id.is_empty() && d.dirty);
         assert!(make(Shape::Circle, &spec(&[[0.0, 0.0, 0.0]], &[0.0]), "0", "C").is_none(), "no radius, nothing");
         assert!(make(Shape::Tube, &spec(&[[0.0, 0.0, 0.0]], &[1.0, 1.0, 2.0, 24.0]), "0", "C").is_none(), "no wall left inside");
         assert!(h.undo(&mut d));
         assert!(d.entities().is_empty());
+    }
+
+    #[test]
+    fn a_curve_on_a_face_divides_it() {
+        let text = r#"{"format":"sumi-e","version":30,"Models":[{"name":"Model","entities":[]}]}"#;
+        let mut d = Design::load_bytes(text.as_bytes(), &library::defaults()).unwrap();
+        let mut h = History::default();
+        // a 2 x 2 x 1 box on the ground
+        let base = spec(&[[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, -2.0], [0.0, 0.0, -2.0]], &[0.0, 1.0, 0.0, 1.0]);
+        let b = make(Shape::Parallelepiped, &base, "0", "CONTINUOUS").unwrap();
+        assert_eq!(add(&mut d, &mut h, b, true), Added::Entity(0));
+        let faces = |d: &Design| d.entities()[0].extra["faces"].as_array().unwrap().len();
+        assert_eq!(faces(&d), 6);
+        // a circle on its top: the top becomes the disc and the ring around it (two pieces), the circle is used up
+        let mut c = spec(&[[1.0, 1.0, -1.0]], &[0.5]);
+        c.normal = DVec3::Y;
+        let e = make(Shape::Circle, &c, "0", "CONTINUOUS").unwrap();
+        assert_eq!(add(&mut d, &mut h, e, true), Added::Divided(0));
+        assert_eq!(d.entities().len(), 1);
+        assert_eq!(faces(&d), 8);
+        // a rectangle on a side wall (its plane facing +X), off: it stays a rectangle
+        let mut r = spec(&[[2.0, 0.2, -0.5], [2.0, 0.6, -1.5]], &[]);
+        r.normal = DVec3::X;
+        let e = make(Shape::Rectangle, &r, "0", "CONTINUOUS").unwrap();
+        assert_eq!(add(&mut d, &mut h, e.clone(), false), Added::Entity(1));
+        // on: it divides the wall
+        assert!(h.undo(&mut d));
+        assert_eq!(add(&mut d, &mut h, e, true), Added::Divided(0));
+        assert_eq!(faces(&d), 10);
+        // each was one step
+        assert!(h.undo(&mut d) && h.undo(&mut d));
+        assert_eq!(faces(&d), 6);
     }
 }

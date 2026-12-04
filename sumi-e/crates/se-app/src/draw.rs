@@ -120,6 +120,14 @@ impl Builder {
         }
     }
 
+    /// The plane under the mouse (`TakePlane`: the face's normal, else the drawing plane), taken by the shapes
+    /// that lie in a plane (circle, arc, rectangle: `UsesPlane`) until their first point is given.
+    pub fn take_plane(&mut self, normal: DVec3) {
+        if matches!(self.shape, Shape::Circle | Shape::Arc | Shape::Rectangle) && self.spec.pts.is_empty() {
+            self.spec.normal = normal;
+        }
+    }
+
     fn cur(&self) -> &'static Step {
         let s = steps(self.shape);
         &s[self.step.min(s.len() - 1)]

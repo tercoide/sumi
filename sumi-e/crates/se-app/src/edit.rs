@@ -86,7 +86,6 @@ impl Tool {
 /// The drawing plane's normal (`Model.Normal`: the plane XZ).
 pub const PLANE_NORMAL: DVec3 = DVec3::Y;
 
-#[derive(Default)]
 pub struct Editor {
     /// Entities of the Model, by index, in the order they were picked.
     pub selection: Vec<usize>,
@@ -102,6 +101,24 @@ pub struct Editor {
     pub message: String,
     /// The last point given (`ToolsBase.LastP`): `@dx,dy,dz` is from it.
     pub last_point: DVec3,
+    /// A curve drawn on a face divides it (`Config.AutoDivide`, on by default).
+    pub auto_divide: bool,
+}
+
+impl Default for Editor {
+    fn default() -> Editor {
+        Editor {
+            selection: Vec::new(),
+            history: History::default(),
+            tool: None,
+            drawing: None,
+            last: None,
+            prompt: String::new(),
+            message: String::new(),
+            last_point: DVec3::ZERO,
+            auto_divide: true,
+        }
+    }
 }
 
 impl Editor {
@@ -141,9 +158,14 @@ impl Editor {
             Done::Next => {}
             Done::Refused(why) => self.message = why,
             Done::Entity(e) => {
-                let i = se_core::draw::add(d, &mut self.history, e);
                 self.drawing = None;
-                self.selection = vec![i];
+                match se_core::draw::add(d, &mut self.history, e, self.auto_divide) {
+                    se_core::draw::Added::Entity(i) => self.selection = vec![i],
+                    se_core::draw::Added::Divided(m) => {
+                        self.selection.clear();
+                        self.message = format!("Divided a face of {}", d.entities()[m].id);
+                    }
+                }
             }
         }
         self.show_prompt();
