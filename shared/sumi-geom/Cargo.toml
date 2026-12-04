@@ -13,3 +13,4 @@ delaunator.workspace = true
 earcutr = "0.5"
 serde_json.workspace = true
 serde.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

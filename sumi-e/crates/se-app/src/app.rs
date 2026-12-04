@@ -2,8 +2,10 @@
 //! the suite's shared view (`sumi_render`: the renderer, `view` for the frame) and moved as Gambas sumi-e moves
 //! it (`nav`: `MouseNav` and `glCamera`, its own, not sumi-designer's).
 //!
-//! Not yet: tools and selection (the shared CAD core comes out of sumi-app next), the Assets placed in the Model
-//! (`3DAsset`: their meshes, `AssetMesh`), textures, and the other tabs.
+//! The Assets placed in the Model (`3DAsset`) are drawn with `sumi_geom::asset3d`: mesh Assets from their files
+//! (`AssetMesh`), found where `Asset.FindSource` looks, a magenta box for a file that isn't there.
+//!
+//! Not yet: tools and selection (the shared CAD core comes out of sumi-app next), textures, and the other tabs.
 
 use std::path::{Path, PathBuf};
 
@@ -70,6 +72,8 @@ pub struct App {
     bounds: Option<(DVec3, DVec3)>,
     /// Entities the view doesn't draw yet, by kind.
     not_drawn: Vec<(String, usize)>,
+    /// Mesh Assets whose file wasn't read (drawn as a box), and why.
+    missing: Vec<(String, String)>,
     orbit: Orbit,
     mouse: MouseNav,
     renderer: Option<Renderer>,
@@ -93,6 +97,7 @@ impl App {
             items: Vec::new(),
             bounds: None,
             not_drawn: Vec::new(),
+            missing: Vec::new(),
             orbit: gl_camera(),
             mouse: MouseNav::default(),
             renderer,
@@ -143,7 +148,15 @@ impl App {
         let Some(d) = &self.design else { return };
         let p = &d.project;
         let Some(m) = p.model() else { return };
-        self.items = sumi_geom::build_model(p, &m.entities);
+        // Config.AssetFolders: the user's library
+        let folders = config_dir().map(|d| vec![d.join("assets")]).unwrap_or_default();
+        let dir = self.path.as_deref().and_then(Path::parent);
+        let mut assets = sumi_geom::asset3d::Assets::new(dir, folders);
+        self.items = sumi_geom::asset3d::build_model(p, &m.entities, &mut assets);
+        self.missing = assets.missing;
+        for (name, why) in &self.missing {
+            eprintln!("Asset {name}: {why}");
+        }
         let drawn: std::collections::HashSet<usize> = self.items.iter().map(|i| i.entity).collect();
         for (i, e) in m.entities.iter().enumerate() {
             if e.visible && !drawn.contains(&i) {
@@ -343,6 +356,12 @@ impl eframe::App for App {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(&self.status);
+                if !self.missing.is_empty() {
+                    ui.separator();
+                    let names: Vec<&str> = self.missing.iter().map(|(n, _)| n.as_str()).collect();
+                    ui.label(format!("Asset files not found: {}", names.join(", ")))
+                        .on_hover_text(self.missing.iter().map(|(n, w)| format!("{n}: {w}")).collect::<Vec<_>>().join("\n"));
+                }
                 if !self.not_drawn.is_empty() {
                     let s: Vec<String> = self.not_drawn.iter().map(|(g, n)| format!("{n} {g}")).collect();
                     ui.separator();

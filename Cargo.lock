@@ -3635,6 +3635,7 @@ dependencies = [
  "delaunator",
  "earcutr",
  "glam",
+ "image",
  "serde",
  "serde_json",
  "sumi-file",

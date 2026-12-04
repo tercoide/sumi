@@ -169,5 +169,17 @@ Json 1.5k, Sounds 0.2k.
     `sumi_geom::build_model` on the shared view, a status line counting what is not drawn yet.
     `sumi-e file.sumi-proj --mode shaded --shot out.png` saves the view and quits. The user's four projects
     draw.
-- **Next:** in the Models tab, the Assets placed in the Model (`3DAsset`: `AssetMesh`, `cad3DBlock`), then
-  selection and the tools (moving more of `sumi-app`'s CAD core out to shared crates), textures.
+- **The Assets placed in the Model (2026-12-04).** `sumi_geom::asset_mesh` is `AssetMesh`: `.obj` (one `o`
+  object or all; materials' `Kd`, or the average of `map_Kd` as `MapTint` takes it; `.obj` files read once while
+  they don't change, so the eight trees of `trees9.obj` read it once), `.glb` / `.gltf` (nodes' transforms,
+  triangles, strips, fans, lines and loops; `baseColorFactor` times the map's average, as `glTF.MaterialColor`),
+  `.stl`; `Unit` and `UpAxis` to meters and Y up; `Asset.FindSource`'s places (Source, next to the project, the
+  asset folders by SourceName and file name); a missing file is `MakePlaceholder`'s magenta box.
+  `sumi_geom::asset3d` is `cad3DBlock`'s drawing: the matrix from `fparam` by columns, mesh Assets and Assets of
+  entities, 3DAssets inside Assets down to 16. sumi-e's status line names the Assets whose file wasn't found.
+  The user's projects draw their trees and lamps (`primer projecto`'s lamp is in `~/Descargas`, not there now:
+  the box). Not yet: `.dwg` / `.dxf` Assets (`DxfMesh`, `DwgConvert`), the files' materials on their UVs
+  (`Materials()`, with textures), `sway`, the lamps' light, the binary caches Gambas keeps next to big files.
+  Pre-existing, not from this: sumi-geom's `storeys_of_slabs` fails before and after.
+- **Next:** selection and the tools in the Models tab (moving more of `sumi-app`'s CAD core out to shared
+  crates), then textures (which also give mesh Assets their own materials).

@@ -14,6 +14,8 @@ pub mod stretch;
 pub mod fillet;
 pub mod nurbs;
 pub mod model3d;
+pub mod asset_mesh;
+pub mod asset3d;
 pub mod builder;
 pub mod clash;
 pub mod elements;
