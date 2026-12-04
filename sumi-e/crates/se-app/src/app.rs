@@ -88,6 +88,8 @@ pub struct App {
     missing: Vec<(String, String)>,
     /// The design's textures (`textures`).
     textures: Textures,
+    /// The mesh Assets' own materials, their texture ids after the design's.
+    own_textures: Vec<sumi_geom::asset_mesh::MeshMaterial>,
     orbit: Orbit,
     mouse: MouseNav,
     editor: Editor,
@@ -126,6 +128,7 @@ impl App {
             not_drawn: Vec::new(),
             missing: Vec::new(),
             textures: Textures::new(places()),
+            own_textures: Vec::new(),
             orbit: gl_camera(),
             mouse: MouseNav::default(),
             editor: Editor::default(),
@@ -202,6 +205,7 @@ impl App {
         let mut assets = sumi_geom::asset3d::Assets::new(dir, folders);
         self.items = sumi_geom::asset3d::build_model(p, &m.entities, &mut assets, &self.textures.ids);
         self.missing = assets.missing;
+        self.own_textures = assets.own;
         for (name, why) in &self.missing {
             eprintln!("Asset {name}: {why}");
         }
@@ -261,7 +265,7 @@ impl App {
         r.helpers.upload(&rs.device, &dots, &axes);
         // the textures the model uses now
         let used = self.items.iter().flat_map(|i| i.geo.tris.iter().map(|v| v.tex)).filter(|t| *t > 0).collect();
-        self.textures.upload(r, rs, used);
+        self.textures.upload(r, rs, used, &self.own_textures);
         r.shadow_dirty = true;
         r.fresh = true;
         self.scene_dirty = false;
@@ -798,6 +802,7 @@ impl App {
             not_drawn: Vec::new(),
             missing: Vec::new(),
             textures: Textures::default(),
+            own_textures: Vec::new(),
             orbit: gl_camera(),
             mouse: MouseNav::default(),
             editor: Editor::default(),

@@ -3,10 +3,12 @@
 //! the file uses (`Unit`, `UpAxis`), each vertex with its colour. Not saved with the design: read again when it
 //! opens. `asset3d` places them where each `3DAsset` says.
 //!
-//! Colours as Gambas gives them to the plain view (no textures yet): an OBJ part, its material's `Kd`, or the
-//! average of its `map_Kd` when there is one; a glTF primitive, its `baseColorFactor` times the average of its
-//! `baseColorTexture`; no material, `DEFAULT_COLOR`. Not yet: `.dwg` / `.dxf` (`DxfMesh`), the materials with their
-//! UVs (`Materials()`), the binary caches next to big files (`.sumi/*.mesh`: Rust reads the file faster than Gambas
+//! Colours as Gambas gives them to the plain view: an OBJ part, its material's `Kd`, or the average of its `map_Kd`
+//! when there is one; a glTF primitive, its `baseColorFactor` times the average of its `baseColorTexture`; no
+//! material, `DEFAULT_COLOR`. With them, the file's own materials (`Materials()`) and the UVs they are laid on, for
+//! the textured view: an OBJ part whose `map_Kd` exists (its `-s` / `-o` applied, `map_d` cutting it out), a glTF
+//! primitive with a material (its `KHR_texture_transform` applied). Not yet: `.dwg` / `.dxf` (`DxfMesh`), normal and
+//! roughness maps, the binary caches next to big files (`.sumi/*.mesh`: Rust reads the file faster than Gambas
 //! reads its cache).
 
 use std::collections::HashMap;
@@ -32,6 +34,82 @@ pub struct AssetMesh {
     pub bounds: Option<(DVec3, DVec3)>,
     /// The file was not found or not read: the triangles are a placeholder box.
     pub missing: bool,
+    /// u, v of each vertex of `tris` (v down the image, as glTF has it), when some part has a material; else empty.
+    pub uvs: Vec<[f32; 2]>,
+    /// The vertices of each part drawn with a material of the file: first vertex, how many, which material
+    /// (`MatStart`, `MatCount`, `MatIndex`).
+    pub mapped: Vec<(usize, usize, usize)>,
+    /// The file's materials (`Materials()`).
+    pub materials: Vec<MeshMaterial>,
+}
+
+/// Where a material's colour map is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MapImage {
+    File(PathBuf),
+    /// A glTF's texture (its image inside the file or next to it).
+    Gltf(PathBuf, u64),
+}
+
+impl MapImage {
+    /// Names it among all maps (to read each once).
+    pub fn key(&self) -> String {
+        match self {
+            MapImage::File(p) => p.display().to_string(),
+            MapImage::Gltf(p, k) => format!("{}#texture{k}", p.display()),
+        }
+    }
+
+    pub fn read(&self) -> Option<image::RgbaImage> {
+        match self {
+            MapImage::File(p) => image::open(p).ok().map(|i| i.to_rgba8()),
+            MapImage::Gltf(p, k) => Gltf::open(p).ok()?.texture_image(*k).map(|i| i.to_rgba8()),
+        }
+    }
+}
+
+/// A material of the file, as Gambas draws it on the file's UVs (`AssetMesh.Materials`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeshMaterial {
+    pub name: String,
+    pub map: Option<MapImage>,
+    /// An OBJ's `map_d`: its brightness is the map's opacity (`CutOut`).
+    pub opacity: Option<PathBuf>,
+    /// Linear RGBA (an OBJ's is white and its `d`: the map alone).
+    pub factor: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+    /// `MASK`: alpha below this is cut away; 0 = not cut.
+    pub cutoff: f32,
+}
+
+impl MeshMaterial {
+    /// Its colour map with the cut-out's alpha (`TextureImport.AddAlpha`: the opacity map's green).
+    pub fn image(&self) -> Option<image::RgbaImage> {
+        let mut img = self.map.as_ref()?.read()?;
+        if let Some(op) = self.opacity.as_ref().filter(|o| self.map.as_ref() != Some(&MapImage::File(o.to_path_buf()))) {
+            let Some(o) = image::open(op).ok().map(|i| i.to_rgba8()) else { return Some(img) };
+            let o = image::imageops::resize(&o, img.width(), img.height(), image::imageops::FilterType::Triangle);
+            for (c, a) in img.pixels_mut().zip(o.pixels()) {
+                c[3] = a[1];
+            }
+        }
+        Some(img)
+    }
+
+    /// Where it is among all materials (a map once even if many files use it).
+    pub fn key(&self) -> String {
+        format!(
+            "{}|{}|{:?}|{:?}|{}|{}|{}",
+            self.map.as_ref().map(MapImage::key).unwrap_or_default(),
+            self.opacity.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
+            self.factor,
+            self.name,
+            self.metallic,
+            self.roughness,
+            self.cutoff
+        )
+    }
 }
 
 /// `glx.GetColorRGBA`: a Gambas colour (&HRRGGBB) as r, g, b from 0 to 1.
@@ -102,6 +180,10 @@ impl AssetMesh {
             } else {
                 format!("{}: no object {object}", path.display())
             });
+        }
+        // `If MatIndex.Count = 0 Then UVs.Clear`
+        if m.mapped.is_empty() {
+            m.uvs.clear();
         }
         m.to_meters_y_up(unit_factor(unit), up_axis.eq_ignore_ascii_case("Z"));
         m.make_box();
@@ -176,6 +258,58 @@ struct Mtl {
     diffuse: u32,
     /// `map_Kd`, resolved (`MtlMap`)
     map: Option<PathBuf>,
+    /// `map_Kd`'s `-s u v` and `-o u v`
+    map_scale: [f32; 2],
+    map_offset: [f32; 2],
+    /// `map_d`
+    opacity_map: Option<PathBuf>,
+    /// `d` (or 1 - `Tr`)
+    opacity: f32,
+    /// `Ns`, `Pr`, `Pm`
+    shininess: f32,
+    roughness: f32,
+    metallic: f32,
+}
+
+impl Default for Mtl {
+    fn default() -> Self {
+        Mtl {
+            diffuse: 0xC8C8C8,
+            map: None,
+            map_scale: [1.0; 2],
+            map_offset: [0.0; 2],
+            opacity_map: None,
+            opacity: 1.0,
+            shininess: 0.0,
+            roughness: 0.5,
+            metallic: 0.0,
+        }
+    }
+}
+
+impl Mtl {
+    /// As `AssetMesh.Materials` draws it (`TextureImport.FromMtlMaterial`, then the map alone in white, `Ns` as
+    /// Blender writes it, `map_d` cutting it out).
+    fn material(&self, name: &str) -> MeshMaterial {
+        let alpha = self.opacity.clamp(0.0, 1.0);
+        let roughness = if self.roughness != 0.5 {
+            self.roughness
+        } else if self.shininess > 0.0 {
+            1.0 - (self.shininess.min(1000.0) / 1000.0).sqrt()
+        } else {
+            0.5
+        };
+        let cut = self.opacity_map.as_ref().is_some_and(|p| p.is_file());
+        MeshMaterial {
+            name: name.to_string(),
+            map: self.map.clone().map(MapImage::File),
+            opacity: self.opacity_map.clone().filter(|_| cut),
+            factor: [1.0, 1.0, 1.0, alpha],
+            metallic: self.metallic,
+            roughness,
+            cutoff: if cut { 0.5 } else { 0.0 },
+        }
+    }
 }
 
 /// Faces of one EBO part: the object's name and the material, and its triangles' corners.
@@ -184,12 +318,15 @@ struct ObjPart {
     name: String,
     material: Option<usize>,
     tris: Vec<[f32; 3]>,
+    /// u, v of each corner as the `.obj` has them (v up the image)
+    uvs: Vec<[f32; 2]>,
 }
 
 #[derive(Debug, Default)]
 struct ObjFile {
     parts: Vec<ObjPart>,
     materials: Vec<Mtl>,
+    names: Vec<String>,
     /// The colour each material's part takes (`Kd`, or its map's average)
     colours: Vec<[f32; 3]>,
     /// It has `o` objects (else its parts are `g` groups, or one)
@@ -198,14 +335,34 @@ struct ObjFile {
 
 impl ObjFile {
     /// The object `object` (all if ""), part by part with its colour (`LoadObj`).
+    /// A part whose material's map exists is a range of that material, on its UVs (`$aMtl`: in the order first
+    /// used).
     fn fill(&self, object: &str, m: &mut AssetMesh) {
+        let mut used: Vec<usize> = Vec::new();
         for p in self.parts.iter().filter(|p| object.is_empty() || p.name == object) {
             let c = match p.material {
                 Some(k) => self.colours[k],
                 None => rgb(DEFAULT_COLOR),
             };
+            let mapped = p.material.filter(|&k| self.materials[k].map.as_ref().is_some_and(|f| f.is_file()));
+            let first = m.tris.len();
             m.tris.extend_from_slice(&p.tris);
             m.colors.extend(std::iter::repeat_n(c, p.tris.len()));
+            match mapped {
+                Some(k) => {
+                    let mtl = &self.materials[k];
+                    let (s, o) = (mtl.map_scale, mtl.map_offset);
+                    // `-s` and `-o` act on the .obj's coordinates; v turned to run down the image
+                    m.uvs.extend(p.uvs.iter().map(|t| [t[0] * s[0] + o[0], 1.0 - (t[1] * s[1] + o[1])]));
+                    let i = used.iter().position(|&u| u == k).unwrap_or_else(|| {
+                        used.push(k);
+                        m.materials.push(mtl.material(&self.names[k]));
+                        used.len() - 1
+                    });
+                    m.mapped.push((first, p.tris.len(), i));
+                }
+                None => m.uvs.extend(p.uvs.iter().map(|t| [t[0], 1.0 - t[1]])),
+            }
         }
     }
 }
@@ -248,6 +405,7 @@ fn read_obj(path: &Path) -> Result<ObjFile, String> {
     let mut f = ObjFile::default();
     let mut by_name: HashMap<String, usize> = HashMap::new();
     let mut v: Vec<[f32; 3]> = Vec::new();
+    let mut vt: Vec<[f32; 2]> = Vec::new();
     let mut name = String::new();
     let mut material: Option<usize> = None;
     // the part faces go to; None: a new one starts with the next face (after "o", "g" or "usemtl")
@@ -263,9 +421,11 @@ fn read_obj(path: &Path) -> Result<ObjFile, String> {
         let rest = line[key.len()..].trim();
         match key {
             "v" => v.push([num(w.next()), num(w.next()), num(w.next())]),
+            "vt" => vt.push([num(w.next()), num(w.next())]),
             "mtllib" => {
                 for m in read_mtl(&dir.join(rest)) {
-                    by_name.insert(m.0, f.materials.len());
+                    by_name.insert(m.0.clone(), f.materials.len());
+                    f.names.push(m.0);
                     f.materials.push(m.1);
                 }
             }
@@ -286,17 +446,25 @@ fn read_obj(path: &Path) -> Result<ObjFile, String> {
             }
             "f" => {
                 let k = *part.get_or_insert_with(|| {
-                    f.parts.push(ObjPart { name: name.clone(), material, tris: Vec::new() });
+                    f.parts.push(ObjPart { name: name.clone(), material, tris: Vec::new(), uvs: Vec::new() });
                     f.parts.len() - 1
                 });
-                let ix: Vec<usize> = w
-                    .filter_map(|t| t.split('/').next()?.parse::<i64>().ok())
-                    .filter_map(|i| if i > 0 { Some(i as usize - 1) } else { usize::try_from(v.len() as i64 + i).ok() })
+                let at = |i: i64, n: usize| if i > 0 { Some(i as usize - 1) } else { usize::try_from(n as i64 + i).ok() };
+                // each corner: its vertex, and its texture coordinate (0, 0 without one)
+                let ix: Vec<(usize, Option<usize>)> = w
+                    .filter_map(|t| {
+                        let mut q = t.split('/');
+                        let i = at(q.next()?.parse::<i64>().ok()?, v.len())?;
+                        Some((i, q.next().and_then(|x| x.parse::<i64>().ok()).and_then(|x| at(x, vt.len()))))
+                    })
                     .collect();
-                let tris = &mut f.parts[k].tris;
+                let part = &mut f.parts[k];
+                let uv = |c: Option<usize>| c.and_then(|c| vt.get(c)).copied().unwrap_or([0.0; 2]);
                 for j in 1..ix.len().saturating_sub(1) {
-                    if [ix[0], ix[j], ix[j + 1]].iter().all(|&i| i < v.len()) {
-                        tris.extend([v[ix[0]], v[ix[j]], v[ix[j + 1]]]);
+                    let corners = [ix[0], ix[j], ix[j + 1]];
+                    if corners.iter().all(|c| c.0 < v.len()) {
+                        part.tris.extend(corners.map(|c| v[c.0]));
+                        part.uvs.extend(corners.map(|c| uv(c.1)));
                     }
                 }
             }
@@ -330,7 +498,7 @@ fn read_mtl(path: &Path) -> Vec<(String, Mtl)> {
         }
         let tok: Vec<&str> = line.split_whitespace().collect();
         if tok[0] == "newmtl" {
-            out.push((line[6..].trim().to_string(), Mtl { diffuse: 0xC8C8C8, map: None }));
+            out.push((line[6..].trim().to_string(), Mtl::default()));
             continue;
         }
         let Some((_, m)) = out.last_mut() else { continue };
@@ -343,11 +511,33 @@ fn read_mtl(path: &Path) -> Vec<(String, Mtl)> {
                 let c = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u32;
                 m.diffuse = (c(r) << 16) | (c(g) << 8) | c(b);
             }
-            "map_Kd" => m.map = Some(mtl_map(&tok, dir)),
+            "map_Kd" => {
+                m.map = Some(mtl_map(&tok, dir));
+                m.map_scale = map_option(&tok, "-s", 1.0);
+                m.map_offset = map_option(&tok, "-o", 0.0);
+            }
+            "map_d" => m.opacity_map = Some(mtl_map(&tok, dir)),
+            "d" => m.opacity = num(&tok, 1, 1.0),
+            "Tr" => m.opacity = 1.0 - num(&tok, 1, 0.0),
+            "Ns" => m.shininess = num(&tok, 1, m.shininess),
+            "Pr" => m.roughness = num(&tok, 1, m.roughness),
+            "Pm" => m.metallic = num(&tok, 1, m.metallic),
             _ => {}
         }
     }
     out
+}
+
+fn num(tok: &[&str], i: usize, d: f32) -> f32 {
+    tok.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(d)
+}
+
+/// A map's option and its two numbers (`MtlMapOption`), the file still after them.
+fn map_option(tok: &[&str], name: &str, d: f32) -> [f32; 2] {
+    match tok.iter().position(|t| *t == name) {
+        Some(i) if i + 2 < tok.len() - 1 => [num(tok, i + 1, d), num(tok, i + 2, d)],
+        _ => [d, d],
+    }
 }
 
 /// The map's file: the last token (options may come before it), Windows' bars changed; relative to the `.mtl`,
@@ -522,6 +712,54 @@ impl Gltf {
         Some(s.map(|x| x / 64.0))
     }
 
+    /// Material `k` as Gambas draws it on the UVs (`glTF.ReadMaterials`, `Texture.ImportJson`, `Materials()`: a
+    /// transmission makes an opaque one see-through).
+    fn material(&self, path: &Path, k: usize) -> MeshMaterial {
+        let c = &self.json["materials"][k];
+        let pbr = &c["pbrMetallicRoughness"];
+        let f = |v: &Value, d: f64| v.as_f64().unwrap_or(d) as f32;
+        let mut factor = [1.0f32; 4];
+        if let Some(a) = pbr["baseColorFactor"].as_array() {
+            for (i, x) in a.iter().take(4).enumerate() {
+                factor[i] = f(x, 1.0);
+            }
+        }
+        let mode = c["alphaMode"].as_str().unwrap_or("OPAQUE");
+        let light = f(&c["extensions"]["KHR_materials_transmission"]["transmissionFactor"], 0.0);
+        if mode == "OPAQUE" {
+            factor[3] = if light > 0.0 { 1.0 - 0.8 * light } else { 1.0 };
+        }
+        let name = match c["name"].as_str().filter(|n| !n.is_empty()) {
+            Some(n) => n.to_string(),
+            None => format!("{} {}", path.file_stem().unwrap_or_default().to_string_lossy(), k + 1),
+        };
+        MeshMaterial {
+            name,
+            map: pbr["baseColorTexture"]["index"].as_u64().map(|t| MapImage::Gltf(path.to_path_buf(), t)),
+            opacity: None,
+            factor,
+            // glTF's defaults when not given
+            metallic: f(&pbr["metallicFactor"], 1.0),
+            roughness: f(&pbr["roughnessFactor"], 1.0),
+            cutoff: if mode == "MASK" { f(&c["alphaCutoff"], 0.5) } else { 0.0 },
+        }
+    }
+
+    /// Material `k`'s `KHR_texture_transform` of its colour map, as `glx.MapTransform` applies it: u, v to
+    /// (c sx u + s sy v + ox, -s sx u + c sy v + oy).
+    fn uv_transform(&self, k: Option<u64>) -> Option<[f32; 6]> {
+        let t = &self.json["materials"][k? as usize]["pbrMetallicRoughness"]["baseColorTexture"]["extensions"]["KHR_texture_transform"];
+        if !t.is_object() {
+            return None;
+        }
+        let g = |a: &Value, i: usize, d: f64| a.get(i).and_then(Value::as_f64).unwrap_or(d);
+        let r = t["rotation"].as_f64().unwrap_or(0.0);
+        let (sx, sy) = (g(&t["scale"], 0, 1.0), g(&t["scale"], 1, 1.0));
+        let (ox, oy) = (g(&t["offset"], 0, 0.0), g(&t["offset"], 1, 0.0));
+        let (c, s) = (r.cos(), r.sin());
+        Some([c * sx, s * sy, ox, -s * sx, c * sy, oy].map(|x| x as f32))
+    }
+
     /// The base colour of a material, or `DEFAULT_COLOR` (`glTF.MaterialColor`): the factor as it is (the view
     /// shows it so) times its map's average.
     fn material_colour(&self, m: Option<u64>, tints: &mut HashMap<u64, Option<[f32; 3]>>) -> [f32; 3] {
@@ -568,6 +806,8 @@ fn read_gltf(path: &Path, m: &mut AssetMesh) -> Result<(), String> {
     let g = Gltf::open(path)?;
     let j = &g.json;
     let mut tints = HashMap::new();
+    let count = j["materials"].as_array().map_or(0, Vec::len);
+    m.materials = (0..count).map(|k| g.material(path, k)).collect();
     let roots: Vec<u64> = j["scenes"][j["scene"].as_u64().unwrap_or(0) as usize]["nodes"]
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_u64).collect())
@@ -633,7 +873,15 @@ fn primitive(g: &Gltf, p: &Value, mat: DMat4, tints: &mut HashMap<u64, Option<[f
         _ => return,
     };
     let c = g.material_colour(p["material"].as_u64(), tints);
-    let (xyz, rgbs) = if tri { (&mut m.tris, &mut m.colors) } else { (&mut m.lines, &mut m.line_colors) };
+    // TEXCOORD_0 when it is in floats (0, 0 without it)
+    let uv = p["attributes"]["TEXCOORD_0"]
+        .as_u64()
+        .filter(|&a| g.json["accessors"][a as usize]["componentType"].as_u64() == Some(5126))
+        .and_then(|a| g.accessor(a as usize))
+        .filter(|(_, k)| *k == 2)
+        .map(|x| x.0);
+    let transform = g.uv_transform(p["material"].as_u64());
+    let first = m.tris.len();
     let group = if tri { 3 } else { 2 };
     for chunk in order.chunks_exact(group) {
         // a corner out of range drops its triangle (Gambas skips the vertex, which would shift the rest)
@@ -642,8 +890,24 @@ fn primitive(g: &Gltf, p: &Value, mat: DMat4, tints: &mut HashMap<u64, Option<[f
         }
         for &i in chunk {
             let q = mat.transform_point3(DVec3::new(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
-            xyz.push([q.x as f32, q.y as f32, q.z as f32]);
-            rgbs.push(c);
+            let q = [q.x as f32, q.y as f32, q.z as f32];
+            if tri {
+                m.tris.push(q);
+                m.colors.push(c);
+                let t = uv.as_ref().and_then(|a| Some([*a.get(i * 2)? as f32, *a.get(i * 2 + 1)? as f32])).unwrap_or([0.0; 2]);
+                m.uvs.push(match transform {
+                    Some(x) => [x[0] * t[0] + x[1] * t[1] + x[2], x[3] * t[0] + x[4] * t[1] + x[5]],
+                    None => t,
+                });
+            } else {
+                m.lines.push(q);
+                m.line_colors.push(c);
+            }
+        }
+    }
+    if let Some(k) = p["material"].as_u64().filter(|&k| (k as usize) < m.materials.len()) {
+        if m.tris.len() > first {
+            m.mapped.push((first, m.tris.len() - first, k as usize));
         }
     }
 }
@@ -757,6 +1021,86 @@ mod tests {
         assert_eq!(m.lines.len(), 8, "a loop of 4 is 4 segments");
         assert_eq!(m.line_colors[0], rgb(DEFAULT_COLOR));
         assert_eq!(m.bounds, Some((DVec3::new(0.0, 1.0, 0.0), DVec3::new(2.0, 3.0, 0.0))));
+    }
+
+    /// `LoadObj` and `Materials()`: a part whose map exists is a range of its material on the UVs (v turned down
+    /// the image, after `-s` / `-o`), white with its `d`, its `Ns` as roughness, cut out by `map_d`'s green.
+    #[test]
+    fn obj_maps_on_their_uvs() {
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 100, 50, 255])).save(tmp("bark.png")).unwrap();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 255, 0, 255])).save(tmp("cut.png")).unwrap();
+        std::fs::write(
+            tmp("t.mtl"),
+            "newmtl Bark\nKd 0.8 0.8 0.8\nNs 250\nd 0.5\nmap_Kd -s 1 -1 1 -o 0 1 0 C:\\maps\\bark.png\nmap_d cut.png\n\
+             newmtl Plain\nKd 1 0 0\nnewmtl Lost\nmap_Kd nowhere.png\n",
+        )
+        .unwrap();
+        let obj = tmp("t.obj");
+        std::fs::write(
+            &obj,
+            "mtllib t.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nvt 0.25 0.75\nvt 1 0\nvt 0 1\n\
+             usemtl Plain\nf 1/1 2/2 3/3\nusemtl Bark\nf 1/1 2/2 3/3\nusemtl Lost\nf 1/1 2/2 3/3\nusemtl Bark\nf 1 2 3\n",
+        )
+        .unwrap();
+        let m = AssetMesh::load(&obj, "m", "Y", "").unwrap();
+        assert_eq!(m.uvs.len(), 12);
+        // no map: v turned; -s 1 -1 -o 0 1: 1 - (-v + 1) = v
+        assert_eq!((m.uvs[0], m.uvs[3]), ([0.25, 0.25], [0.25, 0.75]));
+        assert_eq!(m.uvs[9], [0.0, 0.0], "a corner without vt is at 0, 1 of the .obj, -s / -o making it 0, 0");
+        // both Bark parts are one material; Plain, and Lost whose map isn't there, are colours
+        assert_eq!(m.mapped, [(3, 3, 0), (9, 3, 0)]);
+        assert_eq!(m.materials.len(), 1);
+        let b = &m.materials[0];
+        assert_eq!(b.name, "Bark");
+        assert_eq!(b.factor, [1.0, 1.0, 1.0, 0.5], "the map alone, with its d");
+        assert!((b.roughness - (1.0 - 0.25f32.sqrt())).abs() < 1e-6, "{}", b.roughness);
+        assert_eq!(b.cutoff, 0.5);
+        let img = b.image().unwrap();
+        assert_eq!(img.get_pixel(0, 0).0, [200, 100, 50, 255], "map_d's green is the alpha");
+        let avg = [200.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0];
+        assert!(m.colors[3].iter().zip(avg).all(|(a, b)| (a - b).abs() < 1e-5), "the plain view: the map's average");
+    }
+
+    /// glTF: TEXCOORD_0 with the material's KHR_texture_transform, MASK, the defaults of glTF.
+    #[test]
+    fn gltf_materials_on_their_uvs() {
+        let mut bin: Vec<u8> = Vec::new();
+        for x in [0f32, 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 1.] {
+            bin.extend(x.to_le_bytes());
+        }
+        let uri = format!("data:application/octet-stream;base64,{}", b64(&bin));
+        let png = {
+            let mut c = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 0])).write_to(&mut c, image::ImageFormat::Png).unwrap();
+            format!("data:image/png;base64,{}", b64(c.get_ref()))
+        };
+        let json = serde_json::json!({
+            "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [
+                {"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0},
+                {"attributes": {"POSITION": 0}}
+            ]}],
+            "materials": [{"name": "Leaf", "alphaMode": "MASK", "alphaCutoff": 0.3,
+                "pbrMetallicRoughness": {"baseColorFactor": [1, 0.5, 1, 1], "baseColorTexture": {"index": 0,
+                    "extensions": {"KHR_texture_transform": {"offset": [0.5, 0], "scale": [2, 2]}}}}}],
+            "textures": [{"source": 0}], "images": [{"uri": png}],
+            "buffers": [{"byteLength": 60, "uri": uri}],
+            "bufferViews": [{"buffer": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 24}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+                          {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"}]
+        });
+        let f = tmp("m.gltf");
+        std::fs::write(&f, json.to_string()).unwrap();
+        let m = AssetMesh::load(&f, "m", "Y", "").unwrap();
+        assert_eq!(m.mapped, [(0, 3, 0)], "the primitive without a material isn't");
+        // (u, v) * 2 + (0.5, 0)
+        assert_eq!(&m.uvs[..3], &[[0.5, 0.0], [2.5, 0.0], [0.5, 2.0]]);
+        assert_eq!(m.uvs[3], [0.0, 0.0]);
+        let l = &m.materials[0];
+        assert_eq!((l.name.as_str(), l.factor, l.metallic, l.roughness, l.cutoff), ("Leaf", [1.0, 0.5, 1.0, 1.0], 1.0, 1.0, 0.3));
+        assert_eq!(l.image().unwrap().get_pixel(1, 1).0, [10, 20, 30, 0]);
+        assert_eq!(l.map, Some(MapImage::Gltf(f.clone(), 0)));
     }
 
     fn b64(b: &[u8]) -> String {

@@ -261,4 +261,20 @@ Json 1.5k, Sounds 0.2k.
   Deviations and not yet: the Shadows mode shows colours (the shared renderer textures only Textured and
   Rendered); the Materials view (colour by material), the textures of mesh Assets' own files (their UVs and
   maps), normal maps are used as the renderer does (no parallax), Assets inside Assets get no textures.
-- **Next:** the mesh Assets' own materials (their files' maps on their UVs), then the Textures and Materials tabs.
+- **The mesh Assets' own materials (2026-12-04).** `sumi_geom::asset_mesh` reads, with the triangles, the UVs and
+  the file's materials as `AssetMesh.LoadObj` / `glTF.ReadPrimitive` and `Materials()` do: an OBJ part whose
+  `map_Kd` exists is a range of its material (`vt`, `-s` / `-o` applied, v turned down the image; white with its
+  `d`, `Ns` as Blender writes it to roughness, `Pr`, `Pm`, cut out by `map_d`'s green, or by the map's own alpha
+  when `map_d` is the same file); a glTF primitive with a material is a range of it (`TEXCOORD_0` in floats, its
+  `KHR_texture_transform` as `glx.MapTransform`, `MASK` and `alphaCutoff`, a transmission making it see-through,
+  glTF's defaults of metallic and roughness 1). `asset3d` gives each material drawn a texture id after the
+  design's textures (one per material however many 3DAssets place it; past the renderer's 128, its colour), and
+  Assets of entities now use the design's textures too. The shared renderer: vertices carry UVs (32 bytes), a
+  texture can be laid on them instead of from the three axes, and a `MASK` cuts away where its alpha is below the
+  cutoff (the trees' leaves). sumi-designer's vertices and textures are unchanged in effect (UVs unused).
+  Tests: `obj_maps_on_their_uvs`, `gltf_materials_on_their_uvs`, `own_materials_after_the_design_textures`.
+  Deviations and not yet: the Assets' normal, roughness and emissive maps; the cut-out isn't in the sun's shadow
+  map (leaves cast square shadows in Shadows mode, where textures aren't shown anyway); `lightPower` dimming;
+  textured BLEND materials take the factor's alpha, not the map's; a glTF's embedded image is read again from
+  the file for each material using it (once per session).
+- **Next:** the Textures and Materials tabs (the design's tables, edited).

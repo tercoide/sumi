@@ -606,6 +606,7 @@ impl App {
                     ],
                     factor: l.factor,
                     pbr: [l.metallic as f32, l.roughness as f32, l.normal_scale as f32, l.normal.as_ref().is_some_and(|p| self.tex_cache.get(p).is_some_and(|x| x.is_some())) as u8 as f32],
+                    uv: [0.0; 4],
                 },
             })
             .collect();
@@ -2657,7 +2658,7 @@ fn plan_refs(d: &Doc, l: usize) -> Vec<GpuVertex> {
     let base = if l > 0 { d.levels[l - 1].elevation } else { return vec![] };
     let y = lv.elevation as f32;
     let grey = [0.45, 0.45, 0.45, 1.0];
-    let v = |x: f32, z: f32| GpuVertex::from(&sumi_geom::Vertex { pos: [x, y, z], normal: [0.0; 3], color: grey, tex: 0 });
+    let v = |x: f32, z: f32| GpuVertex::from(&sumi_geom::Vertex { pos: [x, y, z], normal: [0.0; 3], color: grey, tex: 0, uv: [0.0; 2] });
     let ents = d.entities();
     let at_base = |e: &sumi_file::Entity| {
         let mut n = 0;
@@ -2910,7 +2911,7 @@ fn stair_symbol(e: &sumi_file::Entity, y: f64) -> Vec<sumi_geom::Vertex> {
     let Some(sumi_file::data::ElementData::Stair(d)) = e.element() else { return vec![] };
     let Some(p) = e.points().next().map(DVec3::from) else { return vec![] };
     let s = sumi_geom::stairs::plan_symbol(p, &d);
-    let v = |q: glam::DVec2, color: [f32; 4]| sumi_geom::Vertex { pos: [q.x as f32, y as f32, q.y as f32], normal: [0.0, 1.0, 0.0], color, tex: 0 };
+    let v = |q: glam::DVec2, color: [f32; 4]| sumi_geom::Vertex { pos: [q.x as f32, y as f32, q.y as f32], normal: [0.0, 1.0, 0.0], color, tex: 0, uv: [0.0; 2] };
     let (ink, walk) = ([0.92, 0.92, 0.88, 1.0], [0.95, 0.7, 0.3, 1.0]);
     let mut out = Vec::new();
     for r in &s.rings {

@@ -14,13 +14,15 @@ use serde_json::Value;
 use sumi_file::entity::Entity;
 use sumi_file::model::{Asset, Project};
 
-use crate::asset_mesh::{self, AssetMesh};
+use crate::asset_mesh::{self, AssetMesh, MeshMaterial};
 use crate::builder::{Geo, Vertex};
 use crate::{Ctx, Item};
 
 pub const GENDER: &str = "3DAsset";
 /// Nested Assets (`cad3DBlock.MaxDepth`).
 pub const MAX_DEPTH: usize = 16;
+/// Texture ids go up to this (the renderer's `MAX_TEXTURES`); past it a material shows its colour.
+pub const MAX_TEXTURE_IDS: u32 = 128;
 
 /// Where mesh Assets' files are looked for, and what was read of them (`Asset.Mesh`).
 #[derive(Debug, Default)]
@@ -32,6 +34,11 @@ pub struct Assets {
     meshes: HashMap<String, Arc<AssetMesh>>,
     /// The mesh Assets whose file wasn't read, and why: drawn as a placeholder box.
     pub missing: Vec<(String, String)>,
+    /// The design's textures (name -> id), for Assets of entities.
+    pub textures: HashMap<String, u32>,
+    /// The mesh Assets' own materials drawn, in the order of their ids (after the design's textures).
+    pub own: Vec<MeshMaterial>,
+    own_ids: HashMap<String, u32>,
 }
 
 fn text<'a>(a: &'a Asset, k: &str) -> &'a str {
@@ -64,6 +71,26 @@ impl Assets {
         });
         self.meshes.insert(a.name.clone(), m.clone());
         m
+    }
+
+    /// The id of the texture a mesh Asset's material is drawn with (0: past the limit).
+    fn own_id(&mut self, m: &MeshMaterial) -> u32 {
+        let key = m.key();
+        if let Some(&k) = self.own_ids.get(&key) {
+            return k;
+        }
+        let k = self.textures.values().max().copied().unwrap_or(0) + self.own.len() as u32 + 1;
+        if k > MAX_TEXTURE_IDS {
+            return 0;
+        }
+        self.own.push(m.clone());
+        self.own_ids.insert(key, k);
+        k
+    }
+
+    /// The id of each material of a mesh (after `own_id`).
+    fn ids_of(&mut self, mesh: &AssetMesh) -> Vec<u32> {
+        mesh.materials.iter().map(|m| self.own_id(m)).collect()
     }
 }
 
@@ -107,21 +134,39 @@ fn add(p: &Project, e: &Entity, assets: &mut Assets, outer: DMat4, depth: usize,
     };
     if is_mesh(a) {
         let mesh = assets.mesh(a);
+        let ids = assets.ids_of(&mesh);
+        let base = g.tris.len();
         g.tris.reserve(mesh.tris.len());
         for (t, c) in mesh.tris.chunks_exact(3).zip(mesh.colors.chunks_exact(3)) {
             let q = [place(t[0]), place(t[1]), place(t[2])];
             let normal = flat(q[0], q[1], q[2]);
             for k in 0..3 {
-                g.tris.push(Vertex { pos: q[k], normal, color: [c[k][0], c[k][1], c[k][2], 1.0], tex: 0 });
+                g.tris.push(Vertex { pos: q[k], normal, color: [c[k][0], c[k][1], c[k][2], 1.0], tex: 0, uv: [0.0; 2] });
+            }
+        }
+        // the parts with the file's materials, on its UVs (`DrawMesh`: `AddTextureRange`); a see-through one goes
+        // with the glass
+        for &(first, count, k) in &mesh.mapped {
+            let (Some(&id), Some(mat)) = (ids.get(k), mesh.materials.get(k)) else { continue };
+            if id == 0 {
+                continue;
+            }
+            let end = (first + count).min(mesh.tris.len());
+            for i in first..end {
+                let v = &mut g.tris[base + i];
+                v.tex = id;
+                v.uv = mesh.uvs.get(i).copied().unwrap_or([0.0; 2]);
+                v.color[3] = mat.factor[3];
             }
         }
         for (q, c) in mesh.lines.iter().zip(&mesh.line_colors) {
-            g.lines.push(Vertex { pos: place(*q), normal: [0.0; 3], color: [c[0], c[1], c[2], 1.0], tex: 0 });
+            g.lines.push(Vertex { pos: place(*q), normal: [0.0; 3], color: [c[0], c[1], c[2], 1.0], tex: 0, uv: [0.0; 2] });
         }
         return;
     }
     // an Asset of entities: each one as it draws itself, then moved by the matrix
-    let ctx = Ctx::with_entities(p, &a.entities);
+    let mut ctx = Ctx::with_entities(p, &a.entities);
+    ctx.texture_ids = assets.textures.clone();
     let normal_m = m.inverse().transpose();
     for et in a.entities.iter().filter(|et| et.visible && et.entity != "ATTDEF") {
         if et.entity == GENDER {
@@ -143,6 +188,7 @@ fn add(p: &Project, e: &Entity, assets: &mut Assets, outer: DMat4, depth: usize,
 /// `textures`: texture name -> the renderer's id (1..), for the entities' and faces' textures (none: plain colours).
 pub fn build_model(p: &Project, entities: &[Entity], assets: &mut Assets, textures: &std::collections::HashMap<String, u32>) -> Vec<Item> {
     let mut items = crate::build_model_textured(p, entities, textures);
+    assets.textures = textures.clone();
     for (i, e) in entities.iter().enumerate().filter(|(_, e)| e.visible && e.entity == GENDER) {
         let geo = build(p, e, assets);
         let Some((lo, hi)) = geo.bounds() else { continue };
@@ -201,5 +247,33 @@ mod tests {
         // an Asset that holds itself stops; an unknown one draws nothing
         assert!(build(&p, &e("Loop"), &mut assets).tris.is_empty());
         assert!(build(&p, &e("Nothing"), &mut assets).tris.is_empty());
+    }
+
+    /// `DrawMesh`: the file's materials on its UVs, their ids after the design's textures, each material once
+    /// however many 3DAssets place it.
+    #[test]
+    fn own_materials_after_the_design_textures() {
+        let dir = std::env::temp_dir().join(format!("sumi-asset3d-uv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 128, 0, 255])).save(dir.join("leaf.png")).unwrap();
+        std::fs::write(dir.join("leaf.mtl"), "newmtl Leaf\nmap_Kd leaf.png\nnewmtl Trunk\nKd 0.4 0.2 0\n").unwrap();
+        std::fs::write(
+            dir.join("leaf.obj"),
+            "mtllib leaf.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Trunk\nf 1 2 3\nusemtl Leaf\nf 1/1 2/2 3/3\n",
+        )
+        .unwrap();
+        let p = project(json!({"Assets": [{"name": "Leaf", "Source": "leaf.obj", "Unit": "m", "UpAxis": "Y", "entities": []}]}));
+        let es: Vec<Entity> = (0..2)
+            .map(|i| serde_json::from_value(json!({"entity": "3DAsset", "id": format!("{i}"), "sparam": ["Leaf"], "fparam": [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., i as f64, 0., 0., 1.], "visible": true})).unwrap())
+            .collect();
+        let design: HashMap<String, u32> = [("Concrete".to_string(), 1), ("Wood".to_string(), 2)].into();
+        let mut assets = Assets::new(Some(&dir), vec![]);
+        let items = build_model(&p, &es, &mut assets, &design);
+        assert_eq!(assets.own.len(), 1);
+        assert_eq!(assets.own[0].name, "Leaf");
+        for it in &items {
+            let t: Vec<(u32, [f32; 2])> = it.geo.tris.iter().map(|v| (v.tex, v.uv)).collect();
+            assert_eq!(t, [(0, [0.0; 2]), (0, [0.0; 2]), (0, [0.0; 2]), (3, [0.0, 1.0]), (3, [1.0, 1.0]), (3, [0.0, 0.0])]);
+        }
     }
 }

@@ -26,6 +26,8 @@ struct TexParams {
     factor: vec4<f32>,
     // metallic, roughness, the normal map's scale, 1 = it has a normal map
     pbr: vec4<f32>,
+    // x: 1 = on the vertices' UVs (a mesh Asset's own), y: alpha below it is cut away (0: not cut)
+    uv: vec4<f32>,
 };
 @group(1) @binding(0) var maps: texture_2d_array<f32>;
 @group(1) @binding(5) var normals: texture_2d_array<f32>;
@@ -63,6 +65,7 @@ struct VI {
     @location(1) n: vec4<f32>,
     @location(2) c: vec4<f32>,
     @location(3) t: u32,
+    @location(4) uv: vec2<f32>,
 };
 
 struct VO {
@@ -71,6 +74,7 @@ struct VO {
     @location(1) c: vec4<f32>,
     @location(2) w: vec3<f32>,
     @location(3) @interpolate(flat) t: u32,
+    @location(4) uv: vec2<f32>,
 };
 
 @vertex
@@ -81,6 +85,7 @@ fn vs(v: VI) -> VO {
     o.c = v.c;
     o.w = v.pos;
     o.t = v.t;
+    o.uv = v.uv;
     return o;
 }
 
@@ -91,8 +96,9 @@ fn place(uv: vec2<f32>, p: vec4<f32>) -> vec2<f32> {
     return vec2<f32>(c * q.x - s * q.y, s * q.x + c * q.y) + p.zw;
 }
 
-// The texture seen from the three axes, blended by the normal (linear colour)
-fn triplanar(w: vec3<f32>, n: vec3<f32>, t: u32) -> vec3<f32> {
+// The texture seen from the three axes, blended by the normal, or on the vertex's UVs when it is a mesh Asset's
+// own (linear colour, and the map's alpha on UVs)
+fn triplanar(w: vec3<f32>, n: vec3<f32>, t: u32, uv: vec2<f32>) -> vec4<f32> {
     let k = max(t, 1u) - 1u;
     let p = tex[k].place;
     var b = pow(abs(n), vec3<f32>(4.0));
@@ -100,7 +106,12 @@ fn triplanar(w: vec3<f32>, n: vec3<f32>, t: u32) -> vec3<f32> {
     let x = textureSample(maps, samp, place(vec2<f32>(w.z, -w.y), p), k).rgb;
     let y = textureSample(maps, samp, place(vec2<f32>(w.x, w.z), p), k).rgb;
     let z = textureSample(maps, samp, place(vec2<f32>(w.x, -w.y), p), k).rgb;
-    return (x * b.x + y * b.y + z * b.z) * tex[k].factor.rgb;
+    let m = textureSample(maps, samp, uv, k);
+    let f = tex[k].factor;
+    if (tex[k].uv.x > 0.5) {
+        return vec4<f32>(m.rgb * f.rgb, m.a);
+    }
+    return vec4<f32>((x * b.x + y * b.y + z * b.z) * f.rgb, 1.0);
 }
 
 // The normal map seen from the three axes (whiteout blend), around the surface normal n
@@ -144,7 +155,8 @@ fn specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, metal: f3
 @fragment
 fn fs_tri(i: VO) -> @location(0) vec4<f32> {
     // sampled before any branch (implicit derivatives need uniform control flow)
-    let textured = triplanar(i.w, i.n, i.t);
+    let sampled = triplanar(i.w, i.n, i.t, i.uv);
+    let textured = sampled.rgb;
     let geo_n = normalize(i.n + vec3<f32>(0.0, 1e-6, 0.0));
     let mapped_n = triplanar_normal(i.w, geo_n, i.t);
     if (i.w.y < u.clip.x || i.w.y > u.clip.y) {
@@ -158,6 +170,11 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
     var c = pow(i.c.rgb, vec3<f32>(2.2));
     if (u.light.w > 0.5 && i.t > 0u) {
         c = textured;
+        // a cut-out (leaves): where its map is clear there is nothing
+        let cut = tex[i.t - 1u].uv.y;
+        if (cut > 0.0 && sampled.a < cut) {
+            discard;
+        }
     }
     if (u.clip.z < 0.5) {
         // winding isn't reliable: the normal turned toward the eye (as Gambas' shaders do)

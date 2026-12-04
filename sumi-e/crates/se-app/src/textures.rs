@@ -6,11 +6,16 @@
 //! Which texture a face shows is the geometry's (`sumi_geom`): its finish's top coat with a texture, else the face's
 //! own, else the entity's own, else its material's (`Coats.FaceTexture`, `Materials.TextureOf`). Only the textures
 //! the model uses are read and sent to the GPU, once each.
+//!
+//! After them, the mesh Assets' own materials (`AssetMesh.Materials`, given their ids by `sumi_geom::asset3d`): laid
+//! on the file's UVs, their maps read from the file (an OBJ's map next to it, a glTF's image in it), cut out where a
+//! `MASK` (or an OBJ's `map_d`) says.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use sumi_file::model::Project;
+use sumi_geom::asset_mesh::MeshMaterial;
 use sumi_file::pack::{self, Places, TextureLook};
 use sumi_render::render::{Renderer, TexImage, TexParams, MAX_TEXTURES};
 
@@ -23,7 +28,10 @@ pub struct Textures {
     /// Texture name -> its id in the renderer (1..).
     pub ids: HashMap<String, u32>,
     cache: HashMap<PathBuf, Option<image::RgbaImage>>,
-    uploaded: Option<BTreeSet<u32>>,
+    /// The mesh Assets' maps read, by material (`MeshMaterial::key`).
+    own_cache: HashMap<String, Option<image::RgbaImage>>,
+    /// What was sent: each id used and what it is.
+    uploaded: Option<Vec<(u32, String)>>,
 }
 
 impl Textures {
@@ -57,11 +65,27 @@ impl Textures {
         self.looks.iter().zip(&self.has_map).filter(|(l, named)| **named && l.base_color.is_none()).map(|(l, _)| l.name.clone()).collect()
     }
 
-    /// Reads the maps of the textures `used` (ids) and sends them to the GPU, when they changed.
-    pub fn upload(&mut self, r: &mut Renderer, rs: &egui_wgpu::RenderState, used: BTreeSet<u32>) {
-        if self.uploaded.as_ref() == Some(&used) {
+    /// Reads the maps of the textures `used` (ids) and sends them to the GPU, when they changed. `own`: the mesh
+    /// Assets' materials, ids after the design's textures.
+    pub fn upload(&mut self, r: &mut Renderer, rs: &egui_wgpu::RenderState, used: BTreeSet<u32>, own: &[MeshMaterial]) {
+        let n = self.looks.len();
+        let what: Vec<(u32, String)> = used
+            .iter()
+            .map(|&k| {
+                let i = k as usize - 1;
+                let key = if i < n { self.looks[i].name.clone() } else { own.get(i - n).map(MeshMaterial::key).unwrap_or_default() };
+                (k, key)
+            })
+            .collect();
+        if self.uploaded.as_ref() == Some(&what) {
             return;
         }
+        let used: BTreeSet<u32> = used.into_iter().filter(|&k| (k as usize) <= n + own.len()).collect();
+        let own_want: Vec<&MeshMaterial> = used
+            .iter()
+            .filter_map(|&k| (k as usize).checked_sub(n + 1).and_then(|i| own.get(i)))
+            .filter(|m| m.map.is_some() && !self.own_cache.contains_key(&m.key()))
+            .collect();
         let want: Vec<PathBuf> = used
             .iter()
             .filter_map(|&k| self.looks.get(k as usize - 1))
@@ -75,8 +99,13 @@ impl Textures {
             hs.into_iter().filter_map(|h| h.join().ok()).collect()
         });
         self.cache.extend(decoded);
+        let read: Vec<(String, Option<image::RgbaImage>)> = std::thread::scope(|s| {
+            let hs: Vec<_> = own_want.iter().map(|m| s.spawn(move || (m.key(), m.image()))).collect();
+            hs.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        self.own_cache.extend(read);
         let get = |p: &Option<PathBuf>| p.as_ref().and_then(|p| self.cache.get(p).cloned().flatten());
-        let images: Vec<TexImage> = self
+        let mut images: Vec<TexImage> = self
             .looks
             .iter()
             .enumerate()
@@ -89,13 +118,29 @@ impl Textures {
                         place: [(1.0 / l.tile) as f32, l.rotation.to_radians() as f32, l.offset[0] as f32, l.offset[1] as f32],
                         factor: l.factor,
                         pbr: [l.metallic as f32, l.roughness as f32, l.normal_scale as f32, normal.is_some() as u8 as f32],
+                        uv: [0.0; 4],
                     },
                     normal,
                 }
             })
             .collect();
+        // the Assets' own, on their UVs, up to the last one used
+        let last = used.iter().next_back().map_or(0, |&k| k as usize);
+        for (i, m) in own.iter().enumerate().take(last.saturating_sub(n)) {
+            let on = used.contains(&((n + i) as u32 + 1));
+            images.push(TexImage {
+                rgba: if on { self.own_cache.get(&m.key()).cloned().flatten() } else { None },
+                normal: None,
+                params: TexParams {
+                    place: [1.0, 0.0, 0.0, 0.0],
+                    factor: m.factor,
+                    pbr: [m.metallic, m.roughness, 1.0, 0.0],
+                    uv: [1.0, m.cutoff, 0.0, 0.0],
+                },
+            });
+        }
         r.set_textures(&rs.device, &rs.queue, &images);
-        self.uploaded = Some(used);
+        self.uploaded = Some(what);
     }
 }
 

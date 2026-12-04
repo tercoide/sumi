@@ -10,6 +10,8 @@ pub struct Vertex {
     pub color: [f32; 4],
     /// Its texture (`Ctx::texture_ids`), 0 = none: drawn in its colour.
     pub tex: u32,
+    /// Where it is on its texture, for a texture placed by the file's UVs (a mesh Asset's own); else unused.
+    pub uv: [f32; 2],
 }
 
 /// One element's geometry: triangles (three vertices each) and segments (two each), in world meters, Y up.
@@ -60,6 +62,7 @@ impl Geo {
                 normal: to_f(n),
                 color,
                 tex: self.tex,
+                uv: [0.0; 2],
             });
         }
     }
@@ -76,6 +79,7 @@ impl Geo {
                 normal: [0.0; 3],
                 color,
                 tex: 0,
+                uv: [0.0; 2],
             });
         }
     }
@@ -223,7 +227,7 @@ impl Geo {
     /// A triangle with a normal at each corner (smooth shading).
     pub fn tri_smooth(&mut self, p: [DVec3; 3], n: [DVec3; 3], color: [f32; 4]) {
         for k in 0..3 {
-            self.tris.push(Vertex { pos: to_f(p[k]), normal: to_f(n[k]), color, tex: self.tex });
+            self.tris.push(Vertex { pos: to_f(p[k]), normal: to_f(n[k]), color, tex: self.tex, uv: [0.0; 2] });
         }
     }
 

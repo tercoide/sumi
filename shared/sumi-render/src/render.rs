@@ -31,7 +31,7 @@ pub enum Mode {
     XRay,
 }
 
-/// The vertex on the GPU: 24 bytes.
+/// The vertex on the GPU: 32 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct GpuVertex {
@@ -39,6 +39,7 @@ pub struct GpuVertex {
     n: [i8; 4],
     c: [u8; 4],
     t: u32,
+    uv: [f32; 2],
 }
 
 impl From<&Vertex> for GpuVertex {
@@ -50,6 +51,7 @@ impl From<&Vertex> for GpuVertex {
             n: [q(v.normal[0]), q(v.normal[1]), q(v.normal[2]), 0],
             c: [b(v.color[0]), b(v.color[1]), b(v.color[2]), b(v.color[3])],
             t: v.tex,
+            uv: v.uv,
         }
     }
 }
@@ -141,6 +143,9 @@ pub struct TexParams {
     pub factor: [f32; 4],
     /// Metallic, roughness, the normal map's scale, 1 = it has a normal map
     pub pbr: [f32; 4],
+    /// x: 1 = laid on the vertices' UVs (a mesh Asset's own material) instead of from the three axes;
+    /// y: alpha below this is cut away (`MASK`), 0 = not cut; zw: unused
+    pub uv: [f32; 4],
 }
 
 /// A texture ready to upload: its colour map (sRGB, any size; none = the factor alone), its normal map (linear,
@@ -328,7 +333,7 @@ impl Renderer {
             immediate_size: 0,
         });
         let attrs =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm8x4, 3 => Uint32];
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm8x4, 3 => Uint32, 4 => Float32x2];
         let vbl = Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<GpuVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,

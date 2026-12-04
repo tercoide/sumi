@@ -25,7 +25,7 @@ pub fn sun() -> [f32; 3] {
 /// every 0.5 m (1 or 2 for big ones), and the axes through the origin, X red, Y green, Z blue (as `fModels` draws
 /// them). The dots go in the triangle list and are drawn as points.
 pub fn helpers(lo: DVec3, hi: DVec3) -> (Vec<GpuVertex>, Vec<GpuVertex>) {
-    let v = |p: [f32; 3], c: [f32; 4]| GpuVertex::from(&sumi_geom::Vertex { pos: p, normal: [0.0; 3], color: c, tex: 0 });
+    let v = |p: [f32; 3], c: [f32; 4]| GpuVertex::from(&sumi_geom::Vertex { pos: p, normal: [0.0; 3], color: c, tex: 0, uv: [0.0; 2] });
     let r = ((hi - lo).length() * 0.75).clamp(10.0, 400.0);
     let c = (lo + hi) / 2.0;
     let step = if r > 150.0 {
