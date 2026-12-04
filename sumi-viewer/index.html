@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>sumi-designer viewer</title>
+</head>
+<body>
+  <header class="toolbar">
+    <span class="brand"><b>sumi-designer</b> viewer</span>
+    <select id="file" aria-label="Design" title="The design"></select>
+    <span class="sep"></span>
+    <div class="group" role="group" aria-label="3D or plan">
+      <button id="mode3d" type="button" class="tool on" title="The model in 3D">3D</button>
+      <button id="modePlan" type="button" class="tool" title="A storey's plan">Plan</button>
+    </div>
+    <select id="storey" aria-label="Storey" title="The storey shown in the plan" disabled></select>
+    <span class="sep"></span>
+    <div class="group" role="group" aria-label="Views">
+      <button id="vIso" type="button" class="tool" title="The whole model, from a corner (or the whole storey)">Fit</button>
+      <button id="vTop" type="button" class="tool" title="From above">Top</button>
+      <button id="vFront" type="button" class="tool" title="From the front">Front</button>
+      <button id="vSide" type="button" class="tool" title="From the side">Side</button>
+    </div>
+    <span class="sep"></span>
+    <button id="addNote" type="button" class="tool accent" title="Click an element or a point to pin a note there">+ Note</button>
+    <button id="exportBcf" type="button" class="tool" title="All the notes as a .bcf file, for any BIM tool">Export BCF</button>
+    <label class="tool" title="Notes from a .bcf file">Import BCF<input id="importBcf" type="file" accept=".bcf,.bcfzip" hidden></label>
+    <span class="grow"></span>
+    <label class="you" title="Written on your notes and comments (until there are logins)">You <input id="you" type="text" placeholder="your name" size="12"></label>
+  </header>
+
+  <main class="body">
+    <aside class="left panel">
+      <h2>Show</h2>
+      <div id="tree" class="tree-box"></div>
+    </aside>
+    <div class="center">
+      <div id="view" class="view"></div>
+      <div id="plan" class="view" hidden></div>
+      <div id="hint" class="hint" hidden></div>
+    </div>
+    <aside class="right">
+      <section class="panel"><h2>Properties</h2><div id="props" class="props"></div></section>
+      <section class="panel grow"><h2 id="notesTitle">Notes</h2><div id="notes" class="notes"></div></section>
+    </aside>
+  </main>
+
+  <footer id="stats" class="stats"></footer>
+
+  <dialog id="noteDialog" class="dialog">
+    <form method="dialog" id="noteForm">
+      <h3>New note</h3>
+      <p id="noteWhere" class="muted"></p>
+      <label>Title <input id="nTitle" required maxlength="200"></label>
+      <div class="row">
+        <label>Type <select id="nType"></select></label>
+        <label>Priority <select id="nPriority"></select></label>
+      </div>
+      <div class="row">
+        <label>For <input id="nAssigned" placeholder="who should answer"></label>
+        <label>Due <input id="nDue" type="date"></label>
+      </div>
+      <label>Note <textarea id="nText" rows="4"></textarea></label>
+      <div class="buttons">
+        <button type="button" id="nCancel">Cancel</button>
+        <button type="submit" id="nSave" class="primary">Save note</button>
+      </div>
+    </form>
+  </dialog>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
