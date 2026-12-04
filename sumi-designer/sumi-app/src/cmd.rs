@@ -541,20 +541,25 @@ impl App {
         if which.is_empty() {
             return fail(format!("No entity {}", ids.join(", ")));
         }
-        let moved: Vec<Entity> = which
-            .iter()
-            .map(|&i| {
-                let mut e = d.entities()[i].clone();
-                for q in e.pts.chunks_mut(3) {
-                    if q.len() == 3 {
-                        let v = m.transform_point3(DVec3::new(q[0], q[1], q[2]));
-                        (q[0], q[1], q[2]) = (v.x, v.y, v.z);
-                    }
-                }
-                e
-            })
-            .collect();
+        // each class as Gambas transforms it (sumi_cad::xform, shared with sumi-e): a mesh's faces, a 3DAsset's
+        // matrix, a circle's radius...; what refuses (an INSERT) is listed as skipped
+        let mut skipped = Vec::new();
+        let mut kept = Vec::new();
+        let mut moved: Vec<Entity> = Vec::new();
+        for &i in &which {
+            let mut e = d.entities()[i].clone();
+            if sumi_cad::xform::transform(&mut e, &m) {
+                kept.push(i);
+                moved.push(e);
+            } else {
+                skipped.push(e.id.clone());
+            }
+        }
+        let which = kept;
         let mut r = ok();
+        if !skipped.is_empty() {
+            r["skipped"] = json!(skipped);
+        }
         if copy {
             let mut new = Vec::new();
             for mut e in moved {

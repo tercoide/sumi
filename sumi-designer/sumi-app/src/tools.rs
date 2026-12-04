@@ -207,131 +207,23 @@ impl Tool {
     }
 }
 
-/// One change to the entities of the main Model.
-#[derive(Debug, Clone)]
-pub enum Change {
-    Insert {
-        at: usize,
-        e: Box<Entity>,
-    },
-    Remove {
-        at: usize,
-        e: Box<Entity>,
-    },
-    Set {
-        at: usize,
-        old: Box<Entity>,
-        new: Box<Entity>,
-    },
-}
+// The Undo (changes and their history) is shared with sumi-e: sumi_cad::history. The Doc says what a change
+// means for it: rebuild what was touched.
+pub use sumi_cad::history::{apply, Change, History};
 
-#[derive(Default)]
-pub struct History {
-    undo: Vec<Vec<Change>>,
-    redo: Vec<Vec<Change>>,
-}
-
-impl History {
-    pub fn len(&self) -> usize {
-        self.undo.len()
+impl sumi_cad::Target for Doc {
+    fn entities_mut(&mut self) -> &mut Vec<Entity> {
+        Doc::entities_mut(self)
     }
 
-    /// The steps from the k-th on become one (an assistant's request)
-    pub fn merge_from(&mut self, k: usize) {
-        if self.undo.len() > k + 1 {
-            let merged: Vec<Change> = self.undo.drain(k..).flatten().collect();
-            self.undo.push(merged);
+    fn changed(&mut self, structural: bool, touched: &[usize]) {
+        if structural {
+            self.rebuild_all();
+        } else {
+            self.rebuild_some(touched);
         }
+        self.dirty = true;
     }
-
-    pub fn push(&mut self, step: Vec<Change>) {
-        if !step.is_empty() {
-            self.undo.push(step);
-            self.redo.clear();
-        }
-    }
-
-    pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
-    }
-    pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
-    }
-
-    pub fn undo(&mut self, d: &mut Doc) -> bool {
-        let Some(step) = self.undo.pop() else {
-            return false;
-        };
-        let inverse: Vec<Change> = step.iter().rev().map(invert).collect();
-        apply(d, &inverse);
-        self.redo.push(step);
-        true
-    }
-
-    pub fn redo(&mut self, d: &mut Doc) -> bool {
-        let Some(step) = self.redo.pop() else {
-            return false;
-        };
-        apply(d, &step);
-        self.undo.push(step);
-        true
-    }
-
-    pub fn clear(&mut self) {
-        self.undo.clear();
-        self.redo.clear();
-    }
-}
-
-fn invert(c: &Change) -> Change {
-    match c {
-        Change::Insert { at, e } => Change::Remove {
-            at: *at,
-            e: e.clone(),
-        },
-        Change::Remove { at, e } => Change::Insert {
-            at: *at,
-            e: e.clone(),
-        },
-        Change::Set { at, old, new } => Change::Set {
-            at: *at,
-            old: new.clone(),
-            new: old.clone(),
-        },
-    }
-}
-
-/// Applies changes in order and rebuilds what they touched.
-pub fn apply(d: &mut Doc, changes: &[Change]) {
-    let mut structural = false;
-    let mut touched = Vec::new();
-    for c in changes {
-        let ents = d.entities_mut();
-        match c {
-            Change::Insert { at, e } => {
-                ents.insert((*at).min(ents.len()), (**e).clone());
-                structural = true;
-            }
-            Change::Remove { at, .. } => {
-                if *at < ents.len() {
-                    ents.remove(*at);
-                }
-                structural = true;
-            }
-            Change::Set { at, new, .. } => {
-                if let Some(slot) = ents.get_mut(*at) {
-                    *slot = (**new).clone();
-                    touched.push(*at);
-                }
-            }
-        }
-    }
-    if structural {
-        d.rebuild_all();
-    } else {
-        d.rebuild_some(&touched);
-    }
-    d.dirty = true;
 }
 
 /// Appending is cheaper than inserting: the new items are built alone.
@@ -353,25 +245,8 @@ pub fn append(d: &mut Doc, hist: &mut History, new: Vec<Entity>) -> Vec<usize> {
 }
 
 /// Deletes entities (by index), in one Undo step.
-pub fn delete(d: &mut Doc, hist: &mut History, mut which: Vec<usize>) -> usize {
-    which.sort_unstable();
-    which.dedup();
-    // from the end, so indices stay valid; the Undo puts them back from the start
-    let mut step = Vec::new();
-    for &i in which.iter().rev() {
-        if i < d.entities().len() {
-            let e = d.entities_mut().remove(i);
-            step.push(Change::Remove {
-                at: i,
-                e: Box::new(e),
-            });
-        }
-    }
-    let n = step.len();
-    d.rebuild_all();
-    d.dirty = true;
-    hist.push(step);
-    n
+pub fn delete(d: &mut Doc, hist: &mut History, which: Vec<usize>) -> usize {
+    sumi_cad::history::delete(d, hist, which)
 }
 
 /// Moves entities by `delta` (their points and the points in their data), in one Undo step; the members'

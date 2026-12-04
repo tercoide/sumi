@@ -3598,6 +3598,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "sumi-cad",
  "sumi-file",
  "sumi-geom",
  "sumi-i18n",
@@ -3606,6 +3607,15 @@ dependencies = [
  "sumi-report",
  "ureq",
  "zip",
+]
+
+[[package]]
+name = "sumi-cad"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde_json",
+ "sumi-file",
 ]
 
 [[package]]
