@@ -70,8 +70,8 @@ Json 1.5k, Sounds 0.2k.
 ## Phases
 0. **Setup:** these notes, the crate, the oracle hook. (done 2026-12-04)
 1. **File and data:** the `.sumi-proj` with sumi-e's versions (done), scenes / environments / sounds / sprites typed
-   (done); then the tables as sumi-e has them (materials with H21 / F24 for a new design, textures, coats, finishes
-   with sumi-e's defaults) and the Assets (anchors, mesh Assets' files).
+   (done); the tables as sumi-e has them and `LoadFile`'s loader, byte-identical saves (done); the Assets'
+   anchors and mesh files move to phase 6.
 2. **Shared crates + the Models tab:** move the common code out of `sumi-app` (its tests green after each move),
    then `se-app` with the Models tab on it: open a sumi-e project and model as in Gambas.
 3. **What only sumi-e models:** booleans, weld / loop cut / subdivide, STL export, CAPSULE / TUBE, OWN, isolation.
@@ -90,7 +90,9 @@ Json 1.5k, Sounds 0.2k.
   (Gambas' save of the user's project n: 1 = `~/.config/sumi-e/base/base.sumi-proj`, then `~/*.sumi-proj` sorted),
   `<n>-rust.sumi-proj` (Rust's), `<n>-rust-gambas.sumi-proj` (Gambas' save of Rust's), and `9-synthetic` /
   `9-gambas` (every kind of scene data).
-- Helpers: `cargo run -p sumi-file --example sumie_save -- in out` (Rust's save of a project) and
+- Helpers: `cargo run -p se-core --example se_save -- in out` (Rust's load and save of a design, as sumi-e:
+  compare its output with Gambas' byte by byte), `cargo run -p sumi-file --example sumie_save -- in out` (the
+  file layer alone) and
   `--example sumie_rt -- file` (writes it twice and shows the first line that differs).
 - The tests read the user's projects and those references when they are on the machine; on CI they check only
   what they can make themselves. The comparison with Gambas is Linux only.
@@ -113,5 +115,42 @@ Json 1.5k, Sounds 0.2k.
     Gambas writes.
   - Not yet in the loader: new ids for an environment or scene without one, the first scene made when a design has
     none, an environment made for a scene when the design has none (files sumi-e wrote always have them).
-- **Next:** the tables with sumi-e's defaults and the Assets (rest of phase 1), then phase 2's extraction: a
-  module-by-module list of what moves out of `sumi-app`, for the user to review before moving.
+- **2026-12-04, phase 1, the tables and the loader:** a sumi-e design read and saved by Rust is now
+  **byte-identical** to what Gambas saves for the same file: the four projects, an empty design, the synthetic
+  scene file, texts needing escapes and numbers in every form (`se-core/tests/design.rs`).
+  - `sumi_file::gambas_json`: JSON as Gambas' `JSON.Encode` writes it (a Float: 15 significant digits,
+    scientific when |x| <= 1E-4 or >= 1E+10, `E+10` / `E-5`; texts: only `"`, `\` and control characters
+    escaped, `\u001F` uppercase). Pinned by probing the oracle. Known difference: a value exactly halfway at the
+    16th digit rounds to even here and up in Gambas (Gambas never writes one itself).
+  - `sumi_file::sumie::to_json` writes `SaveFile`'s layout (one table row per line, `, "entities": [`, the
+    always-written empty tables and SoundMix) and each row of headers, linetypes, layers, dimstyles,
+    materials, coats, finishes, Assets, Models and Scenes as its class writes it (`shape` with its
+    `template`: Gambas' key order, the class defaults for what's missing; a null or empty value keeps the
+    default, as `JSON.Decode` gives both as Null); entity keys in `EntityToJson` / `SaveJsonData` order;
+    `current` as `CurrentToJson`. The templates (`sumie_templates.json`) are the oracle's own output for a file
+    with one bare row of each, plus the four arrow Assets of `sumi.LoadCommon`. Keys a class doesn't know are
+    kept after its own (Gambas drops them).
+  - `sumi_file::library`: the materials / coats / finishes library (the user's `materials.json`, else the
+    factory ones) moved out of `sumi-app/materials.rs`; sumi-designer uses it (one copy). Small fix on the
+    way, as Gambas: a part of the user's file with no named rows falls back to the factory part.
+  - `se_core::Design` (`project.rs`): `LoadFile`'s steps in order (see the module): unnamed or repeated rows
+    dropped, CONTINUOUS / "0" / "standard" and H21 + F24 for a design without them, a layer's or entity's
+    unknown linetype / layer becomes the first, the current ones checked, the arrow Assets, Models (`Model n`,
+    ids, `IsModel`, auxiliary only after the Model, `IsAuxiliar_Write`'s plane), entity ids, environment ids
+    and names, scenes (`<new scene>`, ids, the default environment, `AddScene` with its sun when there are
+    none). The handle seed comes out as Gambas' because each step spends handles where Gambas does (the
+    `New Model` / `New Scene` constructors too). `SceneData::load` takes the `NewId`; Orbit's yaw default is
+    45 (`glCamera._new`), and an empty environment text or `grass_area` is left out as Gambas does.
+  - Example `cargo run -p se-core --example se_save -- in out` (what the oracle's `--roundtrip` does). Oracle
+    probes kept as fixtures in `se-core/tests/data` (empty design, escapes and numbers, missing / repeated ids).
+  - Still to do in the loader, each with its phase: a texture row missing glTF fields (`Texture.ImportJson`,
+    phase 5), each entity class's own params (a LINE always writes empty `fparam` / `iparam` / `sparam`) and
+    dropping unknown classes (phase 2), mesh Assets' files and `MissingFiles`, textures' maps, the texture a
+    default material brings from the texture library (`Materials.EnsureTexture`), linked Assets
+    (`Hosting.SyncAll`, phase 6), sounds' files, `DimStyle.NormalizeMarker`; an auxiliary Model takes
+    `Config.Plane2D` as 1 (its default).
+  - Pre-existing failures seen, not from this work: sumi-file's `real_projects` stops at
+    `~/hotel/24-03-26 IC_EST.dwg.gcd` (format `"GambasCAD"`), sumi-app's `edit_commands` (a ceiling route's
+    lengths) and `measures_as_gambas` (AREA).
+- **Next:** phase 2's extraction: a module-by-module list of what moves out of `sumi-app` into shared crates,
+  for the user to review before moving. (The Assets' anchors and mesh files wait for phase 6.)

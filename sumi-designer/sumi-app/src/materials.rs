@@ -15,98 +15,12 @@ use super::App;
 /// What is chosen in the tree: (0 materials / 1 coats / 2 finishes, from the library, name).
 pub type MatSel = (u8, bool, String);
 
-pub struct Library {
-    pub materials: Vec<Material>,
-    pub coats: Vec<Value>,
-    pub finishes: Vec<Finish>,
-}
+pub use sumi_file::library::Library;
 
 /// The library: the suite's file (sumi-e's `materials.json`, beside this program's settings folder), else the defaults.
 pub fn library() -> Library {
     let file = super::config_dir().and_then(|c| c.parent().map(|p| p.join("sumi-e").join("materials.json")));
-    let j: Option<Value> = file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|s| serde_json::from_str(&s).ok());
-    let mut lib = defaults();
-    if let Some(j) = j {
-        // its own list, or Gambas' plain list of materials
-        let mats = j.get("materials").cloned().or_else(|| j.as_array().map(|a| Value::Array(a.clone())));
-        if let Some(Value::Array(a)) = mats {
-            let m: Vec<Material> = a.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect();
-            if !m.is_empty() {
-                lib.materials = m;
-            }
-        }
-        if let Some(Value::Array(a)) = j.get("coats") {
-            lib.coats = a.clone();
-        }
-        if let Some(Value::Array(a)) = j.get("finishes") {
-            let f: Vec<Finish> = a.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect();
-            if !f.is_empty() {
-                lib.finishes = f;
-            }
-        }
-    }
-    lib
-}
-
-fn defaults() -> Library {
-    let m = |name: &str, tex: &str, cat: &str, dens: f64, lambda: f64, heat: f64, col: i64, e: f64, g: f64, st: f64| -> Material {
-        serde_json::from_value(json!({"Name": name, "Texture": tex, "Category": cat, "Density": dens, "Conductivity": lambda,
-            "SpecificHeat": heat, "Colour": col, "E": e, "G": g, "Strength": st}))
-        .unwrap()
-    };
-    let materials = vec![
-        m("H21", "Concrete", "concrete", 2400.0, 1.63, 1000.0, 0xA8A8A0, 26500.0, 11000.0, 21.0),
-        m("H30", "Concrete", "concrete", 2400.0, 1.63, 1000.0, 0xB0B0A8, 28000.0, 11700.0, 30.0),
-        m("F24", "Steel", "metal", 7850.0, 50.0, 450.0, 0x70757A, 210000.0, 81000.0, 235.0),
-        m("Aluminum", "Aluminum", "metal", 2700.0, 160.0, 880.0, 0xC8CCD0, 70000.0, 26000.0, 150.0),
-        m("Solid brick", "Brick", "masonry", 1600.0, 0.81, 840.0, 0xB0583A, 0.0, 0.0, 0.0),
-        m("Hollow ceramic block", "Ceramic block", "masonry", 1000.0, 0.42, 840.0, 0xC0704A, 0.0, 0.0, 0.0),
-        m("Concrete block", "Concrete block", "masonry", 1200.0, 0.9, 1000.0, 0x9A9A94, 0.0, 0.0, 0.0),
-        m("Pine", "Wood", "wood", 500.0, 0.13, 1600.0, 0xD8B07A, 9000.0, 560.0, 10.0),
-        m("Eucalyptus", "Dark wood", "wood", 750.0, 0.16, 1600.0, 0xA86A44, 13000.0, 800.0, 15.0),
-        m("Plywood", "Plywood", "wood", 500.0, 0.13, 1600.0, 0xD4B48A, 0.0, 0.0, 0.0),
-        m("Cement plaster", "Plaster", "plaster", 2000.0, 1.16, 1000.0, 0xC8C4BC, 0.0, 0.0, 0.0),
-        m("Gypsum plaster", "White plaster", "plaster", 1200.0, 0.49, 1000.0, 0xEEEDE8, 0.0, 0.0, 0.0),
-        m("Gypsum board", "White plaster", "plaster", 750.0, 0.25, 1000.0, 0xF2F0EA, 0.0, 0.0, 0.0),
-        m("EPS", "", "insulation", 20.0, 0.035, 1450.0, 0xF4F4F0, 0.0, 0.0, 0.0),
-        m("Mineral wool", "", "insulation", 40.0, 0.04, 1030.0, 0xE0C860, 0.0, 0.0, 0.0),
-        m("Glass", "Glass", "glass", 2500.0, 1.0, 750.0, 0xA8C8C8, 70000.0, 29000.0, 0.0),
-        m("PVC", "", "plastic", 1390.0, 0.17, 900.0, 0xF0F0F0, 0.0, 0.0, 0.0),
-        m("Granite", "Granite", "stone", 2700.0, 2.8, 790.0, 0x8A8480, 0.0, 0.0, 0.0),
-        m("Compacted soil", "Soil", "soil", 1800.0, 1.5, 1180.0, 0x8A6A48, 0.0, 0.0, 0.0),
-    ];
-    let c = |name: &str, kind: &str, mat: &str, th: f64, tex: &str, col: i64| {
-        json!({"Name": name, "Kind": kind, "Material": mat, "Thickness": th, "Texture": tex, "Colour": col})
-    };
-    let coats = vec![
-        c("Coarse plaster", "render", "Cement plaster", 0.02, "Plaster", 0xC8C4BC),
-        c("Fine plaster", "render", "Cement plaster", 0.005, "White plaster", 0xEAE8E2),
-        c("Gypsum plaster", "render", "Gypsum plaster", 0.01, "White plaster", 0xF0EEE8),
-        c("Cement screed", "screed", "Cement plaster", 0.03, "Concrete", 0xB8B6B0),
-        c("Waterproofing membrane", "membrane", "", 0.004, "", 0x303030),
-        c("Ceramic tile", "tiles", "", 0.008, "Ceramic tile", 0xE8E4DC),
-        c("Primer", "paint", "", 0.0, "", 0xF4F4F4),
-        c("White latex paint", "paint", "", 0.0, "White paint", 0xF2F2EE),
-        c("Exterior acrylic paint", "paint", "", 0.0, "Beige paint", 0xE0D2B4),
-        c("Varnish", "varnish", "", 0.0, "", 0xE8D8B0),
-    ];
-    let f = |name: &str, layers: &[&str]| Finish {
-        id: String::new(),
-        name: name.into(),
-        layers: layers.iter().map(|s| s.to_string()).collect(),
-        extra: Default::default(),
-    };
-    let finishes = vec![
-        f("Interior plaster and paint", &["Coarse plaster", "Fine plaster", "Primer", "White latex paint"]),
-        f("Gypsum plaster and paint", &["Gypsum plaster", "Primer", "White latex paint"]),
-        f("Exterior render and paint", &["Coarse plaster", "Fine plaster", "Primer", "Exterior acrylic paint"]),
-        f("Plastered", &["Coarse plaster", "Fine plaster"]),
-        f("Wall tiling", &["Coarse plaster", "Ceramic tile"]),
-        f("Floor tiling", &["Cement screed", "Ceramic tile"]),
-        f("Painted", &["Primer", "White latex paint"]),
-        f("Varnished", &["Varnish"]),
-    ];
-    Library { materials, coats, finishes }
+    sumi_file::library::load(file.as_deref())
 }
 
 const CATEGORIES: [&str; 11] = ["concrete", "masonry", "wood", "metal", "plaster", "insulation", "glass", "plastic", "stone", "soil", "other"];

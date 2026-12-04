@@ -4,6 +4,8 @@
 
 pub mod design;
 pub mod json;
+pub mod project;
 pub mod scene;
 
 pub use design::SceneData;
+pub use project::Design;

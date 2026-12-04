@@ -1,0 +1,5 @@
+{"format":"sumi-e","version":30,"drawing":{"HandSeed":20000},
+"layers":[{"Name":"0","id":"10"},{"Name":"0","id":"11"},{"Name":"","id":"12"},{"Name":"B","LineType":"NOPE"}],
+"Environments":[{"Name":"E","id":"e1"},{"Name":"","id":"e1"},{"id":""}],
+"Models":[{"Name":"Model","id":"m1","IsModel":true,"entities":[{"entity":"LINE","pts":[0,0,0,1,1,1]},{"entity":"LINE","id":"AA","pts":[0,0,0,1,1,1]},{"entity":"LINE","id":"AA","pts":[0,0,0,2,2,2]}]},{"Name":"","id":"m1","entities":[]},{"id":"m3","IsAuxiliar":true}],
+"Scenes":[{"Name":"S","id":"s1","environment":"zz"},{"Name":"","id":"s1"},{}]}

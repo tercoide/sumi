@@ -145,6 +145,14 @@ impl Environment {
             "grass_height": num(self.grass_height), "wind": num(self.wind),
             "wind_direction": num(self.wind_direction), "wind_gust": num(self.wind_gust)
         })
+        .as_object()
+        .map(|o| {
+            // a Collection doesn't keep a key set to an empty text (Null)
+            let mut o = o.clone();
+            o.retain(|_, v| !v.is_null());
+            Value::Object(o)
+        })
+        .unwrap()
     }
 
     /// `Overcast`: how much the sky is covered; rain and snow cover it too and the sun loses strength.
@@ -383,7 +391,8 @@ impl Default for Orbit {
         Orbit {
             target: [0.0; 3],
             distance: 100.0,
-            yaw: 0.0,
+            // glCamera._new
+            yaw: 45.0,
             pitch: 20.0,
             fov: 45.0,
         }
@@ -713,13 +722,10 @@ impl Scene {
         );
         j.insert("lights".into(), self.lights.iter().map(Light::to_json).collect());
         j.insert("environment".into(), text(&self.environment));
-        j.insert(
-            "grass_area".into(),
-            match &self.grass_area {
-                Some(a) => a.iter().map(|x| num(*x)).collect(),
-                None => Value::Null,
-            },
-        );
+        // j["grass_area"] = Null doesn't make the key
+        if let Some(a) = &self.grass_area {
+            j.insert("grass_area".into(), a.iter().map(|x| num(*x)).collect());
+        }
         j.insert("camera".into(), self.camera.to_json());
         if !self.cameras.is_empty() {
             j.insert(

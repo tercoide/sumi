@@ -17,7 +17,7 @@ use std::path::Path;
 use flate2::read::GzDecoder;
 use serde_json::{Map, Value};
 
-use crate::io::{write_atomic, write_top, Kind};
+use crate::io::{write_atomic, Kind};
 use crate::model::Project;
 use crate::{upgrade, Error, Result, SUMI_FORMAT};
 
@@ -200,7 +200,9 @@ pub fn written_version(loaded: i64) -> i64 {
 }
 
 /// `JsonFile.SaveFile`'s JSON: sumi-e's format and version, its keys in its order (what it doesn't know after
-/// them), sumi-designer's empty tables left out, one entity per line.
+/// them), sumi-designer's empty tables left out, one entity per line. Each row of a table, Asset, Model and
+/// Scene is written as its Gambas class writes it ([`shape`] with its [`template`]), `current` as
+/// `CurrentToJson`, and whole numbers without decimals, as Gambas' `JSON.Encode`.
 pub fn to_json(project: &Project) -> Result<String> {
     let mut p = project.clone();
     p.format = SUMI_FORMAT.into();
@@ -213,6 +215,47 @@ pub fn to_json(project: &Project) -> Result<String> {
             all.shift_remove(k);
         }
     }
+    // Headers.class: ObjectToJson of what JsonToObject read
+    if let Some(Value::Object(h)) = all.get_mut("headers") {
+        *h = shape(h, &template("headers"));
+    }
+    if let Some(Value::Object(c)) = all.get_mut("current") {
+        *c = current_json(c);
+    }
+    for (key, kind) in TABLES {
+        let Some(Value::Array(rows)) = all.get_mut(key) else { continue };
+        let tpl = template(kind);
+        for r in rows.iter_mut() {
+            let Value::Object(o) = r else { continue };
+            let mut entities = o.shift_remove("entities");
+            if let Some(Value::Array(list)) = entities.as_mut() {
+                for e in list.iter_mut().filter_map(Value::as_object_mut) {
+                    *e = entity_order(e);
+                }
+            }
+            let mut shaped = shape(o, &tpl);
+            // a Model writes its entities (none: an empty list), an auxiliary one doesn't; an Asset always
+            match (key, entities) {
+                ("Models", e) if !shaped.get("IsAuxiliar").is_some_and(|v| v == &Value::Bool(true)) => {
+                    shaped.insert("entities".into(), e.unwrap_or_else(|| Value::Array(Vec::new())));
+                }
+                ("Assets", e) => {
+                    shaped.insert("entities".into(), e.unwrap_or_else(|| Value::Array(Vec::new())));
+                }
+                (_, Some(e)) => {
+                    shaped.insert("entities".into(), e);
+                }
+                _ => {}
+            }
+            *o = shaped;
+        }
+    }
+    // what SaveFile always writes
+    for k in ["coats", "finishes", "textures", "Environments", "Sounds", "Sprites", "Assets", "Models", "Scenes"] {
+        all.entry(k).or_insert_with(|| Value::Array(Vec::new()));
+    }
+    all.entry("SoundMix")
+        .or_insert_with(|| serde_json::json!({"master": 1, "volumes": [1, 1, 1, 1], "mutes": [false, false, false, false]}));
     let mut top = Map::new();
     for k in &ORDER[..16] {
         if let Some(v) = all.shift_remove(*k) {
@@ -221,12 +264,227 @@ pub fn to_json(project: &Project) -> Result<String> {
     }
     let tail: Vec<(String, Value)> = ORDER[16..]
         .iter()
-        
         .filter_map(|k| all.shift_remove(*k).map(|v| ((*k).to_string(), v)))
         .collect();
     top.extend(all);
     top.extend(tail);
-    write_top(&top)
+    Ok(save_file_text(&top))
+}
+
+/// The lists `SaveFile` writes with `WriteTable`: one row per line.
+const LISTS: [&str; 11] = [
+    "linetypes",
+    "layers",
+    "dimstyles",
+    "materials",
+    "coats",
+    "finishes",
+    "textures",
+    "Environments",
+    "Sounds",
+    "Sprites",
+    "Scenes",
+];
+
+/// `SaveFile`'s text: each key on its line (`WriteKey`), each table one row per line (`WriteTable`), each
+/// Asset and Model its head then one entity per line, the dimensions' own Assets (`*D...`) left out.
+fn save_file_text(top: &Map<String, Value>) -> String {
+    use crate::gambas_json::{encode, object, string};
+    let mut o = String::from("{\n");
+    let key = |o: &mut String, k: &str| {
+        string(o, k);
+        o.push_str(": ");
+    };
+    let container = |o: &mut String, c: &Value| {
+        let Some(c) = c.as_object() else {
+            o.push_str(&encode(c));
+            return;
+        };
+        let mut head = c.clone();
+        let entities = head.shift_remove("entities");
+        if head.is_empty() {
+            o.push('{');
+        } else {
+            let mut h = String::new();
+            object(&mut h, &head);
+            h.pop();
+            o.push_str(&h);
+            o.push_str(", ");
+        }
+        o.push_str("\"entities\": [\n");
+        for (i, e) in entities.iter().filter_map(Value::as_array).flatten().enumerate() {
+            if i > 0 {
+                o.push_str(",\n");
+            }
+            o.push_str(&encode(e));
+        }
+        o.push_str("\n]}");
+    };
+    for (k, v) in top {
+        key(&mut o, k);
+        match (k.as_str(), v) {
+            ("Assets" | "Models", Value::Array(list)) => {
+                o.push_str("[\n");
+                let mut first = true;
+                for c in list {
+                    if k == "Assets" {
+                        let name = c.get("name").and_then(Value::as_str).unwrap_or("");
+                        if name.starts_with("*D") || name.starts_with("*d") {
+                            continue;
+                        }
+                    }
+                    if !first {
+                        o.push_str(",\n");
+                    }
+                    first = false;
+                    if k == "Models" && c.get("IsAuxiliar") == Some(&Value::Bool(true)) {
+                        o.push_str(&encode(c));
+                    } else {
+                        container(&mut o, c);
+                    }
+                }
+                o.push_str("],\n");
+            }
+            ("Scenes", Value::Array(list)) => {
+                o.push_str("[\n");
+                let rows: Vec<String> = list.iter().map(encode).collect();
+                o.push_str(&rows.join(",\n"));
+                o.push_str("]\n");
+            }
+            (k, Value::Array(list)) if LISTS.contains(&k) => {
+                o.push_str("[\n");
+                let rows: Vec<String> = list.iter().map(encode).collect();
+                o.push_str(&rows.join(",\n"));
+                o.push_str("\n],\n");
+            }
+            _ => {
+                o.push_str(&encode(v));
+                o.push_str(",\n");
+            }
+        }
+    }
+    o.push_str("}\n");
+    o
+}
+
+/// The tables written by their class's `ExportJson` (`JsonFile.ObjectToJson`), and that class's template.
+/// The textures are glTF materials (`Texture.ExportJson`) and the environments, sounds and sprites are
+/// typed in se-core: they are written as they are.
+const TABLES: [(&str, &str); 9] = [
+    ("linetypes", "linetype"),
+    ("layers", "layer"),
+    ("dimstyles", "dimstyle"),
+    ("materials", "material"),
+    ("coats", "coat"),
+    ("finishes", "finish"),
+    ("Assets", "asset"),
+    ("Models", "model"),
+    ("Scenes", "scene"),
+];
+
+static TEMPLATES: std::sync::LazyLock<Map<String, Value>> =
+    std::sync::LazyLock::new(|| serde_json::from_str(include_str!("sumie_templates.json")).expect("sumie_templates.json"));
+
+/// What Gambas writes for a new row of a table (`headers`, `linetype`, `layer`, `dimstyle`, `material`, `coat`, `finish`,
+/// `asset` without its entities, `model`, `scene` without its lists), its keys in Gambas' order (a class's
+/// symbols: by length, then by name ignoring case) with the class's defaults, id and name null. Made from what
+/// the Gambas sumi-e saves for a file with one row of each (the oracle, `docs/port-notes/sumi-e.md`); also
+/// `common_assets`, the four arrow Assets `sumi.LoadCommon` gives a design that hasn't them.
+pub fn template(kind: &str) -> Map<String, Value> {
+    match TEMPLATES.get(kind) {
+        Some(Value::Object(o)) => o.clone(),
+        _ => Map::new(),
+    }
+}
+
+/// The arrow Assets of the dimensions (`sumi.LoadCommon`), as Gambas writes them.
+pub fn common_assets() -> Vec<Value> {
+    TEMPLATES.get("common_assets").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+/// A row read and written by a Gambas class (`JsonToObject` then `ObjectToJson`): the template's keys in its
+/// order, each the row's value converted to the template's type (a missing, null or empty one keeps the
+/// default: Gambas' `JSON.Decode` gives both as Null, which `JsonToObject` can't assign) and an object (`printstyle`) shaped by the template's own;
+/// what the class doesn't know comes after, as it came (Gambas would drop it).
+pub fn shape(row: &Map<String, Value>, tpl: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for (k, def) in tpl {
+        let v = match (row.get(k), def) {
+            // Gambas' JSON.Decode gives null and "" as Null: the property keeps its default
+            (None | Some(Value::Null), _) => def.clone(),
+            (Some(Value::String(s)), _) if s.is_empty() => def.clone(),
+            (Some(v), Value::Bool(_)) => Value::Bool(truthy(v)),
+            (Some(v), Value::Number(_)) => match v {
+                Value::Number(_) => v.clone(),
+                Value::Bool(b) => Value::from(if *b { -1 } else { 0 }),
+                Value::String(s) => s.trim().parse::<f64>().map(Value::from).unwrap_or(Value::from(0)),
+                _ => def.clone(),
+            },
+            (Some(v), Value::Null | Value::String(_)) => match v {
+                Value::String(_) => v.clone(),
+                Value::Number(n) => Value::String(n.to_string()),
+                Value::Bool(b) => Value::String(if *b { "True" } else { "False" }.into()),
+                _ => def.clone(),
+            },
+            (Some(Value::Object(o)), Value::Object(t)) => Value::Object(shape(o, t)),
+            (Some(v @ Value::Array(_)), Value::Array(_)) => v.clone(),
+            (Some(_), _) => def.clone(),
+        };
+        out.insert(k.clone(), v);
+    }
+    for (k, v) in row {
+        if !tpl.contains_key(k) {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    out
+}
+
+/// `CurrentToJson`: the current layer, linetype, dimension style, colour and line width; sumi-designer's
+/// keys when they are empty are left out, anything else stays after.
+fn current_json(c: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for k in ["layer", "linetype", "dimstyle"] {
+        if let Some(v) = c.get(k).filter(|v| truthy(v)) {
+            out.insert(k.into(), v.clone());
+        }
+    }
+    for k in ["color", "linewidth"] {
+        out.insert(k.into(), c.get(k).cloned().unwrap_or(Value::from(0)));
+    }
+    for (k, v) in c {
+        if out.contains_key(k) || ["layer", "linetype", "dimstyle"].contains(&k.as_str()) {
+            continue;
+        }
+        if matches!(k.as_str(), "level" | "section" | "beam_section" | "wall_type") && !truthy(v) {
+            continue;
+        }
+        out.insert(k.clone(), v.clone());
+    }
+    out
+}
+
+/// `JsonFile.EntityToJson`'s order: the common keys, the class's own (`SaveJsonData`: a dimension's
+/// `dimver` comes before its points), the named properties, then the textures and finishes of its faces;
+/// what sumi-e doesn't write (sumi-designer's `data`...) after.
+fn entity_order(e: &Map<String, Value>) -> Map<String, Value> {
+    const HEAD: [&str; 8] = ["entity", "id", "layer", "linetype", "color", "linewidth", "dimstyle", "visible"];
+    const OWN: [&str; 10] = ["pts", "fparam", "iparam", "sparam", "extrusion", "faces", "Asset", "attribs", "spline", "nurbs"];
+    const DIMENSION: [&str; 5] = ["dimver", "pts", "dim", "overrides", "Assetdata"];
+    const TAIL: [&str; 4] = ["props", "texture", "face_textures", "face_finishes"];
+    let own: &[&str] = if e.contains_key("dimver") { &DIMENSION } else { &OWN };
+    let mut out = Map::new();
+    for k in HEAD.iter().chain(own).chain(&TAIL) {
+        if let Some(v) = e.get(*k) {
+            out.insert((*k).into(), v.clone());
+        }
+    }
+    for (k, v) in e {
+        if !out.contains_key(k) {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    out
 }
 
 /// Saves plain JSON, or gzipped when the file name ends in `.gz` / the loaded kind asks for it through

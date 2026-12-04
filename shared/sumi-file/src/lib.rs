@@ -8,7 +8,9 @@
 pub mod data;
 pub mod drawing;
 pub mod entity;
+pub mod gambas_json;
 pub mod io;
+pub mod library;
 pub mod pack;
 pub mod sumie;
 pub mod model;

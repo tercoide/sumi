@@ -1,0 +1,4 @@
+{"format":"sumi-e","version":30,
+"materials":[{"Name":"a/b\"c\\d\te\u0001ñ\n<>&'","Density":1e20,"E":1.5e-7,"G":123456789012345678,"Strength":0.30000000000000004,"Conductivity":-0.0,"SpecificHeat":1e15},
+{"Name":"m2","Density":123456.789,"E":0.000123,"G":1e-4,"Strength":99999999999999.9,"Conductivity":1e300,"SpecificHeat":-2.5e-300},
+{"Name":"m3","Density":2.0000000000000004,"E":1234567890123456,"G":0.1,"Strength":1e16,"Conductivity":12345678901234.5,"SpecificHeat":0.00001}]}

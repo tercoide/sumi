@@ -5,7 +5,7 @@
 use serde_json::Value;
 use sumi_file::Project;
 
-use crate::scene::{Environment, Scene, SoundClip, SoundMix, Sprite};
+use crate::scene::{Environment, Light, LightKind, Scene, SoundClip, SoundMix, Sprite};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SceneData {
@@ -17,14 +17,29 @@ pub struct SceneData {
 }
 
 impl SceneData {
-    /// `LoadEnvironments`, `LoadSounds` and `LoadScenes`, in that order (scenes look their environment up).
-    /// Not yet: new ids for an environment or scene without one (`sumi.NewId`, the design's handle seed), the
-    /// first scene made when there is none (`sumi.AddScene`) and an environment made for a scene when the
-    /// design has none (`AddEnvironment`); a file sumi-e wrote always has them.
+    /// `LoadEnvironments`, `LoadSounds` and `LoadScenes` with handles from the project's seed (not stored: see
+    /// [`crate::Design`], which keeps the seed).
     pub fn from_project(p: &Project) -> Self {
+        let mut seed = p.drawing.get("HandSeed").and_then(Value::as_i64).unwrap_or(crate::project::FIRST_SEED);
+        Self::load(p, &mut || {
+            seed += 1;
+            format!("{seed:X}")
+        })
+    }
+
+    /// `LoadEnvironments`, `LoadSounds` and `LoadScenes`, in that order (scenes look their environment up);
+    /// `new_id` is `sumi.NewId`. An environment without an id or with a repeated one gets a new one, and
+    /// "Environment<n>" without a name; each scene spends a handle (`New Scene`), keeps the file's id unless it
+    /// is empty or repeated, is "<new scene>" without a name (an empty name is never read) and takes the first
+    /// environment when its own isn't there (one is made if the design has none); a design without scenes gets
+    /// `sumi.AddScene`'s.
+    pub fn load(p: &Project, new_id: &mut dyn FnMut() -> String) -> Self {
         let mut d = SceneData::default();
         for c in objects(p.extra.get("Environments")) {
             let mut e = Environment::from_json(c);
+            if e.id.is_empty() || d.environments.iter().any(|x| x.id == e.id) {
+                e.id = new_id();
+            }
             if e.name.is_empty() {
                 e.name = format!("Environment{}", d.environments.len() + 1);
             }
@@ -43,19 +58,67 @@ impl SceneData {
             }
         }
         for c in p.scenes.iter().filter_map(Value::as_object) {
+            let made = new_id(); // New Scene
             let mut sc = Scene::from_json(c, &d.environments);
+            if sc.id.is_empty() {
+                sc.id = made;
+            }
             if sc.environment.is_empty() {
-                // sumie.DefaultEnvironment: the design's first
-                if let Some(e) = d.environments.first() {
-                    sc.environment = e.id.clone();
-                }
+                sc.environment = d.default_environment(new_id);
             }
             if sc.name.is_empty() {
-                sc.name = unique_scene_name(&d.scenes);
+                sc.name = "<new scene>".into();
+            }
+            if d.scenes.iter().any(|x| x.id == sc.id) {
+                sc.id = new_id();
             }
             d.scenes.push(sc);
         }
+        if d.scenes.is_empty() {
+            d.add_scene(new_id);
+        }
         d
+    }
+
+    /// `sumie.DefaultEnvironment`: the design's first; made if it has none.
+    pub fn default_environment(&mut self, new_id: &mut dyn FnMut() -> String) -> String {
+        if let Some(e) = self.environments.first() {
+            return e.id.clone();
+        }
+        self.add_environment("", new_id)
+    }
+
+    /// `sumie.AddEnvironment`: named "Environment<n>" (the first free) without a name; returns its id.
+    pub fn add_environment(&mut self, name: &str, new_id: &mut dyn FnMut() -> String) -> String {
+        let name = if name.is_empty() {
+            (1..)
+                .map(|i| format!("Environment{i}"))
+                .find(|n| !self.environments.iter().any(|e| e.name.eq_ignore_ascii_case(n)))
+                .unwrap()
+        } else {
+            name.to_string()
+        };
+        let e = Environment { id: new_id(), name, ..Environment::default() };
+        let id = e.id.clone();
+        self.environments.push(e);
+        id
+    }
+
+    /// `sumi.AddScene` (no name: the first free "Scene<n>"): with the default environment (`Attached`) and a
+    /// sun so that it is seen shaded. Returns its index.
+    pub fn add_scene(&mut self, new_id: &mut dyn FnMut() -> String) -> usize {
+        new_id(); // New Scene
+        let mut sc = Scene { name: unique_scene_name(&self.scenes), id: new_id(), ..Scene::default() };
+        sc.environment = self.default_environment(new_id);
+        sc.lights.push(Light {
+            name: "Sun 1".into(),
+            kind: LightKind::Sun,
+            position: [0.4, 1.0, 0.7],
+            intensity: 0.75,
+            ..Light::default()
+        });
+        self.scenes.push(sc);
+        self.scenes.len() - 1
     }
 
     /// Writes them back where `SaveFile` puts them.
