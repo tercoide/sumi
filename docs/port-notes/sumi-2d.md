@@ -235,3 +235,77 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
   (74,777 entities read and drawn in 0.26 s). Extents take every entity, as Gambas: stray far entities shrink
   the drawing. Not drawn yet: texts, fills (solid hatches, SOLID), points, line types, widths, paper sheets.
   Next: texts (LFF strokes, then TTF), fills, then paper sheets; compare with Gambas' view (glshot harness).
+- **2026-12-04, phase 2: a working window.** Texts: the LFF fonts embedded in `s2d-core` (36, parsed on first
+  use, unknown names → the style's font → romans, missing characters from unicode.lff) and
+  `text_layout::mtext_strokes` (port of `rtext.Build`: wrapping, paragraph alignment, stacks, under/over/strike,
+  bold, italic, Fit / Aligned). Fills: solid hatches and SOLIDs triangulated (even-odd nesting + earcut). Line
+  types: dashes from the LTYPE (BYLAYER / BYBLOCK resolved, scaled by `$LTSCALE` × the entity's; texts and fills
+  never dashed). Hatch patterns: each family's lines cut by the loops (even-odd) and dashed from their origin;
+  matches Gambas on `DOS-HATCHES` (hole included); more than 20,000 lines falls back to the boundary.
+  Renderer rewritten: meshes in slots, each frame a list of draw calls (mesh, view, scissor, paper flag);
+  positions as two f32 (high / low) so far coordinates keep f64 precision; white drawn black on paper.
+  The window (`s2d-app`): menus File (New, Open, Save, Save as DXF; a .gcd is saved as DXF), Edit (Undo, Redo,
+  Delete, Select all), View (Extents); tools bar Select / Line / Polyline / Circle (L, P, C; points snap to stroke
+  ends; right click or Enter ends, Esc cancels then returns to Select; degenerate geometry refused); layers panel
+  (on, frozen, locked; the drawing redraws); properties panel (type, handle, layer and colour editable as one
+  undo step each, line type, width, the entity's main data); sheet tabs: the Model, and paper sheets as a white
+  sheet on grey with each viewport (not 1, on, scale ≠ 0) drawing the Model clipped to its rectangle
+  (paper = model × scale + pan); selection by click (Shift adds / toggles), window left→right inside and
+  right→left crossing, highlighted in orange; undo/redo of commands that keep each changed entity before and
+  after (`doc.rs`); status bar with the tool's prompt. `--sheet NAME` opens on a sheet. Checked by driving the
+  real window under Xvfb (`tools/drive.sh` now takes `SUMI_BIN=sumi-2d`): select + Delete + Ctrl+Z, polyline /
+  line / circle + undo on a new drawing, Delete + Ctrl+S on a copy of the P&ID sample (225 entities read back,
+  ezdxf audit 0 / 0). `21-05-2021.dxf` reads in 0.9 s and builds 53,497 strokes in 0.04 s.
+  **Deliberate difference:** ByBlock colour and layer "0" inside blocks take the INSERT's colour / layer
+  (AutoCAD's rule); Gambas draws them with their own layer's colour.
+  Not done yet: TTF fonts, line widths, points, viewport frozen layers, the dimension block builder, grips,
+  the other tools (phase 3), layer locking enforced in picking.
+- **2026-12-04, more drawing.** POINTs (one pixel each, as Gambas' GL points; picked and window-selected),
+  layers frozen in a viewport (a Model mesh for each different list, cached in `Doc`), locked layers not
+  selectable. Line widths (Gambas' `WideLines`): ByLayer / ByBlock / Default (0.25 mm) resolved in `geometry`;
+  segments wider than 0.25 mm are instances of a wide-line pipeline that pushes the corners sideways in pixels
+  (each end stretched half the width to cover joints, as Gambas below 3.5 px; no round joints yet), so zooming
+  rebuilds nothing; paper sheets at true paper size, the Model at 4 px/mm when View › Line widths ($LWDISPLAY) is
+  on. Paper mm per unit: $INSUNITS when inches / cm / m, else a sheet less than 3 units across is in metres
+  (`PLANO CONFORME A OBRA` has A3 sheets of 0.42 × 0.297 and no units). Paper sheets open showing the sheet and
+  what lies outside it (limits can be stale: `21-12-20 Preliminar…` has its content beside them).
+  TTF / OTF fonts (`s2d_core::ttf`, ttf-parser): found by file name in the system's font folders, Windows fonts by
+  their metric twins (Arial → Liberation Sans…), else by family name; letters flattened (8 pieces a curve) in "H"
+  heights as Gambas' `TTFGlyphs`, filled (earcut, even-odd holes); bold drawn twice, italic sheared. A font name
+  that is an LFF font draws strokes; a system font draws filled letters; else the style's font, else romans.
+  **Deliberate differences:** Gambas draws TTF styles of MTEXT with LFF fonts (only its own 3D text fills TTF);
+  viewports with status 68 = 0 are on unless flag 0x20000 says off (AutoCAD writes 0 for layouts not yet shown;
+  Gambas takes them as off and shows them empty: `PLANO`'s sheets); without viewport ids the sheet's own viewport
+  is the largest, not the first. `PLANO`'s A3a viewport looks at an empty spot of the Model in both programs
+  (centre + target, as Gambas).
+- **2026-12-04, phase 3 started: tools, command line, snaps.** `s2d_core::transform` (Gambas' per-class
+  `Translate` / `Rotate` / `Scale` / `Mirror`): one similarity for every gender, arcs kept counterclockwise
+  (a mirror swaps their ends), mirrored ellipses take −t, bulges change sign, texts stay readable after a mirror
+  (MIRRTEXT 0), mirrored INSERTs get a negative Y scale, viewports stay upright and keep showing the same Model;
+  a dimension's own `*D` block moves with it and a copy gets a copy of it (`Drawing::duplicate`, commands can add
+  blocks and undo removes them). Tools (`s2d-app/src/tools.rs`, Gambas' `ToolsBase`): named steps
+  (`select`, `base`, `final`, `angle`, `factor`, `second`, `keep`), points or typed text into one `input`,
+  Enter / right click = empty text (default or end); Erase, Move, Copy (M: multiple, each asking its base as
+  Gambas), Rotate (typed degrees, or a point; Enter takes the mouse's angle), Scale (Gambas' (pixels − 50) / 50
+  from the mouse, or typed, 1e-6..1e6), Mirror (second point or angle, [90], keep Y/N); Line, Polyline (C
+  closes), Circle (point or radius). The selection is previewed where the tool would put it. Command line as
+  Gambas: typed letters go to it (drawn by the app, not a TextEdit, so Ctrl+Z and Delete stay the drawing's),
+  AutoCAD names and short forms start tools, an empty Enter in Ready repeats the last tool; typed points "x,y",
+  "@dx,dy", "d<angle", "@d<angle", or a length toward the mouse; beyond 1e9 refused. Object snaps
+  (`s2d_core::snap`, Gambas' `CheckPOI3D`): end, middle (bulge arcs too), center, quadrant, node (insertion
+  points, POINTs, dimension points) from the entities; intersection, perpendicular (from the tool's last point)
+  and nearest on the drawn strokes in reach; closest wins, nearest only alone; AutoCAD markers; toggles on the
+  tool bar, F3 all off / back. Default on: end, mid, center, intersection, node (Gambas starts with none).
+  Unit tests: typed line + rotate + copy + undo, mirror keep / drop, erase asks a selection, typed points,
+  snaps, transforms. Driven in Xvfb: typed line / circle / rotate (preview) / mirror / undo, snaps.
+  Known: a scaled dimension keeps its file block's old text until the dimension builder exists.
+- **2026-12-04, grips and more builders.** Grips (`s2d_core::grips`, Gambas' `GripEdit`): blue squares on the
+  selection (first 100 entities), a click picks one up (red), the entity follows the mouse as a ghost, a click,
+  Enter or a typed point ("@dx,dy" from the grip) puts it down as one undo step, Esc drops it; snaps work while
+  moving it. A line's middle, centers and insertion points move the whole entity; ends, quadrants (radius), arc
+  ends (angles), ellipse axes, vertices and corners reshape it; degenerate results are refused. A spline grip moves
+  a control point and drops the fit points (AutoCAD does too). Builders as Gambas' steps: Arc (center, radius,
+  start, end; numbers in degrees or points), Arc 3P (aligned refused), Rectangle (closed LWPOLYLINE), Polygon
+  (3..1000 sides; a typed radius puts the first vertex on +X as Gambas, a clicked point is the first vertex: better
+  than Gambas, which only took its distance), Ellipse (center, axis, ratio [0.5] or a point, start [0], end [360];
+  a ratio over 1 swaps the axes), Point. Each builder shows the entity it would make (`Job::ghost`).

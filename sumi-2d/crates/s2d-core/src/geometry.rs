@@ -4,20 +4,51 @@
 //! Colours resolve as Gambas does: 256 ByLayer takes the layer's, 0 ByBlock the INSERT's, and an entity on layer
 //! "0" inside a block takes the INSERT's layer. Entities on hidden or frozen layers are left out.
 //!
-//! Not drawn yet: texts (they need the fonts), hatch fills, point markers, line types and widths.
+//! Texts are drawn with the LFF fonts (`text_layout`). Not drawn yet: TrueType fonts, hatch fills, point
+//! markers, line types and widths.
 
 use std::f64::consts::TAU;
 
 use glam::{DAffine2, DVec2};
 
+use crate::lineweights;
 use crate::entity::{Arc, HatchEdge, LwVertex, MLine, Spline};
-use crate::{color, Drawing, Entity, EntityKind};
+use crate::{color, text_layout, Drawing, Entity, EntityKind, Handle};
 
-/// One stroke: connected points in world coordinates and its colour.
+/// One stroke: connected points in world coordinates, its colour, and the entity of the shown block it comes
+/// from (an INSERT's parts belong to the INSERT).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stroke {
     pub points: Vec<DVec2>,
     pub rgb: [u8; 3],
+    pub owner: Handle,
+    /// Line width in mm (ByLayer / ByBlock / Default resolved)
+    pub width: f64,
+}
+
+/// A filled area as triangles, its colour and entity.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fill {
+    pub triangles: Vec<[DVec2; 3]>,
+    pub rgb: [u8; 3],
+    pub owner: Handle,
+}
+
+/// Everything a block draws.
+#[derive(Debug, Clone, Default)]
+pub struct Shapes {
+    pub strokes: Vec<Stroke>,
+    pub fills: Vec<Fill>,
+    /// POINTs: a pixel each, whatever the zoom (Gambas draws them as GL points)
+    pub dots: Vec<Dot>,
+}
+
+/// A POINT entity where it is drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dot {
+    pub at: DVec2,
+    pub rgb: [u8; 3],
+    pub owner: Handle,
 }
 
 /// Angle step of arcs and curves: 64 segments a full turn (Gambas' arc density works by length; this is enough
@@ -27,15 +58,33 @@ const STEP: f64 = TAU / 64.0;
 /// How deep INSERTs nest before giving up (a block that inserts itself).
 const MAX_DEPTH: usize = 16;
 
-/// The strokes of a block's entities (a sheet's, normally), in world coordinates.
-pub fn strokes(drw: &Drawing, block: &str) -> Vec<Stroke> {
-    let mut out = Vec::new();
+/// What a block's entities (a sheet's, normally) draw, in world coordinates.
+pub fn shapes(drw: &Drawing, block: &str) -> Shapes {
+    shapes_hiding(drw, block, &[])
+}
+
+/// What a block draws leaving out the layers named in `hidden` too (a paper viewport's frozen layers).
+pub fn shapes_hiding(drw: &Drawing, block: &str, hidden: &[String]) -> Shapes {
+    let mut out = Shapes::default();
     if let Some(b) = drw.blocks.get(block) {
-        let ctx = Ctx { transform: DAffine2::IDENTITY, color: 7, layer: "0" };
         for e in b.entities.values() {
+            let ctx = Ctx { transform: DAffine2::IDENTITY, color: 7, layer: "0", line_type: "CONTINUOUS", width: lineweights::DEFAULT, owner: e.handle, hidden };
             entity(drw, e, &ctx, 0, &mut out);
         }
     }
+    out
+}
+
+/// The strokes alone.
+pub fn strokes(drw: &Drawing, block: &str) -> Vec<Stroke> {
+    shapes(drw, block).strokes
+}
+
+/// What one entity draws (an entity being edited, shown before it is put in the drawing).
+pub fn entity_shapes(drw: &Drawing, e: &Entity) -> Shapes {
+    let mut out = Shapes::default();
+    let ctx = Ctx { transform: DAffine2::IDENTITY, color: 7, layer: "0", line_type: "CONTINUOUS", width: lineweights::DEFAULT, owner: e.handle, hidden: &[] };
+    entity(drw, e, &ctx, 0, &mut out);
     out
 }
 
@@ -46,15 +95,23 @@ struct Ctx<'a> {
     color: i32,
     /// The INSERT's layer, for entities on layer "0"
     layer: &'a str,
+    /// The INSERT's line type, for BYBLOCK
+    line_type: &'a str,
+    /// The INSERT's width (hundredths of a mm), for ByBlock
+    width: i32,
+    /// The entity of the shown block being drawn
+    owner: Handle,
+    /// Layers left out besides the hidden and frozen ones
+    hidden: &'a [String],
 }
 
-fn entity(drw: &Drawing, e: &Entity, ctx: &Ctx, depth: usize, out: &mut Vec<Stroke>) {
+fn entity(drw: &Drawing, e: &Entity, ctx: &Ctx, depth: usize, out: &mut Shapes) {
     if !e.visible {
         return;
     }
     let layer_name = if e.layer == "0" && depth > 0 { ctx.layer } else { e.layer.as_str() };
     let layer = drw.layers.get(layer_name);
-    if layer.is_some_and(|l| !l.visible || l.frozen) {
+    if layer.is_some_and(|l| !l.visible || l.frozen) || ctx.hidden.iter().any(|h| h.eq_ignore_ascii_case(layer_name)) {
         return;
     }
     let index = match e.color {
@@ -63,9 +120,43 @@ fn entity(drw: &Drawing, e: &Entity, ctx: &Ctx, depth: usize, out: &mut Vec<Stro
         c => c,
     };
     let rgb = color::rgb(index);
-    let mut push = |pts: Vec<DVec2>| {
+    // the width: the entity's, its layer's (ByLayer) or the INSERT's (ByBlock); Default is 0.25 mm
+    let width_code = match e.line_width {
+        lineweights::BY_LAYER => layer.map_or(lineweights::BY_DEFAULT, |l| l.line_width),
+        lineweights::BY_BLOCK => ctx.width,
+        w => w,
+    };
+    let width_code = if width_code < 0 { lineweights::DEFAULT } else { width_code };
+    let width = width_code as f64 / 100.0;
+    let owner = ctx.owner;
+    let transform = ctx.transform;
+    let fill = |tris: Vec<[DVec2; 3]>, out: &mut Shapes| {
+        if !tris.is_empty() {
+            out.fills.push(Fill { triangles: tris.into_iter().map(|t| t.map(|p| transform.transform_point2(p))).collect(), rgb, owner });
+        }
+    };
+    // the line type: the entity's, its layer's (BYLAYER) or the INSERT's (BYBLOCK)
+    let line_type: &str = match e.line_type.to_ascii_uppercase().as_str() {
+        "BYLAYER" | "" => layer.map_or("CONTINUOUS", |l| l.line_type.as_str()),
+        "BYBLOCK" => ctx.line_type,
+        _ => e.line_type.as_str(),
+    };
+    let dashes: Vec<f64> = drw
+        .line_types
+        .get(&line_type.to_ascii_uppercase())
+        .map(|lt| lt.dashes.iter().map(|d| d * drw.settings.line_type_scale * e.line_type_scale).collect())
+        .unwrap_or_default();
+    // texts and fills are never dashed
+    let solid = |pts: Vec<DVec2>, out: &mut Shapes| {
         if pts.len() > 1 {
-            out.push(Stroke { points: pts.into_iter().map(|p| ctx.transform.transform_point2(p)).collect(), rgb });
+            out.strokes.push(Stroke { points: pts.into_iter().map(|p| transform.transform_point2(p)).collect(), rgb, owner, width });
+        }
+    };
+    let mut push = |pts: Vec<DVec2>| {
+        for piece in dashed(pts, &dashes) {
+            if piece.len() > 1 {
+                out.strokes.push(Stroke { points: piece.into_iter().map(|p| transform.transform_point2(p)).collect(), rgb, owner, width });
+            }
         }
     };
     match &e.kind {
@@ -102,19 +193,31 @@ fn entity(drw: &Drawing, e: &Entity, ctx: &Ctx, depth: usize, out: &mut Vec<Stro
         }
         EntityKind::Spline(sp) => push(spline_points(sp)),
         EntityKind::Solid(s) => {
-            // DXF order: the 3rd and 4th corners cross over
+            // DXF order: the 3rd and 4th corners cross over; a SOLID is filled
             let c = s.corners.map(|p| p.truncate());
             push(vec![c[0], c[1], c[3], c[2], c[0]]);
+            let mut f = Shapes::default();
+            fill(vec![[c[0], c[1], c[2]], [c[1], c[3], c[2]]], &mut f);
+            out.fills.extend(f.fills);
         }
         EntityKind::Face3d(f) => {
             let c = f.corners.map(|p| p.truncate());
             push(vec![c[0], c[1], c[2], c[3], c[0]]);
         }
         EntityKind::Hatch(h) => {
-            for l in &h.loops {
-                for edge in &l.edges {
-                    push(hatch_edge(edge));
+            let loops: Vec<Vec<DVec2>> = h.loops.iter().map(|l| l.edges.iter().flat_map(hatch_edge).collect()).collect();
+            if h.solid {
+                let mut f = Shapes::default();
+                fill(triangulate(&loops), &mut f);
+                out.fills.extend(f.fills);
+            } else {
+                // the pattern's lines; without a pattern (or one too dense to draw), the boundary
+                let mut f = Shapes::default();
+                match pattern_lines(&loops, &h.pattern_lines) {
+                    Some(lines) => lines.into_iter().for_each(|l| solid(l, &mut f)),
+                    None => loops.into_iter().for_each(|l| solid(l, &mut f)),
                 }
+                out.strokes.extend(f.strokes);
             }
         }
         EntityKind::Leader(l) => push(l.points.iter().map(|p| p.truncate()).collect()),
@@ -156,17 +259,22 @@ fn entity(drw: &Drawing, e: &Entity, ctx: &Ctx, depth: usize, out: &mut Vec<Stro
                         * DAffine2::from_translation(offset)
                         * DAffine2::from_scale(i.scale.truncate())
                         * DAffine2::from_translation(-block.base.truncate());
-                    let inner = Ctx { transform: ctx.transform * local, color: index, layer: inner_layer };
+                    let inner = Ctx { transform: ctx.transform * local, color: index, layer: inner_layer, line_type, width: width_code, owner: ctx.owner, hidden: ctx.hidden };
                     for be in block.entities.values() {
                         entity(drw, be, &inner, depth + 1, out);
                     }
                 }
             }
+            // its ATTRIBs are where the file puts them, in the INSERT's own frame
+            let attribs = Ctx { transform: ctx.transform, color: index, layer: inner_layer, line_type, width: width_code, owner: ctx.owner, hidden: ctx.hidden };
+            for a in &i.attribs {
+                entity(drw, a, &attribs, depth + 1, out);
+            }
         }
         EntityKind::Dimension(d) => {
             // its block is already in world coordinates
             if let Some(block) = drw.blocks.get(&d.block) {
-                let inner = Ctx { transform: ctx.transform, color: index, layer: layer_name };
+                let inner = Ctx { transform: ctx.transform, color: index, layer: layer_name, line_type, width: width_code, owner: ctx.owner, hidden: ctx.hidden };
                 for be in block.entities.values() {
                     if depth < MAX_DEPTH {
                         entity(drw, be, &inner, depth + 1, out);
@@ -174,8 +282,59 @@ fn entity(drw: &Drawing, e: &Entity, ctx: &Ctx, depth: usize, out: &mut Vec<Stro
                 }
             }
         }
-        EntityKind::Point(_) | EntityKind::MText(_) | EntityKind::Attdef(_) | EntityKind::Attrib(_) => {}
+        EntityKind::MText(m) => {
+            let mut f = Shapes::default();
+            let text = text_layout::mtext_shapes(m, style_font(drw, &m.content.style));
+            for s in text.strokes {
+                solid(s, &mut f);
+            }
+            for letter in text.letters {
+                fill(triangulate(&letter), &mut f);
+            }
+            out.strokes.extend(f.strokes);
+            out.fills.extend(f.fills);
+        }
+        // an ATTDEF shows its tag where it is defined (in a block, the INSERT's ATTRIBs show instead)
+        EntityKind::Attdef(a) if depth == 0 && a.flags & 1 == 0 => {
+            let mut m = a.to_mtext();
+            m.content.load(&a.tag, true);
+            let mut f = Shapes::default();
+            let text = text_layout::mtext_shapes(&m, style_font(drw, &m.content.style));
+            for s in text.strokes {
+                solid(s, &mut f);
+            }
+            for letter in text.letters {
+                fill(triangulate(&letter), &mut f);
+            }
+            out.strokes.extend(f.strokes);
+            out.fills.extend(f.fills);
+        }
+        EntityKind::Attrib(a) if a.flags & 1 == 0 => {
+            let m = a.to_mtext();
+            let mut f = Shapes::default();
+            let text = text_layout::mtext_shapes(&m, style_font(drw, &m.content.style));
+            for s in text.strokes {
+                solid(s, &mut f);
+            }
+            for letter in text.letters {
+                fill(triangulate(&letter), &mut f);
+            }
+            out.strokes.extend(f.strokes);
+            out.fills.extend(f.fills);
+        }
+        EntityKind::Point(p) => out.dots.push(Dot { at: transform.transform_point2(p.at.truncate()), rgb, owner }),
+        EntityKind::Attdef(_) | EntityKind::Attrib(_) => {}
     }
+}
+
+/// The font of a text style: its file's name (an LFF font when there is one of that name), else romans.
+fn style_font<'a>(drw: &'a Drawing, style: &str) -> &'a str {
+    drw.text_styles
+        .get(style)
+        .or_else(|| drw.text_styles.get(&style.to_lowercase()))
+        .map(|s| if s.font_file.is_empty() { s.font_name.as_str() } else { s.font_file.as_str() })
+        .filter(|f| !f.is_empty())
+        .unwrap_or("romans")
 }
 
 fn arc(a: &Arc) -> Vec<DVec2> {
@@ -337,6 +496,174 @@ fn mline_lines(drw: &Drawing, m: &MLine) -> Vec<Vec<DVec2>> {
     out
 }
 
+/// A polyline cut by a line type's dashes (> 0 drawn, < 0 gap, 0 a dot), the pattern repeating from its start.
+/// Continuous (no dashes), or so many dashes that drawing them is pointless: the polyline whole.
+fn dashed(pts: Vec<DVec2>, dashes: &[f64]) -> Vec<Vec<DVec2>> {
+    let period: f64 = dashes.iter().map(|d| d.abs()).sum();
+    let length: f64 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
+    if dashes.is_empty() || period <= 0.0 || length / period > 20_000.0 {
+        return vec![pts];
+    }
+    // a dot is drawn as a dash this long, relative to the period
+    let dot = period * 0.01;
+    let mut out = Vec::new();
+    let mut current: Vec<DVec2> = Vec::new();
+    let (mut k, mut left) = (0usize, dashes[0].abs().max(if dashes[0] == 0.0 { dot } else { 0.0 }));
+    let drawing = |k: usize| dashes[k] >= 0.0;
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let seg = a.distance(b);
+        if seg == 0.0 {
+            continue;
+        }
+        let mut t = 0.0;
+        while t < seg {
+            let step = left.min(seg - t);
+            let p0 = a + (b - a) * (t / seg);
+            let p1 = a + (b - a) * ((t + step) / seg);
+            if drawing(k) {
+                if current.is_empty() {
+                    current.push(p0);
+                }
+                current.push(p1);
+            }
+            t += step;
+            left -= step;
+            if left <= 1e-12 {
+                if drawing(k) && current.len() > 1 {
+                    out.push(std::mem::take(&mut current));
+                }
+                current.clear();
+                k = (k + 1) % dashes.len();
+                left = if dashes[k] == 0.0 { dot } else { dashes[k].abs() };
+            }
+        }
+    }
+    if current.len() > 1 {
+        out.push(current);
+    }
+    out
+}
+
+/// The lines of a hatch pattern inside its loops (even-odd): each family's parallel lines through its base point,
+/// one offset apart, cut by the loops and dashed from each line's own origin. The DXF keeps the families already
+/// scaled and turned. None when there is no pattern or it would draw more than 20,000 lines.
+pub fn pattern_lines(loops: &[Vec<DVec2>], families: &[crate::entity::PatternLine]) -> Option<Vec<Vec<DVec2>>> {
+    let edges: Vec<(DVec2, DVec2)> = loops
+        .iter()
+        .filter(|l| l.len() > 1)
+        .flat_map(|l| (0..l.len()).map(move |i| (l[i], l[(i + 1) % l.len()])))
+        .collect();
+    let pts: Vec<DVec2> = loops.iter().flatten().copied().collect();
+    if families.is_empty() || pts.is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for f in families {
+        let d = DVec2::new(f.angle.cos(), f.angle.sin());
+        let n = DVec2::new(-d.y, d.x);
+        let step = f.offset.dot(n);
+        if step.abs() < 1e-12 {
+            continue;
+        }
+        // which lines (k) cross the loops: by the loops' extent across the lines
+        let across = |p: DVec2| (p - f.base).dot(n) / step;
+        let (lo, hi) = pts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(across(*p)), hi.max(across(*p))));
+        let (k0, k1) = (lo.floor() as i64, hi.ceil() as i64);
+        if k1 - k0 > 20_000 || out.len() > 200_000 {
+            return None;
+        }
+        let period: f64 = f.dashes.iter().map(|x| x.abs()).sum();
+        for k in k0..=k1 {
+            let origin = f.base + f.offset * k as f64;
+            // where the line crosses the loop edges, as distances along it
+            let mut ts: Vec<f64> = edges
+                .iter()
+                .filter_map(|(a, b)| {
+                    let (sa, sb) = ((*a - origin).dot(n), (*b - origin).dot(n));
+                    if (sa > 0.0) == (sb > 0.0) {
+                        return None;
+                    }
+                    let p = *a + (*b - *a) * (sa / (sa - sb));
+                    Some((p - origin).dot(d))
+                })
+                .collect();
+            ts.sort_by(f64::total_cmp);
+            for pair in ts.chunks(2) {
+                let [t0, t1] = pair else { continue };
+                if f.dashes.is_empty() || period <= 0.0 {
+                    out.push(vec![origin + d * *t0, origin + d * *t1]);
+                    continue;
+                }
+                if (t1 - t0) / period > 2_000.0 {
+                    return None;
+                }
+                // the dashes from the line's origin: start at the pattern's place for t0
+                let mut t = t0 - t0.rem_euclid(period);
+                'dashes: loop {
+                    for dash in &f.dashes {
+                        let len = dash.abs().max(if *dash == 0.0 { period * 0.01 } else { 0.0 });
+                        let (a, b) = (t.max(*t0), (t + len).min(*t1));
+                        if *dash >= 0.0 && b > a {
+                            out.push(vec![origin + d * a, origin + d * b]);
+                        }
+                        t += len;
+                        if t >= *t1 {
+                            break 'dashes;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Triangles of an area bounded by loops, by the even-odd rule: a loop inside an odd number of others is a hole
+/// of the smallest one around it.
+pub fn triangulate(loops: &[Vec<DVec2>]) -> Vec<[DVec2; 3]> {
+    let loops: Vec<&Vec<DVec2>> = loops.iter().filter(|l| l.len() >= 3).collect();
+    let area = |l: &Vec<DVec2>| (0..l.len()).map(|i| l[i].perp_dot(l[(i + 1) % l.len()])).sum::<f64>().abs() / 2.0;
+    let inside = |p: DVec2, l: &Vec<DVec2>| {
+        let mut c = false;
+        for i in 0..l.len() {
+            let (a, b) = (l[i], l[(i + 1) % l.len()]);
+            if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+                c = !c;
+            }
+        }
+        c
+    };
+    // each loop's depth and the smallest loop around it
+    let n = loops.len();
+    let mut parent = vec![None; n];
+    let mut depth = vec![0; n];
+    for i in 0..n {
+        let probe = loops[i][0];
+        for j in 0..n {
+            if i != j && inside(probe, loops[j]) {
+                depth[i] += 1;
+                if parent[i].is_none_or(|p: usize| area(loops[j]) < area(loops[p])) {
+                    parent[i] = Some(j);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for i in (0..n).filter(|&i| depth[i] % 2 == 0) {
+        let mut coords: Vec<f64> = loops[i].iter().flat_map(|p| [p.x, p.y]).collect();
+        let mut holes = Vec::new();
+        for j in (0..n).filter(|&j| depth[j] % 2 == 1 && parent[j] == Some(i)) {
+            holes.push(coords.len() / 2);
+            coords.extend(loops[j].iter().flat_map(|p| [p.x, p.y]));
+        }
+        let Ok(idx) = earcutr::earcut(&coords, &holes, 2) else { continue };
+        let pt = |k: usize| DVec2::new(coords[2 * k], coords[2 * k + 1]);
+        out.extend(idx.chunks(3).map(|t| [pt(t[0]), pt(t[1]), pt(t[2])]));
+    }
+    out
+}
+
 /// The box around strokes: (min, max), or None when there is nothing.
 pub fn bounds(strokes: &[Stroke]) -> Option<(DVec2, DVec2)> {
     let mut it = strokes.iter().flat_map(|s| s.points.iter()).filter(|p| p.is_finite() && p.abs().max_element() < 1e9);
@@ -347,6 +674,72 @@ pub fn bounds(strokes: &[Stroke]) -> Option<(DVec2, DVec2)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dashes_cut_a_line_and_go_round_corners() {
+        // 2 drawn, 1 gap along an L of 3 + 3
+        let pts = vec![DVec2::ZERO, DVec2::new(3.0, 0.0), DVec2::new(3.0, 3.0)];
+        let d = dashed(pts, &[2.0, -1.0]);
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[0], vec![DVec2::ZERO, DVec2::new(2.0, 0.0)]);
+        // the second dash turns the corner: from (3,0) to (3,2)
+        assert_eq!(d[1], vec![DVec2::new(3.0, 0.0), DVec2::new(3.0, 2.0)]);
+        // no pattern: the polyline whole
+        assert_eq!(dashed(vec![DVec2::ZERO, DVec2::X], &[]).len(), 1);
+    }
+
+    #[test]
+    fn pattern_lines_fill_inside_and_skip_holes() {
+        let square = |c: f64, r: f64| vec![DVec2::new(c - r, c - r), DVec2::new(c + r, c - r), DVec2::new(c + r, c + r), DVec2::new(c - r, c + r)];
+        let fam = crate::entity::PatternLine { angle: 0.0, base: DVec2::new(0.0, 0.5), offset: DVec2::new(0.0, 1.0), dashes: vec![] };
+        let lines = pattern_lines(&[square(5.0, 5.0)], std::slice::from_ref(&fam)).unwrap();
+        assert_eq!(lines.len(), 10);
+        let total: f64 = lines.iter().map(|l| l[0].distance(l[1])).sum();
+        assert!((total - 100.0).abs() < 1e-9);
+        // a 2 × 2 hole in the middle takes 2 × 2 of length
+        let with_hole = pattern_lines(&[square(5.0, 5.0), square(5.0, 1.0)], &[fam]).unwrap();
+        let total: f64 = with_hole.iter().map(|l| l[0].distance(l[1])).sum();
+        assert!((total - 96.0).abs() < 1e-9, "{total}");
+    }
+
+    #[test]
+    fn layers_hidden_by_a_viewport_and_points() {
+        let mut d = Drawing::blank();
+        let mut l = d.layers["0"].clone();
+        l.name = "TEXT".into();
+        d.layers.insert("TEXT".into(), l);
+        let mk = |h: u64, layer: &str, kind: EntityKind| Entity {
+            handle: Handle(h),
+            layer: layer.into(),
+            color: 256,
+            line_width: -1,
+            line_type: "BYLAYER".into(),
+            line_type_scale: 1.0,
+            paper_space: false,
+            visible: true,
+            extrusion: glam::DVec3::Z,
+            kind,
+        };
+        let model = d.sheets.iter().find(|s| s.is_model).unwrap().block.clone();
+        let line = EntityKind::Line(crate::entity::Line { start: glam::DVec3::ZERO, end: glam::DVec3::X });
+        let point = EntityKind::Point(crate::entity::Point { at: glam::DVec3::new(2.0, 3.0, 0.0), thickness: 1.0 });
+        let b = d.blocks.get_mut(&model).unwrap();
+        b.entities.insert(Handle(1), mk(1, "0", line));
+        b.entities.insert(Handle(2), mk(2, "TEXT", point));
+        let all = shapes(&d, &model);
+        assert_eq!((all.strokes.len(), all.dots.len()), (1, 1));
+        assert_eq!(all.dots[0].at, DVec2::new(2.0, 3.0));
+        let some = shapes_hiding(&d, &model, &["text".to_string()]);
+        assert_eq!((some.strokes.len(), some.dots.len()), (1, 0));
+    }
+
+    #[test]
+    fn a_loop_inside_another_is_a_hole() {
+        let square = |c: f64, r: f64| vec![DVec2::new(c - r, c - r), DVec2::new(c + r, c - r), DVec2::new(c + r, c + r), DVec2::new(c - r, c + r)];
+        let tris = triangulate(&[square(0.0, 2.0), square(0.0, 1.0)]);
+        let area: f64 = tris.iter().map(|t| (t[1] - t[0]).perp_dot(t[2] - t[0]).abs() / 2.0).sum();
+        assert!((area - 12.0).abs() < 1e-9, "16 - 4 = {area}");
+    }
 
     #[test]
     fn a_half_circle_bulge() {

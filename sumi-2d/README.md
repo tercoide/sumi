@@ -12,6 +12,6 @@ decisions and progress are in `../docs/port-notes/sumi-2d.md`.
 From `~/sumi`:
 
 ```sh
-cargo run --release -p s2d-app -- drawing.dxf      # or a GambasCAD .gcd; --window x0 y0 x1 y1
+cargo run --release -p s2d-app -- drawing.dxf      # or a GambasCAD .gcd; --window x0 y0 x1 y1, --sheet NAME
 cargo test -p s2d-core -p s2d-dxf
 ```

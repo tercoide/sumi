@@ -9,3 +9,5 @@ authors.workspace = true
 [dependencies]
 glam.workspace = true
 indexmap = "2"
+earcutr = "0.5"
+ttf-parser = "0.25"
