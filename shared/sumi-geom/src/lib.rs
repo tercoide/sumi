@@ -346,7 +346,13 @@ pub fn build_entity(ctx: &Ctx, i: usize, e: &Entity) -> Option<Item> {
 
 /// The geometry of every entity of a Model.
 pub fn build_model(p: &Project, entities: &[Entity]) -> Vec<Item> {
-    let ctx = Ctx::with_entities(p, entities);
+    build_model_textured(p, entities, &HashMap::new())
+}
+
+/// The same, the faces textured with these textures (name -> the renderer's id, 1..)
+pub fn build_model_textured(p: &Project, entities: &[Entity], textures: &HashMap<String, u32>) -> Vec<Item> {
+    let mut ctx = Ctx::with_entities(p, entities);
+    ctx.texture_ids = textures.clone();
     entities
         .iter()
         .enumerate()
@@ -436,6 +442,29 @@ fn ray_segment(o: DVec3, d: DVec3, a: DVec3, b: DVec3) -> Option<(f64, f64)> {
 
 #[cfg(test)]
 mod tests {
+    /// A mesh's faces as Gambas textures them (`Coats.FaceTexture`, `Materials.TextureOf`): the finish's top coat
+    /// with a texture, else the face's own, else the entity's (its own, else its material's).
+    #[test]
+    fn mesh_face_textures() {
+        let p: Project = serde_json::from_value(serde_json::json!({
+            "materials": [{"Name": "H21", "Texture": "Concrete", "Colour": 0}],
+            "coats": [{"Name": "Paint", "Texture": "White"}, {"Name": "Primer"}],
+            "finishes": [{"Name": "Painted", "Layers": ["Paint", "Primer"]}],
+            "Models": [{"name": "Model", "entities": [{"entity": "MESH", "id": "1", "layer": "0", "props": {"material": "H21"},
+                "faces": [[0, 0, 0, 1, 0, 0, 0, 0, -1], [0, 1, 0, 1, 1, 0, 0, 1, -1], [0, 2, 0, 1, 2, 0, 0, 2, -1]],
+                "face_textures": ["", "Wood", ""], "face_finishes": ["", "", "Painted"]}]}]
+        }))
+        .unwrap();
+        use super::*;
+        let ids: HashMap<String, u32> = [("Concrete", 1), ("White", 2), ("Wood", 3)].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        let items = build_model_textured(&p, &p.models[0].entities, &ids);
+        let tex_at = |y: f32| items[0].geo.tris.iter().find(|v| (v.pos[1] - y).abs() < 1e-6).map(|v| v.tex);
+        assert_eq!((tex_at(0.0), tex_at(1.0), tex_at(2.0)), (Some(1), Some(3), Some(2)));
+        // without textures (sumi-designer's plans, a missing table): none
+        let plain = build_model(&p, &p.models[0].entities);
+        assert!(plain[0].geo.tris.iter().all(|v| v.tex == 0));
+    }
+
     use super::*;
     use crate::elements::member_axes;
 

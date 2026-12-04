@@ -10,6 +10,7 @@ mod draw;
 mod edit;
 mod nav;
 mod snaps;
+mod textures;
 
 use std::path::PathBuf;
 

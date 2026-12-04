@@ -1,0 +1,127 @@
+//! The design's textures in the Models tab, as Gambas sumi-e draws them: each texture of the design's table
+//! (`Design.Textures`) with its maps found where `Texture.Resolve` looks (next to the project, its `textures/` and
+//! `materials/` folders, the texture libraries of `config.json`'s `TextureFolders`), placed on the faces from the
+//! three axes by its tile size, rotation and offset (the shared renderer's triplanar mapping).
+//!
+//! Which texture a face shows is the geometry's (`sumi_geom`): its finish's top coat with a texture, else the face's
+//! own, else the entity's own, else its material's (`Coats.FaceTexture`, `Materials.TextureOf`). Only the textures
+//! the model uses are read and sent to the GPU, once each.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+
+use sumi_file::model::Project;
+use sumi_file::pack::{self, Places, TextureLook};
+use sumi_render::render::{Renderer, TexImage, TexParams, MAX_TEXTURES};
+
+#[derive(Default)]
+pub struct Textures {
+    pub places: Places,
+    looks: Vec<TextureLook>,
+    /// Each one names a colour map (to tell a missing file from a texture of colour alone).
+    has_map: Vec<bool>,
+    /// Texture name -> its id in the renderer (1..).
+    pub ids: HashMap<String, u32>,
+    cache: HashMap<PathBuf, Option<image::RgbaImage>>,
+    uploaded: Option<BTreeSet<u32>>,
+}
+
+impl Textures {
+    pub fn new(places: Places) -> Textures {
+        Textures { places, ..Default::default() }
+    }
+
+    /// The design's textures, from its table (`project_dir`: where its maps may be).
+    pub fn find(&mut self, p: &Project, project_dir: Option<&Path>) {
+        self.looks.clear();
+        self.has_map.clear();
+        self.ids.clear();
+        self.uploaded = None;
+        for t in &p.textures {
+            let look = pack::texture_look(t, None, project_dir, &self.places);
+            if look.name.is_empty() || self.ids.contains_key(&look.name) || self.looks.len() >= MAX_TEXTURES {
+                continue;
+            }
+            let named = t
+                .pointer("/pbrMetallicRoughness/baseColorTexture/file")
+                .and_then(|f| f.as_str())
+                .is_some_and(|f| !f.is_empty());
+            self.has_map.push(named);
+            self.looks.push(look.clone());
+            self.ids.insert(look.name, self.looks.len() as u32);
+        }
+    }
+
+    /// The textures whose colour map was named but not found (`Resolve`'s missing ones).
+    pub fn missing(&self) -> Vec<String> {
+        self.looks.iter().zip(&self.has_map).filter(|(l, named)| **named && l.base_color.is_none()).map(|(l, _)| l.name.clone()).collect()
+    }
+
+    /// Reads the maps of the textures `used` (ids) and sends them to the GPU, when they changed.
+    pub fn upload(&mut self, r: &mut Renderer, rs: &egui_wgpu::RenderState, used: BTreeSet<u32>) {
+        if self.uploaded.as_ref() == Some(&used) {
+            return;
+        }
+        let want: Vec<PathBuf> = used
+            .iter()
+            .filter_map(|&k| self.looks.get(k as usize - 1))
+            .flat_map(|l| [l.base_color.clone(), l.normal.clone()])
+            .flatten()
+            .filter(|p| !self.cache.contains_key(p))
+            .collect();
+        // read in parallel: a project's maps are a few MB each
+        let decoded: Vec<(PathBuf, Option<image::RgbaImage>)> = std::thread::scope(|s| {
+            let hs: Vec<_> = want.iter().map(|p| s.spawn(move || (p.clone(), image::open(p).ok().map(|i| i.to_rgba8())))).collect();
+            hs.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        self.cache.extend(decoded);
+        let get = |p: &Option<PathBuf>| p.as_ref().and_then(|p| self.cache.get(p).cloned().flatten());
+        let images: Vec<TexImage> = self
+            .looks
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                let on = used.contains(&(i as u32 + 1));
+                let normal = if on { get(&l.normal) } else { None };
+                TexImage {
+                    rgba: if on { get(&l.base_color) } else { None },
+                    params: TexParams {
+                        place: [(1.0 / l.tile) as f32, l.rotation.to_radians() as f32, l.offset[0] as f32, l.offset[1] as f32],
+                        factor: l.factor,
+                        pbr: [l.metallic as f32, l.roughness as f32, l.normal_scale as f32, normal.is_some() as u8 as f32],
+                    },
+                    normal,
+                }
+            })
+            .collect();
+        r.set_textures(&rs.device, &rs.queue, &images);
+        self.uploaded = Some(used);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_design_table_with_maps_found_in_the_library() {
+        let dir = std::env::temp_dir().join(format!("se-tex-{}", std::process::id()));
+        let lib = dir.join("lib");
+        std::fs::create_dir_all(lib.join("Rough_concrete")).unwrap();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 100, 50, 255])).save(lib.join("Rough_concrete/color.png")).unwrap();
+        let p: Project = serde_json::from_value(serde_json::json!({"textures": [
+            {"name": "Rough concrete", "pbrMetallicRoughness": {"baseColorTexture": {"file": "color.png"}}, "extras": {"sumi": {"tileSize": 2}}},
+            {"name": "Lost", "pbrMetallicRoughness": {"baseColorTexture": {"file": "nowhere.png"}}},
+            {"name": "White paint", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1]}}
+        ]}))
+        .unwrap();
+        let mut t = Textures::new(Places { textures: vec![lib], assets: vec![] });
+        t.find(&p, Some(&dir));
+        assert_eq!(t.ids.get("Rough concrete"), Some(&1));
+        assert_eq!(t.ids.get("Lost"), Some(&2));
+        assert!(t.looks[0].base_color.as_ref().is_some_and(|f| f.ends_with("Rough_concrete/color.png")));
+        assert_eq!(t.looks[0].tile, 2.0);
+        assert_eq!(t.missing(), ["Lost"], "a texture of colour alone isn't missing anything");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

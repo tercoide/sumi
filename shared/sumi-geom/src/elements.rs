@@ -1286,15 +1286,19 @@ fn mesh(ctx: &Ctx, g: &mut Geo, e: &Entity) {
         }
         let k = faces.iter().position(|x| std::ptr::eq(x, f)).unwrap_or(0);
         let finish = e.extra.get("face_finishes").and_then(|a| a.get(k)).and_then(|v| v.as_str()).unwrap_or("");
-        let look = ctx.finishes.get(finish).and_then(|fi| {
-            fi.layers.iter().rev().find_map(|c| {
-                let tex = ctx.coat_tex(c);
-                let col = ctx.coats.get(c).map(|x| x.1);
-                (tex > 0 || col.is_some()).then_some((tex, col.unwrap_or(colour)))
-            })
-        });
-        let (tex, col) = look.unwrap_or((0, colour));
+        // `Coats.FaceTexture`: the outermost coat of its finish that has a texture, else the face's own, else the
+        // entity's; its colour is the outermost coat's
+        let own = e.extra.get("face_textures").and_then(|a| a.get(k)).and_then(|v| v.as_str()).filter(|t| !t.is_empty());
         let keep = g.tex;
+        let fallback = own.and_then(|t| ctx.texture_ids.get(t).copied()).unwrap_or(keep);
+        let (tex, col) = match ctx.finishes.get(finish) {
+            Some(fi) => {
+                let tex = fi.layers.iter().rev().map(|c| ctx.coat_tex(c)).find(|t| *t > 0).unwrap_or(fallback);
+                let col = fi.layers.iter().rev().find_map(|c| ctx.coats.get(c.as_str()).map(|x| x.1)).unwrap_or(colour);
+                (tex, col)
+            }
+            None => (fallback, colour),
+        };
         g.tex = tex;
         g.polygon(&poly, col);
         g.tex = keep;

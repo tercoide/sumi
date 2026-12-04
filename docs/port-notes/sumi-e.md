@@ -245,5 +245,20 @@ Json 1.5k, Sounds 0.2k.
   RECTANGLE as closed. sumi-designer's tests as before (the same two failures with the same values).
   Not yet: `FindFace`'s skipping of meshes on locked or frozen layers or hidden by isolation (only invisible
   entities are skipped), the drawing plane other than XZ.
-- **Next:** textures (the Textures and Materials tabs' data drawn on faces, which also gives mesh Assets their own
-  materials).
+- **Textures in the Models tab (2026-12-04).** `se-app/src/textures.rs`: the design's texture table
+  (`Design.Textures`; only those, as `Materials.TextureOf` checks) with their maps found as `Texture.Resolve` looks
+  (next to the project, its `textures/` and `materials/` folders, `config.json`'s `TextureFolders`: shared
+  `sumi_file::pack::texture_look`), read once in parallel, only the ones the model uses, and sent to the shared
+  renderer, which places them from the three axes by tile size, rotation and offset as Gambas does. The status
+  line names textures whose colour map wasn't found. "Shaded" is now the renderer's Textured mode (Gambas shows
+  textures unless in wireframe: `fModels`' `VBO.ShowTextures`); `--mode shaded` too. Asset folders now come from
+  `config.json`'s `AssetFolders` (else `assets/` in the config folder).
+  `sumi_geom`: `build_model_textured` (and `asset3d::build_model` takes the ids); a MESH face's texture follows
+  `Coats.FaceTexture`: the outermost coat of its finish that has a texture, else the face's own
+  (`face_textures`), else the entity's own (`texture`), else its material's. Before, a face without a finish lost
+  the entity's texture and a finish whose outermost coat had no texture showed none; this also changes what
+  sumi-designer draws for such meshes (its tests as before). Test: `mesh_face_textures`.
+  Deviations and not yet: the Shadows mode shows colours (the shared renderer textures only Textured and
+  Rendered); the Materials view (colour by material), the textures of mesh Assets' own files (their UVs and
+  maps), normal maps are used as the renderer does (no parallax), Assets inside Assets get no textures.
+- **Next:** the mesh Assets' own materials (their files' maps on their UVs), then the Textures and Materials tabs.

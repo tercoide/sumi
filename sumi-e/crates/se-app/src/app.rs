@@ -20,6 +20,7 @@ use se_core::Design;
 use sumi_render::camera::Orbit;
 use crate::edit::{Again, Editor, Kind};
 use crate::snaps;
+use crate::textures::Textures;
 use se_core::draw::Shape;
 use crate::nav::{self, MouseNav};
 use sumi_cad::select::{self, Combine};
@@ -51,7 +52,8 @@ const TABS: [(Tab, &str); 8] = [
 ];
 
 const MODES: [(Mode, &str); 5] = [
-    (Mode::Shaded, "Shaded"),
+    // Gambas shows the textures unless in wireframe (`fModels`: `VBO.ShowTextures`): its shaded view is textured
+    (Mode::Textured, "Shaded"),
     (Mode::Shadows, "Shadows"),
     (Mode::Hidden, "Hidden lines"),
     (Mode::Wireframe, "Wireframe"),
@@ -61,7 +63,7 @@ const MODES: [(Mode, &str); 5] = [
 /// A view mode by its name on the command line.
 pub fn mode_named(s: &str) -> Option<Mode> {
     Some(match s {
-        "shaded" => Mode::Shaded,
+        "shaded" => Mode::Textured,
         "shadows" => Mode::Shadows,
         "hidden" => Mode::Hidden,
         "wireframe" => Mode::Wireframe,
@@ -84,6 +86,8 @@ pub struct App {
     not_drawn: Vec<(String, usize)>,
     /// Mesh Assets whose file wasn't read (drawn as a box), and why.
     missing: Vec<(String, String)>,
+    /// The design's textures (`textures`).
+    textures: Textures,
     orbit: Orbit,
     mouse: MouseNav,
     editor: Editor,
@@ -113,7 +117,7 @@ impl App {
         let renderer = cc.wgpu_render_state.as_ref().map(|rs| Renderer::new(&rs.device));
         App {
             tab: Tab::Models,
-            mode: Mode::Shaded,
+            mode: Mode::Textured,
             shot: None,
             path: None,
             design: None,
@@ -121,6 +125,7 @@ impl App {
             bounds: None,
             not_drawn: Vec::new(),
             missing: Vec::new(),
+            textures: Textures::new(places()),
             orbit: gl_camera(),
             mouse: MouseNav::default(),
             editor: Editor::default(),
@@ -151,6 +156,7 @@ impl App {
         match Design::load(path, &Self::library()) {
             Ok(d) => {
                 self.path = Some(path.to_path_buf());
+                self.textures.find(&d.project, path.parent());
                 self.design = Some(d);
                 self.editor = Editor::default();
                 self.hover = None;
@@ -187,11 +193,14 @@ impl App {
         let d = &*d;
         let p = &d.project;
         let Some(m) = p.model() else { return };
-        // Config.AssetFolders: the user's library
-        let folders = config_dir().map(|d| vec![d.join("assets")]).unwrap_or_default();
+        // Config.AssetFolders: the user's libraries (config.json), else the one in the config folder
+        let mut folders = self.textures.places.assets.clone();
+        if folders.is_empty() {
+            folders.extend(config_dir().map(|d| d.join("assets")));
+        }
         let dir = self.path.as_deref().and_then(Path::parent);
         let mut assets = sumi_geom::asset3d::Assets::new(dir, folders);
-        self.items = sumi_geom::asset3d::build_model(p, &m.entities, &mut assets);
+        self.items = sumi_geom::asset3d::build_model(p, &m.entities, &mut assets, &self.textures.ids);
         self.missing = assets.missing;
         for (name, why) in &self.missing {
             eprintln!("Asset {name}: {why}");
@@ -250,6 +259,9 @@ impl App {
         let (lo, hi) = self.bounds.unwrap_or((DVec3::splat(-10.0), DVec3::splat(10.0)));
         let (dots, axes) = view::helpers(lo, hi);
         r.helpers.upload(&rs.device, &dots, &axes);
+        // the textures the model uses now
+        let used = self.items.iter().flat_map(|i| i.geo.tris.iter().map(|v| v.tex)).filter(|t| *t > 0).collect();
+        self.textures.upload(r, rs, used);
         r.shadow_dirty = true;
         r.fresh = true;
         self.scene_dirty = false;
@@ -322,7 +334,7 @@ impl App {
         let (Some(d), Some(b)) = (&self.design, &self.editor.drawing) else { return Vec::new() };
         let Some(e) = b.preview() else { return Vec::new() };
         let mut assets = sumi_geom::asset3d::Assets::new(None, Vec::new());
-        sumi_geom::asset3d::build_model(&d.project, std::slice::from_ref(&e), &mut assets)
+        sumi_geom::asset3d::build_model(&d.project, std::slice::from_ref(&e), &mut assets, &self.textures.ids)
     }
 
     /// The ray under a point of the view.
@@ -777,7 +789,7 @@ impl App {
     fn headless(d: Design) -> App {
         let mut app = App {
             tab: Tab::Models,
-            mode: Mode::Shaded,
+            mode: Mode::Textured,
             shot: None,
             path: None,
             design: None,
@@ -785,6 +797,7 @@ impl App {
             bounds: None,
             not_drawn: Vec::new(),
             missing: Vec::new(),
+            textures: Textures::default(),
             orbit: gl_camera(),
             mouse: MouseNav::default(),
             editor: Editor::default(),
@@ -836,6 +849,11 @@ impl eframe::App for App {
                     ui.separator();
                 }
                 ui.label(&self.status);
+                let lost = self.textures.missing();
+                if !lost.is_empty() {
+                    ui.separator();
+                    ui.label(format!("Texture maps not found: {}", lost.join(", ")));
+                }
                 if !self.missing.is_empty() {
                     ui.separator();
                     let names: Vec<&str> = self.missing.iter().map(|(n, _)| n.as_str()).collect();
@@ -854,6 +872,11 @@ impl eframe::App for App {
             _ => {}
         });
     }
+}
+
+/// Where the texture and asset libraries are (`config.json`'s `TextureFolders`, `AssetFolders`).
+fn places() -> sumi_file::pack::Places {
+    config_dir().map(|c| sumi_file::pack::Places::from_config(&c.join("config.json"))).unwrap_or_default()
 }
 
 /// How near (pixels) an end point catches the mouse.

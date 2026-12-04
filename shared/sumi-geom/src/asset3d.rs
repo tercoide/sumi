@@ -140,8 +140,9 @@ fn add(p: &Project, e: &Entity, assets: &mut Assets, outer: DMat4, depth: usize,
 }
 
 /// The geometry of every entity of a Model, its 3DAssets placed (`build_model` and `cad3DBlock`).
-pub fn build_model(p: &Project, entities: &[Entity], assets: &mut Assets) -> Vec<Item> {
-    let mut items = crate::build_model(p, entities);
+/// `textures`: texture name -> the renderer's id (1..), for the entities' and faces' textures (none: plain colours).
+pub fn build_model(p: &Project, entities: &[Entity], assets: &mut Assets, textures: &std::collections::HashMap<String, u32>) -> Vec<Item> {
+    let mut items = crate::build_model_textured(p, entities, textures);
     for (i, e) in entities.iter().enumerate().filter(|(_, e)| e.visible && e.entity == GENDER) {
         let geo = build(p, e, assets);
         let Some((lo, hi)) = geo.bounds() else { continue };
