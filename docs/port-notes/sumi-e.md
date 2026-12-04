@@ -158,13 +158,15 @@ Json 1.5k, Sounds 0.2k.
     movement in both"), and `view.rs`, a frame's sun, background, tints, dot grid, axes, uniforms and ambient
     occlusion. sumi-designer calls them; its view is pixel-identical before and after (test1, shaded and
     shadows) and its tests are as before.
-  - The movement is sumi-designer's: left drag orbits, Ctrl + left looks, other buttons pan, the wheel goes
-    toward the cursor 0.2 m a notch, arrows / PageUp / PageDown fly, W / S toward the cursor, A / D aside.
-    Gambas sumi-e's `MouseNav` differs (left on nothing orbits, right pans, middle always pans, a 4 px threshold,
-    the wheel zooms the orbit distance): one copy now, so a change to it reaches both programs.
+  - The movement is each program's own (the user, 2026-12-04: "the model's view has different behaviour on
+    each program"): sumi-designer's in `sumi-app/src/nav.rs`; sumi-e's in `se-app/src/nav.rs`, Gambas'
+    `MouseNav` (selecting: left on nothing orbits, right on nothing pans; with a tool right pans; middle always
+    pans; orbit mode F5; 4 px threshold) and `glCamera` (0.4 degrees a pixel, pan scaled by the distance, the
+    wheel 10 % of the distance a notch, left + right dolly), with Gambas' smoke-test cases as tests. Only the
+    camera's data (`Orbit`) and the view are shared.
   - `sumi-e/crates/se-app` (new, binary `sumi-e`): `fMain`'s tabs (only Models works), File Open / Save /
-    Save as (byte-identical to Gambas' save), View modes and Zoom to all, the Model drawn with
-    `sumi_geom::build_model` and the shared view and movement, a status line counting what is not drawn yet.
+    Save as (byte-identical to Gambas' save), View modes, orbit mode and Zoom to all, the Model drawn with
+    `sumi_geom::build_model` on the shared view, a status line counting what is not drawn yet.
     `sumi-e file.sumi-proj --mode shaded --shot out.png` saves the view and quits. The user's four projects
     draw.
 - **Next:** in the Models tab, the Assets placed in the Model (`3DAsset`: `AssetMesh`, `cad3DBlock`), then

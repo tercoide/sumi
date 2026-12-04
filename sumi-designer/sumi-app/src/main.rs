@@ -6,6 +6,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod nav;
 // the 3D view and its cameras: shared with sumi-e
 use sumi_render::{camera, render};
 mod doc;

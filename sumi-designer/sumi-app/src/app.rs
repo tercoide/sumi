@@ -9,7 +9,8 @@ use glam::{DMat4, DVec3};
 use sumi_i18n::{t, tf};
 
 use crate::camera::{self, Orbit, Plan, Walk};
-use sumi_render::{nav, view};
+use crate::nav;
+use sumi_render::view;
 use crate::doc::Doc;
 use crate::parts::Visibility;
 use crate::render::{GpuVertex, Mode, Renderer, TexImage, TexParams};

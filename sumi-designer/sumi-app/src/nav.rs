@@ -1,4 +1,4 @@
-//! How the 3D view moves, the same in sumi-designer's and sumi-e's Models tab (one copy: a change reaches both).
+//! How sumi-designer's Models tab moves its camera (sumi-e has its own, `se-app`'s `nav`, Gambas sumi-e's).
 //! - Drag: left orbits around the target, Ctrl (Cmd on macOS) + left turns the view where the camera stands,
 //!   any other button pans; walking (a [`Walk`] camera), any drag looks around.
 //! - Wheel: the camera moves toward the cursor or away (what is under the cursor stays under it), 0.2 m a notch,

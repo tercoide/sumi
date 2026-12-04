@@ -1,6 +1,6 @@
-//! sumi-e's window (`fMain`): the tabs, the Models tab first (`fModels`): the design's Model in 3D, drawn and
-//! moved with the suite's shared view (`sumi_render`: the renderer, `nav` for the camera's movement, `view` for
-//! the frame), the same as sumi-designer's Models tab.
+//! sumi-e's window (`fMain`): the tabs, the Models tab first (`fModels`): the design's Model in 3D, drawn with
+//! the suite's shared view (`sumi_render`: the renderer, `view` for the frame) and moved as Gambas sumi-e moves
+//! it (`nav`: `MouseNav` and `glCamera`, its own, not sumi-designer's).
 //!
 //! Not yet: tools and selection (the shared CAD core comes out of sumi-app next), the Assets placed in the Model
 //! (`3DAsset`: their meshes, `AssetMesh`), textures, and the other tabs.
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use glam::{DMat4, DVec3};
 use se_core::Design;
 use sumi_render::camera::Orbit;
-use sumi_render::nav;
+use crate::nav::{self, MouseNav};
 use sumi_render::render::{GpuVertex, Mode, Renderer};
 use sumi_render::view;
 
@@ -71,6 +71,7 @@ pub struct App {
     /// Entities the view doesn't draw yet, by kind.
     not_drawn: Vec<(String, usize)>,
     orbit: Orbit,
+    mouse: MouseNav,
     renderer: Option<Renderer>,
     scene_dirty: bool,
     needs_fit: bool,
@@ -92,7 +93,8 @@ impl App {
             items: Vec::new(),
             bounds: None,
             not_drawn: Vec::new(),
-            orbit: Orbit::default(),
+            orbit: gl_camera(),
+            mouse: MouseNav::default(),
             renderer,
             scene_dirty: true,
             needs_fit: true,
@@ -219,15 +221,17 @@ impl App {
         }
         if self.needs_fit && rect.is_positive() {
             if let Some((lo, hi)) = self.bounds {
-                self.orbit.fit(lo, hi);
+                let aspect = self.aspect();
+                fit_bounds(&mut self.orbit, lo, hi, aspect);
             }
             self.needs_fit = false;
         }
         self.vp = self.view_proj();
-        // the camera's movement: the same as sumi-designer's Models tab
-        let moved = nav::drag(nav::Eye::Orbit(&mut self.orbit), ui, &resp)
-            | nav::wheel(nav::Eye::Orbit(&mut self.orbit), ui, &resp, rect, self.vp)
-            | nav::keys(nav::Eye::Orbit(&mut self.orbit), ui.ctx(), rect, self.vp);
+        // the camera's movement, Gambas sumi-e's (nav): the tool is the selection and nothing is hovered yet
+        if ui.input(|i| i.key_pressed(egui::Key::F5)) {
+            self.mouse.orbit = !self.mouse.orbit;
+        }
+        let moved = self.mouse.frame(&mut self.orbit, ui, &resp, true, false) | nav::wheel(&mut self.orbit, ui, &resp);
         if moved {
             self.vp = self.view_proj();
             ui.ctx().request_repaint();
@@ -310,6 +314,9 @@ impl App {
                     }
                 }
                 ui.separator();
+                if ui.checkbox(&mut self.mouse.orbit, "Orbit mode (F5)").clicked() {
+                    ui.close();
+                }
                 if ui.button("Zoom to all").clicked() {
                     self.needs_fit = true;
                     ui.close();
@@ -348,6 +355,23 @@ impl eframe::App for App {
             _ => {}
         });
     }
+}
+
+/// The Models tab's camera as `glCamera._new` leaves it: yaw 45, pitch 20 degrees, 45 degrees of field.
+fn gl_camera() -> Orbit {
+    Orbit { target: DVec3::ZERO, yaw: 45f64.to_radians(), pitch: 20f64.to_radians(), distance: 100.0, fov: 45f64.to_radians() }
+}
+
+/// `glCamera.FitBounds` (perspective): the box in view, the direction kept; a tall view fits its width.
+fn fit_bounds(cam: &mut Orbit, lo: DVec3, hi: DVec3, aspect: f64) {
+    cam.target = (lo + hi) / 2.0;
+    let r = (hi - lo).length() / 2.0;
+    let r = if r <= 0.0 { 1.0 } else { r };
+    let mut half = cam.fov / 2.0;
+    if aspect < 1.0 {
+        half = (half.tan() * aspect).atan();
+    }
+    cam.distance = (r / half.sin() * 1.05).max(0.01);
 }
 
 /// sumi-e's settings folder (`Config.Root`): `~/.config/sumi-e` on Linux.
