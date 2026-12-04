@@ -1,0 +1,9 @@
+//! sumi-e's design on top of the suite's shared project file (`sumi_file`, read and written with sumi-e's
+//! version line by `sumi_file::sumie`). The Gambas reference is `~/sumi-e` (frozen); the port's plan is
+//! `docs/port-notes/sumi-e.md`.
+
+pub mod design;
+pub mod json;
+pub mod scene;
+
+pub use design::SceneData;

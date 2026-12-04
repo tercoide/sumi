@@ -1,0 +1,11 @@
+[package]
+name = "se-core"
+description = "sumi-e's design: scenes, environments, sounds and sprites on top of the shared project file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+sumi-file = { path = "../../../shared/sumi-file" }

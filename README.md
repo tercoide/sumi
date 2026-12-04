@@ -10,7 +10,7 @@ One cargo workspace: `cargo build --workspace` and `cargo test --workspace --rel
 | `sumi-designer/` | BIM (ported from the Gambas sumi-designer, retired 2026-12-01); see its README |
 | `sumi-struct3d/` | Structures (port of estru3D, `~/estru3d`); see its README |
 | `sumi-2d/` | 2D CAD (port of GambasCAD, `~/GambasCAD`, frozen as the reference); see its README |
-| `sumi-e/` | 3D CAD; still to port from Gambas (`~/sumi-e`) |
+| `sumi-e/` | 3D design and renders, being ported from the Gambas sumi-e (`~/sumi-e`, frozen as the reference); see its README |
 | `sumi-contract/` | Paperwork web program (TypeScript, Node, React): tasks, budget, contractors, progress, payments; see its README (was `~/sumi-contract-web`) |
 | `sumi-viewer/` | The design viewer on the web (TypeScript, three.js, read-only, BCF notes); served by sumi-contract at `/viewer/` (was `~/sumi-designer-viewer`) |
 | `docs/port-notes/` | The ports' plans, decisions and progress (from the Gambas tree's `.hidden/plans`) |

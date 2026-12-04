@@ -11,6 +11,8 @@ members = [
     "sumi-struct3d/crates/e3d-cli", "sumi-struct3d/crates/e3d-app",
     # sumi-2d (2D CAD, GambasCAD's port)
     "sumi-2d/crates/s2d-core", "sumi-2d/crates/s2d-dxf", "sumi-2d/crates/s2d-render", "sumi-2d/crates/s2d-app",
+    # sumi-e (3D design and renders, its Gambas namesake's port)
+    "sumi-e/crates/se-core",
 ]
 
 [workspace.package]

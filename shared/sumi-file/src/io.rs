@@ -185,7 +185,7 @@ fn gzip(b: &[u8]) -> Result<Vec<u8>> {
     Ok(z.finish()?)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut part = path.as_os_str().to_owned();
     part.push(".part");
     let part = PathBuf::from(part);
@@ -227,6 +227,11 @@ pub fn to_json(project: &Project) -> Result<String> {
     let Value::Object(top) = serde_json::to_value(&p)? else {
         unreachable!()
     };
+    write_top(&top)
+}
+
+/// Writes a project's top-level object: one key per line, the entities of each Model and Asset one per line.
+pub(crate) fn write_top(top: &Map<String, Value>) -> Result<String> {
     let mut out = String::from("{\n");
     let n = top.len();
     for (i, (k, v)) in top.iter().enumerate() {
@@ -261,7 +266,7 @@ fn write_container(out: &mut String, c: &Value) -> Result<()> {
         return Ok(());
     };
     let mut head = obj.clone();
-    let Some(Value::Array(entities)) = head.remove("entities") else {
+    let Some(Value::Array(entities)) = head.shift_remove("entities") else {
         out.push_str(&serde_json::to_string(c)?);
         return Ok(());
     };

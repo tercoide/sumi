@@ -10,6 +10,7 @@ pub mod drawing;
 pub mod entity;
 pub mod io;
 pub mod pack;
+pub mod sumie;
 pub mod model;
 mod serde_util;
 pub mod upgrade;

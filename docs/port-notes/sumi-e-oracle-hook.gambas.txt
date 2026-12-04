@@ -1,0 +1,24 @@
+' The oracle hook for the sumi-e port: pasted into a COPY of ~/sumi-e's .src/main.module (never into ~/sumi-e,
+' which is frozen), just before the "--smoke-test" loop. The copy lives under $HOME (Gambas projects under /tmp
+' fail with "Circular reference"): ~/sumi/target/gambas-check/sumi-e-oracle (git-ignored).
+'
+'   rsync -a --exclude=.git ~/sumi-e/ ~/sumi/target/gambas-check/sumi-e-oracle/
+'   (paste this into .src/main.module there)
+'   cd ~/sumi/target/gambas-check/sumi-e-oracle && gbc3 -a .
+'   xvfb-run -a gbx3 . -- --roundtrip /abs/in.sumi-proj /abs/out.sumi-proj     (absolute paths)
+'
+' Loads a project as sumi-e does (Upgrade, tables, entities, scenes) and saves it: what Gambas makes of a file.
+
+    For i = 1 To Application.Args.Max - 2
+        If Application.Args[i] = "--roundtrip" Then
+            InitColors
+            InitClasses
+            sumi.Interactive = False
+            SoundPlayer.Silent = True
+            Dim dRt As Design = New Design
+            sumi.Design = dRt
+            If JsonFile.LoadFile(Application.Args[i + 1], dRt) Then Quit 2
+            Print "loaded version "; JsonFile.LoadedVersion; ", dropped BIM "; JsonFile.DroppedBIM
+            Quit Abs(JsonFile.SaveFile(Application.Args[i + 2], dRt))
+        Endif
+    Next

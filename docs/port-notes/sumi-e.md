@@ -1,0 +1,117 @@
+# sumi-e → Rust: plan, decisions and progress
+
+Started 2026-12-04. The Gambas source is `~/sumi-e` (branch `main`; its `CLAUDE.md`, 135 KB, documents everything:
+read the part about the area being ported first).
+
+## Decisions (the user, 2026-12-04)
+- **Where:** `~/sumi/sumi-e`, in the suite workspace; code the other programs can use goes to `../shared`.
+- **Share with sumi-designer by moving code to `shared/`:** sumi-designer's Rust app (`sumi-designer/sumi-app`)
+  already has much of sumi-e's Models tab (the wgpu renderer and camera, sumi-e meshes and solids, PUSHPULL,
+  REVOLVE, SWEEP, CUT, OFFSET, FILLET, NURBSFIT, textures with PBR, materials, coats, finishes, PAINT, the Cmd
+  grammar). It is moved out of `sumi-app` into shared crates that both programs use (one copy; a fix reaches both),
+  with sumi-designer's tests as the safety net. Not copied, and sumi-e does not depend on `sumi-app`.
+- **The Gambas sumi-e is frozen:** no new features until the Rust version matches it. It is the reference (oracle)
+  for every comparison. Bug fixes in Gambas only when a reference output needs them.
+- **Order:** the file format, then the **Models tab first** (modelling, mostly the shared code), then Scenes and
+  Environment in real time, Textures and Materials, Assets and Poly Haven, Renders (ray tracing), Sounds, Sprites.
+- Platforms, folders, fonts, dialogs, CI: as the suite's other ports (`rust-port.md` › Platforms). GUI: egui 0.37
+  + eframe on wgpu, as sumi-designer and sumi-2d; the GLSL in `~/sumi-e/.hidden/shaders` (19 files) becomes WGSL.
+
+## Size of the source (2026-12-04)
+~102k lines (its CLAUDE.md still says 51k): Library 28.7k (`glx` 5.7k, the mesh modules `MeshBool`, `MeshEdit`,
+`MeshCut`, `MeshFillet`, `MeshImprint`, `MeshOffset`, `MeshStretch`, `MeshSweep`, `NurbsFit`, `StlExport`, glTF,
+OBJ, STL, `TTFGlyphs`, `ProceduralTextures`, `TextureImport`, `Undo`), Drawing 24.3k (40 entity classes,
+`SceneRenderer` 1.7k, `SceneTracer`, `Texture`, `Materials`, `Coats`, `Environment`, dimensions), Forms 15.8k
+(23 forms), Tests 9.5k (`SmokeTest`: 73 sections, ~1700 `Check(`: ported as Rust tests area by area), Tools 8.1k
+(39 tools), Commands 6.1k (`Cmd`, the assistant), Assets 2.6k (library, Poly Haven, anchors and hosts),
+Json 1.5k, Sounds 0.2k.
+
+## What sumi-designer's port already has, and what sumi-e adds
+- Already in Rust (in `shared/sumi-geom` or `sumi-designer/sumi-app`): the entity file format (`sumi_file::Entity`),
+  meshes and 3D faces, solids (box, cylinder, sphere, torus), PUSHPULL, DIVIDE, BREAK, CUT, OFFSET, FILLET, CHAMFER,
+  REVOLVE, SWEEP, NURBSSURFACE, NURBSFIT, STRETCH, arrays, DISTANCE / ANGLE / AREA, textures (triplanar PBR, normal
+  maps), materials, coats, finishes, PAINT, copy / paste, .glb export, the command line grammar and the assistant.
+- Only sumi-e (to port): booleans (`MeshBool`, BSP), weld / loop cut / subdivide (`MeshEdit`), STL export for 3D
+  printing, CAPSULE and TUBE, transforms on an asset's own axes (`OWN`), isolation as sumi-e has it, the
+  Scenes tab (placements, lights, sun study, saved cameras, billboards, section cut, camera paths, walking),
+  Environments (sky, 360 photo, weather, fog, grass and wind, water and fire), Renders (`SceneTracer`, the
+  still image and full screen), the Textures editor and import, the Materials tab as sumi-e's, the Assets tab
+  (library, Poly Haven, anchors and hosts), Sounds (OpenAL in Gambas), Sprites (only a shell in Gambas), lamps
+  and night, procedural starter textures and the base project.
+
+## Design
+- **The file:** `.sumi-proj` is read and written by `sumi_file::sumie` (shared, since sumi-designer opens these
+  files too). sumi-e's version line is its own: `JsonFile.FileVersion` is 30 in sumi-e and 49 in sumi-designer,
+  and the numbers above 18 mean different things, so a sumi-e file never goes through `sumi_file::io::load/save`
+  (which would run sumi-designer's later steps and write it as a `designer-e` 49 project). Steps 3, 8, 14, 15, 18
+  are shared (`sumi_file::upgrade::upgrade`); sumi-e adds 27 (structure entities and `levels` / `sections` dropped:
+  designer-e's) and 28 (each scene's environment becomes a named one). Saving writes `SaveFile`'s key order and
+  leaves out sumi-designer's empty tables.
+- **sumi-e's own design data** (`se-core`): typed `Environment`, `Scene` (placements, lights, orbit camera, saved
+  cameras, billboards = `SceneSprite`, placed sounds, ground height, switches, section cut), `SoundClip`, `SoundMix`,
+  `Sprite`, each with Gambas' defaults and its `ImportJson` / `ExportJson` rules (`c.Exist` keeps defaults, Gambas'
+  conversions). A scene keeps the rest of its object (the old sheet's paper, pan, zoom, print style) as it came.
+- **Shared crates to extract (proposed, to be checked module by module before moving):**
+  `shared/sumi-render` (wgpu renderer, camera, PBR textures, shadows, SSAO, picking: today `render.rs`,
+  `camera.rs`), `shared/sumi-cad` (the document with undo, the Cmd core and its typed grammar, the generic entity
+  commands and mesh operations, snaps, the generic tools, clipboard, glb, materials / coats / finishes / textures
+  logic: today parts of `doc.rs`, `cmd*.rs`, `typed.rs`, `snaps.rs`, `tools*.rs`, `clipboard.rs`, `glb.rs`,
+  `materials.rs`), `shared/sumi-ui` (egui pieces: icons, property widgets, settings, the error report window, the
+  assistant panel). The BIM modules (walls, structure, floors, installations, pipes, wiring, quantities, issues,
+  terrain...) stay in `sumi-app`.
+
+### Crates (added when their phase starts)
+| Crate | What | Gambas |
+|---|---|---|
+| `se-core` | sumi-e's design data on top of `sumi_file`: scenes, environments, sounds, sprites; later the asset library's data, anchors and hosts | Scene, Environment, Scene*, SoundClip, SoundMix, Sprite, AssetInfo, AssetAnchor, Hosting |
+| `se-app` | the window `sumi-e`: tabs, dialogs, config, assistant (on the shared crates) | Forms, actions, main, Config |
+| later | the scene renderer (sky, grass, water, fire, shadows, reflections, glow), the path tracer, sound | SceneRenderer, SceneLook, SceneTracer, SoundPlayer |
+
+## Phases
+0. **Setup:** these notes, the crate, the oracle hook. (done 2026-12-04)
+1. **File and data:** the `.sumi-proj` with sumi-e's versions (done), scenes / environments / sounds / sprites typed
+   (done); then the tables as sumi-e has them (materials with H21 / F24 for a new design, textures, coats, finishes
+   with sumi-e's defaults) and the Assets (anchors, mesh Assets' files).
+2. **Shared crates + the Models tab:** move the common code out of `sumi-app` (its tests green after each move),
+   then `se-app` with the Models tab on it: open a sumi-e project and model as in Gambas.
+3. **What only sumi-e models:** booleans, weld / loop cut / subdivide, STL export, CAPSULE / TUBE, OWN, isolation.
+4. **Scenes and Environments in real time:** placements, lights, sun study, saved cameras, billboards, section cut,
+   sky / photo / weather / fog, grass and wind, water and fire, lamps and night, walking, camera paths.
+5. **Textures and Materials tabs:** the editor (`Texture.Schema`), import (`TextureImport`), procedural starter
+   textures, the base project.
+6. **Assets:** library, measuring, thumbnails, Poly Haven, anchors and hosts (`Hosting.SyncAll`).
+7. **Renders:** the path tracer (`SceneTracer`), still images, render all cameras, the full screen.
+8. **Sounds and Sprites**, then parity: assistant, error reports, translations, packaging (the suite's release).
+
+## Testing
+- Gambas is the oracle. `docs/port-notes/sumi-e-oracle-hook.gambas.txt`: a `--roundtrip in out` hook pasted into a
+  copy of the Gambas program in `~/sumi/target/gambas-check/sumi-e-oracle` (git-ignored; `~/sumi-e` itself is not
+  touched), run headless with `xvfb-run`. Its outputs are in `target/gambas-check/sumie-rt`: `<n>-gambas.sumi-proj`
+  (Gambas' save of the user's project n: 1 = `~/.config/sumi-e/base/base.sumi-proj`, then `~/*.sumi-proj` sorted),
+  `<n>-rust.sumi-proj` (Rust's), `<n>-rust-gambas.sumi-proj` (Gambas' save of Rust's), and `9-synthetic` /
+  `9-gambas` (every kind of scene data).
+- Helpers: `cargo run -p sumi-file --example sumie_save -- in out` (Rust's save of a project) and
+  `--example sumie_rt -- file` (writes it twice and shows the first line that differs).
+- The tests read the user's projects and those references when they are on the machine; on CI they check only
+  what they can make themselves. The comparison with Gambas is Linux only.
+
+## Progress
+- **2026-12-04, phase 0:** these notes, `sumi-e/README.md`, crate `se-core` in the workspace, the oracle hook.
+- **2026-12-04, phase 1 started:**
+  - `sumi_file::sumie` (load, save, `upgrade_data` with steps 27 and 28, `SaveFile`'s key order). The user's four
+    sumi-e projects (the base project, the two "lote 60" and "primer projecto", version 8) read and write with
+    nothing lost and write the same twice; Gambas opens each file Rust wrote and saves exactly what it saves from
+    the original; Rust's file equals Gambas' save of the original except for the handle seed (Gambas spends a few
+    handles on load) and, for the version 8 file, the two default materials Gambas gives a design (to come with
+    the typed tables).
+  - Found on the way, in the shared writer: removing `"entities"` from a Model or Asset to write it on its own
+    lines was a swap-remove (serde_json's ordered map), so the object's last key jumped to the front on each save.
+    Fixed for both programs (`shift_remove`); only key order changed.
+  - `se-core`: the scene data typed; on the four projects and a synthetic one (two environments, sounds, a partial
+    mix, a sprite, an omni light, a sun study at 17:15, saved cameras with a lens out of range, a billboard, a
+    placed sound, a section cut, a scene naming an environment that doesn't exist) the five parts written are what
+    Gambas writes.
+  - Not yet in the loader: new ids for an environment or scene without one, the first scene made when a design has
+    none, an environment made for a scene when the design has none (files sumi-e wrote always have them).
+- **Next:** the tables with sumi-e's defaults and the Assets (rest of phase 1), then phase 2's extraction: a
+  module-by-module list of what moves out of `sumi-app`, for the user to review before moving.
