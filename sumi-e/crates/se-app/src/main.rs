@@ -1,5 +1,5 @@
 //! sumi-e, the Rust port: `sumi-e [project.sumi-proj] [--mode shaded|shadows|hidden|wireframe|xray]
-//! [--shot out.png] [--select id,id]`. `--shot` saves the first frame of the view and quits (for checks);
+//! [--shot out.png] [--select id,id] [--tab Textures]`. `--shot` saves the first frame of the view and quits (for checks);
 //! `--select` selects those entities first, to see the highlight.
 
 // A release build on Windows opens no console window behind the program
@@ -11,6 +11,7 @@ mod edit;
 mod nav;
 mod snaps;
 mod textures;
+mod textures_tab;
 
 use std::path::PathBuf;
 
@@ -25,6 +26,7 @@ fn main() -> eframe::Result {
     let mode = take("--mode");
     let shot = take("--shot").map(PathBuf::from);
     let select = take("--select");
+    let tab = take("--tab");
     let file = args.first().map(PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 900.0]).with_title("sumi-e"),
@@ -45,6 +47,9 @@ fn main() -> eframe::Result {
             }
             if let Some(ids) = select {
                 app.select_ids(&ids);
+            }
+            if let Some(t) = tab {
+                app.tab_named(&t);
             }
             Ok(Box::new(app))
         }),

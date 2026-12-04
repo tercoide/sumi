@@ -277,4 +277,25 @@ Json 1.5k, Sounds 0.2k.
   map (leaves cast square shadows in Shadows mode, where textures aren't shown anyway); `lightPower` dimming;
   textured BLEND materials take the factor's alpha, not the map's; a glTF's embedded image is read again from
   the file for each material using it (once per session).
-- **Next:** the Textures and Materials tabs (the design's tables, edited).
+- **The Textures tab (2026-12-04).** `se_core::texture` is Gambas' `Texture` / `TextureMap`: `ImportJson` /
+  `ExportJson` (checked: the 56 textures of Gambas' saves of the user's projects come back byte for byte), the
+  `Schema` with `GetValue` / `SetValue` by key (extensions added by their first value, a flag set false taking its
+  extension away, Gambas' checks: a tile size above 0, effect NONE / WATER / FIRE, colours of 3 or 4), `Resolve`,
+  `Copy`, the libraries (`Library`, `FromFolder`, `SaveToLibrary` copying the maps, `DeleteFromLibrary` leaving
+  other files and the folder with them). The design's table: new and duplicate with free names, rename (entities
+  and faces follow it, it goes last as `Remove` + `Add` leave it; materials and coats keep the old name, as they
+  hold names in Gambas), delete (`Unuse`: users back to their colour, `face_textures` dropped when no face has one
+  left), users counted in every Model, use in design (updating one of the same name), apply / clear on the
+  selection in one Undo step (only entities with faces, not those with a material). `se-app/src/textures_tab.rs`
+  is `fTextures`: the two lists with swatches, the properties by section (Base and Placement open, extensions
+  open when used), each kind's editor (colour and alpha, 0-1 slider, numbers with Gambas' ranges, pair, switch,
+  list, map with its picture, file in red when missing, choose, take away, and the scale of normal and occlusion
+  maps), Gambas' questions (save a changed library texture before leaving it or the tab, delete, update, replace).
+  A change to a design texture is redrawn in the Models tab at once. `--tab Textures` starts on it, and `--shot` on
+  a tab without the view saves the whole window. Tests: `as_gambas_writes_them`, `values_by_key`,
+  `the_design_table`, `the_library`, `edit_rename_apply`.
+  Deviations and not yet: Import (`TextureImport`: map folders, zips, glTF, .mtl into the library) is a disabled
+  button; no undo for table edits (Gambas has none either); thumbnails are read at 64 px without a cache across
+  file changes; the "no texture folder" message names config.json instead of Settings > Files (no Settings yet).
+- **Next:** the Materials tab (real materials: concrete, wood..., with their texture and colour; coats and
+  finishes).

@@ -12,3 +12,6 @@ sumi-file = { path = "../../../shared/sumi-file" }
 sumi-cad = { path = "../../../shared/sumi-cad" }
 sumi-geom = { path = "../../../shared/sumi-geom" }
 glam.workspace = true
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

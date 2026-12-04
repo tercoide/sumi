@@ -8,6 +8,7 @@ pub mod edit;
 pub mod json;
 pub mod project;
 pub mod scene;
+pub mod texture;
 
 pub use design::SceneData;
 pub use project::Design;

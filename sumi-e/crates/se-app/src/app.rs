@@ -21,6 +21,7 @@ use sumi_render::camera::Orbit;
 use crate::edit::{Again, Editor, Kind};
 use crate::snaps;
 use crate::textures::Textures;
+use crate::textures_tab::TexturesTab;
 use se_core::draw::Shape;
 use crate::nav::{self, MouseNav};
 use sumi_cad::select::{self, Combine};
@@ -88,6 +89,8 @@ pub struct App {
     missing: Vec<(String, String)>,
     /// The design's textures (`textures`).
     textures: Textures,
+    /// The Textures tab.
+    textures_tab: TexturesTab,
     /// The mesh Assets' own materials, their texture ids after the design's.
     own_textures: Vec<sumi_geom::asset_mesh::MeshMaterial>,
     orbit: Orbit,
@@ -129,6 +132,7 @@ impl App {
             missing: Vec::new(),
             textures: Textures::new(places()),
             own_textures: Vec::new(),
+            textures_tab: TexturesTab::default(),
             orbit: gl_camera(),
             mouse: MouseNav::default(),
             editor: Editor::default(),
@@ -167,6 +171,11 @@ impl App {
                 self.build();
                 self.needs_fit = true;
                 self.status = format!("{} read in {:.2} s", path.display(), t0.elapsed().as_secs_f64());
+                self.textures_tab = TexturesTab::default();
+                if self.tab == Tab::Textures {
+                    let places = self.textures.places.clone();
+                    self.textures_tab.activate(self.design.as_ref(), Some(path), &places);
+                }
             }
             Err(e) => self.status = format!("{}: {e}", path.display()),
         }
@@ -803,6 +812,7 @@ impl App {
             missing: Vec::new(),
             textures: Textures::default(),
             own_textures: Vec::new(),
+            textures_tab: TexturesTab::default(),
             orbit: gl_camera(),
             mouse: MouseNav::default(),
             editor: Editor::default(),
@@ -831,11 +841,11 @@ impl eframe::App for App {
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
         egui::Panel::top("tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
-                for (t, name) in TABS {
-                    let on = t == Tab::Models;
+                for (i, (t, name)) in TABS.into_iter().enumerate() {
+                    let on = matches!(t, Tab::Models | Tab::Textures);
                     let b = ui.add_enabled(on, egui::Button::selectable(self.tab == t, name));
-                    if b.clicked() {
-                        self.tab = t;
+                    if b.clicked() && self.tab != t {
+                        self.switch_tab(i);
                     }
                 }
             });
@@ -874,8 +884,67 @@ impl eframe::App for App {
         });
         egui::CentralPanel::default().show(ui, |ui| match self.tab {
             Tab::Models => self.models_tab(ui, frame),
+            Tab::Textures => {
+                self.window_shot(ui.ctx());
+                let places = self.textures.places.clone();
+                let out = self.textures_tab.ui(ui, &mut self.design, &mut self.editor, self.path.as_deref(), &places);
+                if out.changed {
+                    self.textures_changed();
+                }
+                if let Some(i) = out.leave {
+                    self.tab = TABS[i].0;
+                }
+            }
             _ => {}
         });
+    }
+}
+
+impl App {
+    /// `--shot` on a tab without the 3D view: the whole window, after a few frames.
+    fn window_shot(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.shot.clone() else { return };
+        self.frames += 1;
+        ctx.request_repaint();
+        if self.frames == 5 {
+            let c = ctx.clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
+                let px: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+                if let Err(e) = save_png(&path, img.size[0] as u32, img.size[1] as u32, &px) {
+                    eprintln!("{}: {e}", path.display());
+                }
+                c.send_viewport_cmd(egui::ViewportCommand::Close);
+                c.request_repaint();
+            })));
+        }
+    }
+
+    /// Shows a tab by its name (`--tab`).
+    pub fn tab_named(&mut self, name: &str) {
+        if let Some(i) = TABS.iter().position(|(_, n)| n.eq_ignore_ascii_case(name)) {
+            self.switch_tab(i);
+        }
+    }
+
+    /// To tab `i` (`fMain`'s tabs: the Textures tab asks first about a changed library texture, and is shown
+    /// afresh).
+    pub fn switch_tab(&mut self, i: usize) {
+        if self.tab == Tab::Textures && !self.textures_tab.leave(i) {
+            return;
+        }
+        self.tab = TABS[i].0;
+        if self.tab == Tab::Textures {
+            let places = self.textures.places.clone();
+            self.textures_tab.activate(self.design.as_ref(), self.path.as_deref(), &places);
+        }
+    }
+
+    /// The design's textures changed: found again, and the model redrawn with them.
+    fn textures_changed(&mut self) {
+        if let Some(d) = &mut self.design {
+            self.textures.find(&d.project, self.path.as_deref().and_then(Path::parent));
+            d.rebuild = true;
+        }
     }
 }
 
