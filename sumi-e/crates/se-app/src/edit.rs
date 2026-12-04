@@ -7,9 +7,19 @@
 //! on with it. When it ends, the selection is let go (`ToolsBase.Finish`).
 
 use glam::{DMat4, DVec3};
+use se_core::draw::Shape;
 use se_core::edit::{self, Outcome};
 use se_core::Design;
 use sumi_cad::{xform, History};
+
+use crate::draw::{Builder, Done};
+
+/// What the right button starts again (`RepeatLastTool`, `cadEntityBuilder.LastEntity`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Again {
+    Edit(Kind),
+    Draw(Shape),
+}
 
 /// The tools of this step (the 3D panel's transforms).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,8 +92,10 @@ pub struct Editor {
     pub selection: Vec<usize>,
     pub history: History,
     pub tool: Option<Tool>,
-    /// The last tool, for the right click on an entity (`RepeatLastTool`).
-    pub last: Option<Kind>,
+    /// A shape being drawn (`cadEntityBuilder`).
+    pub drawing: Option<Builder>,
+    /// The last tool or shape, for the right button (`RepeatLastTool`).
+    pub last: Option<Again>,
     /// What the tool asks now (`Prompt`).
     pub prompt: String,
     /// The last error or warning (`DrawingAids.ErrorMessage`).
@@ -97,13 +109,51 @@ impl Editor {
     pub fn reset(&mut self) {
         self.selection.clear();
         self.tool = None;
+        self.drawing = None;
         self.prompt.clear();
+    }
+
+    /// Starts drawing a shape: the selection goes (`cadEntityBuilder.Start`).
+    pub fn start_draw(&mut self, shape: Shape, d: &Design) {
+        self.message.clear();
+        self.selection.clear();
+        self.tool = None;
+        self.last = Some(Again::Draw(shape));
+        let cur = &d.project.current;
+        let linetype = if cur.linetype.is_empty() { "CONTINUOUS" } else { &cur.linetype };
+        self.drawing = Some(Builder::new(shape, PLANE_NORMAL, &cur.layer, linetype));
+        self.show_prompt();
+    }
+
+    /// The right button or the same again: the last tool or shape.
+    pub fn again(&mut self, d: &mut Design) {
+        match self.last {
+            Some(Again::Edit(k)) => self.start(k, d),
+            Some(Again::Draw(s)) => self.start_draw(s, d),
+            None => {}
+        }
+    }
+
+    /// What a drawing step did: a finished entity goes into the Model and is selected, and drawing ends
+    /// (`cadEntityBuilder.Finish`).
+    fn drawn(&mut self, done: Done, d: &mut Design) {
+        match done {
+            Done::Next => {}
+            Done::Refused(why) => self.message = why,
+            Done::Entity(e) => {
+                let i = se_core::draw::add(d, &mut self.history, e);
+                self.drawing = None;
+                self.selection = vec![i];
+            }
+        }
+        self.show_prompt();
     }
 
     /// Starts a tool on the selection (`Start` / `Run`).
     pub fn start(&mut self, kind: Kind, d: &mut Design) {
         self.message.clear();
-        self.last = Some(kind);
+        self.drawing = None;
+        self.last = Some(Again::Edit(kind));
         self.tool = Some(Tool::new(kind));
         self.run(d);
     }
@@ -128,6 +178,10 @@ impl Editor {
 
     pub fn show_prompt(&mut self) {
         let n = self.selection.len();
+        if let Some(b) = &self.drawing {
+            self.prompt = b.prompt();
+            return;
+        }
         let Some(t) = &self.tool else {
             self.prompt.clear();
             return;
@@ -164,7 +218,9 @@ impl Editor {
 
     /// Esc: the tool stops (`Cancel`); with no tool, the selection goes.
     pub fn cancel(&mut self) {
-        if self.tool.is_some() {
+        if self.drawing.is_some() {
+            self.drawing = None;
+        } else if self.tool.is_some() {
             self.tool = None;
         } else {
             self.selection.clear();
@@ -176,6 +232,11 @@ impl Editor {
     pub fn point(&mut self, p: DVec3, definitive: bool, d: &mut Design) {
         if definitive {
             self.last_point = p;
+        }
+        if let Some(b) = &mut self.drawing {
+            let done = b.point(p, definitive);
+            self.drawn(done, d);
+            return;
         }
         let Some(t) = &mut self.tool else { return };
         if t.stage == 0 {
@@ -278,6 +339,11 @@ impl Editor {
 
     /// Enter alone, or the right button: the step's default (`Enter`); in stage 0, go on with the selection.
     pub fn enter(&mut self, d: &mut Design) {
+        if let Some(b) = &mut self.drawing {
+            let done = b.enter();
+            self.drawn(done, d);
+            return;
+        }
         let Some(t) = &mut self.tool else { return };
         let mut apply = None;
         match (t.kind, t.stage) {
@@ -317,6 +383,14 @@ impl Editor {
     pub fn typed(&mut self, text: &str, d: &mut Design) {
         let text = text.trim();
         self.message.clear();
+        if let Some(b) = &mut self.drawing {
+            let done = b.typed(text, self.last_point);
+            if let Some(p) = crate::edit::parse_point(text, self.last_point) {
+                self.last_point = p;
+            }
+            self.drawn(done, d);
+            return;
+        }
         if text.is_empty() {
             self.enter(d);
             return;
@@ -413,7 +487,7 @@ impl Editor {
 
     /// Selecting: no tool, or a tool asking for its entities.
     pub fn selecting(&self) -> bool {
-        self.tool.as_ref().is_none_or(|t| t.stage == 0)
+        self.drawing.is_none() && self.tool.as_ref().is_none_or(|t| t.stage == 0)
     }
 
     pub fn undo(&mut self, d: &mut Design) -> bool {

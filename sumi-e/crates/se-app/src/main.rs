@@ -6,8 +6,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod draw;
 mod edit;
 mod nav;
+mod snaps;
 
 use std::path::PathBuf;
 

@@ -22,3 +22,25 @@
             Quit Abs(JsonFile.SaveFile(Application.Args[i + 2], dRt))
         Endif
     Next
+
+' And a second hook, pasted next to it: runs commands on a project and saves it (each line of cmds.jsonl is a
+' {"command": ..., "args": ...} for Cmd.RunJson; its replies are printed):
+'
+'   xvfb-run -a gbx3 . -- --cmd /abs/in.sumi-proj /abs/cmds.jsonl /abs/out.sumi-proj
+
+    For i = 1 To Application.Args.Max - 3
+        If Application.Args[i] = "--cmd" Then
+            InitColors
+            InitClasses
+            sumi.Interactive = False
+            SoundPlayer.Silent = True
+            Dim dCmd As Design = New Design
+            sumi.Design = dCmd
+            If JsonFile.LoadFile(Application.Args[i + 1], dCmd) Then Quit 2
+            Dim sCmdLine As String
+            For Each sCmdLine In Split(File.Load(Application.Args[i + 2]), "\n", "", True)
+                Print Cmd.RunJson(sCmdLine)
+            Next
+            Quit Abs(JsonFile.SaveFile(Application.Args[i + 3], dCmd))
+        Endif
+    Next

@@ -210,5 +210,29 @@ Json 1.5k, Sounds 0.2k.
   Screenshots with the session locked: the compositor presents no frames, so `--shot` waits forever; use
   `xvfb-run` with lavapipe: `env -u WAYLAND_DISPLAY WGPU_BACKEND=vulkan
   VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a -s "-screen 0 1400x900x24" ...`.
-- **Next:** the drawing tools (line, polyline, box and the solids by `ADD`) and the snaps, then textures (which
-  also give mesh Assets their own materials).
+- **Drawing and snaps (2026-12-04).** `se_core::draw` makes what is drawn as Gambas saves it: LINE; a polyline
+  becomes a POLYLINE (`iparam` [closed]); CIRCLE, ARC, RECTANGLE stay so, with their `extrusion`; PARALLELEPIPED,
+  SPHERE, TORUS, CAPSULE and TUBE become a MESH keeping their values in `fparam`; current layer and line type,
+  colour 0, width 1, one Undo step. `sumi_geom::solids` gained `capsule` and `tube` (`cadCapsule`, `cadTube`).
+  Checked against Gambas: the oracle hook has a `--cmd in cmds.jsonl out` mode (each line a `Cmd.RunJson`
+  command; `docs/port-notes/sumi-e-oracle-hook.gambas.txt`); `target/gambas-check/sumie-draw` keeps the ADD of
+  each kind and Gambas' save, and `se_core::draw`'s test compares every key and number (faces included).
+  `se-app/src/draw.rs` is `cadEntityBuilder` with each class's steps: Line, Polyline (Enter ends, `C` closes, `U`
+  undoes), Rectangle, Circle, Arc (center, radius, start and end angles by the mouse in the plane), Parallelepiped
+  (offset `dx,dy,dz`, top factor, base points), Sphere, Torus, Capsule, Tube; lengths are the mouse's distance from
+  the first point, angles around it; typed points, numbers, words; the shape shows as it would be (the hover
+  highlight), with a line from its center while a length or angle is measured. When drawn it is selected and
+  drawing ends; the right button repeats the last shape. `se-app/src/snaps.rs` is `CheckPOI3D`: end points (line
+  ends, polyline and rectangle vertices, face corners), midpoints (those segments and face edges), centers (circles,
+  arcs), nearest on an edge only when nothing else is near; buttons in the bar (End, Mid, Center on at start).
+  sumi-geom now draws a RECTANGLE closed (`cadPolyline.ClosedOf`), as Gambas does.
+  Deviations: Enter on a step with a value takes the class's default (`ParamDefault` by step; in Gambas the
+  builder drops those defaults after the first step and Enter does nothing); a drawn circle, arc or rectangle is
+  saved as `ADD` makes it (the builder leaves an extra 0 in their `fparam`); new entities take one handle (Gambas
+  also spends handles on a new solid's faces, so later handles differ); snaps look at all the visible entities
+  within 10 px, Gambas at the ones under the mouse. Not yet: drawing on the face under the mouse (its plane:
+  `TakePlane`, and `AutoDivide`), the drawing plane other than XZ, the grid and its rounding (`sumi.Near`),
+  ortho with Ctrl, the dynamic input, ellipse, spline, text, 3D face, mesh, NURBS, polygon, the other snaps
+  (perpendicular, intersection, quadrant, tangent).
+- **Next:** drawing on faces (the plane under the mouse, auto-divide), then textures (which also give mesh Assets
+  their own materials).

@@ -1134,7 +1134,8 @@ fn drawing(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3]) {
             }
         }
         "POLYLINE" | "LWPOLYLINE" | "POLYGON" | "RECTANGLE" | "SPLINE" => {
-            let closed = matches!(e.drawing(), Some(Drawing::Polyline { closed: true }));
+            // a rectangle is always closed (`cadPolyline.ClosedOf`)
+            let closed = e.entity == "RECTANGLE" || matches!(e.drawing(), Some(Drawing::Polyline { closed: true }));
             g.polyline(pts, closed, colour)
         }
         "CIRCLE" => {

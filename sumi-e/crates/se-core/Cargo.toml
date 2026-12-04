@@ -10,4 +10,5 @@ authors.workspace = true
 serde_json.workspace = true
 sumi-file = { path = "../../../shared/sumi-file" }
 sumi-cad = { path = "../../../shared/sumi-cad" }
+sumi-geom = { path = "../../../shared/sumi-geom" }
 glam.workspace = true

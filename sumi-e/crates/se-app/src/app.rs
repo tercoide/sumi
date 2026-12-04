@@ -18,7 +18,9 @@ use std::path::{Path, PathBuf};
 use glam::{DMat4, DVec3};
 use se_core::Design;
 use sumi_render::camera::Orbit;
-use crate::edit::{Editor, Kind};
+use crate::edit::{Again, Editor, Kind};
+use crate::snaps;
+use se_core::draw::Shape;
 use crate::nav::{self, MouseNav};
 use sumi_cad::select::{self, Combine};
 use sumi_render::render::{GpuVertex, Mode, Renderer};
@@ -95,6 +97,8 @@ pub struct App {
     point: Option<(DVec3, Option<&'static str>)>,
     /// What is highlighted changed: the selection's and the hover's meshes are made again.
     marks_dirty: bool,
+    /// The snaps that are on (`snaps::END`...).
+    snaps: u8,
     renderer: Option<Renderer>,
     scene_dirty: bool,
     needs_fit: bool,
@@ -125,6 +129,7 @@ impl App {
             typed: String::new(),
             point: None,
             marks_dirty: true,
+            snaps: snaps::DEFAULT,
             renderer,
             scene_dirty: true,
             needs_fit: true,
@@ -263,6 +268,7 @@ impl App {
         if !self.marks_dirty {
             return;
         }
+        let drawing = self.drawing_preview();
         let Some(r) = &mut self.renderer else { return };
         let preview = self.editor.tool.as_ref().and_then(|t| t.preview);
         let mesh = |which: &dyn Fn(usize) -> bool, m: Option<DMat4>| {
@@ -287,10 +293,23 @@ impl App {
         let (t, l) = mesh(&|i| sel.contains(&i), preview);
         r.selected.upload(&rs.device, &t, &l);
         let hover = self.hover.filter(|h| !sel.contains(h));
-        let (t, l) = mesh(&|i| Some(i) == hover, None);
+        let (mut t, mut l) = mesh(&|i| Some(i) == hover, None);
+        // the shape being drawn, as it would be now (`cadEntityBuilder.Draw`)
+        for it in &drawing {
+            t.extend(it.geo.tris.iter().map(GpuVertex::from));
+            l.extend(it.geo.lines.iter().map(GpuVertex::from));
+        }
         r.hovered.upload(&rs.device, &t, &l);
         r.fresh = true;
         self.marks_dirty = false;
+    }
+
+    /// What is drawn of the shape being drawn.
+    fn drawing_preview(&self) -> Vec<sumi_geom::Item> {
+        let (Some(d), Some(b)) = (&self.design, &self.editor.drawing) else { return Vec::new() };
+        let Some(e) = b.preview() else { return Vec::new() };
+        let mut assets = sumi_geom::asset3d::Assets::new(None, Vec::new());
+        sumi_geom::asset3d::build_model(&d.project, std::slice::from_ref(&e), &mut assets)
     }
 
     /// The ray under a point of the view.
@@ -329,36 +348,14 @@ impl App {
         best.map(|(_, e, s)| (e, s))
     }
 
-    /// The point a tool gets from the mouse (`ToolsBase.MousePoint`): an end point within a few pixels (the
-    /// entities' own points and their mesh faces' corners), else where the ray meets a face, else the drawing
-    /// plane (XZ through the origin).
+    /// The point a tool gets from the mouse (`ToolsBase.MousePoint`): a snap within a few pixels (`snaps`), else
+    /// where the ray meets a face, else the drawing plane (XZ through the origin).
     fn mouse_point(&self, pos: egui::Pos2) -> Option<(DVec3, Option<&'static str>)> {
         let d = self.design.as_ref()?;
-        let screen = self.screen();
-        let mut best: Option<(f64, DVec3)> = None;
-        let mut near = |p: DVec3| {
-            if let Some(q) = screen.project(p) {
-                let dist = (q - glam::DVec2::new(pos.x as f64, pos.y as f64)).length();
-                if dist <= SNAP_PIXELS && best.is_none_or(|(b, _)| dist < b) {
-                    best = Some((dist, p));
-                }
-            }
-        };
-        for (i, e) in d.entities().iter().enumerate() {
-            if !e.visible || self.editor.tool.as_ref().is_some_and(|t| t.preview.is_some() && self.editor.selection.contains(&i)) {
-                continue;
-            }
-            e.points().for_each(|p| near(DVec3::from(p)));
-            if let Some(faces) = e.extra.get("faces").and_then(|f| f.as_array()) {
-                for f in faces.iter().filter_map(|f| f.as_array()) {
-                    for q in f.chunks_exact(3) {
-                        near(DVec3::new(q[0].as_f64().unwrap_or(0.0), q[1].as_f64().unwrap_or(0.0), q[2].as_f64().unwrap_or(0.0)));
-                    }
-                }
-            }
-        }
-        if let Some((_, p)) = best {
-            return Some((p, Some("End point")));
+        let moving = |i: usize| self.editor.tool.as_ref().is_some_and(|t| t.preview.is_some() && self.editor.selection.contains(&i));
+        let m = glam::DVec2::new(pos.x as f64, pos.y as f64);
+        if let Some((p, kind)) = snaps::find(d.entities(), &moving, &self.screen(), m, self.ray_at(pos), self.snaps, SNAP_PIXELS) {
+            return Some((p, Some(snaps::name(kind))));
         }
         let (o, dir) = self.ray_at(pos);
         if let Some((_, s)) = self.hit(pos) {
@@ -398,7 +395,7 @@ impl App {
         for ev in events {
             match ev {
                 egui::Event::Text(t) => {
-                    if self.editor.tool.is_some() {
+                    if self.editor.tool.is_some() || self.editor.drawing.is_some() {
                         self.typed.push_str(&t);
                     }
                 }
@@ -477,17 +474,30 @@ impl App {
                 self.marks_dirty = true;
             }
         }
+        if let (Some((p, _)), true) = (self.point, self.editor.drawing.is_some()) {
+            self.editor.point(p, false, d);
+            self.marks_dirty = true;
+        }
         let Some((b, at)) = ev.click else { return ev.moved };
         let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
         if b.right {
-            // with a tool, Enter (Gambas' menu has it); on an entity, the last tool again on it (`RepeatLastTool`)
-            if self.editor.tool.is_some() {
+            // with a tool or drawing, Enter (or the step's default: `cadEntityBuilder.MouseUp`); else the last tool
+            // again, on the entity under the mouse, or the last shape again (`RepeatLastTool`)
+            if self.editor.tool.is_some() || self.editor.drawing.is_some() {
                 self.editor.enter(d);
-            } else if let (Some(h), Some(k)) = (self.hover, self.editor.last) {
-                if !self.editor.selection.contains(&h) {
-                    self.editor.selection = vec![h];
+            } else {
+                match self.editor.last {
+                    Some(Again::Edit(_)) => {
+                        if let Some(h) = self.hover {
+                            if !self.editor.selection.contains(&h) {
+                                self.editor.selection = vec![h];
+                            }
+                            self.editor.again(d);
+                        }
+                    }
+                    Some(Again::Draw(_)) => self.editor.again(d),
+                    None => {}
                 }
-                self.editor.start(k, d);
             }
         } else if b.left {
             if !selecting {
@@ -522,6 +532,11 @@ impl App {
         }
         let screen = self.screen();
         let to = |p: DVec3| screen.project(p).map(|q| egui::pos2(q.x as f32, q.y as f32));
+        if let Some((a, b)) = self.editor.drawing.as_ref().and_then(|d| d.rubber()) {
+            if let (Some(a), Some(b)) = (to(a), to(b)) {
+                painter.line_segment([a, b], egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 170, 40)));
+            }
+        }
         if let (Some(t), Some((p, _))) = (&self.editor.tool, self.point) {
             if let (Some(a), Some(b)) = (t.base.and_then(to), to(p)) {
                 painter.line_segment([a, b], egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 170, 40)));
@@ -574,6 +589,24 @@ impl App {
             }
             ui.separator();
             ui.label(format!("{} selected", self.editor.selection.len()));
+        });
+        ui.horizontal(|ui| {
+            let Some(d) = self.design.as_mut() else { return };
+            for s in Shape::ALL {
+                let on = self.editor.drawing.as_ref().is_some_and(|b| b.shape == s);
+                if ui.add(egui::Button::selectable(on, s.name())).clicked() {
+                    self.editor.start_draw(s, d);
+                    self.marks_dirty = true;
+                }
+            }
+            ui.separator();
+            ui.label("Snap:");
+            for (bit, name) in snaps::ALL {
+                let mut on = self.snaps & bit != 0;
+                if ui.toggle_value(&mut on, name).changed() {
+                    self.snaps ^= bit;
+                }
+            }
         });
     }
 
@@ -737,6 +770,7 @@ impl App {
             typed: String::new(),
             point: None,
             marks_dirty: true,
+            snaps: snaps::DEFAULT,
             renderer: None,
             scene_dirty: true,
             needs_fit: true,
@@ -1010,6 +1044,51 @@ mod tests {
         r.mods = Default::default();
         r.frame(vec![]);
         assert_eq!(r.app.design.as_ref().unwrap().entities()[0].pts, [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn drawing_by_clicks_snaps_and_typed() {
+        let mut r = Run::new(design());
+        let n = r.app.design.as_ref().unwrap().entities().len();
+        // a line from the first box's top corner (caught by the snap) to a typed point
+        r.app.editor.start_draw(Shape::Line, r.app.design.as_ref().unwrap());
+        assert!(!r.app.editor.selecting());
+        let corner = r.at(DVec3::new(1.0, 1.0, 1.0));
+        r.hover(corner + egui::vec2(2.0, -3.0));
+        assert_eq!(r.app.point.map(|p| p.1), Some(Some("End point")));
+        r.click(corner + egui::vec2(2.0, -3.0));
+        r.typed("1,1,3");
+        let d = r.app.design.as_ref().unwrap();
+        assert_eq!(d.entities().len(), n + 1);
+        assert_eq!(d.entities()[n].entity, "LINE");
+        assert_eq!(d.entities()[n].pts, [1.0, 1.0, 1.0, 1.0, 1.0, 3.0]);
+        assert_eq!(r.app.editor.selection, [n], "the new line is selected");
+        assert!(r.app.editor.drawing.is_none());
+        // its midpoint is caught now
+        r.hover(r.at(DVec3::new(1.0, 1.0, 2.0)));
+        assert_eq!(r.app.point.map(|p| p.1), Some(Some("Midpoint")));
+        // the right button: the same shape again; a sphere instead, its center on the ground, Enter for the rest
+        r.click_with(r.at(DVec3::new(2.0, 0.0, 0.5)), egui::PointerButton::Secondary);
+        assert_eq!(r.app.editor.drawing.as_ref().map(|b| b.shape), Some(Shape::Line));
+        r.key(egui::Key::Escape);
+        r.app.editor.start_draw(Shape::Sphere, r.app.design.as_ref().unwrap());
+        r.click(r.at(DVec3::new(2.0, 0.0, 0.5)));
+        let c = r.app.design.as_ref().unwrap().entities().len();
+        r.hover(r.at(DVec3::new(2.5, 0.0, 0.5)));
+        assert!(!r.app.drawing_preview().is_empty(), "the sphere shows while the radius is given");
+        r.key(egui::Key::Enter);
+        r.key(egui::Key::Enter);
+        let d = r.app.design.as_ref().unwrap();
+        assert_eq!(d.entities().len(), c + 1);
+        let e = &d.entities()[c];
+        assert_eq!((e.entity.as_str(), e.fparam.clone()), ("MESH", Some(vec![1.0, 24.0])));
+        assert!((e.pts[0] - 2.0).abs() < 1e-3 && e.pts[1].abs() < 1e-6 && (e.pts[2] - 0.5).abs() < 1e-3, "{:?}", e.pts);
+        // one undo step each
+        r.mods = egui::Modifiers::COMMAND;
+        r.key(egui::Key::Z);
+        r.key(egui::Key::Z);
+        r.mods = Default::default();
+        assert_eq!(r.app.design.as_ref().unwrap().entities().len(), n);
     }
 
     #[test]

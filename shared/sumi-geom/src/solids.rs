@@ -170,6 +170,76 @@ pub fn torus(plane: Plane, c: DVec3, major: f64, tube: f64, segments: usize) -> 
     f
 }
 
+/// A capsule standing on `c` along the plane's normal (`cadCapsule.MakePolyLine`): a cylinder of radius `r` with
+/// half spheres at its ends, `h` from tip to tip (a sphere when `h` is at most `2 r`)
+pub fn capsule(plane: Plane, c: DVec3, r: f64, h: f64, segments: usize) -> Vec<Vec<DVec3>> {
+    if r <= 0.0 {
+        return vec![];
+    }
+    let pi = std::f64::consts::PI;
+    let straight = (h - 2.0 * r).max(0.0);
+    let n = segments.max(6);
+    let lat = (n / 4).max(1);
+    let ax = plane.axes();
+    let (north, south) = (at(&ax, c, 0.0, 0.0, 2.0 * r + straight), at(&ax, c, 0.0, 0.0, 0.0));
+    let mut rings: Vec<Vec<DVec3>> = Vec::new();
+    for k in 1..=2 * lat {
+        let (phi, z) = if k <= lat {
+            let phi = (pi / 2.0) * k as f64 / lat as f64;
+            (phi, r + straight + r * phi.cos())
+        } else {
+            // a sphere: one equator
+            if straight <= 0.0 && k == lat + 1 {
+                continue;
+            }
+            let phi = (pi / 2.0) * (k - 1) as f64 / lat as f64;
+            (phi, r + r * phi.cos())
+        };
+        rings.push((0..n).map(|i| {
+            let t = 2.0 * pi * i as f64 / n as f64;
+            at(&ax, c, r * phi.sin() * t.cos(), r * phi.sin() * t.sin(), z)
+        }).collect());
+    }
+    let mut f = Vec::new();
+    for i in 0..n {
+        let i2 = (i + 1) % n;
+        f.push(vec![north, rings[0][i], rings[0][i2]]);
+        for k in 0..rings.len() - 1 {
+            f.push(vec![rings[k][i], rings[k + 1][i], rings[k + 1][i2], rings[k][i2]]);
+        }
+        let l = rings.len() - 1;
+        f.push(vec![rings[l][i], south, rings[l][i2]]);
+    }
+    f
+}
+
+/// A tube standing on `c` along the plane's normal (`cadTube.MakePolyLine`): outer radius `r`, wall `thickness`,
+/// height `h`; none if the wall isn't thinner than the radius
+pub fn tube(plane: Plane, c: DVec3, r: f64, thickness: f64, h: f64, segments: usize) -> Vec<Vec<DVec3>> {
+    let r_in = r - thickness;
+    if r <= 0.0 || r_in <= 0.0 || r_in >= r || h <= 0.0 {
+        return vec![];
+    }
+    let n = segments.max(6);
+    let ax = plane.axes();
+    let ring = |rad: f64, z: f64| -> Vec<DVec3> {
+        (0..n).map(|i| {
+            let t = 2.0 * std::f64::consts::PI * i as f64 / n as f64;
+            at(&ax, c, rad * t.cos(), rad * t.sin(), z)
+        }).collect()
+    };
+    let (ob, ot, ib, it) = (ring(r, 0.0), ring(r, h), ring(r_in, 0.0), ring(r_in, h));
+    let mut f = Vec::new();
+    for i in 0..n {
+        let i2 = (i + 1) % n;
+        f.push(vec![ob[i], ob[i2], ot[i2], ot[i]]);
+        f.push(vec![ib[i2], ib[i], it[i], it[i2]]);
+        f.push(vec![ot[i], ot[i2], it[i2], it[i]]);
+        f.push(vec![ob[i2], ob[i], ib[i], ib[i2]]);
+    }
+    f
+}
+
 /// A solid as it is asked for: its values only matter while it is built, then it is a MESH
 #[derive(Debug, Clone, PartialEq)]
 pub enum Solid {
@@ -178,6 +248,8 @@ pub enum Solid {
     Cylinder { plane: Plane, center: DVec3, radius: f64, offset: DVec3, top: f64 },
     Sphere { plane: Plane, center: DVec3, radius: f64, segments: usize },
     Torus { plane: Plane, center: DVec3, radius: f64, tube: f64, segments: usize },
+    Capsule { plane: Plane, center: DVec3, radius: f64, height: f64, segments: usize },
+    Tube { plane: Plane, center: DVec3, radius: f64, thickness: f64, height: f64, segments: usize },
 }
 
 impl Solid {
@@ -192,6 +264,8 @@ impl Solid {
             "CILINDER" => Solid::Cylinder { plane, center, radius: f("radius", 1.0), offset, top: f("topScale", 1.0) },
             "SPHERE" => Solid::Sphere { plane, center, radius: f("radius", 1.0), segments: f("segments", 24.0) as usize },
             "TORUS" => Solid::Torus { plane, center, radius: f("radius", 2.0), tube: f("tube", 0.5), segments: f("segments", 24.0) as usize },
+            "CAPSULE" => Solid::Capsule { plane, center, radius: f("radius", 0.5), height: f("height", 2.0), segments: f("segments", 24.0) as usize },
+            "TUBE" => Solid::Tube { plane, center, radius: f("radius", 1.0), thickness: f("thickness", 0.1), height: f("height", 2.0), segments: f("segments", 24.0) as usize },
             _ => return None,
         })
     }
@@ -202,6 +276,8 @@ impl Solid {
             Solid::Cylinder { plane, center, radius, offset, top } => cylinder(*plane, *center, *radius, *offset, *top),
             Solid::Sphere { plane, center, radius, segments } => sphere(*plane, *center, *radius, *segments),
             Solid::Torus { plane, center, radius, tube, segments } => torus(*plane, *center, *radius, *tube, *segments),
+            Solid::Capsule { plane, center, radius, height, segments } => capsule(*plane, *center, *radius, *height, *segments),
+            Solid::Tube { plane, center, radius, thickness, height, segments } => tube(*plane, *center, *radius, *thickness, *height, *segments),
         }
     }
 }

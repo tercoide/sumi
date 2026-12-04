@@ -3319,6 +3319,7 @@ dependencies = [
  "serde_json",
  "sumi-cad",
  "sumi-file",
+ "sumi-geom",
 ]
 
 [[package]]
