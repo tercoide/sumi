@@ -14,10 +14,16 @@ pub mod color;
 pub mod drawing;
 pub mod entity;
 pub mod geometry;
+pub mod grips;
+pub mod lff;
 pub mod lineweights;
 pub mod ocs;
 pub mod tables;
 pub mod text;
+pub mod snap;
+pub mod text_layout;
+pub mod transform;
+pub mod ttf;
 
 pub use drawing::{Block, Drawing, Settings, Sheet};
 pub use entity::{Entity, EntityKind};

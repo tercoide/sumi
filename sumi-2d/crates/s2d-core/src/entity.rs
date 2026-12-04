@@ -10,7 +10,7 @@
 
 use glam::{DVec2, DVec3};
 
-use crate::text::RichText;
+use crate::text::{RichText, TextFrame};
 use crate::Handle;
 
 /// One entity: the data every gender has, and its own.
@@ -246,6 +246,69 @@ pub struct MText {
     pub content: RichText,
 }
 
+/// A DXF TEXT's fields, to make the MTEXT that looks the same (`cadDxfText.ToMText`).
+pub struct DxfText<'a> {
+    pub at: DVec3,
+    /// DXF 11, the point of a justified text
+    pub align_at: Option<DVec3>,
+    pub text: &'a str,
+    pub height: f64,
+    pub rotation: f64,
+    pub style: &'a str,
+    pub width_factor: f64,
+    pub oblique: f64,
+    /// DXF 72: 0 left, 1 center, 2 right, 3 aligned, 4 middle, 5 fit (−1 or absent: left)
+    pub h_justify: i32,
+    /// DXF 73 (TEXT) or 74 (ATTRIB): 0 baseline, 1 bottom, 2 middle, 3 top
+    pub v_justify: i32,
+}
+
+impl MText {
+    /// One line of plain text (only `%%` codes), its width factor and oblique angle in every run, its
+    /// justification as the attachment. Aligned and Fit keep their second point; they are fitted when laid out.
+    pub fn from_dxf_text(d: &DxfText) -> MText {
+        let mut t = RichText::new();
+        t.height = if d.height > 0.0 { d.height } else { 1.0 };
+        t.rotation = d.rotation;
+        t.style = if d.style.is_empty() { "standard".into() } else { d.style.to_lowercase() };
+        t.load(d.text, true);
+        t.scale_chars(if d.width_factor > 0.0 { d.width_factor } else { 1.0 }, d.oblique);
+        let h = d.h_justify.max(0);
+        let mut v = d.v_justify;
+        let Some(second) = d.align_at else {
+            // without a second point it is plain left / baseline
+            t.attach_row = 2;
+            return MText { at: d.at, content: t };
+        };
+        t.attach_col = match h {
+            1 | 4 => 1,
+            2 => 2,
+            _ => 0,
+        };
+        if h == 4 {
+            v = 2;
+        }
+        if h == 3 || h == 5 {
+            v = 0;
+            t.frame = if h == 3 { TextFrame::Aligned { end: second } } else { TextFrame::Fit { end: second } };
+        }
+        // the insertion point: the second point when justified, else the first
+        let mut at = if h == 3 || h == 5 || (h == 0 && v == 0) { d.at } else { second };
+        t.attach_row = match v {
+            3 => 0,
+            2 => 1,
+            _ => 2,
+        };
+        // bottom: the MTEXT sits on the baseline, a third of the height above the bottom of the descenders
+        if v == 1 {
+            let up = t.height / 3.0;
+            at.x -= up * t.rotation.sin();
+            at.y += up * t.rotation.cos();
+        }
+        MText { at, content: t }
+    }
+}
+
 /// ATTDEF and ATTRIB: a one-line text (a DXF TEXT's fields) with a tag.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attribute {
@@ -268,6 +331,24 @@ pub struct Attribute {
     pub prompt: String,
     /// DXF 70: 1 invisible, 2 constant, 4 verify, 8 preset
     pub flags: i32,
+}
+
+impl Attribute {
+    /// The text as an MTEXT, for drawing it.
+    pub fn to_mtext(&self) -> MText {
+        MText::from_dxf_text(&DxfText {
+            at: self.at,
+            align_at: self.align_at,
+            text: &self.text,
+            height: self.height,
+            rotation: self.rotation,
+            style: &self.style,
+            width_factor: self.width_factor,
+            oblique: self.oblique,
+            h_justify: self.h_justify,
+            v_justify: self.v_justify,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -488,8 +569,9 @@ pub struct Viewport {
 }
 
 impl Viewport {
-    /// Off: status 0 or the 0x20000 flag (`cadViewport.ImportDXF`).
+    /// Off: the 0x20000 flag; files without flags (R12) say it with status 0. AutoCAD writes status 0 for the
+    /// viewports of layouts not yet shown, which are on: Gambas (`cadViewport.ImportDXF`) takes them as off.
     pub fn visible(&self) -> bool {
-        self.status != 0 && self.flags & 0x20000 == 0
+        if self.flags != 0 { self.flags & 0x20000 == 0 } else { self.status != 0 }
     }
 }

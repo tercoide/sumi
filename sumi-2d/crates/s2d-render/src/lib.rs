@@ -1,18 +1,22 @@
 //! sumi-2d's drawing on the GPU, in an offscreen texture that egui shows (as sumi-designer's view).
 //!
-//! The drawing's strokes are uploaded once, as a line list relative to the drawing's origin (its bounds' center,
-//! so that f32 keeps the precision of large coordinates); a pan or zoom only changes the view uniform, and the
-//! image is redrawn only when the view, the size or the strokes changed.
+//! Meshes (a sheet's lines and fills, the selection's highlight, a paper's white sheet) are uploaded when they
+//! change; a frame is a list of draw calls, each a mesh with its own view, an optional clip rectangle (a paper
+//! viewport) and whether it is on paper (white drawn black). Each coordinate goes to the GPU as two f32 (its value
+//! and the rest f32 lost), as the view's center does, so the precision is f64's anywhere in the drawing. The
+//! image is redrawn only when the calls, the size or a mesh changed.
 
 use egui_wgpu::wgpu;
 use egui_wgpu::wgpu::util::DeviceExt;
 use glam::DVec2;
-use s2d_core::geometry::Stroke;
+use s2d_core::geometry::Shapes;
 
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SAMPLES: u32 = 4;
+/// Uniforms of successive calls are this far apart (the dynamic offset alignment wgpu guarantees).
+const UNIFORM_STRIDE: u64 = 256;
 
-/// What part of the drawing the view shows.
+/// What part of the drawing a view shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct View {
     /// The world point at the view's center
@@ -34,20 +38,86 @@ impl View {
         let d = pixel - size / 2.0;
         self.center + DVec2::new(d.x, -d.y) / self.zoom
     }
+
+    /// The pixel of a world point.
+    pub fn to_pixel(&self, world: DVec2, size: DVec2) -> DVec2 {
+        let d = (world - self.center) * self.zoom;
+        size / 2.0 + DVec2::new(d.x, -d.y)
+    }
+}
+
+/// One mesh drawn with a view.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DrawCall {
+    pub mesh: usize,
+    pub view: View,
+    /// Pixels (x0, y0, x1, y1) outside which nothing is drawn
+    pub clip: Option<[u32; 4]>,
+    /// On paper: white is drawn black
+    pub paper: bool,
+    /// Pixels per mm of line width; 0 draws every line one pixel wide
+    pub px_per_mm: f64,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Vertex {
-    pos: [f32; 2],
+    hi: [f32; 2],
+    lo: [f32; 2],
     color: [u8; 4],
+}
+
+/// A coordinate as two f32: the nearest one and what is left.
+fn split(x: f64) -> (f32, f32) {
+    let hi = x as f32;
+    (hi, (x - hi as f64) as f32)
+}
+
+/// A line segment wider than one pixel: drawn as an instance of `vs_wide`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Segment {
+    a: Vertex2,
+    b: Vertex2,
+    color: [u8; 4],
+    width: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Vertex2 {
+    hi: [f32; 2],
+    lo: [f32; 2],
+}
+
+fn vertex2(p: DVec2) -> Vertex2 {
+    let ((xh, xl), (yh, yl)) = (split(p.x), split(p.y));
+    Vertex2 { hi: [xh, yh], lo: [xl, yl] }
+}
+
+fn vertex(p: DVec2, color: [u8; 4]) -> Vertex {
+    let ((xh, xl), (yh, yl)) = (split(p.x), split(p.y));
+    Vertex { hi: [xh, yh], lo: [xl, yl], color }
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct Uniform {
-    center: [f32; 2],
+    center_hi: [f32; 2],
+    center_lo: [f32; 2],
     scale: [f32; 2],
+    paper: f32,
+    px_per_mm: f32,
+    pixel: [f32; 2],
+}
+
+#[derive(Default)]
+struct Mesh {
+    lines: Option<(wgpu::Buffer, u32)>,
+    tris: Option<(wgpu::Buffer, u32)>,
+    dots: Option<(wgpu::Buffer, u32)>,
+    /// Segments of lines wider than thin, one instance each
+    wide: Option<(wgpu::Buffer, u32)>,
 }
 
 struct Target {
@@ -57,60 +127,92 @@ struct Target {
 }
 
 pub struct Renderer {
-    pipeline: wgpu::RenderPipeline,
+    lines: wgpu::RenderPipeline,
+    tris: wgpu::RenderPipeline,
+    dots: wgpu::RenderPipeline,
+    wide: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
+    uniform_slots: u64,
     bind_group: wgpu::BindGroup,
-    lines: Option<(wgpu::Buffer, u32)>,
-    origin: DVec2,
+    meshes: Vec<Mesh>,
     target: Option<Target>,
     texture: Option<egui::TextureId>,
-    /// What the last image showed: nothing to redraw while it is the same
-    last: Option<(Uniform, [u32; 2], [u8; 3])>,
+    /// Changes when a mesh is uploaded: the last image is stale
+    generation: u64,
+    /// What the last image showed
+    last: Option<FrameKey>,
 }
+
+/// The calls, size, background and mesh generation of an image.
+type FrameKey = (Vec<DrawCall>, [u32; 2], [u8; 3], u64);
 
 impl Renderer {
     pub fn new(rs: &egui_wgpu::RenderState) -> Renderer {
         let device = &rs.device;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("lines"),
+            label: Some("drawing"),
             source: wgpu::ShaderSource::Wgsl(include_str!("lines.wgsl").into()),
-        });
-        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("view"),
-            size: std::mem::size_of::<Uniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("view"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<Uniform>() as u64),
+                },
                 count: None,
             }],
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("view"),
-            layout: &layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
-        });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("lines"),
+            label: Some("drawing"),
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("lines"),
+        let pipeline = |topology, label| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4],
+                    })],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                }),
+                primitive: wgpu::PrimitiveState { topology, ..Default::default() },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let lines = pipeline(wgpu::PrimitiveTopology::LineList, "lines");
+        let tris = pipeline(wgpu::PrimitiveTopology::TriangleList, "fills");
+        let dots = pipeline(wgpu::PrimitiveTopology::PointList, "dots");
+        let wide = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("wide"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
-                entry_point: Some("vs"),
+                entry_point: Some("vs_wide"),
                 compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Unorm8x4],
+                    array_stride: std::mem::size_of::<Segment>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Float32x2, 4 => Unorm8x4, 5 => Float32],
                 })],
             },
             fragment: Some(wgpu::FragmentState {
@@ -119,55 +221,125 @@ impl Renderer {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
             }),
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::LineList, ..Default::default() },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
             depth_stencil: None,
             multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
             multiview_mask: None,
             cache: None,
         });
-        Renderer { pipeline, uniform, bind_group, lines: None, origin: DVec2::ZERO, target: None, texture: None, last: None }
+        let (uniform, bind_group) = Self::uniforms(device, &layout, 16);
+        Renderer { lines, tris, dots, wide, layout, uniform, uniform_slots: 16, bind_group, meshes: Vec::new(), target: None, texture: None, generation: 0, last: None }
     }
 
-    /// Uploads the strokes to draw (a new drawing or sheet).
-    pub fn set_strokes(&mut self, rs: &egui_wgpu::RenderState, strokes: &[Stroke]) {
-        self.origin = s2d_core::geometry::bounds(strokes).map_or(DVec2::ZERO, |(lo, hi)| (lo + hi) / 2.0);
-        let mut v: Vec<Vertex> = Vec::new();
-        for s in strokes {
-            let color = [s.rgb[0], s.rgb[1], s.rgb[2], 255];
+    fn uniforms(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, slots: u64) -> (wgpu::Buffer, wgpu::BindGroup) {
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("views"),
+            size: UNIFORM_STRIDE * slots,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("views"),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &uniform,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(std::mem::size_of::<Uniform>() as u64),
+                }),
+            }],
+        });
+        (uniform, bind_group)
+    }
+
+    /// Uploads mesh `slot` (replacing what it had). `color` overrides every shape's colour (a highlight).
+    pub fn set_mesh(&mut self, rs: &egui_wgpu::RenderState, slot: usize, shapes: &Shapes, color: Option<[u8; 3]>) {
+        if self.meshes.len() <= slot {
+            self.meshes.resize_with(slot + 1, Mesh::default);
+        }
+        let rgba = |rgb: [u8; 3]| {
+            let c = color.unwrap_or(rgb);
+            [c[0], c[1], c[2], 255]
+        };
+        let mut lines: Vec<Vertex> = Vec::new();
+        for s in &shapes.strokes {
+            let c = rgba(s.rgb);
             for w in s.points.windows(2) {
-                for p in w {
-                    let q = *p - self.origin;
-                    v.push(Vertex { pos: [q.x as f32, q.y as f32], color });
-                }
+                lines.push(vertex(w[0], c));
+                lines.push(vertex(w[1], c));
             }
         }
-        self.lines = (!v.is_empty()).then(|| {
+        let mut tris: Vec<Vertex> = Vec::new();
+        for f in &shapes.fills {
+            let c = rgba(f.rgb);
+            for t in &f.triangles {
+                tris.extend(t.iter().map(|p| vertex(*p, c)));
+            }
+        }
+        let dots: Vec<Vertex> = shapes.dots.iter().map(|d| vertex(d.at, rgba(d.rgb))).collect();
+        let thin = s2d_core::lineweights::THIN as f64 / 100.0;
+        let mut wide: Vec<Segment> = Vec::new();
+        for s in shapes.strokes.iter().filter(|s| s.width > thin + 1e-9) {
+            let c = rgba(s.rgb);
+            for w in s.points.windows(2) {
+                wide.push(Segment { a: vertex2(w[0]), b: vertex2(w[1]), color: c, width: s.width as f32 });
+            }
+        }
+        let buffer = |v: &[Vertex]| {
+            (!v.is_empty()).then(|| {
+                let buf = rs.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("mesh"),
+                    contents: bytemuck::cast_slice(v),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+                (buf, v.len() as u32)
+            })
+        };
+        let wide = (!wide.is_empty()).then(|| {
             let buf = rs.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("lines"),
-                contents: bytemuck::cast_slice(&v),
+                label: Some("wide"),
+                contents: bytemuck::cast_slice(&wide),
                 usage: wgpu::BufferUsages::VERTEX,
             });
-            (buf, v.len() as u32)
+            (buf, wide.len() as u32)
         });
-        self.last = None;
+        self.meshes[slot] = Mesh { lines: buffer(&lines), tris: buffer(&tris), dots: buffer(&dots), wide };
+        self.generation += 1;
     }
 
-    /// Draws the view at `size` pixels and gives the texture egui shows.
-    pub fn draw(&mut self, rs: &egui_wgpu::RenderState, view: &View, size: [u32; 2], background: [u8; 3]) -> Option<egui::TextureId> {
+    /// Draws the calls at `size` pixels and gives the texture egui shows.
+    pub fn draw(&mut self, rs: &egui_wgpu::RenderState, calls: &[DrawCall], size: [u32; 2], background: [u8; 3]) -> Option<egui::TextureId> {
         let max = rs.device.limits().max_texture_dimension_2d;
         let size = [size[0].clamp(1, max), size[1].clamp(1, max)];
-        let c = view.center - self.origin;
-        let u = Uniform {
-            center: [c.x as f32, c.y as f32],
-            scale: [(2.0 * view.zoom / size[0] as f64) as f32, (2.0 * view.zoom / size[1] as f64) as f32],
-        };
-        if self.last == Some((u, size, background)) {
+        let key = (calls.to_vec(), size, background, self.generation);
+        if self.last.as_ref() == Some(&key) {
             return self.texture;
         }
-        self.last = Some((u, size, background));
+        self.last = Some(key);
         self.ensure_target(rs, size);
+        if calls.len() as u64 > self.uniform_slots {
+            self.uniform_slots = (calls.len() as u64).next_power_of_two();
+            (self.uniform, self.bind_group) = Self::uniforms(&rs.device, &self.layout, self.uniform_slots);
+        }
+        let mut data = vec![0u8; (UNIFORM_STRIDE * calls.len() as u64) as usize];
+        for (i, c) in calls.iter().enumerate() {
+            let ((cxh, cxl), (cyh, cyl)) = (split(c.view.center.x), split(c.view.center.y));
+            let u = Uniform {
+                center_hi: [cxh, cyh],
+                center_lo: [cxl, cyl],
+                scale: [(2.0 * c.view.zoom / size[0] as f64) as f32, (2.0 * c.view.zoom / size[1] as f64) as f32],
+                paper: if c.paper { 1.0 } else { 0.0 },
+                px_per_mm: c.px_per_mm as f32,
+                pixel: [2.0 / size[0] as f32, 2.0 / size[1] as f32],
+            };
+            let at = i * UNIFORM_STRIDE as usize;
+            data[at..at + std::mem::size_of::<Uniform>()].copy_from_slice(bytemuck::bytes_of(&u));
+        }
+        if !data.is_empty() {
+            rs.queue.write_buffer(&self.uniform, 0, &data);
+        }
         let t = self.target.as_ref()?;
-        rs.queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
         let mut enc = rs.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("view") });
         {
             let bg = |x: u8| x as f64 / 255.0;
@@ -187,11 +359,36 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            if let Some((buf, n)) = &self.lines {
-                pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &self.bind_group, &[]);
-                pass.set_vertex_buffer(0, buf.slice(..));
-                pass.draw(0..*n, 0..1);
+            for (i, c) in calls.iter().enumerate() {
+                let Some(mesh) = self.meshes.get(c.mesh) else { continue };
+                let [x0, y0, x1, y1] = c.clip.unwrap_or([0, 0, size[0], size[1]]);
+                let (x0, y0) = (x0.min(size[0]), y0.min(size[1]));
+                let (x1, y1) = (x1.clamp(x0, size[0]), y1.clamp(y0, size[1]));
+                if x1 == x0 || y1 == y0 {
+                    continue;
+                }
+                pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+                pass.set_bind_group(0, &self.bind_group, &[(i as u64 * UNIFORM_STRIDE) as u32]);
+                if let Some((buf, n)) = &mesh.tris {
+                    pass.set_pipeline(&self.tris);
+                    pass.set_vertex_buffer(0, buf.slice(..));
+                    pass.draw(0..*n, 0..1);
+                }
+                if let Some((buf, n)) = &mesh.lines {
+                    pass.set_pipeline(&self.lines);
+                    pass.set_vertex_buffer(0, buf.slice(..));
+                    pass.draw(0..*n, 0..1);
+                }
+                if let (Some((buf, n)), true) = (&mesh.wide, c.px_per_mm > 0.0) {
+                    pass.set_pipeline(&self.wide);
+                    pass.set_vertex_buffer(0, buf.slice(..));
+                    pass.draw(0..6, 0..*n);
+                }
+                if let Some((buf, n)) = &mesh.dots {
+                    pass.set_pipeline(&self.dots);
+                    pass.set_vertex_buffer(0, buf.slice(..));
+                    pass.draw(0..*n, 0..1);
+                }
             }
         }
         rs.queue.submit([enc.finish()]);

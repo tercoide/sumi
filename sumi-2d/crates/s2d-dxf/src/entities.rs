@@ -282,56 +282,19 @@ fn mtext(r: &Record) -> MText {
 /// codes), its width factor and oblique angle in every run, its justification as the MTEXT's attachment.
 /// Aligned and Fit keep their second point and are fitted when laid out, with the font's real widths.
 fn text_to_mtext(r: &Record) -> MText {
-    let mut t = RichText::new();
-    t.height = r.f64(40);
-    if t.height <= 0.0 {
-        t.height = 1.0;
-    }
-    t.rotation = r.f64(50).to_radians();
-    t.style = r.str(7).to_lowercase();
-    if t.style.is_empty() {
-        t.style = "standard".into();
-    }
     let text: String = r.tags.iter().filter(|t| t.code == 1).map(|t| t.value.as_str()).collect();
-    t.load(&text, true);
-    let width_factor = if r.has(41) && r.f64(41) > 0.0 { r.f64(41) } else { 1.0 };
-    t.scale_chars(width_factor, r.f64(51).to_radians());
-
-    // 72: 0 left, 1 center, 2 right, 3 aligned, 4 middle, 5 fit; 73: 0 baseline, 1 bottom, 2 middle, 3 top
-    let h = if r.has(72) { r.i32(72).max(0) } else { 0 };
-    let mut v = r.i32(73);
-    let second = r.has(11).then(|| point(r, 11));
-    let Some(second) = second else {
-        // without a second point it is plain left / baseline at 10
-        t.attach_row = 2;
-        return MText { at: point(r, 10), content: t };
-    };
-    t.attach_col = match h {
-        1 | 4 => 1,
-        2 => 2,
-        _ => 0,
-    };
-    if h == 4 {
-        v = 2;
-    }
-    if h == 3 || h == 5 {
-        v = 0;
-        t.frame = if h == 3 { TextFrame::Aligned { end: second } } else { TextFrame::Fit { end: second } };
-    }
-    // the insertion point: the second point when justified, else the first
-    let mut at = if h == 3 || h == 5 || (h == 0 && v == 0) { point(r, 10) } else { second };
-    t.attach_row = match v {
-        3 => 0,
-        2 => 1,
-        _ => 2,
-    };
-    // bottom: the MTEXT sits on the baseline, a third of the height above the bottom of the descenders
-    if v == 1 {
-        let up = t.height / 3.0;
-        at.x -= up * t.rotation.sin();
-        at.y += up * t.rotation.cos();
-    }
-    MText { at, content: t }
+    MText::from_dxf_text(&s2d_core::entity::DxfText {
+        at: point(r, 10),
+        align_at: r.has(11).then(|| point(r, 11)),
+        text: &text,
+        height: r.f64(40),
+        rotation: r.f64(50).to_radians(),
+        style: r.str(7),
+        width_factor: r.f64(41),
+        oblique: r.f64(51).to_radians(),
+        h_justify: if r.has(72) { r.i32(72) } else { -1 },
+        v_justify: r.i32(73),
+    })
 }
 
 /// DIMENSION, ARC_DIMENSION and LARGE_RADIAL_DIMENSION (`cadDimension.ImportDXF`).

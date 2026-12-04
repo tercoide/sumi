@@ -3232,8 +3232,10 @@ dependencies = [
 name = "s2d-core"
 version = "0.1.0"
 dependencies = [
+ "earcutr",
  "glam",
  "indexmap",
+ "ttf-parser",
 ]
 
 [[package]]

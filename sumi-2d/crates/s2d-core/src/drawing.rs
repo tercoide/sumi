@@ -6,7 +6,7 @@
 use glam::DVec3;
 use indexmap::IndexMap;
 
-use crate::entity::Entity;
+use crate::entity::{Entity, EntityKind};
 use crate::tables::{DimStyle, Layer, LineType, MLineStyle, TextStyle};
 use crate::{Handle, RawRecord};
 
@@ -35,10 +35,95 @@ impl Drawing {
         Drawing { next_handle: 128 * 128, ..Default::default() }
     }
 
+    /// A new, empty drawing as File › New makes it: layer "0", CONTINUOUS, the standard text and dimension
+    /// styles, and the Model.
+    pub fn blank() -> Drawing {
+        use crate::tables::{DimStyle, Layer, LineType, TextStyle};
+        let mut d = Drawing::new();
+        let h = d.new_handle();
+        d.line_types.insert("CONTINUOUS".into(), LineType { handle: h, name: "CONTINUOUS".into(), description: "Solid line".into(), flags: 0, dashes: vec![], shapes: vec![] });
+        let h = d.new_handle();
+        d.layers.insert(
+            "0".into(),
+            Layer { handle: h, name: "0".into(), color: 7, line_type: "CONTINUOUS".into(), line_width: crate::lineweights::BY_DEFAULT, visible: true, frozen: false, locked: false, printable: true },
+        );
+        let h = d.new_handle();
+        d.text_styles.insert(
+            "standard".into(),
+            TextStyle {
+                handle: h,
+                name: "standard".into(),
+                font_file: "romans".into(),
+                big_font: String::new(),
+                font_name: "romans".into(),
+                fixed_height: 0.0,
+                last_height: 2.5,
+                width_factor: 1.0,
+                oblique: 0.0,
+                flags: 0,
+                generation: 0,
+                bold: false,
+                italic: false,
+            },
+        );
+        let h = d.new_handle();
+        d.dim_styles.insert("standard".into(), DimStyle { handle: h, name: "standard".into(), ..Default::default() });
+        let (h, r) = (d.new_handle(), d.new_handle());
+        d.blocks.insert("*Model_Space".into(), Block { name: "*Model_Space".into(), handle: h, record: r, ..Default::default() });
+        d.sheets.push(Sheet { name: "Model".into(), is_model: true, block: "*Model_Space".into(), layout_flags: 1, ..Default::default() });
+        d
+    }
+
     /// A new handle, never used before in this drawing.
     pub fn new_handle(&mut self) -> Handle {
         self.next_handle += 1;
         Handle(self.next_handle)
+    }
+
+    /// A copy of an entity with new handles (its attributes' too). A dimension that has its own block gets a copy
+    /// of it under a new name, returned to be added with the entity.
+    pub fn duplicate(&mut self, e: &Entity) -> (Entity, Option<Block>) {
+        let mut out = e.clone();
+        out.handle = self.new_handle();
+        let mut block = None;
+        match &mut out.kind {
+            EntityKind::Insert(i) | EntityKind::Table(i) => {
+                for a in &mut i.attribs {
+                    a.handle = self.new_handle();
+                }
+            }
+            EntityKind::Dimension(d) if d.block.starts_with('*') => {
+                if let Some(b) = self.blocks.get(&d.block).cloned() {
+                    let mut copy = b;
+                    copy.name = self.anonymous_name("*D");
+                    copy.handle = self.new_handle();
+                    copy.record = self.new_handle();
+                    let olds: Vec<Entity> = copy.entities.values().cloned().collect();
+                    copy.entities = olds
+                        .into_iter()
+                        .map(|mut x| {
+                            x.handle = self.new_handle();
+                            (x.handle, x)
+                        })
+                        .collect();
+                    d.block = copy.name.clone();
+                    block = Some(copy);
+                }
+            }
+            _ => {}
+        }
+        (out, block)
+    }
+
+    /// A block name `prefix` + a number no block has yet ("*D12").
+    pub fn anonymous_name(&self, prefix: &str) -> String {
+        let n = self
+            .blocks
+            .keys()
+            .filter_map(|k| k.strip_prefix(prefix).and_then(|r| r.parse::<u64>().ok()))
+            .max()
+            .map_or(1, |m| m + 1);
+        format!("{prefix}{n}")
     }
 }
 

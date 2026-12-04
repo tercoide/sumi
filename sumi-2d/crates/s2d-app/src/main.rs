@@ -1,19 +1,27 @@
 //! sumi-2d desktop application (GambasCAD's port).
 //!
-//!   sumi-2d [drawing.dxf | drawing.gcd] [--window x0 y0 x1 y1]
+//!   sumi-2d [drawing.dxf | drawing.gcd] [--window x0 y0 x1 y1] [--sheet name]
 //!
-//! `--window` opens the drawing showing that box (drawing units) instead of all of it.
+//! `--window` opens the drawing showing that box (drawing units) instead of all of it; `--sheet` shows that
+//! sheet (a paper layout's name) first.
 
 // A release build on Windows opens no console window behind the program
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod doc;
+mod pick;
+mod tools;
 
 fn main() -> eframe::Result {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let window = args.iter().position(|a| a == "--window").and_then(|i| {
         let v: Vec<f64> = args.drain(i..(i + 5).min(args.len())).skip(1).filter_map(|x| x.parse().ok()).collect();
         (v.len() == 4).then(|| (glam::DVec2::new(v[0], v[1]), glam::DVec2::new(v[2], v[3])))
+    });
+    let sheet = args.iter().position(|a| a == "--sheet").and_then(|i| {
+        let v: Vec<String> = args.drain(i..(i + 2).min(args.len())).collect();
+        v.get(1).cloned()
     });
     let file = args.first().map(std::path::PathBuf::from);
     let options = eframe::NativeOptions {
@@ -25,12 +33,15 @@ fn main() -> eframe::Result {
         "sumi-2d",
         options,
         Box::new(move |_cc| {
-            let mut app = app::App::default();
+            let mut app = app::App::new();
             if let Some(f) = file {
                 app.open(&f);
             }
             if let Some((lo, hi)) = window {
                 app.show_window(lo, hi);
+            }
+            if let Some(s) = sheet {
+                app.show_sheet(&s);
             }
             Ok(Box::new(app))
         }),
