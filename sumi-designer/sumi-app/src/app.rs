@@ -9,17 +9,14 @@ use glam::{DMat4, DVec3};
 use sumi_i18n::{t, tf};
 
 use crate::camera::{self, Orbit, Plan, Walk};
+use sumi_render::{nav, view};
 use crate::doc::Doc;
 use crate::parts::Visibility;
-use crate::render::{GpuVertex, Mode, Renderer, TexImage, TexParams, Uniforms};
+use crate::render::{GpuVertex, Mode, Renderer, TexImage, TexParams};
 use crate::tools::{self, History, Tool};
 
-// Gambas' view: black
-const BACKGROUND: [f32; 3] = [0.0, 0.0, 0.0];
-/// Behind the windows in the inside views
-const SKY: [f32; 3] = [0.50, 0.60, 0.72];
-const SELECT_TINT: [f32; 4] = [1.0, 0.55, 0.1, 0.55];
-const HOVER_TINT: [f32; 4] = [0.45, 0.8, 1.0, 0.18];
+// Gambas' view: black (sumi_render::view, shared with sumi-e)
+use sumi_render::view::BACKGROUND;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -889,7 +886,10 @@ impl App {
             let (dots, axes) = match view {
                 View::Plan(l) if below => (Vec::new(), plan_refs(d, l)),
                 View::Plan(_) => (Vec::new(), Vec::new()),
-                View::Model => helpers(d),
+                View::Model => {
+                    let (lo, hi) = d.bounds(|i| !i.is_2d).unwrap_or((DVec3::splat(-10.0), DVec3::splat(10.0)));
+                    view::helpers(lo, hi)
+                }
             };
             r.helpers.upload(&rs.device, &dots, &axes);
         }
@@ -907,11 +907,15 @@ impl App {
     // ------------------------------------------------------------------ picking and points
 
     fn ndc(&self, pos: egui::Pos2) -> (f64, f64) {
-        let r = self.rect;
-        (
-            ((pos.x - r.left()) / r.width() * 2.0 - 1.0) as f64,
-            (1.0 - (pos.y - r.top()) / r.height() * 2.0) as f64,
-        )
+        nav::ndc(self.rect, pos)
+    }
+
+    /// The camera the Models tab moves: walking inside, else the orbit.
+    fn eye(&mut self) -> nav::Eye<'_> {
+        match &mut self.walk {
+            Some((w, _)) => nav::Eye::Walk(w),
+            None => nav::Eye::Orbit(&mut self.orbit),
+        }
     }
 
     fn to_screen(&self, p: DVec3) -> Option<egui::Pos2> {
@@ -1685,14 +1689,11 @@ impl App {
         if resp.dragged() && self.grip.is_none() {
             let dlt = resp.drag_delta();
             let (dx, dy) = (dlt.x as f64, dlt.y as f64);
-            let primary = resp.dragged_by(egui::PointerButton::Primary);
             match self.view {
-                // inside, any drag looks around (fModels.RoomView)
-                View::Model if self.walk.is_some() => self.walk.as_mut().unwrap().0.look(dx, dy),
-                // Ctrl (Cmd on macOS) + left drag turns the view where the camera stands
-                View::Model if primary && ui.input(|i| i.modifiers.command) => self.orbit.look(dx, dy),
-                View::Model if primary => self.orbit.rotate(dx, dy),
-                View::Model => self.orbit.pan(dx, dy, rect.height() as f64),
+                // the Models tab's movement, shared with sumi-e (sumi_render::nav); inside, any drag looks around
+                View::Model => {
+                    nav::drag(self.eye(), ui, &resp);
+                }
                 View::Plan(l) => {
                     let p = self.plans.entry(l).or_default();
                     let k = p.scale(rect.height() as f64);
@@ -1702,30 +1703,20 @@ impl App {
             }
             self.vp = self.view_proj(self.aspect());
         }
-        if resp.hovered() && matches!(self.view, View::Model) && self.walk.is_none() {
-            // the wheel moves the camera toward the cursor or away from it (what is under the cursor stays under it, as
-            // a zoom at the cursor in 2D CAD), 0.2 m a notch whatever is there, so it goes through walls; Shift is 4
-            // notches. From the wheel's own events, not the smoothed scroll, which Shift may turn sideways
-            let notches = ui.input(|i| wheel_notches(&i.events));
-            if let (true, Some(pos)) = (notches != 0.0, ui.input(|i| i.pointer.hover_pos())) {
-                let (nx, ny) = self.ndc(pos);
-                let (_, dir) = camera::ray(self.vp, nx, ny);
-                let n = notches * if ui.input(|i| i.modifiers.shift) { 4.0 } else { 1.0 };
-                self.orbit.dolly(dir, 0.2 * n);
+        if matches!(self.view, View::Model) {
+            // the wheel: toward the cursor or away, or walking (sumi_render::nav, shared with sumi-e)
+            let (r, vp) = (self.rect, self.vp);
+            if nav::wheel(self.eye(), ui, &resp, r, vp) {
                 self.vp = self.view_proj(self.aspect());
             }
         }
-        if resp.hovered() {
+        if resp.hovered() && !matches!(self.view, View::Model) {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y) as f64;
             if scroll.abs() > 0.0 {
                 let factor = (-scroll * 0.0015).exp();
                 let pos = ui.input(|i| i.pointer.hover_pos());
                 match self.view {
-                    View::Model if self.walk.is_some() => {
-                        // the wheel walks
-                        self.walk.as_mut().unwrap().0.walk(scroll * 0.004, 0.0);
-                    }
-                    // above
+                    // above (nav::wheel)
                     View::Model => {}
                     View::Plan(l) => {
                         // around the cursor
@@ -1836,63 +1827,30 @@ impl App {
             self.upload_textures(rs);
             self.upload(rs);
             let clip = self.clip();
-            // the sun fixed in the world, from the north-west (-X, -Z) at ~50 degrees (fModels.SunDirection)
-            let light = {
-                let v = DVec3::new(-0.455, 0.766, -0.455).normalize();
-                [v.x as f32, v.y as f32, v.z as f32]
-            };
-            // the eye, the light it carries inside, the haze by the model's size
-            let (eye, headlight) = match (&self.walk, self.view) {
-                (Some((w, _)), View::Model) => (w.eye, 0.5f32),
-                (_, View::Model) => (self.orbit.eye(), 0.12),
-                _ => (DVec3::new(0.0, 1e4, 0.0), 0.0),
-            };
-            let extent = self.doc.as_ref().and_then(|d| d.bounds(|i| !i.is_2d)).map(|(lo, hi)| (hi - lo).length()).unwrap_or(50.0).max(10.0);
-            let haze = if plan { 0.0 } else { (0.6 / (extent * 3.0)) as f32 };
-            let eye_f = [eye.x as f32, eye.y as f32, eye.z as f32];
-            let vp = camera::to_f32(self.vp);
-            let c = (clip.0 as f32, clip.1 as f32);
+            // the frame's light, haze, tints and ambient occlusion: shared with sumi-e (sumi_render::view)
             let mode = if plan { Mode::Shaded } else { self.mode };
-            let alpha = if mode == Mode::XRay { 0.22 } else { 1.0 };
-            let tx = matches!(mode, Mode::Textured | Mode::Rendered);
-            // the sun's shadows: its view over the model's bounds (Gambas' PrepareShadows)
-            let shadow_vp = (mode == Mode::Shadows).then(|| {
-                let (lo, hi) = self.doc.as_ref().and_then(|d| d.bounds(|i| !i.is_2d)).unwrap_or((DVec3::splat(-10.0), DVec3::splat(10.0)));
-                let (c0, r) = ((lo + hi) / 2.0, ((hi - lo).length() / 2.0).max(1.0));
-                let l = DVec3::new(light[0] as f64, light[1] as f64, light[2] as f64);
-                let view = DMat4::look_at_rh(c0 + l * (r * 2.0), c0, DVec3::Y);
-                camera::to_f32(DMat4::orthographic_rh(-r, r, -r, r, r * 0.5, r * 3.5) * view)
-            });
-            let scene_u = Uniforms::new(vp, light, c, plan, [0.0; 4], alpha).with_textures(tx).with_eye(eye_f, headlight, haze).with_shadows(shadow_vp);
-            let scene_u = match mode {
-                Mode::Hidden => scene_u.with_lines(Some(BACKGROUND)),
-                Mode::Wireframe => scene_u.with_lines(None),
-                _ => scene_u,
+            let ext = self.doc.as_ref().and_then(|d| d.bounds(|_| true)).map(|(lo, hi)| (hi - lo).length()).unwrap_or(50.0);
+            let aspect = self.aspect();
+            let (eye, proj) = match &self.walk {
+                Some((w, _)) => (w.eye, w.proj(aspect, ext)),
+                None => (self.orbit.eye(), self.orbit.proj(aspect, ext)),
             };
-            let u = [
-                scene_u,
-                Uniforms::new(vp, light, c, plan, SELECT_TINT, 1.0).with_textures(tx).with_eye(eye_f, headlight, haze),
-                Uniforms::new(vp, light, c, plan, HOVER_TINT, 1.0).with_textures(tx).with_eye(eye_f, headlight, haze),
-                // the see-through rest: pale faces, edges half faded
-                Uniforms::new(vp, light, c, plan, [0.55, 0.6, 0.68, 0.4], self.settings.ghost_opacity()).with_eye(eye_f, headlight, haze),
-            ];
-            // ambient occlusion: 3D, lit modes; inside a small radius, from afar one that grows with distance
-            let mut ao_params = crate::render::AoParams::default();
-            if self.view == View::Model && matches!(mode, Mode::Textured | Mode::Rendered | Mode::Shaded | Mode::Shadows) {
-                let ext = self.doc.as_ref().and_then(|d| d.bounds(|_| true)).map(|(lo, hi)| (hi - lo).length()).unwrap_or(50.0);
-                let aspect = self.aspect();
-                let (pm, radius, strength) = match &self.walk {
-                    Some((w, _)) => (w.proj(aspect, ext), 0.5, 0.85),
-                    None => (self.orbit.proj(aspect, ext), (self.orbit.distance * 0.02).clamp(0.3, 4.0), 0.7),
-                };
-                let c = pm.to_cols_array_2d();
-                ao_params.proj = [c[0][0] as f32, c[1][1] as f32, c[2][2] as f32, c[3][2] as f32];
-                ao_params.look = [strength, radius as f32, 0.0, 0.0];
-            }
+            let frame = view::Frame {
+                vp: self.vp,
+                proj,
+                mode,
+                plan,
+                eye,
+                walking: self.walk.is_some() && self.view == View::Model,
+                distance: self.orbit.distance,
+                clip,
+                bounds: self.doc.as_ref().and_then(|d| d.bounds(|i| !i.is_2d)),
+                ghost_opacity: self.settings.ghost_opacity(),
+            };
+            let u = frame.uniforms();
             if let Some(r) = &mut self.renderer {
-                // seen from inside, a sky behind the windows instead of the black of the model space
-                let bg = if self.walk.is_some() && !matches!(mode, Mode::Hidden | Mode::Wireframe) { SKY } else { BACKGROUND };
-                r.ao = ao_params;
+                let bg = frame.background();
+                r.ao = frame.ao();
                 let _t = Profile::new("draw");
                 r.draw(rs, mode, size, bg, u, true);
                 drop(_t);
@@ -2229,66 +2187,11 @@ impl App {
             if pgup || pgdn {
                 self.walk_floor(if pgup { 1 } else { -1 });
             }
-            let fast = ctx.input(|i| i.modifiers.shift);
-            let (dt, up, down, left, right, a, dkey) = ctx.input(|i| {
-                (
-                    i.stable_dt.min(0.1) as f64 * if fast { 3.0 } else { 1.0 },
-                    i.key_down(egui::Key::ArrowUp) || i.key_down(egui::Key::W),
-                    i.key_down(egui::Key::ArrowDown) || i.key_down(egui::Key::S),
-                    i.key_down(egui::Key::ArrowLeft),
-                    i.key_down(egui::Key::ArrowRight),
-                    i.key_down(egui::Key::A),
-                    i.key_down(egui::Key::D),
-                )
-            });
-            let w = &mut self.walk.as_mut().unwrap().0;
-            let step = 1.4 * dt;
-            let fwd = (up as i32 - down as i32) as f64 * step;
-            let side = (dkey as i32 - a as i32) as f64 * step;
-            let turn = (right as i32 - left as i32) as f64 * dt * 1.2;
-            if fwd != 0.0 || side != 0.0 || turn != 0.0 {
-                w.walk(fwd, side);
-                w.yaw += turn;
-                ctx.request_repaint();
-            }
         }
-        if self.walk.is_none() && self.view == View::Model {
-            // fly the orbit camera: arrows forward / back and strafe, PageUp / PageDown up and down (Shift faster)
-            let (dt, fwd, side, rise) = ctx.input(|i| {
-                let k = |a: egui::Key, b: egui::Key| (i.key_down(a) as i32 - i.key_down(b) as i32) as f64;
-                let on = !i.modifiers.command && !i.modifiers.alt;
-                (
-                    i.stable_dt.min(0.1) as f64 * if i.modifiers.shift { 3.0 } else { 1.0 },
-                    if on { k(egui::Key::ArrowUp, egui::Key::ArrowDown) } else { 0.0 },
-                    if on { k(egui::Key::ArrowRight, egui::Key::ArrowLeft) } else { 0.0 },
-                    if on { k(egui::Key::PageUp, egui::Key::PageDown) } else { 0.0 },
-                )
-            });
-            if fwd != 0.0 || side != 0.0 || rise != 0.0 {
-                let step = self.orbit.fly_speed() * dt;
-                self.orbit.fly(fwd * step, side * step, rise * step);
-                ctx.request_repaint();
-            }
-            // W / S as the wheel, held: toward the cursor (straight ahead if it is not on the view) and back; A / D
-            // sideways, square to where it looks and to the vertical; 3 m/s, Shift 3 times that
-            let (ws, ad, pointer) = ctx.input(|i| {
-                let k = |a: egui::Key, b: egui::Key| (i.key_down(a) as i32 - i.key_down(b) as i32) as f64;
-                let on = !i.modifiers.command && !i.modifiers.alt;
-                (
-                    if on { k(egui::Key::W, egui::Key::S) } else { 0.0 },
-                    if on { k(egui::Key::D, egui::Key::A) } else { 0.0 },
-                    i.pointer.hover_pos().filter(|p| self.rect.contains(*p)),
-                )
-            });
-            if ws != 0.0 || ad != 0.0 {
-                let ahead = (self.orbit.target - self.orbit.eye()).normalize_or_zero();
-                let toward = pointer.map(|p| {
-                    let (nx, ny) = self.ndc(p);
-                    camera::ray(self.vp, nx, ny).1
-                });
-                let step = 3.0 * dt;
-                self.orbit.dolly(toward.unwrap_or(ahead), ws * step);
-                self.orbit.dolly(ahead.cross(glam::DVec3::Y), ad * step);
+        if self.view == View::Model {
+            // the keys that move the camera, shared with sumi-e (sumi_render::nav)
+            let (r, vp) = (self.rect, self.vp);
+            if nav::keys(self.eye(), ctx, r, vp) {
                 self.vp = self.view_proj(self.aspect());
                 ctx.request_repaint();
             }
@@ -2746,36 +2649,6 @@ fn in_triangle(p: egui::Pos2, a: egui::Pos2, b: egui::Pos2, c: egui::Pos2) -> bo
     !(neg && pos)
 }
 
-/// Gambas' 3D view helpers: the drawing plane (y = 0) as a green dot grid around the model, every 0.5 m, and the
-/// axes through the origin, X red, Y green, Z blue (as `fModels` draws them). The dots go in the triangle list and
-/// are drawn as points.
-fn helpers(d: &Doc) -> (Vec<GpuVertex>, Vec<GpuVertex>) {
-    let v = |p: [f32; 3], c: [f32; 4]| GpuVertex::from(&sumi_geom::Vertex { pos: p, normal: [0.0; 3], color: c, tex: 0 });
-    let (lo, hi) = d.bounds(|i| !i.is_2d).unwrap_or((DVec3::splat(-10.0), DVec3::splat(10.0)));
-    let r = ((hi - lo).length() * 0.75).clamp(10.0, 400.0);
-    let c = (lo + hi) / 2.0;
-    let step = if r > 150.0 { 2.0 } else if r > 60.0 { 1.0 } else { 0.5 };
-    let green = [0.1, 0.75, 0.15, 1.0];
-    let mut dots = Vec::new();
-    let (x0, z0) = (((c.x - r) / step).floor() * step, ((c.z - r) / step).floor() * step);
-    let n = (2.0 * r / step) as i32;
-    for i in 0..=n {
-        for j in 0..=n {
-            dots.push(v([(x0 + i as f64 * step) as f32, 0.0, (z0 + j as f64 * step) as f32], green));
-        }
-    }
-    let e = (r * 1.5) as f32;
-    let axes = vec![
-        v([-e, 0.0, 0.0], [0.85, 0.1, 0.1, 1.0]),
-        v([e, 0.0, 0.0], [0.85, 0.1, 0.1, 1.0]),
-        v([0.0, -e, 0.0], [0.1, 0.8, 0.1, 1.0]),
-        v([0.0, e, 0.0], [0.1, 0.8, 0.1, 1.0]),
-        v([0.0, 0.0, -e], [0.15, 0.25, 0.95, 1.0]),
-        v([0.0, 0.0, e], [0.15, 0.25, 0.95, 1.0]),
-    ];
-    (dots, axes)
-}
-
 /// What a plan marks in grey of the level below (`PlanView.Refs`, `RefEdges`): the beams and slabs at its base,
 /// and the nodes there that no column of this storey stands on, drawn at the plan's height.
 fn plan_refs(d: &Doc, l: usize) -> Vec<GpuVertex> {
@@ -3056,19 +2929,3 @@ fn stair_symbol(e: &sumi_file::Entity, y: f64) -> Vec<sumi_geom::Vertex> {
     out
 }
 
-/// The wheel's notches in this frame's events (+ forward): a mouse sends lines; a touchpad sends points, about 40 a
-/// notch. Shift may turn the wheel sideways, so the larger of the two directions counts.
-fn wheel_notches(events: &[egui::Event]) -> f64 {
-    let mut n = 0.0;
-    for e in events {
-        if let egui::Event::MouseWheel { unit, delta, .. } = e {
-            let d = if delta.y.abs() >= delta.x.abs() { delta.y } else { delta.x } as f64;
-            n += match unit {
-                egui::MouseWheelUnit::Line => d,
-                egui::MouseWheelUnit::Point => d / 40.0,
-                egui::MouseWheelUnit::Page => d * 10.0,
-            };
-        }
-    }
-    n
-}

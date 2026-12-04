@@ -6,12 +6,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
-mod camera;
+// the 3D view and its cameras: shared with sumi-e
+use sumi_render::{camera, render};
 mod doc;
 mod icons;
 mod sys_icons;
 mod parts;
-mod render;
 mod structure;
 mod floors;
 mod copies;

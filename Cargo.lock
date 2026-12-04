@@ -3586,6 +3586,7 @@ dependencies = [
  "sumi-geom",
  "sumi-i18n",
  "sumi-ifc",
+ "sumi-render",
  "sumi-report",
  "ureq",
  "zip",
@@ -3636,6 +3637,18 @@ dependencies = [
  "sumi-file",
  "sumi-geom",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sumi-render"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "egui",
+ "egui-wgpu",
+ "glam",
+ "image",
+ "sumi-geom",
 ]
 
 [[package]]

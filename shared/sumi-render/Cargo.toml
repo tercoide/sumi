@@ -1,0 +1,15 @@
+[package]
+name = "sumi-render"
+description = "The suite's 3D view on the GPU (wgpu through egui-wgpu): the renderer, its shader and the cameras (orbit, plan, walk)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+sumi-geom = { path = "../sumi-geom" }
+egui-wgpu = "0.37"
+egui = "0.37"
+glam.workspace = true
+bytemuck.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
