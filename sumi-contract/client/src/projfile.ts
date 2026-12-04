@@ -1,7 +1,7 @@
 // A sumi-designer project's text from the file's bytes (the user, 2026-11-20): plain JSON (.designer-proj), the same
 // JSON in gzip (.designer-projz), or the package, a tar.gz with the project and its texture maps and asset files
 // (.designer-projx; only the project is read here). The browser's own gzip (DecompressionStream), no library.
-// The same file is in sumi-designer-viewer (src/) and sumi-contract-web (client/src/): change both.
+// The same file is in sumi-viewer (src/) and sumi-contract (client/src/): change both.
 
 /** What a file input should offer */
 export const projectAccept = ".designer-proj,.designer-projz,.designer-projx";

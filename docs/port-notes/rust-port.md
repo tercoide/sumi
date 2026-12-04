@@ -147,7 +147,7 @@ dialogs, Settings, .glb export, GambasCAD copy/paste, textures, assets. Slab pla
 ## 2026-11-30: the suite's folders (the user)
 `~/sumi` is the suite, one folder per program and one cargo workspace (root `Cargo.toml`, one `Cargo.lock` and `target/`):
 `shared/` (sumi-file, sumi-geom, sumi-i18n, sumi-cli), `sumi-designer/sumi-app`, `sumi-struct3d/crates/e3d-*`
-(its own workspace folded in), `sumi-e/` and `sumi-contract/` (still to port), `tools/`. Paths of the old `crates/` are gone.
+(its own workspace folded in), `sumi-e/` (still to port), `sumi-contract/` and `sumi-viewer/` (TypeScript web programs, brought in 2026-12-04), `tools/`. Paths of the old `crates/` are gone.
 
 ## 2026-11-30: the notes moved
 These notes (and the other plans here) moved from the Gambas tree's `.hidden/plans` into the suite, `~/sumi/docs/port-notes`.

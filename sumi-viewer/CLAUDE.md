@@ -39,5 +39,5 @@ Also `.designer-projz` (gzip) and `.designer-projx` (tar.gz package): `src/projf
   `src/main.ts` the page.
 - Dependencies: three 0.170.0 (MIT), fflate 0.8.2 (MIT), vite 5.4 (MIT), typescript 5.6 (Apache-2.0).
 - Test notes against a copy: `SUMI_DESIGNS=<a temp folder> npx vite preview --port 8073` (notes go into that folder).
-- Test with Playwright from `~/sumi-contract-web` (it has the package), WebGL headless with
+- Test with Playwright from `~/sumi/sumi-contract` (it has the package), WebGL headless with
   `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`.

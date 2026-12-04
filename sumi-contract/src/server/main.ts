@@ -7,7 +7,7 @@
 //   GET  /api/projects/<id>/designs      the design's published versions; POST (a .designer-proj, ?name=&comment=) publishes one (right: design)
 //   GET  /api/projects/<id>/designs/<v>  a version's file (v = a number or latest)
 //   GET  /api/projects/<id>/notes        the review notes (BCF topics); PUT .../notes/<guid> adds or replaces one (right: notes)
-//   GET  /viewer/?project=<id>           the design viewer (~/sumi-designer-viewer, built; SUMI_VIEWER)
+//   GET  /viewer/?project=<id>           the design viewer (../sumi-viewer, built; SUMI_VIEWER)
 //   GET  /api/projects/<id>/file         the .contract-proj, to download
 //   GET  /api/projects/<id>/report/<kind>?contract=&cert=&lang=   a PDF report (model/reports.ts)
 //   POST /api/run {project?, command, args}   a command (see model/cmd.ts) -> its result
@@ -45,8 +45,8 @@ const port = Number(process.env.SUMI_PORT || process.env.PORT || 8064); // PORT:
 const store = new Store(process.env.SUMI_DATA || path.join(root, "data"));
 const clientDir = path.join(root, "dist/client");
 const designs = new Designs(store.dir);
-// the design viewer (~/sumi-designer-viewer, built): served at /viewer/?project=<id>
-const viewerDir = path.resolve(process.env.SUMI_VIEWER || path.join(root, "../sumi-designer-viewer/dist"));
+// the design viewer (../sumi-viewer, built): served at /viewer/?project=<id>
+const viewerDir = path.resolve(process.env.SUMI_VIEWER || path.join(root, "../sumi-viewer/dist"));
 let auth: Auth | null = null;
 try {
   const c = loadAuth(store.dir, port);
@@ -215,7 +215,7 @@ function serveStatic(url: string, res: http.ServerResponse): void {
     let vf = path.normalize(path.join(viewerDir, rel));
     if (!vf.startsWith(viewerDir)) return send(res, 404, "not found", "text/plain");
     if (!fs.existsSync(vf) || fs.statSync(vf).isDirectory()) vf = path.join(viewerDir, "index.html");
-    if (!fs.existsSync(vf)) return send(res, 404, "The viewer isn't built: npm run build in ~/sumi-designer-viewer", "text/plain; charset=utf-8");
+    if (!fs.existsSync(vf)) return send(res, 404, "The viewer isn't built: npm run build in ../sumi-viewer", "text/plain; charset=utf-8");
     res.writeHead(200, { "content-type": TYPES[path.extname(vf)] ?? "application/octet-stream" });
     return void fs.createReadStream(vf).pipe(res);
   }
