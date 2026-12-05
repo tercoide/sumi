@@ -700,3 +700,34 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
   DWG — AC1024 — and read back); in the app under Xvfb: the 189 KB sample (1846 entities, 1.5 s with the
   conversion), `grande.dwg` (29369 entities: 4 s, 0.26 s from the cache), Ctrl+S on its copy written as DWG by
   ODA and opened again with the same 29369 entities.
+- **2026-12-05, the main window as GambasCAD's** (`fMain.form`, `fMain.LoadButtons`, `UiStatus.HelpText`,
+  `StepHelp`, `DrawCursorInfo`, `btnGoTo_Click`; `s2d-app/src/shell.rs`, `help.rs`, `icons.rs`, `theme.rs`).
+  The layout of GambasCAD on Ubuntu's dark Yaru theme (the user's screenshot): no menu bar.
+  - **Top toolbar** (`pnlToolbarTop`): new, open, save, save as, print | undo, redo | cut, copy and paste
+    (with a base point, as Gambas' buttons; a right click on copy gives Copy as table) | zoom window, zoom
+    extents | the layer table, the current layer (its colour; choosing one moves the selection to it, as
+    `mbtLayers`), colour, line type, width | dimension style and the styles' table | the text format (font,
+    height and its list, B / I / S / U), always there: while writing it is that text's, else that of new texts
+    (with the drawing's text height) | on the right preferences, report a problem, about. It wraps to a
+    second row when the window is narrow.
+  - **Palette** on the left (`pnlToolbarLeft`): Selection, Entities, Dimmensions, Blocks, Tools, Inquiry,
+    framed, four buttons a row, Gambas' icons (its `colors` SVGs, built in, the black lines drawn light for the
+    dark panels, and the fonts their texts ask for given fallbacks: without Arial, Linux drew no text in them).
+    Alter properties shows the Props tab.
+  - **Right** (`TabPanel1`): Props / Layer / Blocks / Library tabs (Caddy, the assistant, greyed); under them
+    the help: "Ready." and how to start, or the prompt, what to do in this step (Gambas' `StepHelp` texts) and
+    Esc, after the last message.
+  - **Centre**: the drawing's tab (its file's name, `<new>`), the sheets' tabs (the one shown orange; their menu
+    has Sheet… and Sheets…), the status bar: Coord X / Y (typed, the arrow or Enter centres the view there),
+    the units (opens the drawing settings), Gambas' 12 snaps, then grid, grid size, ortho, line widths, scale
+    bar, dynamic input, dX/dY, and the debugging window.
+  - **At the cursor** (`DrawCursorInfo`): the prompt of what is being drawn in a dark box, what is typed under
+    it in a light yellow one; the commands' list opens under them. The bottom command line is gone.
+  - **Not in sumi-2d yet, greyed and saying so**: Ray, Multiline, Attribute definition, 3D text, Leader,
+    Multileader, Spline, Solid, 3D face, Viewport, Select with polyline; the snaps apparent intersection,
+    geometric centre and tangent; grid, its size, ortho, dynamic input, dX/dY.
+  **Changed:** Gambas' snap buttons Insert and Node both map to sumi-2d's Node snap (one kind for both). File ›
+  Quit is gone with the menu (the window's close). Unit tests (every tool in the palette, every icon built in,
+  the palette's commands open dialogs, the help for each tool's first step, the icons' fonts); checked in the
+  app under Xvfb in English and Spanish (a tool's prompt and typing at the cursor, the commands' list, zoom
+  window, the Layer and Blocks tabs, a paper sheet).

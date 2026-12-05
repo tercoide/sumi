@@ -1,0 +1,21 @@
+<svg fill="#000000" xmlns="http://www.w3.org/2000/svg" xmlns:ns1="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns:ns2="http://www.inkscape.org/namespaces/inkscape" fill-rule="evenodd" height="48" preserveAspectRatio="xMidYMid" stroke-linejoin="round" stroke-width="28.222" viewBox="0 0 12.7 12.7" width="48" version="1.1" id="svg72" ns1:docname="dimension_baseline.svg" ns2:version="1.2 (dc2aedaf03, 2022-05-15)">
+  <defs id="defs76">
+    <marker style="overflow:visible" id="marker1918" refX="0" refY="0" orient="auto-start-reverse" ns2:stockid="TriangleStart" markerWidth="4" markerHeight="3" viewBox="0 0 4.9916334 5.6666178" ns2:isstock="true" ns2:collect="always" preserveAspectRatio="none">
+      <path transform="scale(0.5)" style="fill:context-stroke;fill-rule:evenodd;stroke:context-stroke;stroke-width:1pt" d="M 5.77,0 -2.88,5 V -5 Z" id="path1916" />
+    </marker>
+    <marker style="overflow:visible" id="TriangleStart" refX="0" refY="0" orient="auto-start-reverse" ns2:stockid="TriangleStart" markerWidth="4" markerHeight="3" viewBox="0 0 4.9916334 5.6666178" ns2:isstock="true" ns2:collect="always" preserveAspectRatio="none">
+      <path style="fill:context-stroke;fill-rule:evenodd;stroke:context-stroke;stroke-width:0.5pt" d="M 2.885,0 -1.44,2.5 v -5 z" id="path135" />
+    </marker>
+    <marker style="overflow:visible" id="TriangleStart-1" refX="0" refY="0" orient="auto-start-reverse" ns2:stockid="TriangleStart" markerWidth="4" markerHeight="3" viewBox="0 0 4.9916334 5.6666178" ns2:isstock="true" ns2:collect="always" preserveAspectRatio="none">
+      <path style="fill:context-stroke;fill-rule:evenodd;stroke:context-stroke;stroke-width:0.5pt" d="M 2.885,0 -1.44,2.5 v -5 z" id="path135-2" />
+    </marker>
+    <marker style="overflow:visible" id="marker1918-7" refX="0" refY="0" orient="auto-start-reverse" ns2:stockid="TriangleStart" markerWidth="4" markerHeight="3" viewBox="0 0 4.9916334 5.6666178" ns2:isstock="true" ns2:collect="always" preserveAspectRatio="none">
+      <path transform="scale(0.5)" style="fill:context-stroke;fill-rule:evenodd;stroke:context-stroke;stroke-width:1pt" d="M 5.77,0 -2.88,5 V -5 Z" id="path1916-0" />
+    </marker>
+  </defs>
+  <ns1:namedview id="namedview74" pagecolor="#ffffff" bordercolor="#666666" borderopacity="1.0" ns2:pageshadow="2" ns2:pageopacity="0.0" ns2:pagecheckerboard="0" ns2:document-units="mm" showgrid="false" units="px" ns2:zoom="7.2407734" ns2:cx="8.700728" ns2:cy="20.992233" ns2:window-width="1920" ns2:window-height="1015" ns2:window-x="1366" ns2:window-y="37" ns2:window-maximized="1" ns2:current-layer="svg72" ns2:showpageshadow="2" ns2:deskcolor="#d1d1d1" />
+  <path style="fill:#000000;stroke-width:0.396875;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1" d="M 1.5710468,1.0416551 V 11.658345" id="path972" stroke="#000000" />
+  <path style="fill:#000000;stroke-width:0.396875;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1" d="m 8.0291842,4.6210289 0,7.0373161" id="path972-3" ns1:nodetypes="cc" stroke="#000000" />
+  <path style="fill:#000000;stroke-width:0.396875;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1;marker-start:url(#TriangleStart);marker-end:url(#marker1918)" d="M 2.7998887,2.6963925 H 10.743726" id="path1335" ns1:nodetypes="cc" stroke="#000000" />
+  <path style="fill:#000000;stroke-width:0.396875;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1;marker-start:url(#TriangleStart-1);marker-end:url(#marker1918-7)" d="m 2.7290164,6.3500001 4.042791,0.016729" id="path1335-9" ns1:nodetypes="cc" stroke="#000000" />
+</svg>

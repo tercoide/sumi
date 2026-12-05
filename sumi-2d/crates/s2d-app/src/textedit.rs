@@ -44,6 +44,13 @@ pub struct TextBar {
     pub strike: bool,
 }
 
+impl Default for TextBar {
+    /// The style's font, ByLayer, no height (the drawing's), plain
+    fn default() -> Self {
+        TextBar { font: String::new(), color: 256, height: 0.0, bold: false, italic: false, underline: false, strike: false }
+    }
+}
+
 /// A key while writing.
 pub enum TextKey {
     Type(String),

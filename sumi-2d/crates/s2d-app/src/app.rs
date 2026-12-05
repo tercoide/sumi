@@ -59,79 +59,78 @@ const MESH_VIEWPORTS: usize = 4;
 pub struct App {
     pub(crate) doc: Option<Doc>,
     /// Copies of the drawing while it has unsaved changes
-    autosave: crate::autosave::AutoSave,
+    pub(crate) autosave: crate::autosave::AutoSave,
     /// Copies left by a sumi-2d that closed without removing them: offered at the start
-    recovery: Vec<PathBuf>,
-    renderer: Option<Renderer>,
+    pub(crate) recovery: Vec<PathBuf>,
+    pub(crate) renderer: Option<Renderer>,
     /// What the GPU has: the drawing's revision, its sheet and the selection it was given
-    uploaded: Option<(u64, usize, Vec<s2d_core::Handle>)>,
+    pub(crate) uploaded: Option<(u64, usize, Vec<s2d_core::Handle>)>,
     /// A box to show instead of the extents when the drawing first appears
-    window: Option<(DVec2, DVec2)>,
+    pub(crate) window: Option<(DVec2, DVec2)>,
     /// The last message for the status bar
-    message: String,
+    pub(crate) message: String,
     /// Where the cursor is, in drawing units
-    cursor: String,
     /// The selection window being dragged: where it started, in pixels of the view
-    drag_from: Option<egui::Pos2>,
+    pub(crate) drag_from: Option<egui::Pos2>,
     /// The grip being moved: its entity, which grip, where it was
-    grip: Option<(s2d_core::Handle, usize, DVec2)>,
+    pub(crate) grip: Option<(s2d_core::Handle, usize, DVec2)>,
     /// The tool at work (Select when none)
-    job: Job,
+    pub(crate) job: Job,
     /// The last tool started, for an empty Enter
-    last_tool: Option<Tool>,
+    pub(crate) last_tool: Option<Tool>,
     /// What has been typed on the command line
-    command: String,
+    pub(crate) command: String,
     /// The mouse in drawing units (snapped) and the snap that caught it
-    mouse: Option<(DVec2, Option<SnapKind>)>,
+    pub(crate) mouse: Option<(DVec2, Option<SnapKind>)>,
     /// The object snaps that are on (`SnapKind` bits)
-    snap_modes: u32,
+    pub(crate) snap_modes: u32,
     /// The view's pixels per drawing unit, for the tools
-    zoom: f64,
+    pub(crate) zoom: f64,
     /// A new text being dragged from its point 1
-    text_from: Option<DVec2>,
+    pub(crate) text_from: Option<DVec2>,
     /// What was copied (Gambas' `CadClipboard`)
-    clipboard: Clipboard,
+    pub(crate) clipboard: Clipboard,
     /// The layer manager, while open
-    layers_dialog: Option<LayersDialog>,
+    pub(crate) layers_dialog: Option<LayersDialog>,
     /// The dimension styles dialog, while open
-    dimstyles_dialog: Option<DimStylesDialog>,
+    pub(crate) dimstyles_dialog: Option<DimStylesDialog>,
     /// The program's settings
-    config: Config,
+    pub(crate) config: Config,
     /// The settings dialog (the drawing's or the program's), while open
-    settings_dialog: Option<SettingsDialog>,
+    pub(crate) settings_dialog: Option<SettingsDialog>,
     /// What the left panel shows
-    side: Side,
+    pub(crate) side: Side,
     /// The block library tab (made when first shown)
-    library_tab: Option<LibraryTab>,
+    pub(crate) library_tab: Option<LibraryTab>,
     /// Asking where a block goes in the library
-    add_to_library: Option<AddToLibrary>,
+    pub(crate) add_to_library: Option<AddToLibrary>,
     /// The Blocks tab
-    blocks_tab: BlocksTab,
+    pub(crate) blocks_tab: BlocksTab,
     /// The properties panel: the entity type shown (empty: all), and the texts being edited by row key
-    prop_filter: String,
-    prop_texts: std::collections::BTreeMap<String, String>,
+    pub(crate) prop_filter: String,
+    pub(crate) prop_texts: std::collections::BTreeMap<String, String>,
     /// The attribute values asked while a block is inserted
-    attrib_dialog: Option<AttribDialog>,
+    pub(crate) attrib_dialog: Option<AttribDialog>,
     /// The block creator, while open
-    block_creator: Option<BlockCreator>,
+    pub(crate) block_creator: Option<BlockCreator>,
     /// The plot pens, while open
-    pens_dialog: Option<PensDialog>,
+    pub(crate) pens_dialog: Option<PensDialog>,
     /// A copy with a base point waiting for the window's context: cut, and the point
-    copy_request: Option<(bool, Option<DVec2>)>,
+    pub(crate) copy_request: Option<(bool, Option<DVec2>)>,
     /// The menu asked for a copy (false) or cut (true) with a base point
-    copy_base_start: Option<bool>,
+    pub(crate) copy_base_start: Option<bool>,
     /// The sheet dialog (new paper sheet, or a sheet's name and paper)
-    sheet_dialog: Option<SheetDialog>,
+    pub(crate) sheet_dialog: Option<SheetDialog>,
     /// The print dialog, while open
-    print_dialog: Option<PrintDialog>,
+    pub(crate) print_dialog: Option<PrintDialog>,
     /// Which dialog the points being picked (Tool::Pick) are for
-    pick_for: PickFor,
+    pub(crate) pick_for: PickFor,
     /// The size of the drawing's view, in points
-    view_size: DVec2,
+    pub(crate) view_size: DVec2,
     /// The error report, while open (after a panic, the whole window)
     pub(crate) report_win: Option<crate::errors::ReportWin>,
     /// A panic left a recovery copy: a clean exit mustn't remove it
-    crashed: bool,
+    pub(crate) crashed: bool,
     /// The About window (`fAbout`), while open
     pub(crate) about: Option<crate::infowin::About>,
     /// The log window (`fDebug`), while open
@@ -139,15 +138,25 @@ pub struct App {
     /// The entity shown by F5 (`FInspector`) and where the mouse was then
     pub(crate) inspector: Option<(s2d_core::Handle, egui::Pos2)>,
     /// The commands that start with what is typed (`FCompletion`)
-    completion: crate::completion::Completion,
+    pub(crate) completion: crate::completion::Completion,
     /// A DWG being converted to DXF in the background
-    converting: Option<Converting>,
+    pub(crate) converting: Option<Converting>,
+    /// Zoom window (the toolbar's button): the next drag is the box to show
+    pub(crate) zoom_window: bool,
+    /// The status bar's coordinates, as shown or typed
+    pub(crate) coord_x: String,
+    pub(crate) coord_y: String,
+    /// The cursor in drawing units (not snapped) and in points of the window, while over the drawing
+    pub(crate) cursor_at: Option<DVec2>,
+    pub(crate) cursor_px: Option<egui::Pos2>,
+    /// The format of new texts (`gcd.TextFont`, `TextBold`...): the text bar shows and sets it
+    pub(crate) text_format: crate::textedit::TextBar,
     /// The sheet to show once the drawing being converted is read (`--sheet`)
-    pending_sheet: Option<String>,
+    pub(crate) pending_sheet: Option<String>,
 }
 
 /// A DWG being converted: the DWG, when it started, and the DXF written (or why not) when done
-struct Converting {
+pub(crate) struct Converting {
     dwg: PathBuf,
     started: Instant,
     done: std::sync::mpsc::Receiver<Result<PathBuf, String>>,
@@ -158,10 +167,11 @@ fn is_dwg(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dwg"))
 }
 
-/// What the left panel shows.
+/// What the right panel shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-enum Side {
+pub(crate) enum Side {
     #[default]
+    Props,
     Layers,
     Blocks,
     Library,
@@ -169,7 +179,7 @@ enum Side {
 
 /// Who asked for the points being picked in the drawing.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-enum PickFor {
+pub(crate) enum PickFor {
     #[default]
     Nobody,
     /// The block creator's insertion point
@@ -280,13 +290,13 @@ impl App {
         }
     }
 
-    fn new_drawing(&mut self) {
+    pub(crate) fn new_drawing(&mut self) {
         self.doc = Some(Doc::new(Drawing::blank(), None));
         self.uploaded = None;
         self.message.clear();
     }
 
-    fn open_dialog(&mut self) {
+    pub(crate) fn open_dialog(&mut self) {
         // DWG when there is a converter (`file_open`'s filter)
         let mut kinds = vec!["dxf", "DXF", "gcd"];
         if self.converter().is_some() {
@@ -299,7 +309,7 @@ impl App {
 
     /// Saves where the drawing came from, as DXF, or as DWG (AutoCAD 2010) through the ODA File Converter
     /// (`file_save`); a .gcd, or a DWG without ODA, asks where (as DXF).
-    fn save(&mut self, ask: bool) {
+    pub(crate) fn save(&mut self, ask: bool) {
         let oda = self.converter().filter(|c| c.kind == s2d_dxf::dwg::Kind::Oda);
         let Some(doc) = self.doc.as_mut() else { return };
         let target = match (&doc.path, ask) {
@@ -356,52 +366,6 @@ impl App {
         }
     }
 }
-
-/// The toolbar's groups; "Dimension" and "Measure" are lists.
-const TOOL_GROUPS: &[(&str, &[Tool])] = &[
-    ("", &[Tool::Select]),
-    (
-        "Draw",
-        &[Tool::Line, Tool::Polyline, Tool::Circle, Tool::Arc, Tool::Arc3, Tool::Rectangle, Tool::Polygon, Tool::Ellipse, Tool::Point, Tool::Text, Tool::Hatch],
-    ),
-    (
-        "Modify",
-        &[
-            Tool::Erase,
-            Tool::Move,
-            Tool::Copy,
-            Tool::Rotate,
-            Tool::Scale,
-            Tool::Mirror,
-            Tool::Offset,
-            Tool::Trim,
-            Tool::Break,
-            Tool::Divide,
-            Tool::Fillet,
-            Tool::Chamfer,
-            Tool::Explode,
-            Tool::Array,
-            Tool::Stretch,
-        ],
-    ),
-    (
-        "Dimension",
-        &[
-            Tool::DimLinear,
-            Tool::DimHorizontal,
-            Tool::DimVertical,
-            Tool::DimAligned,
-            Tool::DimContinue,
-            Tool::DimBaseline,
-            Tool::DimAngular,
-            Tool::DimArc,
-            Tool::DimRadius,
-            Tool::DimDiameter,
-            Tool::DimOrdinate,
-        ],
-    ),
-    ("Measure", &[Tool::Ruler, Tool::Protractor, Tool::Area]),
-];
 
 impl App {
     /// The copies a sumi-2d that closed left (`OfferRecovery`): Open shows one, as a new drawing to save
@@ -534,53 +498,7 @@ impl App {
         self.shortcuts(&ctx);
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.title()));
         let mut zoom_extents = false;
-        egui::Panel::top("menu").show(ui, |ui| self.menu(ui, &mut zoom_extents));
-        egui::Panel::top("tools").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                // a button keeps no focus: else Enter (which tools take) would press it again
-                let mut chosen = None;
-                for (group, tools) in TOOL_GROUPS {
-                    ui.separator();
-                    if matches!(*group, "Dimension" | "Measure") {
-                        // a list: it shows the tool at work if it is one of them
-                        let at_work = tools.iter().find(|t| **t == self.job.tool);
-                        let label = at_work.map_or(tr(group), |t| tr(t.name()));
-                        let text = if at_work.is_some() { egui::RichText::new(label).strong() } else { egui::RichText::new(label) };
-                        egui::ComboBox::from_id_salt(*group).selected_text(text).width(120.0).show_ui(ui, |ui| {
-                            for t in *tools {
-                                if ui.selectable_label(self.job.tool == *t, tr(t.name())).clicked() {
-                                    chosen = Some(*t);
-                                }
-                            }
-                        });
-                    } else {
-                        ui.weak(tr(group));
-                        for t in *tools {
-                            let b = ui.selectable_label(self.job.tool == *t, tr(t.name()));
-                            if b.clicked() {
-                                b.surrender_focus();
-                                chosen = Some(*t);
-                            }
-                        }
-                    }
-                }
-                if let Some(t) = chosen {
-                    self.start_tool(t);
-                }
-                self.current_bar(ui);
-                self.text_bar(ui);
-                ui.separator();
-                ui.label(tr("Snap:"));
-                for k in SnapKind::ALL {
-                    let on = self.snap_modes & k.bit() != 0;
-                    let b = ui.selectable_label(on, tr(k.name())).on_hover_text(tr("F3 turns every snap off and on"));
-                    if b.clicked() {
-                        b.surrender_focus();
-                        self.snap_modes ^= k.bit();
-                    }
-                }
-            });
-        });
+        egui::Panel::top("tools").show(ui, |ui| self.top_bar(ui, &mut zoom_extents));
         self.hatch_dialog(&ctx);
         self.layers_dialog(&ctx);
         if let (Some(dlg), Some(doc)) = (self.dimstyles_dialog.as_mut(), self.doc.as_mut()) {
@@ -615,24 +533,16 @@ impl App {
                 None => {}
             }
         }
-        egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
-        egui::Panel::bottom("command").show(ui, |ui| self.command_line(ui));
+        egui::Panel::left("palette").resizable(false).exact_size(176.0).show(ui, |ui| self.palette(ui));
+        egui::Panel::right("right").resizable(true).default_size(280.0).min_size(240.0).max_size(560.0).show(ui, |ui| self.right_panel(ui));
+        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         egui::Panel::bottom("sheets").show(ui, |ui| self.sheet_tabs(ui));
-        egui::Panel::left("layers").resizable(true).default_size(260.0).min_size(200.0).max_size(400.0).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.side, Side::Layers, tr("Layers"));
-                ui.selectable_value(&mut self.side, Side::Blocks, tr("Blocks"));
-                ui.selectable_value(&mut self.side, Side::Library, tr("Library"));
-            });
-            ui.separator();
-            match self.side {
-                Side::Layers => self.layers(ui),
-                Side::Blocks => self.blocks(ui),
-                Side::Library => self.library(ui),
-            }
+        egui::Panel::top("drawing_tab").show(ui, |ui| self.drawing_tab(ui));
+        let view = egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            self.view(ui, frame, zoom_extents);
+            ui.max_rect()
         });
-        egui::Panel::right("properties").resizable(false).exact_size(280.0).show(ui, |ui| self.properties(ui));
-        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.view(ui, frame, zoom_extents));
+        self.cursor_boxes(&ctx, view.inner);
     }
 }
 
@@ -829,9 +739,8 @@ impl App {
     /// The colour, line type and line width of new entities (Gambas' colour, line type and width buttons, the
     /// `color_*`, `ltype_change_*` and `linewt_change_*` actions): a choice also changes the selected entities (one
     /// undo step) and clears the selection; a text being written takes the colour (`TopBarColor`).
-    fn current_bar(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn current_bar(&mut self, ui: &mut egui::Ui) {
         let Some(doc) = self.doc.as_mut() else { return };
-        ui.separator();
         let st = &doc.drawing.settings;
         let mut color = if (0..=256).contains(&st.current_color) { st.current_color } else { 256 };
         let mut line_type = if st.current_line_type.is_empty() { "BYLAYER".to_string() } else { st.current_line_type.to_uppercase() };
@@ -865,36 +774,67 @@ impl App {
         }
     }
 
-    fn text_bar(&mut self, ui: &mut egui::Ui) {
-        let Some(t) = self.job.text.as_mut() else { return };
-        let mut bar = t.bar.clone();
-        ui.separator();
-        let shown = if bar.font.is_empty() { "(style font)" } else { bar.font.as_str() };
-        egui::ComboBox::from_id_salt("text_font").selected_text(shown.to_string()).width(110.0).show_ui(ui, |ui| {
-            ui.selectable_value(&mut bar.font, String::new(), tr("(style font)"));
-            for name in s2d_core::lff::names() {
-                ui.selectable_value(&mut bar.font, name.to_string(), name);
-            }
-        });
-        ui.label(tr("Height"));
-        let r = ui.add(egui::DragValue::new(&mut bar.height).range(0.001..=1e6).speed(0.05));
+    /// The text format (`cmbTextFont`, `cmbTextHeight`, B / I / S / U), always on the toolbar as Gambas': while a
+    /// text is written it is that text's (the whole text takes it at once); else that of new texts, with the
+    /// drawing's text height. A text being written also leaves its format for the next.
+    pub(crate) fn text_bar(&mut self, ui: &mut egui::Ui) {
+        let drawing_height = self.doc.as_ref().map_or(2.5, |d| d.drawing.settings.text_height);
+        let mut bar = match &self.job.text {
+            Some(t) => t.bar.clone(),
+            None => crate::textedit::TextBar { height: drawing_height, ..self.text_format.clone() },
+        };
+        let before = bar.clone();
+        let shown = if bar.font.is_empty() { tr("(style font)") } else { bar.font.clone() };
+        egui::ComboBox::from_id_salt("text_font")
+            .selected_text(shown)
+            .width(88.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut bar.font, String::new(), tr("(style font)"));
+                for name in s2d_core::lff::names() {
+                    ui.selectable_value(&mut bar.font, name.to_string(), name);
+                }
+            })
+            .response
+            .on_hover_text(tr("Font for new texts"));
+        let r = ui.add(egui::DragValue::new(&mut bar.height).range(0.001..=1e6).speed(0.05)).on_hover_text(tr("Height for new texts"));
         if r.lost_focus() || r.drag_stopped() {
             r.surrender_focus();
         }
-        for (label, on) in [("B", &mut bar.bold), ("I", &mut bar.italic), ("U", &mut bar.underline), ("S", &mut bar.strike)] {
-            let b = ui.selectable_label(*on, label);
+        egui::ComboBox::from_id_salt("text_heights").selected_text("").width(14.0).show_ui(ui, |ui| {
+            for h in [0.1, 0.2, 0.25, 0.5, 1.0, 2.0, 2.5, 5.0, 10.0] {
+                ui.selectable_value(&mut bar.height, h, h.to_string());
+            }
+        });
+        let styles: [(&str, &str, egui::RichText, &mut bool); 4] = [
+            ("B", "Bold text", egui::RichText::new("B").strong(), &mut bar.bold),
+            ("I", "Italic text", egui::RichText::new("I").italics(), &mut bar.italic),
+            ("S", "Strike-through text", egui::RichText::new("S").strikethrough(), &mut bar.strike),
+            ("U", "Underlined text", egui::RichText::new("U").underline(), &mut bar.underline),
+        ];
+        for (_, tip, text, on) in styles {
+            let b = ui.add(egui::Button::new(text).selected(*on).frame_when_inactive(*on)).on_hover_text(tr(tip));
             if b.clicked() {
                 b.surrender_focus();
                 *on = !*on;
             }
         }
-        if bar != t.bar {
-            t.set_bar(bar);
+        if bar == before {
+            return;
+        }
+        self.text_format = crate::textedit::TextBar { height: 0.0, color: 256, ..bar.clone() };
+        match self.job.text.as_mut() {
+            Some(t) => t.set_bar(bar),
+            None => {
+                if let Some(d) = self.doc.as_mut().filter(|_| bar.height != drawing_height) {
+                    d.drawing.settings.text_height = bar.height;
+                    d.saved = false;
+                }
+            }
         }
     }
 
     /// Opens the dialog a command names (LAYER / LA, DIMSTYLE / D); false if it names none.
-    fn open_dialog_named(&mut self, command: &str) -> bool {
+    pub(crate) fn open_dialog_named(&mut self, command: &str) -> bool {
         let command = command.trim().to_uppercase();
         if matches!(command.as_str(), "SETTINGS" | "OPTIONS" | "OP") {
             let st = self.doc.as_ref().map(|d| d.drawing.settings.clone()).unwrap_or_default();
@@ -1076,7 +1016,7 @@ impl App {
     }
 
     /// The Blocks tab: a block chosen is placed with the mouse.
-    fn blocks(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn blocks(&mut self, ui: &mut egui::Ui) {
         let Some(doc) = self.doc.as_mut() else { return };
         match self.blocks_tab.show(ui, doc) {
             Some(TabAction::Insert(name)) => self.start_insert(&name),
@@ -1114,7 +1054,7 @@ impl App {
     }
 
     /// The block library: a file double clicked is placed (scale 1, no turn: Gambas' `InsertFile`).
-    fn library(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn library(&mut self, ui: &mut egui::Ui) {
         let Some(doc) = self.doc.as_mut() else { return };
         let tab = self.library_tab.get_or_insert_with(|| LibraryTab::new(libui::default_root()));
         match tab.show(ui, doc) {
@@ -1306,7 +1246,7 @@ impl App {
     }
 
     /// Starts a tool (Erase with a selection erases it at once).
-    fn start_tool(&mut self, tool: Tool) {
+    pub(crate) fn start_tool(&mut self, tool: Tool) {
         // INSERT: the Blocks tab, and the block chosen there follows the mouse
         if tool == Tool::Insert {
             self.side = Side::Blocks;
@@ -1320,6 +1260,12 @@ impl App {
             tools::prepare(tool, doc);
         }
         self.job = Job::start(tool, self.doc.as_ref());
+        // a new text takes the format of new texts (`gcd.TextFont`, `TextBold`...)
+        if let Some(t) = self.job.text.as_mut() {
+            let f = &self.text_format;
+            let bar = crate::textedit::TextBar { font: f.font.clone(), bold: f.bold, italic: f.italic, underline: f.underline, strike: f.strike, ..t.bar.clone() };
+            t.set_bar(bar);
+        }
         self.command.clear();
         if tool != Tool::Select {
             self.last_tool = Some(tool);
@@ -1415,25 +1361,13 @@ impl App {
         self.end_job_if_done();
     }
 
-    /// The prompt and what is being typed.
-    fn command_line(&mut self, ui: &mut egui::Ui) {
-        let typed = ui
-            .horizontal(|ui| {
-                let prompt = self.job.prompt(self.mouse.map(|m| m.0), self.zoom);
-                ui.label(egui::RichText::new(format!("{prompt}:")).strong());
-                ui.label(egui::RichText::new(format!("{}▏", self.command)).monospace())
-            })
-            .inner;
-        self.completion_list(ui.ctx(), typed.rect);
-    }
-
-    /// The commands that start with what is typed, over it (`FCompletion`): a click runs one.
-    fn completion_list(&mut self, ctx: &egui::Context, typed: egui::Rect) {
+    /// The commands that start with what is typed, under its box at the cursor (`FCompletion`): a click runs one.
+    pub(crate) fn completion_list(&mut self, ctx: &egui::Context, typed: egui::Rect) {
         if !self.completion.visible() {
             return;
         }
         let mut chosen = None;
-        egui::Area::new(egui::Id::unique("completion")).order(egui::Order::Foreground).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(typed.left_top()).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("completion")).order(egui::Order::Foreground).pivot(egui::Align2::LEFT_TOP).fixed_pos(typed.left_bottom() + egui::vec2(0.0, 2.0)).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(200.0);
                 let row = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0 * ui.spacing().button_padding.y + ui.spacing().item_spacing.y;
@@ -1460,140 +1394,19 @@ impl App {
         }
     }
 
-    fn menu(&mut self, ui: &mut egui::Ui, zoom_extents: &mut bool) {
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button(tr("File"), |ui| {
-                if ui.button(tr("New")).clicked() {
-                    self.new_drawing();
-                }
-                if ui.button(tr("Open…")).clicked() {
-                    self.open_dialog();
-                }
-                let has = self.doc.is_some();
-                if ui.add_enabled(has, egui::Button::new(tr("Save"))).clicked() {
-                    self.save(false);
-                }
-                if ui.add_enabled(has, egui::Button::new(tr("Save as…"))).clicked() {
-                    self.save(true);
-                }
-                ui.separator();
-                if ui.add_enabled(has, egui::Button::new(tr("Print…"))).clicked() {
-                    self.open_dialog_named("PRINT");
-                }
-                ui.separator();
-                if ui.button(tr("Quit")).clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-            ui.menu_button(tr("Edit"), |ui| {
-                let Some(doc) = self.doc.as_mut() else { return };
-                if ui.add_enabled(doc.can_undo(), egui::Button::new(tr("Undo"))).clicked() {
-                    doc.undo();
-                }
-                if ui.add_enabled(doc.can_redo(), egui::Button::new(tr("Redo"))).clicked() {
-                    doc.redo();
-                }
-                ui.separator();
-                let any = !doc.selection.is_empty();
-                if ui.add_enabled(any, egui::Button::new(tr("Cut"))).clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestCut);
-                }
-                if ui.add_enabled(any, egui::Button::new(tr("Copy"))).clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestCopy);
-                }
-                if ui.add_enabled(any, egui::Button::new(tr("Cut with base point"))).clicked() {
-                    self.copy_base_start = Some(true);
-                }
-                if ui.add_enabled(any, egui::Button::new(tr("Copy with base point"))).clicked() {
-                    self.copy_base_start = Some(false);
-                }
-                if ui.add_enabled(any, egui::Button::new(tr("Copy as table"))).on_hover_text(tr("The selection's data, one row each, to paste in a spreadsheet")).clicked() {
-                    let rows = crate::clipboard::entities_table(&doc.drawing, &doc.selected());
-                    ui.ctx().copy_text(rows);
-                    self.message = format!("Copied {} rows", doc.selection.len());
-                }
-                if ui.button(tr("Paste")).clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-                }
-                if ui.add_enabled(!doc.selection.is_empty(), egui::Button::new(tr("Delete"))).clicked() {
-                    doc.delete_selection();
-                }
-                if ui.button(tr("Select all")).clicked() {
-                    doc.select_all();
-                }
-            });
-            ui.menu_button(tr("Format"), |ui| {
-                if ui.add_enabled(self.doc.is_some(), egui::Button::new(tr("Layers…"))).clicked() {
-                    self.open_dialog_named("LAYER");
-                }
-                if ui.add_enabled(self.doc.is_some(), egui::Button::new(tr("Dimension styles…"))).clicked() {
-                    self.open_dialog_named("DIMSTYLE");
-                }
-                ui.separator();
-                if ui.add_enabled(self.doc.is_some(), egui::Button::new(tr("Drawing settings…"))).clicked() {
-                    self.open_dialog_named("DRAWINGSETTINGS");
-                }
-                if ui.add_enabled(self.doc.is_some(), egui::Button::new(tr("Sheets…"))).clicked() {
-                    self.open_dialog_named("SHEET");
-                }
-                if ui.add_enabled(self.doc.is_some(), egui::Button::new(tr("Plot pens…"))).clicked() {
-                    self.open_dialog_named("PLOTPENS");
-                }
-                if ui.button(tr("Settings…")).clicked() {
-                    self.open_dialog_named("SETTINGS");
-                }
-            });
-            ui.menu_button(tr("View"), |ui| {
-                if ui.button(tr("Extents")).clicked() {
-                    *zoom_extents = true;
-                }
-                if let Some(doc) = self.doc.as_mut() {
-                    // $LWDISPLAY: a drawing setting, saved with it
-                    if ui.checkbox(&mut doc.drawing.settings.show_line_widths, tr("Line widths")).changed() {
-                        doc.saved = false;
-                    }
-                }
-                ui.separator();
-                ui.checkbox(&mut self.log_window, tr("Debugging window"));
-            });
-            ui.menu_button(tr("Help"), |ui| {
-                if ui.button(tr("Report a problem")).clicked() {
-                    self.manual_report();
-                }
-                if ui.button(tr("About this program")).clicked() {
-                    self.about = Some(crate::infowin::About::default());
-                }
-            });
-        });
-    }
-
-    fn status(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            if let Some(doc) = &self.doc {
-                let entities: usize = doc.drawing.blocks.values().map(|b| b.entities.len()).sum();
-                ui.label(tf("{0} entities, read in {1} s", &[&entities, &format!("{:.2}", doc.load_seconds)]));
-                ui.separator();
-                if !doc.selection.is_empty() {
-                    ui.label(tf("{0} selected", &[&doc.selection.len()]));
-                    ui.separator();
-                }
-            }
-            ui.label(&self.cursor);
-            if !self.message.is_empty() {
-                ui.separator();
-                ui.label(&self.message);
-            }
-        });
-    }
-
     fn sheet_tabs(&mut self, ui: &mut egui::Ui) {
+        let mut new_sheet = false;
+        let mut open_sheets = false;
         let Some(doc) = self.doc.as_mut() else { return };
         ui.horizontal(|ui| {
             let mut order: Vec<usize> = (0..doc.drawing.sheets.len()).collect();
             order.sort_by_key(|&i| (!doc.drawing.sheets[i].is_model, doc.drawing.sheets[i].tab_order));
             for i in order {
                 let name = doc.drawing.sheets[i].name.clone();
-                let tab = ui.selectable_label(doc.sheet == i, name);
+                // the sheet shown orange, as the desktop's tabs
+                let on = doc.sheet == i;
+                let text = if on { egui::RichText::new(name).color(egui::Color32::WHITE) } else { egui::RichText::new(name) };
+                let tab = ui.add(egui::Button::new(text).fill(if on { crate::theme::ACCENT } else { egui::Color32::TRANSPARENT }).corner_radius(2.0));
                 if tab.clicked() && doc.sheet != i {
                     doc.sheet = i;
                     doc.selection.clear();
@@ -1604,19 +1417,26 @@ impl App {
                         if ui.button(tr("Sheet…")).clicked() {
                             self.sheet_dialog = Some(SheetDialog::new(&doc.drawing, i));
                         }
+                        if ui.button(tr("Sheets…")).clicked() {
+                            open_sheets = true;
+                        }
                     });
                 }
             }
             if ui.small_button("+").on_hover_text(tr("New paper sheet")).clicked() {
-                let mut dlg = SheetDialog::new(&doc.drawing, 0);
-                dlg.choose(&doc.drawing, None);
-                self.sheet_dialog = Some(dlg);
+                new_sheet = true;
             }
         });
+        if new_sheet {
+            self.new_sheet();
+        }
+        if open_sheets {
+            self.open_dialog_named("SHEET");
+        }
     }
 
     /// The layers: on / off, frozen, locked; the current one in bold.
-    fn layers(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn layers(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.heading(tr("Layers"));
             if self.doc.is_some() && ui.small_button(tr("Manage…")).clicked() {
@@ -1664,7 +1484,7 @@ impl App {
     }
 
     /// The selected entity's data; its layer and colour can be changed (one undo step each).
-    fn properties(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn properties(&mut self, ui: &mut egui::Ui) {
         ui.heading(tr("Properties"));
         let Some(doc) = self.doc.as_mut() else { return };
         let block = doc.sheet_block();
@@ -1870,9 +1690,10 @@ impl App {
                 let after = view.to_world(pixel, size);
                 view.center += before - after;
             }
-            let w = view.to_world(pixel, size);
-            let n = self.config.digits_coord as usize;
-            self.cursor = format!("{:.n$}, {:.n$}", w.x, w.y);
+            self.cursor_at = Some(view.to_world(pixel, size));
+            self.cursor_px = Some(pos);
+        } else {
+            self.cursor_px = None;
         }
         doc.views.insert(sheet, view);
 
@@ -1928,15 +1749,34 @@ impl App {
                 }
             }
         }
+        // zoom window (the toolbar's button): a drag of the left button is the box to show (`cadZoomW`)
+        if self.zoom_window {
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                self.drag_from = response.interact_pointer_pos();
+            }
+            if response.drag_stopped_by(egui::PointerButton::Primary) {
+                if let (Some(a), Some(b), Some(doc)) = (self.drag_from.take(), response.interact_pointer_pos(), self.doc.as_mut()) {
+                    let (pa, pb) = (view.to_world(pixel_of(a), size), view.to_world(pixel_of(b), size));
+                    if a.distance(b) > 4.0 {
+                        doc.views.insert(sheet, View::fit(pa.min(pb), pa.max(pb), size));
+                    }
+                    self.zoom_window = false;
+                }
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.zoom_window = false;
+                self.drag_from = None;
+            }
+        }
         let Some(doc) = self.doc.as_mut() else { return };
         // selection: a click picks, a drag of the left button is a window; a tool's selection step adds
         let shift = ui.input(|i| i.modifiers.shift) || self.job.adds_to_selection();
-        let selecting = self.job.selecting() && !grip_clicked && !tool_clicked && self.grip.is_none();
+        let selecting = self.job.selecting() && !grip_clicked && !tool_clicked && self.grip.is_none() && !self.zoom_window;
         let mut picked: Option<(DVec2, DVec2)> = None;
         if selecting && response.drag_started_by(egui::PointerButton::Primary) {
             self.drag_from = response.interact_pointer_pos();
         }
-        if response.drag_stopped_by(egui::PointerButton::Primary) {
+        if selecting && response.drag_stopped_by(egui::PointerButton::Primary) {
             if let (Some(a), Some(b)) = (self.drag_from.take(), response.interact_pointer_pos()) {
                 let (pa, pb) = (view.to_world(pixel_of(a), size), view.to_world(pixel_of(b), size));
                 let crossing = b.x < a.x || self.job.crossing_only();
@@ -2253,7 +2093,7 @@ impl App {
         // the selection window being dragged: solid inside, dashed crossing (as Gambas)
         if let (Some(a), Some(b)) = (self.drag_from, response.interact_pointer_pos()) {
             let r = egui::Rect::from_two_pos(a, b);
-            let crossing = b.x < a.x;
+            let crossing = b.x < a.x && !self.zoom_window;
             let color = if crossing { egui::Color32::from_rgb(80, 200, 80) } else { egui::Color32::from_rgb(80, 140, 255) };
             ui.painter().rect_filled(r, 0.0, color.gamma_multiply(0.15));
             ui.painter().rect_stroke(r, 0.0, egui::Stroke::new(1.0, color), egui::StrokeKind::Inside);
@@ -2389,13 +2229,6 @@ mod tests {
         assert!(!app.open_dialog_named("NOTHING"));
     }
 
-    #[test]
-    fn every_tool_is_in_the_toolbar() {
-        for t in Tool::ALL {
-            let n = TOOL_GROUPS.iter().flat_map(|(_, tools)| tools.iter()).filter(|x| **x == t).count();
-            assert_eq!(n, 1, "{t:?}");
-        }
-    }
 }
 
 /// A bar of a round length (a power of ten, at most a tenth of the view's width) at the view's lower right

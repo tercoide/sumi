@@ -14,7 +14,9 @@ mod blockui;
 mod clipboard;
 mod completion;
 mod dialogs;
+mod help;
 mod i18n;
+mod icons;
 mod dimstyles;
 mod dimtool;
 mod doc;
@@ -26,7 +28,9 @@ mod pick;
 mod printing;
 mod printstyles;
 mod textedit;
+mod theme;
 mod settings;
+mod shell;
 mod sheetui;
 mod tools;
 
@@ -50,7 +54,9 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "sumi-2d",
         options,
-        Box::new(move |_cc| {
+        Box::new(move |cc| {
+            egui_extras::install_image_loaders(&cc.egui_ctx);
+            theme::apply(&cc.egui_ctx);
             let mut app = app::App::new();
             if let Some(f) = file {
                 app.open(&f);

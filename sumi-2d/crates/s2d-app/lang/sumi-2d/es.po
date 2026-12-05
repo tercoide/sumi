@@ -662,3 +662,34 @@ msgstr "No se puede abrir el archivo: error en la conversión ({0})"
 
 msgid "Saving as DWG needs the ODA File Converter"
 msgstr "Guardar como DWG necesita ODA File Converter"
+
+# The window as GambasCAD's (2026-12-05)
+msgid "Caddy"
+msgstr "Caddy"
+
+msgid "Copy with a base point: select, then click the base point (Enter: none); pasting puts it on the cursor, here or in sumi-designer. Ctrl+C copies without asking"
+msgstr "Copiar con punto base: seleccione y luego haga clic en el punto base (Enter: ninguno); al pegar queda en el cursor, aquí o en sumi-designer. Ctrl+C copia sin preguntar"
+
+msgid "Cut with a base point: select, then click the base point (Enter: none). Ctrl+X cuts without asking"
+msgstr "Cortar con punto base: seleccione y luego haga clic en el punto base (Enter: ninguno). Ctrl+X corta sin preguntar"
+
+msgid "M-Text"
+msgstr "M-Texto"
+
+msgid "Nothing to undo"
+msgstr "Nada para deshacer"
+
+msgid "Nothing to redo"
+msgstr "Nada para rehacer"
+
+msgid "Undone"
+msgstr "Deshecho"
+
+msgid "Redone"
+msgstr "Rehecho"
+
+msgid "The assistant: not in sumi-2d yet"
+msgstr "El asistente: todavía no está en sumi-2d"
+
+msgid "not in sumi-2d yet"
+msgstr "todavía no está en sumi-2d"
