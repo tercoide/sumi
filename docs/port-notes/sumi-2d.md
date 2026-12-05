@@ -457,7 +457,7 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
   coordinates with 2 decimals); before, sumi-2d had its own fixed 12, 5, 6 and 4 decimals.
   **Not yet:** the plot pens button (with printing), and Gambas' program settings for what sumi-2d lacks
   (background and grip line colours, icons, default line width, arc density, regeneration, on-screen
-  font, the assistant, DWG converter, autosave).
+  font, the assistant).
   While a dialog is open the drawing takes no keys (Gambas' dialogs are modal; here the drawing still takes
   the mouse).
   Unit tests (config.json read and written, every row reads and writes its setting, defaults); driven in Xvfb.
@@ -672,8 +672,7 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
   - **Debugging window** (`fDebug`): View › Debugging window, the log's last 300 lines white on black, following
     the end. Gambas' F3 opened it with internal state; F3 is the snaps' switch here (AutoCAD).
   - **About** (`fAbout`): Help › About this program: name, version, authors and thanks as Gambas, its logo
-    (`res/logo.png`, Gambas' 256 px one), the forum and GambasCAD's page. The DWG libraries' lines are left out
-    until sumi-2d reads DWG.
+    (`res/logo.png`, Gambas' 256 px one), the forum, GambasCAD's page and the DWG converters' pages.
   - **Not ported:** `fSplash` (sumi-2d's window is up at once: nothing to wait for); `fAI`, the assistant's
     window, comes with the assistant (`Cmd`, `AIClient`, `AssistantBridge`, `AssistantTools`, ~3.3k lines);
     `FColors16`, `fFloatInput`, `fLayersOnScreen` and `fPoiOptions` are in Gambas' source but nothing opens them.
@@ -681,3 +680,23 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
   the inspector's rows, the report's text and title, the log level in config.json); checked in the app under
   Xvfb (completion with arrows / Esc / Enter, F5 on a line, the debugging window, About, Report a problem, the
   crash with its copy offered at the next start).
+- **2026-12-05, DWG** (`gcd.ODA_DWGtoDXF`, `ODA_DXFtoDWG`, `LibreDWGtoDXF`, `OdaCommand`, `main.module`'s
+  converter choice, `file_open` / `file_save`; `s2d-dxf/src/dwg.rs`). A DWG is opened by converting it to DXF
+  with the ODA File Converter or LibreDWG's `dwgread`, then read as any DXF; the drawing keeps the DWG's path.
+  Save on a DWG (and Save as… with the DWG filter) writes a DXF and converts it to AutoCAD 2010 with ODA, as
+  Gambas (LibreDWG doesn't write DWG there either). Settings › Files › DWG converter (`FileConversion`, ODA or
+  LibreDWG by name): the one chosen if installed, else the other. ODA is found in PATH, in Windows' `Program
+  Files\ODA\…` (the newest) or macOS' Applications; `dwgread` in PATH. Gambas' folders `dwgin`, `dxfin`,
+  `dwgout`, `dxfout` in the configuration folder, each conversion in a subfolder of its own (ODA converts whole
+  folders); a DWG not changed since its last conversion (path, size, time in `dxfin/<name>.dxf.src`) is read from
+  that DXF at once. ODA opens its window even from the command line: on Linux it runs on a private Xvfb
+  (`-displayfd`; it only has Qt's xcb plugin, so offscreen doesn't work), as Gambas. The open dialog offers
+  DWG only with a converter; the conversion runs in the background with "Converting…" on the status line.
+  **Changed:** Gambas' open uses ODA whenever installed, whatever `FileConversion` says; here the setting is
+  followed. Gambas checks LibreDWG by `/usr/local/lib/libredwg.so`; here by `dwgread` (what it runs), and
+  LibreDWG's conversions are cached too. `OdaCommandLine` (no row in Gambas' settings) isn't read. Not done:
+  Gambas' `.bak` of the file replaced (sumi-2d's save of DXF doesn't make one either).
+  Unit tests (the converter chosen, the cache with a pretend `dwgread`, and with ODA installed a drawing saved as
+  DWG — AC1024 — and read back); in the app under Xvfb: the 189 KB sample (1846 entities, 1.5 s with the
+  conversion), `grande.dwg` (29369 entities: 4 s, 0.26 s from the cache), Ctrl+S on its copy written as DWG by
+  ODA and opened again with the same 29369 entities.

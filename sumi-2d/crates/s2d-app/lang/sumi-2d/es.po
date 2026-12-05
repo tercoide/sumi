@@ -650,3 +650,15 @@ msgstr "El port de GambasCAD"
 
 msgid "How much sumi-2d writes to its log (the logs folder of its configuration folder). Warnings and errors are always written."
 msgstr "Cuánto escribe sumi-2d en su registro (la carpeta logs de su carpeta de configuración). Las advertencias y los errores se escriben siempre."
+
+msgid "DWG files need the ODA File Converter or LibreDWG (dwgread) installed"
+msgstr "Los archivos DWG necesitan instalado ODA File Converter o LibreDWG (dwgread)"
+
+msgid "Converting {0}…"
+msgstr "Convirtiendo {0}…"
+
+msgid "Can't open file: Error On conversion ({0})"
+msgstr "No se puede abrir el archivo: error en la conversión ({0})"
+
+msgid "Saving as DWG needs the ODA File Converter"
+msgstr "Guardar como DWG necesita ODA File Converter"

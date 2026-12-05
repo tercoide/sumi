@@ -4,7 +4,7 @@
 //! Apply, OK.
 //!
 //! The program's settings here are those sumi-2d uses so far; Gambas' others (icons, the
-//! assistant, DWG...) come with their features.
+//! assistant...) come with their features.
 
 use std::path::PathBuf;
 
@@ -37,6 +37,8 @@ pub struct Config {
     pub autosave_minutes: i32,
     /// From which level the log is written: 0 debug, 1 info, 2 warning, 3 error (`LogLevel`, saved by its name)
     pub log_level: i32,
+    /// The DWG converter chosen: 0 ODA, 1 LibreDWG (`FileConversion`, saved by name)
+    pub converter: i32,
 }
 
 /// The log levels' names, as `config.json` keeps them
@@ -44,7 +46,7 @@ pub const LOG_LEVELS: [&str; 4] = ["debug", "info", "warning", "error"];
 
 impl Default for Config {
     fn default() -> Self {
-        Config { pick_pixels: 8, snap_pixels: 32, grip_pixels: 8, digits_coord: 2, digits_inquiries: 2, lw_display_scale: 4.0, background: [0, 0, 0], show_scale_bar: true, autosave_minutes: 15, log_level: 1 }
+        Config { pick_pixels: 8, snap_pixels: 32, grip_pixels: 8, digits_coord: 2, digits_inquiries: 2, lw_display_scale: 4.0, background: [0, 0, 0], show_scale_bar: true, autosave_minutes: 15, log_level: 1, converter: 0 }
     }
 }
 
@@ -79,6 +81,7 @@ impl Config {
         }
         c.autosave_minutes = int("AutoSaveMinutes", c.autosave_minutes).clamp(0, 1440);
         c.show_scale_bar = v.get("ShowScaleBar").and_then(Value::as_bool).unwrap_or(c.show_scale_bar);
+        c.converter = i32::from(v.get("FileConversion").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case("LibreDWG")));
         if let Some(l) = v.get("LogLevel").and_then(Value::as_str) {
             // as AppLog.SetLevel: an unknown name is info
             c.log_level = LOG_LEVELS.iter().position(|n| *n == l.trim().to_lowercase()).unwrap_or(1) as i32;
@@ -106,7 +109,13 @@ impl Config {
             "ModelBackgroundColor": (self.background[0] as i64) << 16 | (self.background[1] as i64) << 8 | self.background[2] as i64,
             "ShowScaleBar": self.show_scale_bar, "AutoSaveMinutes": self.autosave_minutes,
             "LogLevel": self.log_name(),
+            "FileConversion": self.converter_name(),
         })
+    }
+
+    /// The DWG converter's name (`FileConversion`)
+    pub fn converter_name(&self) -> &'static str {
+        if self.converter == 1 { "LibreDWG" } else { "ODA" }
     }
 
     /// The log level's name (`LogLevel`)
@@ -184,6 +193,13 @@ const PROGRAM_ROWS: &[Row] = &[
         Kind::List(&[("debug", 0), ("info", 1), ("warning", 2), ("error", 3)]),
         "How much sumi-2d writes to its log (the logs folder of its configuration folder). Warnings and errors are always written.",
         "LogLevel",
+    ),
+    row(
+        "Files",
+        "DWG converter",
+        Kind::List(&[("ODA", 0), ("LibreDWG", 1)]),
+        "External program used to open and save DWG files.",
+        "FileConversion",
     ),
     row("Files", "Autosave every (minutes)", Kind::Int(0, 1440), "A copy of a drawing with unsaved changes, offered at the next start if sumi-2d closes without saving it. 0: never.", "AutoSaveMinutes"),
     row("Snap and selection", "Snap distance (pixels)", Kind::Int(2, 100), "How close the cursor must be to snap to a point.", "SnapDistancePix"),
@@ -427,6 +443,7 @@ fn value(d: &Settings, c: &Config, key: &str) -> Val {
         "ShowScaleBar" => Val::B(c.show_scale_bar),
         "AutoSaveMinutes" => Val::I(c.autosave_minutes),
         "LogLevel" => Val::I(c.log_level),
+        "FileConversion" => Val::I(c.converter),
         "DigitsCoord" => Val::I(c.digits_coord),
         "DigitsInquiries" => Val::I(c.digits_inquiries),
         _ => Val::I(0),
@@ -456,6 +473,7 @@ fn set_value(d: &mut Settings, c: &mut Config, key: &str, v: Val) {
         ("ShowScaleBar", Val::B(x)) => c.show_scale_bar = x,
         ("AutoSaveMinutes", Val::I(x)) => c.autosave_minutes = x,
         ("LogLevel", Val::I(x)) => c.log_level = x,
+        ("FileConversion", Val::I(x)) => c.converter = x,
         ("DigitsCoord", Val::I(x)) => c.digits_coord = x,
         ("DigitsInquiries", Val::I(x)) => c.digits_inquiries = x,
         _ => {}
@@ -483,6 +501,10 @@ mod tests {
         let c = Config::from_json(&json!({"LogLevel": "Warning"}));
         assert_eq!((c.log_level, c.to_json()["LogLevel"].clone()), (2, json!("warning")));
         assert_eq!(Config::from_json(&json!({"LogLevel": "x"})).log_level, 1);
+        // the DWG converter by name; Gambas writes "" when none is installed
+        let c = Config::from_json(&json!({"FileConversion": "LibreDWG"}));
+        assert_eq!((c.converter, c.to_json()["FileConversion"].clone()), (1, json!("LibreDWG")));
+        assert_eq!(Config::from_json(&json!({"FileConversion": ""})).converter_name(), "ODA");
     }
 
     #[test]

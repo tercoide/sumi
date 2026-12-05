@@ -1,7 +1,7 @@
 //! Small windows: About (`fAbout`), the debugging window (`fDebug`) and the entity inspector (`FInspector`).
 //!
-//! - About: the program, its authors and thanks as GambasCAD's, with its logo. GambasCAD's lines about DWG
-//!   libraries are left out while sumi-2d reads no DWG.
+//! - About: the program, its authors and thanks as GambasCAD's, with its logo, and the DWG
+//!   converters (LibreDWG, ODA) too.
 //! - The debugging window: the log's recent lines (`AppLog` writes each one to it), white on black, following
 //!   the end. View › Debugging window turns it on and off.
 //! - The inspector: F5 shows the first selected entity next to the mouse: its handle and type, layer, and for a
@@ -84,6 +84,9 @@ impl App {
             ui.hyperlink("https://gambas-es.org/");
             ui.label(tr("Please check for updates, report issues and request new features at:"));
             ui.hyperlink("https://github.com/tercoide/GambasCAD");
+            ui.label(tr("In order to read DWG files you need one of these libraries installed:"));
+            ui.hyperlink("https://github.com/LibreDWG/libredwg");
+            ui.hyperlink("https://www.opendesign.com/guestfiles/oda_file_converter");
             ui.add_space(4.0);
             ui.vertical_centered(|ui| {
                 if ui.button(tr("Close")).clicked() {

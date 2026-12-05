@@ -3,6 +3,7 @@
 //! GambasCAD's `.gcd` is its own JSON (`"format": "GambasCAD"`), not the old sumi-designer `.gcd`
 //! that `sumi-file` reads: the `format` key tells them apart.
 
+pub mod dwg;
 mod entities;
 pub mod gcd;
 pub mod gcd_write;

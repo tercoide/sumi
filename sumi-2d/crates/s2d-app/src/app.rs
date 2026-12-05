@@ -140,6 +140,22 @@ pub struct App {
     pub(crate) inspector: Option<(s2d_core::Handle, egui::Pos2)>,
     /// The commands that start with what is typed (`FCompletion`)
     completion: crate::completion::Completion,
+    /// A DWG being converted to DXF in the background
+    converting: Option<Converting>,
+    /// The sheet to show once the drawing being converted is read (`--sheet`)
+    pending_sheet: Option<String>,
+}
+
+/// A DWG being converted: the DWG, when it started, and the DXF written (or why not) when done
+struct Converting {
+    dwg: PathBuf,
+    started: Instant,
+    done: std::sync::mpsc::Receiver<Result<PathBuf, String>>,
+}
+
+/// Whether a file is a DWG
+fn is_dwg(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dwg"))
 }
 
 /// What the left panel shows.
@@ -173,11 +189,61 @@ impl App {
         App { snap_modes: snap::DEFAULT_MODES, config, autosave, recovery, ..Default::default() }
     }
 
-    /// Reads a DXF or GambasCAD .gcd and shows it.
+    /// The DWG converter installed, the one chosen in the settings first (`main.module`)
+    fn converter(&self) -> Option<s2d_dxf::dwg::Converter> {
+        s2d_dxf::dwg::find(self.config.converter_name(), None)
+    }
+
+    /// Reads a DXF, GambasCAD .gcd or DWG and shows it. A DWG is converted to DXF in the background (ODA File
+    /// Converter or LibreDWG); the drawing appears when it is read.
     pub fn open(&mut self, path: &Path) {
-        let start = Instant::now();
-        let gcd = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gcd"));
-        let loaded = if gcd { s2d_dxf::read_gcd(path) } else { s2d_dxf::read_dxf(path) };
+        if !is_dwg(path) {
+            self.read(path, path, Instant::now());
+            return;
+        }
+        let Some(c) = self.converter() else {
+            self.message = tr("DWG files need the ODA File Converter or LibreDWG (dwgread) installed");
+            sumi_report::log::warning(&format!("No DWG converter to open {}", path.display()), "App::open");
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (dwg, work) = (path.to_path_buf(), crate::settings::config_dir().unwrap_or_else(std::env::temp_dir));
+        sumi_report::log::info(&format!("Converting {} with {}", path.display(), c.kind.name()), "App::open");
+        std::thread::spawn(move || {
+            let _ = tx.send(s2d_dxf::dwg::dwg_to_dxf(&c, &dwg, &work));
+        });
+        self.message = tf("Converting {0}…", &[&path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned())]);
+        self.converting = Some(Converting { dwg: path.to_path_buf(), started: Instant::now(), done: rx });
+    }
+
+    /// The DWG being converted, when its DXF is ready: read it as the DWG (`Can't open file: Error On conversion`).
+    fn conversion_done(&mut self, ctx: &egui::Context) {
+        let Some(c) = &self.converting else { return };
+        match c.done.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.converting = None,
+            Ok(result) => {
+                let c = self.converting.take().unwrap();
+                match result {
+                    Ok(dxf) => {
+                        self.read(&dxf, &c.dwg, c.started);
+                        if let Some(name) = self.pending_sheet.take() {
+                            self.show_sheet(&name);
+                        }
+                    }
+                    Err(e) => {
+                        sumi_report::log::error(&format!("Could not convert {}: {e}", c.dwg.display()), "App::conversion_done");
+                        self.message = tf("Can't open file: Error On conversion ({0})", &[&e]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reads `file` (DXF or .gcd) as the drawing at `path` (a DWG read from its DXF keeps the DWG's path).
+    fn read(&mut self, file: &Path, path: &Path, start: Instant) {
+        let gcd = file.extension().is_some_and(|e| e.eq_ignore_ascii_case("gcd"));
+        let loaded = if gcd { s2d_dxf::read_gcd(file) } else { s2d_dxf::read_dxf(file) };
         match loaded {
             Ok(l) => {
                 let mut doc = Doc::new(l.drawing, Some(path.to_path_buf()));
@@ -204,6 +270,9 @@ impl App {
 
     /// Shows the sheet of that name.
     pub fn show_sheet(&mut self, name: &str) {
+        if self.converting.is_some() {
+            self.pending_sheet = Some(name.to_string());
+        }
         if let Some(doc) = self.doc.as_mut() {
             if let Some(i) = doc.drawing.sheets.iter().position(|s| s.name == name) {
                 doc.sheet = i;
@@ -218,26 +287,52 @@ impl App {
     }
 
     fn open_dialog(&mut self) {
-        if let Some(f) = rfd::FileDialog::new().add_filter("Drawings", &["dxf", "DXF", "gcd"]).pick_file() {
+        // DWG when there is a converter (`file_open`'s filter)
+        let mut kinds = vec!["dxf", "DXF", "gcd"];
+        if self.converter().is_some() {
+            kinds.extend(["dwg", "DWG"]);
+        }
+        if let Some(f) = rfd::FileDialog::new().add_filter(tr("Drawings"), &kinds).pick_file() {
             self.open(&f);
         }
     }
 
-    /// Saves as DXF where the drawing came from (a .gcd is saved next to it as .dxf), or asks where.
+    /// Saves where the drawing came from, as DXF, or as DWG (AutoCAD 2010) through the ODA File Converter
+    /// (`file_save`); a .gcd, or a DWG without ODA, asks where (as DXF).
     fn save(&mut self, ask: bool) {
+        let oda = self.converter().filter(|c| c.kind == s2d_dxf::dwg::Kind::Oda);
         let Some(doc) = self.doc.as_mut() else { return };
         let target = match (&doc.path, ask) {
             (Some(p), false) if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dxf")) => Some(p.clone()),
+            (Some(p), false) if is_dwg(p) && oda.is_some() => Some(p.clone()),
             _ => {
-                let mut d = rfd::FileDialog::new().add_filter("DXF", &["dxf"]);
-                if let Some(p) = &doc.path {
-                    d = d.set_file_name(p.with_extension("dxf").file_name().map_or("drawing.dxf".into(), |n| n.to_string_lossy().into_owned()));
+                let mut d = rfd::FileDialog::new().add_filter(tr("DXF drawings (2010)"), &["dxf"]);
+                if oda.is_some() {
+                    d = d.add_filter(tr("DWG drawings (2010)"), &["dwg"]);
                 }
-                d.save_file()
+                if let Some(p) = &doc.path {
+                    let keep = is_dwg(p) && oda.is_some();
+                    let name = if keep { p.clone() } else { p.with_extension("dxf") };
+                    d = d.set_file_name(name.file_name().map_or("drawing.dxf".into(), |n| n.to_string_lossy().into_owned()));
+                }
+                // no extension: DXF
+                d.save_file().map(|p| if p.extension().is_none() { p.with_extension("dxf") } else { p })
             }
         };
         let Some(path) = target else { return };
-        match s2d_dxf::write_dxf(&path, &doc.drawing) {
+        let written = match (&oda, is_dwg(&path)) {
+            (Some(c), true) => {
+                // the DXF first, then converted
+                let work = crate::settings::config_dir().unwrap_or_else(std::env::temp_dir);
+                let dxf = std::env::temp_dir().join(format!("sumi-2d-{}.dxf", std::process::id()));
+                let r = s2d_dxf::write_dxf(&dxf, &doc.drawing).map_err(|e| e.to_string()).and_then(|()| s2d_dxf::dwg::dxf_to_dwg(c, &dxf, &path, &work));
+                let _ = std::fs::remove_file(&dxf);
+                r
+            }
+            (None, true) => Err(tr("Saving as DWG needs the ODA File Converter")),
+            _ => s2d_dxf::write_dxf(&path, &doc.drawing).map_err(|e| e.to_string()),
+        };
+        match written {
             Ok(()) => {
                 doc.path = Some(path.clone());
                 doc.saved = true;
@@ -428,6 +523,7 @@ impl App {
     fn frame(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         crate::errors::crash_test(self.doc.as_mut());
+        self.conversion_done(&ctx);
         self.recovery_question(&ctx);
         let idle = self.job.tool == Tool::Select && self.job.points.is_empty();
         let drawing = self.doc.as_ref().map(|d| (&d.drawing, d.path.as_deref(), d.saved));
@@ -1377,7 +1473,7 @@ impl App {
                 if ui.add_enabled(has, egui::Button::new(tr("Save"))).clicked() {
                     self.save(false);
                 }
-                if ui.add_enabled(has, egui::Button::new(tr("Save as DXF…"))).clicked() {
+                if ui.add_enabled(has, egui::Button::new(tr("Save as…"))).clicked() {
                     self.save(true);
                 }
                 ui.separator();
