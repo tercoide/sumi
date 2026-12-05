@@ -1,0 +1,4631 @@
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: m-Designer 0.0.1\n"
+"POT-Creation-Date: 2026-11-15 15:15 UTC\n"
+"PO-Revision-Date: 2021-05-14 07:04 UTC\n"
+"Last-Translator: Tradukisto\n"
+"Language: cs\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: actions.module:77
+msgid "Opening the file..."
+msgstr ""
+
+#: actions.module:92
+msgid "Select File"
+msgstr "Zvolte soubor"
+
+#: actions.module:95
+msgid "Drawings"
+msgstr ""
+
+#: actions.module:95
+msgid "GambasCAD drawings"
+msgstr ""
+
+#: actions.module:95
+msgid "DXF drawings"
+msgstr ""
+
+#: actions.module:95
+msgid "DWG drawings"
+msgstr ""
+
+#: actions.module:95
+msgid "DGN MicroStation drawings"
+msgstr ""
+
+#: actions.module:129
+msgid "There was an error opening the file"
+msgstr ""
+
+#: actions.module:163
+msgid "Can't open file: Error On conversion"
+msgstr ""
+
+#: actions.module:286
+msgid "the new drawing"
+msgstr ""
+
+#: actions.module:287
+msgid "Save the changes to &1 before closing?"
+msgstr ""
+
+#: actions.module:287
+msgid "Save"
+msgstr "Uložit"
+
+#: actions.module:287
+msgid "Don't save"
+msgstr ""
+
+#: actions.module:287
+msgid "Cancel"
+msgstr "zrušení"
+
+#: actions.module:593
+msgid "DXF drawings (2010)"
+msgstr ""
+
+#: actions.module:593
+msgid "DWG drawings (2010)"
+msgstr ""
+
+#: actions.module:603
+msgid "The file exist"
+msgstr ""
+
+#: actions.module:603
+msgid "Replace"
+msgstr ""
+
+#: actions.module:674
+msgid "Color &1"
+msgstr ""
+
+#: actions.module:844
+msgid "Grid spacing, in drawing units"
+msgstr ""
+
+#: actions.module:844
+msgid "Grid"
+msgstr ""
+
+#: actions.module:848
+msgid "Bad grid spacing: &1"
+msgstr ""
+
+#: AIClient.module:234
+msgid "Only JPG, PNG, GIF, WebP and PDF files can be attached"
+msgstr ""
+
+#: AIClient.module:240
+msgid "The PDF is too big (32 MB at most)"
+msgstr ""
+
+#: AIClient.module:286
+msgid "Unexpected answer from the server (HTTP &1)"
+msgstr ""
+
+#: AIClient.module:297
+msgid "HTTP error &1"
+msgstr ""
+
+#: AIClient.module:303
+msgid "The model declined this request."
+msgstr ""
+
+#: AIClient.module:312
+msgid "The answer was cut off (too long). Try a smaller request."
+msgstr ""
+
+#: AIClient.module:347
+msgid "The answer has no script"
+msgstr ""
+
+#: AIClient.module:353
+msgid "The script is not valid JSON"
+msgstr ""
+
+#: AIClient.module:357
+msgid "The script steps are not a list"
+msgstr ""
+
+#: AIClient.module:471
+#, fuzzy
+#| msgid "Invalid breakpoint"
+msgid "Invalid step"
+msgstr "Neplatný bod přerušení"
+
+#: AssistantBridge.module:235
+msgid "Assistant"
+msgstr ""
+
+#: AssistantBridge.module:333
+msgid "The assistant wants to delete &1 entities. Allow it?"
+msgstr ""
+
+#: AssistantBridge.module:335
+msgid "The assistant wants to change &1 entities. Allow it?"
+msgstr ""
+
+#: AssistantBridge.module:345
+msgid "Allow"
+msgstr ""
+
+#: AssistantBridge.module:345
+msgid "Don't allow"
+msgstr ""
+
+#: BusyNotice.module:62
+msgid "This can take a while, please wait."
+msgstr ""
+
+#: cad3DFACE.class:32
+msgid "3D face: first corner"
+msgstr ""
+
+#: cad3DFACE.class:35
+msgid ""
+"Next edge invisible;I;;;Triangle (end at the third "
+"corner);_TRIANGLE;;;Cancel;CANCEL;;"
+msgstr ""
+
+#: cad3DFACE.class:71
+msgid "fourth corner, Enter for a triangle"
+msgstr ""
+
+#: cad3DFACE.class:72
+msgid "next corner"
+msgstr ""
+
+#: cad3DFACE.class:79
+msgid "the edge from the next corner will be invisible"
+msgstr ""
+
+#: cad3DFACE.class:255
+#, fuzzy
+#| msgid "Move "
+msgid "Move corner"
+msgstr "Přestěhovat se"
+
+#: cadArc3point.class:7
+msgid "Draw an arc by 3 points: start point"
+msgstr ""
+
+#: cadArc3point.class:31
+#, fuzzy
+#| msgid "Base point"
+msgid "second point"
+msgstr "Základní bod"
+
+#: cadArc3point.class:46
+#, fuzzy
+#| msgid "mark points"
+msgid "third point"
+msgstr "označte body"
+
+#: cadArc3point.class:58
+msgid "The three points are aligned"
+msgstr ""
+
+#: cadARC_DIMENSION.class:38
+msgid "Arc length dimension: center of the arc"
+msgstr ""
+
+#: cadARC_DIMENSION.class:44
+msgid "Move center;Move start;Move end;Move dimension arc;Move text"
+msgstr ""
+
+#: cadArc.class:27
+#, fuzzy
+#| msgid "Draws an arc"
+msgid "Draw an arc: center"
+msgstr "Nakreslí oblouk"
+
+#: cadArc.class:51
+#, fuzzy
+#| msgid "enter radious"
+msgid "radius"
+msgstr "vstoupit radikální"
+
+#: cadArc.class:62
+msgid "The radius must be greater than zero"
+msgstr ""
+
+#: cadArc.class:66
+#, fuzzy
+#| msgid "Rectangle"
+msgid "start angle"
+msgstr "Obdélník"
+
+#: cadArc.class:78
+#, fuzzy
+#| msgid "Rectangle"
+msgid "end angle"
+msgstr "Obdélník"
+
+#: cadArc.class:89
+msgid "The end angle must differ from the start angle"
+msgstr ""
+
+#: cadArc.class:219
+#, fuzzy
+#| msgid "mark center"
+msgid "Move center"
+msgstr "střed značky"
+
+#: cadArea.class:39
+msgid "Click the corners of the area (Enter ends)"
+msgstr ""
+
+#: cadArea.class:93
+msgid "Area = &1 - Perimeter = &2"
+msgstr ""
+
+#: cadArea.class:152
+msgid "Area"
+msgstr "Plocha"
+
+#: cadArea.class:153
+msgid "Perimeter"
+msgstr "Obvod"
+
+#: cadArray.class:68
+msgid "Select entities"
+msgstr "Vyberte entity"
+
+#: cadArray.class:74
+#, fuzzy
+#| msgid "Orthogonal or polar"
+msgid "orthogonal or polar"
+msgstr "Ortogonální nebo polární"
+
+#: cadArray.class:83
+msgid "At most &1 copies"
+msgstr ""
+
+#: cadArray.class:105
+msgid "Columns"
+msgstr "Sloupce"
+
+#: cadArray.class:109
+msgid "Repetitions"
+msgstr "Opakování"
+
+#: cadArray.class:111
+msgid "Bad input"
+msgstr "Špatný vstup"
+
+#: cadArray.class:123
+msgid "Distance"
+msgstr "Vzdálenost"
+
+#: cadArray.class:126
+msgid "Rows"
+msgstr "Řádky"
+
+#: cadArray.class:162
+msgid "Angle"
+msgstr "Úhel"
+
+#: cadArray.class:169
+#, fuzzy
+#| msgid "Base point"
+msgid "Center point"
+msgstr "Základní bod"
+
+#: cadAttdef.class:30
+msgid "Inserts an attdef: insertion point"
+msgstr ""
+
+#: cadAttdef.class:91
+msgid "Tag"
+msgstr ""
+
+#: cadAttdef.class:101
+msgid "Prompt"
+msgstr ""
+
+#: cadAttdef.class:111
+msgid "Default value"
+msgstr ""
+
+#: cadAttrib.class:29
+#, fuzzy
+#| msgid "Inserts a text"
+msgid "Inserts an attribute"
+msgstr "Vloží text"
+
+#: cadBreak.class:57
+msgid "Point where the entity breaks"
+msgstr ""
+
+#: cadBreak.class:61
+msgid "Can't break that entity"
+msgstr "Tuto entitu nelze zlomit"
+
+#: cadBreak.class:72
+msgid "Select only one entity"
+msgstr "Vyberte pouze jednu entitu"
+
+#: cadBreak.class:122
+msgid "A closed curve is broken at two points: use Divide"
+msgstr ""
+
+#: cadBreak.class:128
+#, fuzzy
+#| msgid "Can't break that entity"
+msgid "Can't break at an end"
+msgstr "Tuto entitu nelze zlomit"
+
+#: cadBreak.class:135
+msgid "Break"
+msgstr "Přestávka"
+
+#: cadChamfer.class:47
+#, fuzzy
+#| msgid "enter distance"
+msgid "Chamfer distance"
+msgstr "zadejte vzdálenost"
+
+#: cadChamfer.class:90
+msgid "Select first line"
+msgstr "Vyberte první řádek"
+
+#: cadChamfer.class:112
+msgid "Pick a line or a straight segment of a polyline"
+msgstr ""
+
+#: cadChamfer.class:121
+msgid "Select second line"
+msgstr "Vyberte druhý řádek"
+
+#: cadChamfer.class:147
+msgid "Distance too large for these lines"
+msgstr ""
+
+#: cadCircle.class:29
+#, fuzzy
+#| msgid "Draw a circle"
+msgid "Draw a circle: center point"
+msgstr "Nakreslete kruh"
+
+#: cadCircle.class:235
+#, fuzzy
+#| msgid "enter radious"
+msgid "Change radius"
+msgstr "vstoupit radikální"
+
+#: CadClipboard.module:47
+msgid "Nothing selected to copy"
+msgstr ""
+
+#: CadClipboard.module:95
+msgid "The clipboard is empty"
+msgstr ""
+
+#: CadClipboard.module:132
+msgid "Type"
+msgstr ""
+
+#: CadClipboard.module:132
+msgid "Id"
+msgstr ""
+
+#: CadClipboard.module:132
+msgid "Layer"
+msgstr "Vrstva"
+
+#: CadClipboard.module:132
+msgid "Color"
+msgstr ""
+
+#: CadClipboard.module:132
+#, fuzzy
+#| msgid "Line"
+msgid "Linetype"
+msgstr "Čára"
+
+#: CadClipboard.module:132
+msgid "Length"
+msgstr "Délka"
+
+#: CadClipboard.module:132
+#, fuzzy
+#| msgid "Radious"
+msgid "Radius"
+msgstr "Radikální"
+
+#: CadClipboard.module:132
+msgid "Text"
+msgstr "Text"
+
+#: CadClipboard.module:132
+msgid "Block"
+msgstr "Blok"
+
+#: CadClipboard.module:291
+msgid "Paste"
+msgstr ""
+
+#: CadClipboard.module:319
+msgid "Could not save the pasted image"
+msgstr ""
+
+#: CadClipboard.module:344
+msgid "Paste image"
+msgstr ""
+
+#: CadClipboard.module:714
+msgid "Could not copy the image"
+msgstr ""
+
+#: cadCopy.class:101
+#, fuzzy
+#| msgid "Final point"
+msgid "destination point"
+msgstr "Poslední bod"
+
+#: cadCopy.class:148
+msgid "base point for the next copy (Enter ends)"
+msgstr ""
+
+#: cadCopy.class:149
+msgid "base point (M: multiple copies)"
+msgstr ""
+
+#: cadDIMENSION_ALIGNED.class:36
+msgid "Aligned dimension: first point"
+msgstr ""
+
+#: cadDIMENSION_ALIGNED.class:42
+msgid "Move first point;Move second point;Move dimension line;Move text"
+msgstr ""
+
+#: cadDIMENSION_ALIGNED.class:64
+msgid "The two points are the same"
+msgstr ""
+
+#: cadDIMENSION_ALIGNED.class:67
+msgid "dimension line location"
+msgstr ""
+
+#: cadDIMENSION_ANG3PT.class:38
+msgid "Angular dimension: vertex of the angle"
+msgstr ""
+
+#: cadDIMENSION_ANG3PT.class:44
+msgid "Move vertex;Move first side;Move second side;Move arc;Move text"
+msgstr ""
+
+#: cadDIMENSION_ANG3PT.class:58
+msgid "point on first side"
+msgstr ""
+
+#: cadDIMENSION_ANG3PT.class:66
+msgid "The point is on the vertex"
+msgstr ""
+
+#: cadDIMENSION_ANG3PT.class:69
+msgid "point on second side"
+msgstr ""
+
+#: cadDIMENSION_ANG3PT.class:81
+msgid "The two sides are the same line"
+msgstr ""
+
+#: cadDIMENSION_ANG3PT.class:85
+#, fuzzy
+#| msgid "Rotation"
+msgid "arc location"
+msgstr "Otáčení"
+
+#: cadDIMENSION_DIAMETER.class:36
+msgid "Diameter dimension: center"
+msgstr ""
+
+#: cadDIMENSION_DIAMETER.class:42
+msgid "Move point on the curve;Move opposite point;Move text"
+msgstr ""
+
+#: cadDIMENSION_DIAMETER.class:55
+msgid "point on the curve"
+msgstr ""
+
+#: cadDIMENSION_DIAMETER.class:65
+msgid "The point is on the center"
+msgstr ""
+
+#: cadDIMENSION_DIAMETER.class:68
+#, fuzzy
+#| msgid "Next Point"
+msgid "text location"
+msgstr "Další bod"
+
+#: cadDIMENSION_LINEAR.class:37
+#, fuzzy
+#| msgid "mark first point"
+msgid "Linear dimension: first point"
+msgstr "označte první bod"
+
+#: cadDIMENSION_ORDINATE.class:37
+msgid "Ordinate dimension: origin"
+msgstr ""
+
+#: cadDIMENSION_ORDINATE.class:43
+msgid "Move origin;Move measured point;Move leader end;Move text"
+msgstr ""
+
+#: cadDIMENSION_ORDINATE.class:56
+msgid "point to measure"
+msgstr ""
+
+#: cadDIMENSION_ORDINATE.class:66
+#, fuzzy
+#| msgid "Leader"
+msgid "leader end"
+msgstr "Vůdce"
+
+#: cadDIMENSION_RADIUS.class:36
+msgid "Radius dimension: center"
+msgstr ""
+
+#: cadDIMENSION_RADIUS.class:42
+msgid "Move center;Move point on the curve;Move text"
+msgstr ""
+
+#: cadDivide.class:58
+#, fuzzy
+#| msgid "First breakpoint of entity"
+msgid "First break point"
+msgstr "První bod zlomu entity"
+
+#: cadDivide.class:62
+#, fuzzy
+#| msgid "Can't break that entity"
+msgid "Can't divide that entity"
+msgstr "Tuto entitu nelze zlomit"
+
+#: cadDivide.class:117
+#, fuzzy
+#| msgid "Second breakpoint of entity"
+msgid "Second break point"
+msgstr "Druhý zlomový bod entity"
+
+#: cadDivide.class:139
+msgid "Nothing would remain: use Erase"
+msgstr ""
+
+#: cadDivide.class:144
+msgid "Divide"
+msgstr "Rozdělit"
+
+#: cadDxfText.class:33
+msgid "Text: insertion point"
+msgstr ""
+
+#: cadDxfText.class:77
+msgid "Height"
+msgstr ""
+
+#: cadDxfText.class:380
+#, fuzzy
+#| msgid "Move "
+msgid "Move base"
+msgstr "Přestěhovat se"
+
+#: cadDxfText.class:392
+msgid "Text height"
+msgstr ""
+
+#: cadDxfText.class:406
+#, fuzzy
+#| msgid "Rotate"
+msgid "Rotate text"
+msgstr "Točit se"
+
+#: cadEllipse.class:28
+#, fuzzy
+#| msgid "Draw an ellipse"
+msgid "Draw an ellipse: center point"
+msgstr "Nakreslete elipsu"
+
+#: cadEllipse.class:61
+msgid "end of the first axis"
+msgstr ""
+
+#: cadEllipse.class:74
+msgid "The axis point is on the center"
+msgstr ""
+
+#: cadEllipse.class:77
+msgid "ratio of the other axis"
+msgstr ""
+
+#: cadEllipse.class:96
+msgid "The axis ratio must be greater than zero"
+msgstr ""
+
+#: cadEllipse.class:309
+msgid "Change major axis"
+msgstr ""
+
+#: cadEllipse.class:311
+msgid "Change minor axis"
+msgstr ""
+
+#: cadEllipse.class:318
+msgid "Change start angle"
+msgstr ""
+
+#: cadEllipse.class:319
+msgid "Change end angle"
+msgstr ""
+
+#: cadEntityBuilder.class:63
+msgid "Cancel;_CANCEL;;"
+msgstr ""
+
+#: cadEntityBuilder.class:97
+msgid "Can't create entity"
+msgstr ""
+
+#: cadEntityBuilder.class:178
+msgid "Expected a point like 12.4,9.5 or @12.34,10.5"
+msgstr ""
+
+#: cadEntityBuilder.class:225
+msgid "Expected a text, not a point"
+msgstr ""
+
+#: cadEntityBuilder.class:230
+msgid "Expected a number"
+msgstr ""
+
+#: cadEntityBuilder.class:596
+#, fuzzy
+#| msgid "Draws an arc"
+msgid "Draw a"
+msgstr "Nakreslí oblouk"
+
+#: cadErase.class:36
+#, fuzzy
+#| msgid "Select entities"
+msgid "Select entities to delete"
+msgstr "Vyberte entity"
+
+#: cadExplode.class:33
+#, fuzzy
+#| msgid "select an entity"
+msgid "Select an entity"
+msgstr "vyberte entitu"
+
+#: cadFillet.class:47
+#, fuzzy
+#| msgid "enter radious"
+msgid "Fillet radius"
+msgstr "vstoupit radikální"
+
+#: cadFillet.class:151
+msgid "Radius too large for these lines"
+msgstr ""
+
+#: cadHatchBuilder.class:58
+#, fuzzy
+#| msgid "Select two or mores entities first"
+msgid "Select the boundary entities, then press Enter"
+msgstr "Nejprve vyberte dvě nebo více entit"
+
+#: cadHatchBuilder.class:67
+msgid "Click inside the areas to hatch, then press Enter"
+msgstr ""
+
+#: cadHatchBuilder.class:76
+msgid "Mark the boundary first: select its entities, or pick points inside it."
+msgstr ""
+
+#: cadHatchBuilder.class:104
+msgid ""
+"None of the selected entities can be a boundary (lines, polylines, arcs, "
+"circles, ellipses or splines)."
+msgstr ""
+
+#: cadHatchBuilder.class:123
+msgid "There is no closed area around that point"
+msgstr ""
+
+#: cadHatchBuilder.class:130
+msgid "That area is already marked"
+msgstr ""
+
+#: cadHatchBuilder.class:138
+msgid "Areas marked: &1. Click inside more areas, or press Enter"
+msgstr ""
+
+#: cadHatch.class:28
+msgid "Hatch"
+msgstr "Poklop"
+
+#: cadImage.class:36
+msgid "Image"
+msgstr ""
+
+#: cadInsert.class:26
+msgid "Inserts a block"
+msgstr "Vloží blok"
+
+#: cadInsert.class:870
+#, fuzzy
+#| msgid "Rotation"
+msgid "Rotate insert"
+msgstr "Otáčení"
+
+#: cadInsert.class:888
+msgid "Scale insert"
+msgstr ""
+
+#: cadInsert.class:906
+#, fuzzy
+#| msgid "Mirror"
+msgid "Mirror X"
+msgstr "Zrcadlo"
+
+#: cadInsert.class:924
+#, fuzzy
+#| msgid "Mirror"
+msgid "Mirror Y"
+msgstr "Zrcadlo"
+
+#: cadLARGE_RADIAL_DIMENSION.class:37
+msgid "Jogged radius dimension: center"
+msgstr ""
+
+#: cadLARGE_RADIAL_DIMENSION.class:43
+msgid ""
+"Move center;Move point on the curve;Move apparent center;Move jog;Move text"
+msgstr ""
+
+#: cadLARGE_RADIAL_DIMENSION.class:69
+#, fuzzy
+#| msgid "mark center"
+msgid "apparent center"
+msgstr "střed značky"
+
+#: cadLARGE_RADIAL_DIMENSION.class:80
+#, fuzzy
+#| msgid "Rotation"
+msgid "jog location"
+msgstr "Otáčení"
+
+#: cadLeader.class:39
+msgid "Leader: arrow point"
+msgstr ""
+
+#: cadLeader.class:41
+#, fuzzy
+#| msgid "mark points"
+msgid "Arrow point"
+msgstr "označte body"
+
+#: cadLeader.class:43
+msgid "End points;_END;;;Undo last point;_UNDO;;;Curved / straight;_SPLINE;;"
+msgstr ""
+
+#: cadLeader.class:108
+msgid "Next point; Enter ends the leader"
+msgstr ""
+
+#: cadLeader.class:129
+msgid "A leader needs at least two points. Next point"
+msgstr ""
+
+#: cadLeader.class:132
+msgid "Leader text (Enter: no text)"
+msgstr ""
+
+#: cadLine.class:28
+msgid "Draw a line: start point"
+msgstr ""
+
+#: cadLine.class:51
+#, fuzzy
+#| msgid "Base point"
+msgid "end point"
+msgstr "Základní bod"
+
+#: cadLine.class:60
+msgid "The end point is the start point"
+msgstr ""
+
+#: cadLWPolyline.class:29
+msgid "Draw a polyline: first point"
+msgstr ""
+
+#: cadLWPolyline.class:33
+msgid ""
+"Close polyline;_CLOSE;;;Undo last point;_UNDO;;;End in last point;_END;;"
+msgstr ""
+
+#: cadLWPolyline.class:52
+#, fuzzy
+#| msgid "Next Point"
+msgid "next point"
+msgstr "Další bod"
+
+#: cadLWPolyline.class:52
+msgid "Enter ends, C closes, U undo"
+msgstr ""
+
+#: cadLWPolyline.class:62
+msgid "Closing needs at least three points"
+msgstr ""
+
+#: cadMirror.class:73
+msgid "first point of the mirror line"
+msgstr ""
+
+#: cadMirror.class:87
+msgid "Second point of the mirror line, or its angle"
+msgstr ""
+
+#: cadMirror.class:111
+msgid "Keep originals"
+msgstr "Uchovávejte originály"
+
+#: cadMLine.class:39
+#, fuzzy
+#| msgid "mark first point"
+msgid "Multiline: first point"
+msgstr "označte první bod"
+
+#: cadMLine.class:41
+msgid "Point"
+msgstr "Směřovat"
+
+#: cadMLine.class:43
+msgid "End;_END;;;Close;_CLOSE;;;Undo last point;_UNDO;;;Justification;_JUST;;"
+msgstr ""
+
+#: cadMLine.class:185
+msgid "A multiline needs at least two points"
+msgstr ""
+
+#: cadMLine.class:210
+msgid "top"
+msgstr ""
+
+#: cadMLine.class:210
+msgid "zero"
+msgstr ""
+
+#: cadMLine.class:210
+msgid "bottom"
+msgstr ""
+
+#: cadMLine.class:212
+#, fuzzy
+#| msgid "Next Point"
+msgid "Next point"
+msgstr "Další bod"
+
+#: cadMLine.class:212
+msgid "Enter ends, C closes, U undo, J justification"
+msgstr ""
+
+#: cadMLine.class:212
+#, fuzzy
+#| msgid "Scale"
+msgid "scale"
+msgstr "Měřítko"
+
+#: cadMove.class:63
+#, fuzzy
+#| msgid "Base point"
+msgid "base point"
+msgstr "Základní bod"
+
+#: cadMText.class:35
+#, fuzzy
+#| msgid "Inserts a multiline text"
+msgid "Inserts a multiline text: insertion point"
+msgstr "Vloží víceřádkový text"
+
+#: cadMText.class:415
+#, fuzzy
+#| msgid "Move "
+msgid "Move text"
+msgstr "Přestěhovat se"
+
+#: cadMText.class:416
+msgid "Direction and width of the text"
+msgstr ""
+
+#: cadMText.class:419
+msgid "To left"
+msgstr ""
+
+#: cadMText.class:420
+msgid "To right, without point 2"
+msgstr ""
+
+#: cadMText.class:421
+msgid "To bottom"
+msgstr ""
+
+#: cadMText.class:422
+msgid "To top"
+msgstr ""
+
+#: cadMText.class:423
+msgid "Align right"
+msgstr ""
+
+#: cadMText.class:424
+msgid "Fit between the points"
+msgstr ""
+
+#: cadMULTILEADER.class:40
+msgid "Multileader: arrow point"
+msgstr ""
+
+#: cadMULTILEADER.class:142
+msgid "Text (Enter: no text)"
+msgstr ""
+
+#: cadOffset.class:44
+#, fuzzy
+#| msgid "enter distance"
+msgid "Offset distance"
+msgstr "zadejte vzdálenost"
+
+#: cadOffset.class:69
+msgid "Side to offset"
+msgstr "Stranou na offset"
+
+#: cadOffset.class:76
+#, fuzzy
+#| msgid "Can't offset that entity"
+msgid "Can't offset those entities"
+msgstr "Tuto entitu nelze vyrovnat"
+
+#: cadOffset.class:85
+msgid "Entity to offset (Enter ends)"
+msgstr ""
+
+#: cadPoint.class:27
+msgid "Draw a point: location"
+msgstr ""
+
+#: cadPolygon.class:29
+msgid "Draw a polygon: number of sides"
+msgstr ""
+
+#: cadPolygon.class:43
+msgid "A polygon needs from 3 to 1000 sides"
+msgstr ""
+
+#: cadPolygon.class:43
+msgid "number of sides"
+msgstr ""
+
+#: cadPolygon.class:51
+msgid "center of the polygon"
+msgstr ""
+
+#: cadPolygon.class:64
+#, fuzzy
+#| msgid "Draw a circle"
+msgid "radius of the circle"
+msgstr "Nakreslete kruh"
+
+#: cadPolyline.class:29
+msgid "Draw a polyline of segments: first point"
+msgstr ""
+
+#: cadProtractor.class:39
+msgid "mark first point"
+msgstr "označte první bod"
+
+#: cadProtractor.class:63
+msgid "mark center"
+msgstr "střed značky"
+
+#: cadProtractor.class:66
+#, fuzzy
+#| msgid "mark first point"
+msgid "mark last point"
+msgstr "označte první bod"
+
+#: cadProtractor.class:97
+#, fuzzy
+#| msgid "Angle"
+msgid "Angle = &1"
+msgstr "Úhel"
+
+#: cadRay.class:28
+msgid "Draw a ray: start point"
+msgstr ""
+
+#: cadRectangle.class:29
+msgid "Draw a rectangle: first corner"
+msgstr ""
+
+#: cadRectangle.class:54
+msgid "opposite corner"
+msgstr ""
+
+#: cadRectangle.class:62
+msgid "The rectangle has no area"
+msgstr ""
+
+#: cadRotate.class:83
+msgid "Rotation angle, or click a point"
+msgstr ""
+
+#: cadRuler.class:40
+msgid "Click the points to measure (Enter ends)"
+msgstr ""
+
+#: cadRuler.class:72
+msgid "Last segment = &1 - Total length = &2"
+msgstr ""
+
+#: cadRuler.class:99
+msgid "Last segment"
+msgstr ""
+
+#: cadRuler.class:100
+msgid "Total length"
+msgstr "Celková délka"
+
+#: cadScale.class:82
+msgid "Scale factor, or move the mouse and click"
+msgstr ""
+
+#: cadSelection.class:115
+msgid "Selected &1 entities. New/Add(Ctrl)/Remove(Shift)/P: previous selection"
+msgstr ""
+
+#: cadSelection.class:345
+#, fuzzy
+#| msgid "Select entities"
+msgid "Selected &1 entities"
+msgstr "Vyberte entity"
+
+#: cadSelection.class:373
+msgid " in "
+msgstr ""
+
+#: cadSelection.class:624
+msgid "Command not recognized"
+msgstr ""
+
+#: cadSeqEnd.class:28
+msgid "<empty>"
+msgstr ""
+
+#: cadSolid.class:28
+#, fuzzy
+#| msgid "mark first point"
+msgid "Solid: first point"
+msgstr "označte první bod"
+
+#: cadSolid.class:49
+msgid "The solid has no area"
+msgstr ""
+
+#: cadSPLine.class:18
+#, fuzzy
+#| msgid "mark first point"
+msgid "Draw a spline: first point"
+msgstr "označte první bod"
+
+#: cadSPLine.class:22
+msgid "Close SPLine;_CLOSE;;;Undo last point;_UNDO;;;End in last point;_END;;"
+msgstr ""
+
+#: cadSPLine.class:595
+msgid "Move control point"
+msgstr ""
+
+#: cadTable.class:12
+msgid "A table"
+msgstr ""
+
+#: cadTextBuilder.class:69
+msgid ""
+"Type the text; click to place it, or drag from point 1 to point 2. Enter "
+"ends, Control+Enter adds a line"
+msgstr ""
+
+#: cadTextBuilder.class:101
+msgid ""
+"Editing the text. Enter or a click in the drawing ends, Control+Enter adds a "
+"line"
+msgstr ""
+
+#: cadTextBuilder.class:404
+msgid "Edit"
+msgstr ""
+
+#: cadText.class:35
+msgid "3D text: insertion point"
+msgstr ""
+
+#: cadText.class:114
+msgid "Thickness, 0 = flat"
+msgstr ""
+
+#: cadTrim.class:44
+#, fuzzy
+#| msgid "Select cutting edges"
+msgid "Select cutting edges (Enter: all)"
+msgstr "Vyberte řezné hrany"
+
+#: cadTrim.class:84
+msgid "Click the parts to trim (Enter ends)"
+msgstr ""
+
+#: cadTrim.class:132
+#, fuzzy
+#| msgid "Can't break that entity"
+msgid "Can't trim that entity"
+msgstr "Tuto entitu nelze zlomit"
+
+#: cadTrim.class:146
+msgid "Nothing cuts that entity there"
+msgstr ""
+
+#: cadVertex_2D.class:8
+msgid "a 3D point"
+msgstr ""
+
+#: cadViewport.class:8
+msgid "Viewport: first corner"
+msgstr ""
+
+#: cadViewport.class:39
+msgid "Viewports go on a paper sheet"
+msgstr ""
+
+#: cadViewport.class:57
+msgid "Other corner of the viewport"
+msgstr ""
+
+#: cadViewport.class:70
+msgid "Window to show: first corner in the Model (Enter: all the drawing)"
+msgstr ""
+
+#: cadViewport.class:90
+msgid "Window to show: other corner"
+msgstr ""
+
+#: cadZoomW.class:38
+msgid "Drag a window to zoom in"
+msgstr ""
+
+#: cadZoomW.class:54
+msgid "Release at the other corner"
+msgstr ""
+
+#: cadZoomW.class:78
+msgid "Window is too small"
+msgstr "Okno je příliš malé"
+
+#: clsEntities.class:89
+msgid "Preparing the selection..."
+msgstr ""
+
+#: clsEntities.class:169
+msgid "Updating the view..."
+msgstr ""
+
+#: clsEntities.class:462
+#, fuzzy
+#| msgid "Select entities"
+msgid "Delete entities"
+msgstr "Vyberte entity"
+
+#: clsEntities.class:683
+msgid "Building the geometry..."
+msgstr ""
+
+#: clsMouseTracking.class:379
+#, fuzzy
+#| msgid "Final point"
+msgid "End point"
+msgstr "Poslední bod"
+
+#: clsMouseTracking.class:390
+#, fuzzy
+#| msgid "Final point"
+msgid "Mid point"
+msgstr "Poslední bod"
+
+#: clsMouseTracking.class:396
+msgid "Intersection"
+msgstr ""
+
+#: clsMouseTracking.class:402
+#, fuzzy
+#| msgid "enter size"
+msgid "Center"
+msgstr "zadejte velikost"
+
+#: clsMouseTracking.class:407
+msgid "Quadrant"
+msgstr ""
+
+#: clsMouseTracking.class:412
+msgid "Base point"
+msgstr "Základní bod"
+
+#: clsMouseTracking.class:417
+msgid "Nearest"
+msgstr ""
+
+#: Cmd.module:51
+msgid "Applying the changes..."
+msgstr ""
+
+#: Cmd.module:287
+#, fuzzy
+#| msgid "Select entities"
+msgid "Add entities"
+msgstr "Vyberte entity"
+
+#: Cmd.module:435
+#, fuzzy
+#| msgid "Select entities"
+msgid "Move entities"
+msgstr "Vyberte entity"
+
+#: Cmd.module:459
+#, fuzzy
+#| msgid "Select entities"
+msgid "Copy entities"
+msgstr "Vyberte entity"
+
+#: Cmd.module:488
+msgid "Rotate"
+msgstr "Točit se"
+
+#: Cmd.module:519
+msgid "Scale"
+msgstr "Měřítko"
+
+#: Cmd.module:549
+msgid "Mirror"
+msgstr "Zrcadlo"
+
+#: Cmd.module:680
+#, fuzzy
+#| msgid "Add areas"
+msgid "Add leader"
+msgstr "Přidejte oblasti"
+
+#: Cmd.module:733
+msgid "Add multiline"
+msgstr ""
+
+#: Cmd.module:759
+msgid "Add multileader"
+msgstr ""
+
+#: Cmd.module:793
+#, fuzzy
+#| msgid "Add areas"
+msgid "Add table"
+msgstr "Přidejte oblasti"
+
+#: Cmd.module:832
+#, fuzzy
+#| msgid "Add areas"
+msgid "Add image"
+msgstr "Přidejte oblasti"
+
+#: Cmd.module:889
+#, fuzzy
+#| msgid "Inserts a block"
+msgid "Insert block"
+msgstr "Vloží blok"
+
+#: Cmd.module:1172
+msgid "Change properties"
+msgstr ""
+
+#: Cmd.module:1393
+msgid "Redo"
+msgstr ""
+
+#: Cmd.module:1400
+msgid "Undo"
+msgstr ""
+
+#: Cmd.module:1825
+#, fuzzy
+#| msgid "Mirror"
+msgid "Error"
+msgstr "Zrcadlo"
+
+#: Cmd.module:1826
+msgid "created"
+msgstr ""
+
+#: Cmd.module:1827
+msgid "modified"
+msgstr ""
+
+#: Cmd.module:1828
+#, fuzzy
+#| msgid "Delete"
+msgid "deleted"
+msgstr "Vymazat"
+
+#: Cmd.module:1829
+msgid "not found"
+msgstr ""
+
+#: Cmd.module:1830
+msgid "on locked layers"
+msgstr ""
+
+#: Cmd.module:1831
+#, fuzzy
+#| msgid "Select entities"
+msgid "entities"
+msgstr "Vyberte entity"
+
+#: Config.class:149
+msgid "Background color"
+msgstr ""
+
+#: Config.class:149
+msgid ""
+"Background of the drawing area. White and black entities switch "
+"automatically to stay visible."
+msgstr ""
+
+#: Config.class:150
+msgid "Grip link line color"
+msgstr ""
+
+#: Config.class:150
+msgid "Line joining a grip to the grip it depends on."
+msgstr ""
+
+#: Config.class:151
+msgid "Icon set"
+msgstr ""
+
+#: Config.class:151
+msgid "Takes effect after restarting GambasCAD."
+msgstr ""
+
+#: Config.class:152
+msgid "Log level"
+msgstr ""
+
+#: Config.class:152
+msgid ""
+"How much GambasCAD writes to its log (~/.config/gambascad/logs). Warnings "
+"and errors are always written."
+msgstr ""
+
+#: Config.class:155
+msgid "Default line width (mm)"
+msgstr ""
+
+#: Config.class:155
+msgid "Used for entities and layers with the Default line width."
+msgstr ""
+
+#: Config.class:156
+msgid "Line width display (pixels per mm)"
+msgstr ""
+
+#: Config.class:156
+msgid ""
+"How wide line widths look in model space when they are shown (LWT button). "
+"Widths up to 0.25 mm are always one pixel."
+msgstr ""
+
+#: Config.class:157
+msgid "Arc segment length (pixels)"
+msgstr ""
+
+#: Config.class:157
+msgid "Smaller values draw smoother arcs, circles and splines."
+msgstr ""
+
+#: Config.class:158
+msgid "Regenerate on zoom"
+msgstr ""
+
+#: Config.class:158
+msgid "Rebuild the geometry when the zoom changes a lot."
+msgstr ""
+
+#: Config.class:159
+msgid "Zoom factor for regeneration"
+msgstr ""
+
+#: Config.class:159
+msgid "How many times the zoom must change before regenerating."
+msgstr ""
+
+#: Config.class:162
+msgid "Snap distance (pixels)"
+msgstr ""
+
+#: Config.class:162
+msgid "How close the cursor must be to snap to a point."
+msgstr ""
+
+#: Config.class:163
+msgid "Pick tolerance (pixels)"
+msgstr ""
+
+#: Config.class:163
+msgid "How close the cursor must be to pick an entity."
+msgstr ""
+
+#: Config.class:164
+msgid "Grip size (pixels)"
+msgstr ""
+
+#: Config.class:165
+msgid "On-screen text font"
+msgstr ""
+
+#: Config.class:165
+msgid "Font of the measurements shown while drawing."
+msgstr ""
+
+#: Config.class:168
+msgid "Decimals for coordinates"
+msgstr ""
+
+#: Config.class:168
+msgid "Digits after the decimal point in the coordinates bar."
+msgstr ""
+
+#: Config.class:169
+msgid "Decimals for inquiries"
+msgstr ""
+
+#: Config.class:169
+msgid "Digits after the decimal point in distances, areas and other inquiries."
+msgstr ""
+
+#: Config.class:172
+msgid "AI provider"
+msgstr ""
+
+#: Config.class:172
+msgid "Claude (cloud)"
+msgstr ""
+
+#: Config.class:172
+msgid "Local server (Ollama)"
+msgstr ""
+
+#: Config.class:172
+msgid "Where the requests of the AI assistant go."
+msgstr ""
+
+#: Config.class:173
+msgid "Local server address"
+msgstr ""
+
+#: Config.class:173
+msgid "Address of the Ollama server, used with the local provider."
+msgstr ""
+
+#: Config.class:174
+msgid "Local model"
+msgstr ""
+
+#: Config.class:174
+msgid "Name of a model installed in the local server."
+msgstr ""
+
+#: Config.class:175
+msgid "Local context size"
+msgstr ""
+
+#: Config.class:175
+msgid ""
+"Tokens the local model can read. The instructions alone take about 9000; "
+"more needs more memory."
+msgstr ""
+
+#: Config.class:176
+msgid "Model"
+msgstr ""
+
+#: Config.class:176
+msgid "Claude model that turns your instructions into drawing commands."
+msgstr ""
+
+#: Config.class:177
+msgid "Effort"
+msgstr ""
+
+#: Config.class:177
+msgid ""
+"Higher effort thinks longer: better results for complex requests, but slower "
+"and more expensive."
+msgstr ""
+
+#: Config.class:178
+msgid "Offline test mode"
+msgstr ""
+
+#: Config.class:178
+msgid ""
+"Do not call the API: the request is written to ~/.config/gambascad/ai and "
+"the reply is read from reply.json in that folder."
+msgstr ""
+
+#: Config.class:181
+msgid "DWG converter"
+msgstr ""
+
+#: Config.class:181
+msgid "External program used to open and save DWG files."
+msgstr ""
+
+#: Config.class:182
+msgid "Autosave every (minutes)"
+msgstr ""
+
+#: Config.class:182
+msgid ""
+"Saves a recovery copy of the drawings with unsaved changes. If GambasCAD "
+"hangs or is killed, the copies are offered the next time it starts. 0 turns "
+"it off."
+msgstr ""
+
+#: Curves.module:380
+msgid "The distance must be greater than zero"
+msgstr ""
+
+#: Curves.module:390
+msgid "The line has no length"
+msgstr ""
+
+#: Curves.module:402
+msgid "The distance is larger than the radius"
+msgstr ""
+
+#: Curves.module:419
+msgid "The distance is larger than the minor axis"
+msgstr ""
+
+#: Curves.module:434
+msgid "Can't offset that entity"
+msgstr "Tuto entitu nelze vyrovnat"
+
+#: Curves.module:860
+msgid "The polyline has no length"
+msgstr ""
+
+#: Curves.module:882
+msgid "The distance is larger than the radius of an arc"
+msgstr ""
+
+#: Curves.module:1136
+msgid "The spline has no length"
+msgstr ""
+
+#: DimStyle.class:240
+msgid "Closed filled"
+msgstr ""
+
+#: DimStyle.class:240
+msgid "Closed blank"
+msgstr ""
+
+#: DimStyle.class:240
+#, fuzzy
+#| msgid "Close"
+msgid "Closed"
+msgstr "Zavřít"
+
+#: DimStyle.class:240
+msgid "Open"
+msgstr "otevřeno"
+
+#: DimStyle.class:240
+#, fuzzy
+#| msgid "Open"
+msgid "Open 30°"
+msgstr "otevřeno"
+
+#: DimStyle.class:240
+#, fuzzy
+#| msgid "Rectangle"
+msgid "Right angle"
+msgstr "Obdélník"
+
+#: DimStyle.class:240
+msgid "Oblique (tick)"
+msgstr ""
+
+#: DimStyle.class:240
+msgid "Architectural tick"
+msgstr ""
+
+#: DimStyle.class:240
+msgid "Dot"
+msgstr ""
+
+#: DimStyle.class:240
+msgid "Dot small"
+msgstr ""
+
+#: DimStyle.class:240
+msgid "Dot blank"
+msgstr ""
+
+#: DimStyle.class:240
+msgid "Origin indicator"
+msgstr ""
+
+#: DimStyle.class:240
+msgid "Box filled"
+msgstr ""
+
+#: DimStyle.class:240
+msgid "Box blank"
+msgstr ""
+
+#: DimStyle.class:240
+msgid "Integral"
+msgstr ""
+
+#: DimStyle.class:240
+msgid "None"
+msgstr ""
+
+#: DrawingAids.class:194
+msgid "Changes the default line type for this layer"
+msgstr ""
+
+#: DrawingAids.class:197
+msgid "Help unavailable."
+msgstr ""
+
+#: DrawingAids.class:332
+msgid "mm"
+msgstr ""
+
+#: DrawingAids.class:371
+#, fuzzy
+#| msgid " to "
+msgid "&1 to &2"
+msgstr " na"
+
+#: DrawingSettings.class:80
+msgid "Drawing units"
+msgstr ""
+
+#: DrawingSettings.class:80
+msgid "Unitless"
+msgstr ""
+
+#: DrawingSettings.class:80
+msgid "Inches"
+msgstr ""
+
+#: DrawingSettings.class:80
+msgid "Feet"
+msgstr ""
+
+#: DrawingSettings.class:80
+#, fuzzy
+#| msgid "Perimeter"
+msgid "Millimeters"
+msgstr "Obvod"
+
+#: DrawingSettings.class:80
+#, fuzzy
+#| msgid "Perimeter"
+msgid "Centimeters"
+msgstr "Obvod"
+
+#: DrawingSettings.class:80
+#, fuzzy
+#| msgid "Parameters"
+msgid "Meters"
+msgstr "Parametry"
+
+#: DrawingSettings.class:80
+msgid ""
+"What one drawing unit is. Used for DXF/DWG exchange and inserted blocks."
+msgstr ""
+
+#: DrawingSettings.class:81
+msgid "Metric"
+msgstr ""
+
+#: DrawingSettings.class:81
+msgid "Metric hatch patterns and line types."
+msgstr ""
+
+#: DrawingSettings.class:83
+msgid "Height of new texts."
+msgstr ""
+
+#: DrawingSettings.class:84
+msgid "Line type scale"
+msgstr ""
+
+#: DrawingSettings.class:84
+msgid "General scale of the dashes of all line types."
+msgstr ""
+
+#: DrawingSettings.class:85
+msgid "Show line widths"
+msgstr ""
+
+#: DrawingSettings.class:85
+msgid "Show line widths in model space (LWT button)."
+msgstr ""
+
+#: DrawingSettings.class:88
+#, fuzzy
+#| msgid "enter distance"
+msgid "Chamfer first distance"
+msgstr "zadejte vzdálenost"
+
+#: DrawingSettings.class:89
+msgid "Chamfer second distance"
+msgstr ""
+
+#: DrawingSettings.class:91
+msgid "Style"
+msgstr ""
+
+#: DrawingSettings.class:91
+msgid "Style of new multilines."
+msgstr ""
+
+#: DrawingSettings.class:92
+msgid "Separation of the lines of new multilines."
+msgstr ""
+
+#: DrawingSettings.class:93
+msgid "Justification"
+msgstr ""
+
+#: DrawingSettings.class:93
+msgid "Top"
+msgstr ""
+
+#: DrawingSettings.class:93
+msgid "Zero"
+msgstr ""
+
+#: DrawingSettings.class:93
+msgid "Bottom"
+msgstr ""
+
+#: DrawingSettings.class:93
+msgid "Which line of new multilines follows the points."
+msgstr ""
+
+#: DrawingSettings.class:95
+msgid "Color style"
+msgstr ""
+
+#: DrawingSettings.class:95
+msgid "Black"
+msgstr ""
+
+#: DrawingSettings.class:95
+msgid "Grayscale"
+msgstr ""
+
+#: DrawingSettings.class:95
+msgid ""
+"How paper sheets are plotted and shown. Saved in DXF as the sheets' plot "
+"style table (monochrome.ctb, grayscale.ctb or a color one)."
+msgstr ""
+
+#: DrawingSettings.class:96
+msgid "Plot pens"
+msgstr ""
+
+#: DrawingSettings.class:96
+msgid "Plot width for each color. Used on paper sheets and when printing."
+msgstr ""
+
+#: dxf.module:224
+msgid "Reading the entities..."
+msgstr ""
+
+#: dxf.module:948
+msgid "Saving the file..."
+msgstr ""
+
+#: dxf.module:974
+#, fuzzy
+#| msgid "Save as"
+msgid "Saved to "
+msgstr "Uložit jako"
+
+#: EntityBase.class:28
+msgid "EntityBase"
+msgstr ""
+
+#: EntityBase.class:30
+#, fuzzy
+#| msgid "Rotation"
+msgid "<no action>"
+msgstr "Otáčení"
+
+#: EntityBase.class:32
+msgid "Undo;UNDO;;;Cancel;CANCEL;;"
+msgstr ""
+
+#: EntityBase.class:356
+#, fuzzy
+#| msgid "Base point"
+msgid "Move point"
+msgstr "Základní bod"
+
+#: ErrorReport.module:143
+msgid ""
+"GambasCAD closed unexpectedly last time. &1 drawing(s) were saved before "
+"closing. Open them now?"
+msgstr ""
+
+#: ErrorReport.module:143
+msgid "Discard"
+msgstr ""
+
+#: ErrorReport.module:143
+msgid "Later"
+msgstr ""
+
+#: ErrorReport.module:219
+msgid "The full report is in the clipboard: paste it here."
+msgstr ""
+
+#: fAbout.form:23
+msgid "About"
+msgstr ""
+
+#: fAbout.form:35
+msgid "https://github.com/tercoide/GambasCAD"
+msgstr ""
+
+#: fAbout.form:41
+msgid "GambasCAD"
+msgstr ""
+
+#: fAbout.form:46
+msgid "Please check for updates, report issues and request new features at:"
+msgstr ""
+
+#: fAbout.form:51
+msgid "https://github.com/LibreDWG/libredwg"
+msgstr ""
+
+#: fAbout.form:56
+msgid "In order to read DWG files you need one of these libraries installed:"
+msgstr ""
+
+#: fAbout.form:61
+msgid "https://www.opendesign.com/guestfiles/oda_file_converter"
+msgstr ""
+
+#: fAbout.form:67
+msgid "https://gambas-es.org/"
+msgstr ""
+
+#: fAbout.form:72
+msgid "Special thanks  to everyone at the spanish forum:"
+msgstr ""
+
+#: fAbout.form:78
+msgid "Many thanks to:"
+msgstr ""
+
+#: fAbout.form:83
+msgid "Benoit  for the Gambas IDE"
+msgstr ""
+
+#: fAbout.form:92
+msgid "my family for the stolen hours"
+msgstr ""
+
+#: fAbout.form:97
+msgid "and all the linux community"
+msgstr ""
+
+#: fAbout.form:102
+msgid "SofiC  for the logo"
+msgstr ""
+
+#: fAbout.form:107
+msgid "writen by  Martin Cristia and Martin Belmonte"
+msgstr ""
+
+#: FAddToLibrary.form:20
+msgid "Add to library"
+msgstr ""
+
+#: FAddToLibrary.form:32
+msgid "Name"
+msgstr ""
+
+#: FAddToLibrary.form:47
+msgid "Family"
+msgstr ""
+
+#: FAddToLibrary.form:62
+msgid "Subfamily"
+msgstr ""
+
+#: FAddToLibrary.form:82
+msgid "OK"
+msgstr "OK"
+
+#: FAddToLibrary.class:13
+msgid "General"
+msgstr ""
+
+#: FAddToLibrary.class:52
+msgid ""
+"The name can't be empty or have any of these characters: / \\ : * ? \" < > |"
+msgstr ""
+
+#: FAddToLibrary.class:57
+msgid ""
+"Choose or write a family, without any of these characters: / \\ : * ? \" < > "
+"|"
+msgstr ""
+
+#: FAddToLibrary.class:62
+msgid "The subfamily can't have any of these characters: / \\ : * ? \" < > |"
+msgstr ""
+
+#: FAddToLibrary.class:71
+msgid "The library already has &1 in that family."
+msgstr ""
+
+#: fAI.form:46
+msgid "Remove the attached file"
+msgstr ""
+
+#: fAI.form:47
+msgid "✗"
+msgstr ""
+
+#: fAI.form:64
+msgid "Start a new conversation: the assistant forgets this one"
+msgstr ""
+
+#: fAI.form:65
+msgid "New"
+msgstr "Nový"
+
+#: fAI.form:71
+msgid ""
+"Attach an image or a PDF to send with the request, e.g. a photo of a sketch "
+"to draw"
+msgstr ""
+
+#: fAI.form:72
+msgid "Attach"
+msgstr ""
+
+#: fAI.form:78
+msgid "Send"
+msgstr ""
+
+#: fAI.class:26
+msgid "Write what to draw and press Enter"
+msgstr ""
+
+#: fAI.class:65
+msgid "Attach a file"
+msgstr ""
+
+#: fAI.class:66
+msgid "Images and PDF"
+msgstr ""
+
+#: fAI.class:71
+msgid "Could not attach the file"
+msgstr ""
+
+#: fAI.class:77
+msgid "Attached: &1"
+msgstr ""
+
+#: fAI.class:108
+msgid "No drawing open"
+msgstr ""
+
+#: fAI.class:113
+msgid "Claude API key. It is saved in ~/.config/gambascad/config.json"
+msgstr ""
+
+#: fAI.class:113
+msgid "AI assistant"
+msgstr ""
+
+#: fAI.class:123
+msgid "The local model only receives text: the attached file was not sent."
+msgstr ""
+
+#: fAI.class:135
+msgid "Offline: waiting for &1"
+msgstr ""
+
+#: fAI.class:145
+msgid "Sending to &1, waiting for the answer..."
+msgstr ""
+
+#: fAI.class:153
+#, fuzzy
+#| msgid "Cancel"
+msgid "Cancelled"
+msgstr "zrušení"
+
+#: fAI.class:178
+msgid "Connection error"
+msgstr ""
+
+#: fAI.class:227
+msgid "Round &1 of &2"
+msgstr ""
+
+#: fAI.class:233
+msgid "Done in &1 s"
+msgstr ""
+
+#: fAI.class:270
+msgid "User"
+msgstr ""
+
+#: FAttrib.form:13
+msgid "Block attributes"
+msgstr ""
+
+#: FAttrib.form:42
+msgid "Ok"
+msgstr ""
+
+#: FAttrib.class:29
+#, fuzzy
+#| msgid "Block"
+msgid "Block: &1"
+msgstr "Blok"
+
+#: fBlocks2.form:32
+msgid "Insert"
+msgstr "Vložit"
+
+#: fBlocks2.form:36
+msgid "Remove from the drawing"
+msgstr ""
+
+#: fBlocks2.form:43
+msgid "In this drawing"
+msgstr ""
+
+#: fBlocks2.form:48
+msgid "Show only the blocks whose name contains this text"
+msgstr ""
+
+#: fBlocks2.form:49
+#, fuzzy
+#| msgid "Select blocks"
+msgid "Search the blocks"
+msgstr "Vyberte bloky"
+
+#: fBlocks2.form:102
+msgid "Insert the selected block; you can also double click it"
+msgstr ""
+
+#: fBlocks2.form:114
+msgid "Add DXF or SVG files from any folder as blocks of this drawing"
+msgstr ""
+
+#: fBlocks2.form:115
+msgid "Import files"
+msgstr ""
+
+#: fBlocks2.form:122
+msgid "Save the selected block in your library, to use it in other drawings"
+msgstr ""
+
+#: fBlocks2.class:198
+#, fuzzy
+#| msgid "Inserts a block"
+msgid "Insertion point of block &1"
+msgstr "Vloží blok"
+
+#: fBlocks2.class:213
+msgid "The block &1 is inserted in the drawing, it can't be removed."
+msgstr ""
+
+#: fBlocks2.class:220
+msgid "The block &1 is used inside the block &2, it can't be removed."
+msgstr ""
+
+#: fBlocks2.class:255
+msgid "The drawing already has a block named &1."
+msgstr ""
+
+#: fBlocks2.class:255
+msgid "Use it"
+msgstr ""
+
+#: fBlocks2.class:255
+#, fuzzy
+#| msgid "Loading blocks "
+msgid "Load as a new block"
+msgstr "Načítání bloků"
+
+#: fBlocks2.class:267
+msgid "Could not load &1"
+msgstr ""
+
+#: fBlocks2.class:282
+#, fuzzy
+#| msgid "Inserts a block"
+msgid "Import files as blocks"
+msgstr "Vloží blok"
+
+#: fBlocks2.class:283
+#, fuzzy
+#| msgid "Block"
+msgid "Block files"
+msgstr "Blok"
+
+#: fBlocks2.class:283
+msgid "SVG images"
+msgstr ""
+
+#: fBlocks2.class:298
+msgid "Could not import:"
+msgstr ""
+
+#: fBlocks2.class:313
+msgid "The block &1 is empty."
+msgstr ""
+
+#: fBlocks2.class:324
+msgid "Could not write in &1"
+msgstr ""
+
+#: fBlocks2.class:331
+msgid "&1 added to the library"
+msgstr ""
+
+#: FBlocks.form:27
+#, fuzzy
+#| msgid "Block insertion"
+msgid "Block creator"
+msgstr "Vložení bloku"
+
+#: FBlocks.form:41
+msgid "Done"
+msgstr ""
+
+#: FBlocks.form:78
+#, fuzzy
+#| msgid "Select entities"
+msgid "Remove entities"
+msgstr "Vyberte entity"
+
+#: FBlocks.form:83
+#, fuzzy
+#| msgid "Base point"
+msgid "Insertion point"
+msgstr "Základní bod"
+
+#: FBlocks.form:89
+msgid "X"
+msgstr ""
+
+#: FBlocks.form:95
+msgid "Y"
+msgstr ""
+
+#: FBlocks.form:101
+#, fuzzy
+#| msgid "Stretch"
+msgid "Set"
+msgstr "Protáhnout se"
+
+#: FBlocks.form:106
+msgid "Export to database"
+msgstr ""
+
+#: FBlocks.form:111
+msgid "Include layer, line and colors"
+msgstr ""
+
+#: FBlocks.form:117
+msgid "Explode all inserts"
+msgstr ""
+
+#: FBlocks.form:124
+msgid "0.00"
+msgstr ""
+
+#: FBlocks.form:137
+msgid "Create"
+msgstr ""
+
+#: FBlocks.form:144
+msgid "Name:"
+msgstr ""
+
+#: FBlocks.class:122
+msgid "Set the insertion point"
+msgstr ""
+
+#: FBlocks.class:134
+msgid "Select entities for the new block, then press Enter or right click"
+msgstr ""
+
+#: FBlocks.class:170
+msgid "Block name is empty"
+msgstr ""
+
+#: FBlocks.class:175
+msgid "Block name is in use"
+msgstr ""
+
+#: FBlocks.class:187
+msgid "Block already exist in the database, use another name"
+msgstr ""
+
+#: fDimStyles.form:103
+msgid "Dimension Styles"
+msgstr ""
+
+#: fDimStyles.form:122
+msgid "Rename"
+msgstr ""
+
+#: fDimStyles.form:127
+msgid "Delete"
+msgstr "Vymazat"
+
+#: fDimStyles.form:132
+msgid "Set current"
+msgstr ""
+
+#: fDimStyles.form:143
+#, fuzzy
+#| msgid "Line"
+msgid "Lines"
+msgstr "Čára"
+
+#: fDimStyles.form:148
+msgid "Dimension lines"
+msgstr ""
+
+#: fDimStyles.form:159
+#, fuzzy
+#| msgid "Block"
+msgid "ByBlock"
+msgstr "Blok"
+
+#: fDimStyles.form:159
+#, fuzzy
+#| msgid "Layer"
+msgid "ByLayer"
+msgstr "Vrstva"
+
+#: fDimStyles.form:168
+msgid "Lineweight"
+msgstr ""
+
+#: fDimStyles.form:178
+msgid "Extend beyond ticks"
+msgstr ""
+
+#: fDimStyles.form:187
+#, fuzzy
+#| msgid "Base point"
+msgid "Baseline spacing"
+msgstr "Základní bod"
+
+#: fDimStyles.form:196
+msgid "Suppress dim line 1"
+msgstr ""
+
+#: fDimStyles.form:201
+msgid "Suppress dim line 2"
+msgstr ""
+
+#: fDimStyles.form:207
+msgid "Extension lines"
+msgstr ""
+
+#: fDimStyles.form:237
+msgid "Extend beyond dim"
+msgstr ""
+
+#: fDimStyles.form:246
+msgid "Offset from origin"
+msgstr ""
+
+#: fDimStyles.form:255
+msgid "Suppress ext line 1"
+msgstr ""
+
+#: fDimStyles.form:260
+msgid "Suppress ext line 2"
+msgstr ""
+
+#: fDimStyles.form:263
+msgid "Symbols"
+msgstr ""
+
+#: fDimStyles.form:268
+msgid "Arrowheads"
+msgstr ""
+
+#: fDimStyles.form:273
+msgid "First"
+msgstr ""
+
+#: fDimStyles.form:283
+msgid "Second"
+msgstr ""
+
+#: fDimStyles.form:293
+#, fuzzy
+#| msgid "enter size"
+msgid "Arrow size"
+msgstr "zadejte velikost"
+
+#: fDimStyles.form:302
+msgid "Tick size"
+msgstr ""
+
+#: fDimStyles.form:311
+msgid "(0 = use arrowheads)"
+msgstr ""
+
+#: fDimStyles.form:317
+#, fuzzy
+#| msgid "enter radious"
+msgid "Center marks"
+msgstr "vstoupit radikální"
+
+#: fDimStyles.form:323
+msgid "Mark"
+msgstr ""
+
+#: fDimStyles.form:323
+msgid "Line"
+msgstr "Čára"
+
+#: fDimStyles.form:328
+msgid "Size"
+msgstr ""
+
+#: fDimStyles.form:340
+msgid "Text appearance"
+msgstr ""
+
+#: fDimStyles.form:345
+msgid "Text style"
+msgstr ""
+
+#: fDimStyles.form:379
+#, fuzzy
+#| msgid "a line"
+msgid "Gap from line"
+msgstr "řádek"
+
+#: fDimStyles.form:389
+#, fuzzy
+#| msgid "elements"
+msgid "Text placement"
+msgstr "elementy"
+
+#: fDimStyles.form:394
+msgid "Vertical"
+msgstr ""
+
+#: fDimStyles.form:400
+#, fuzzy
+#| msgid "enter size"
+msgid "Centered"
+msgstr "zadejte velikost"
+
+#: fDimStyles.form:400
+msgid "Above"
+msgstr ""
+
+#: fDimStyles.form:400
+msgid "Outside"
+msgstr ""
+
+#: fDimStyles.form:400
+msgid "Below"
+msgstr ""
+
+#: fDimStyles.form:405
+msgid "Horizontal"
+msgstr ""
+
+#: fDimStyles.form:411
+msgid "At ext line 1"
+msgstr ""
+
+#: fDimStyles.form:411
+msgid "At ext line 2"
+msgstr ""
+
+#: fDimStyles.form:417
+msgid "Text alignment"
+msgstr ""
+
+#: fDimStyles.form:423
+msgid "Aligned with dimension line"
+msgstr ""
+
+#: fDimStyles.form:423
+msgid "ISO standard"
+msgstr ""
+
+#: fDimStyles.form:426
+#, fuzzy
+#| msgid "Fillet"
+msgid "Fit"
+msgstr "Filé"
+
+#: fDimStyles.form:436
+msgid "Overall scale"
+msgstr ""
+
+#: fDimStyles.form:445
+msgid "(multiplies all sizes)"
+msgstr ""
+
+#: fDimStyles.form:451
+msgid "Fit options"
+msgstr ""
+
+#: fDimStyles.form:456
+msgid "If there is no room, move out"
+msgstr ""
+
+#: fDimStyles.form:462
+msgid "Text and arrows"
+msgstr ""
+
+#: fDimStyles.form:462
+msgid "Arrows"
+msgstr ""
+
+#: fDimStyles.form:462
+msgid "Best fit"
+msgstr ""
+
+#: fDimStyles.form:467
+msgid "Always keep text between extension lines"
+msgstr ""
+
+#: fDimStyles.form:472
+msgid "Suppress arrows if they don't fit"
+msgstr ""
+
+#: fDimStyles.form:477
+msgid "Draw dim line between ext lines when arrows go outside"
+msgstr ""
+
+#: fDimStyles.form:480
+msgid "Units"
+msgstr ""
+
+#: fDimStyles.form:485
+msgid "Linear dimensions"
+msgstr ""
+
+#: fDimStyles.form:490
+msgid "Decimals"
+msgstr ""
+
+#: fDimStyles.form:500
+msgid "Decimal separator"
+msgstr ""
+
+#: fDimStyles.form:511
+msgid "Round off"
+msgstr ""
+
+#: fDimStyles.form:520
+msgid "Scale factor"
+msgstr ""
+
+#: fDimStyles.form:529
+msgid "Prefix / suffix"
+msgstr ""
+
+#: fDimStyles.form:538
+msgid "<> is the value"
+msgstr ""
+
+#: fDimStyles.form:543
+msgid "No leading zeros"
+msgstr ""
+
+#: fDimStyles.form:548
+msgid "No trailing zeros"
+msgstr ""
+
+#: fDimStyles.form:554
+msgid "Angular dimensions"
+msgstr ""
+
+#: fDimStyles.form:581
+#, fuzzy
+#| msgid "Repetitions"
+msgid "Reset text position"
+msgstr "Opakování"
+
+#: fDimStyles.form:582
+msgid "Put the text of the selected dimensions back in its default place"
+msgstr ""
+
+#: fDimStyles.form:587
+msgid "Apply to selected"
+msgstr ""
+
+#: fDimStyles.form:588
+msgid ""
+"Use these settings in the selected dimensions only, as overrides of the style"
+msgstr ""
+
+#: fDimStyles.form:593
+#, fuzzy
+#| msgid "Save as"
+msgid "Save style"
+msgstr "Uložit jako"
+
+#: fDimStyles.form:594
+msgid "Save the style and update all the dimensions that use it"
+msgstr ""
+
+#: fDimStyles.form:599
+msgid "Close"
+msgstr "Zavřít"
+
+#: fDimStyles.class:72
+msgid "Default"
+msgstr ""
+
+#: fDimStyles.class:105
+msgid "Current: &1"
+msgstr ""
+
+#: fDimStyles.class:124
+msgid "The style &1 has changes"
+msgstr ""
+
+#: fDimStyles.class:153
+msgid "Name for the new dimension style"
+msgstr ""
+
+#: fDimStyles.class:153
+msgid "New style"
+msgstr ""
+
+#: fDimStyles.class:156
+msgid "Name already exists, choose another one"
+msgstr ""
+
+#: fDimStyles.class:181
+msgid "New name for the style"
+msgstr ""
+
+#: fDimStyles.class:181
+msgid "Rename style"
+msgstr ""
+
+#: fDimStyles.class:216
+msgid "The drawing needs at least one dimension style"
+msgstr ""
+
+#: fDimStyles.class:226
+msgid "The style is used by &1 dimensions, it can't be deleted"
+msgstr ""
+
+#: fDimStyles.class:229
+msgid "Delete the style &1?"
+msgstr ""
+
+#: FErrorReport.form:18
+msgid "GambasCAD - Report a problem"
+msgstr ""
+
+#: FErrorReport.form:29
+msgid "What were you doing? (optional, it helps a lot)"
+msgstr ""
+
+#: FErrorReport.form:39
+msgid "Report (this is what will be sent, nothing is sent without you)"
+msgstr ""
+
+#: FErrorReport.form:54
+msgid "Report on GitHub"
+msgstr ""
+
+#: FErrorReport.form:59
+msgid "Copy report"
+msgstr ""
+
+#: FErrorReport.form:64
+msgid "Save report"
+msgstr ""
+
+#: FErrorReport.class:26
+msgid "GambasCAD - Unexpected error"
+msgstr ""
+
+#: FErrorReport.class:27
+msgid "GambasCAD found an unexpected error and has to close."
+msgstr ""
+
+#: FErrorReport.class:29
+msgid ""
+"&1 open drawing(s) were saved and will be offered the next time you start "
+"GambasCAD."
+msgstr ""
+
+#: FErrorReport.class:31
+msgid "Please report it: the report below tells us what failed."
+msgstr ""
+
+#: FErrorReport.class:32
+msgid "Close GambasCAD"
+msgstr ""
+
+#: FErrorReport.class:34
+msgid ""
+"Describe the problem below. The report adds the program version, your system "
+"and the recent log."
+msgstr ""
+
+#: FErrorReport.class:53
+msgid "Problem report"
+msgstr ""
+
+#: FErrorReport.class:57
+msgid ""
+"Could not open the web browser. The report is in the clipboard: paste it in "
+"a new issue at"
+msgstr ""
+
+#: FErrorReport.class:70
+msgid "Text files"
+msgstr ""
+
+#: FErrorReport.class:74
+msgid "Could not save the report"
+msgstr ""
+
+#: FHatch.form:40
+msgid "Pattern"
+msgstr "Vzor"
+
+#: FHatch.form:63
+msgid "Rotation"
+msgstr "Otáčení"
+
+#: FHatch.form:78
+msgid "Add areas"
+msgstr "Přidejte oblasti"
+
+#: FHatch.form:83
+msgid "Click inside closed areas; the areas inside them are left empty"
+msgstr ""
+
+#: FHatch.form:84
+#, fuzzy
+#| msgid "mark points"
+msgid "Pick points"
+msgstr "označte body"
+
+#: FHatch.form:90
+msgid "+"
+msgstr ""
+
+#: FHatch.form:104
+msgid "A"
+msgstr ""
+
+#: FHatch.form:110
+msgid "deg"
+msgstr ""
+
+#: FHatch.class:19
+msgid "No hay ningun patron de relleno en la base de datos"
+msgstr ""
+
+#: FHatch.class:115
+msgid "Too dense to show"
+msgstr ""
+
+#: FHatch.class:182
+msgid "Hatch patterns"
+msgstr ""
+
+#: FInspector.class:22
+msgid "Line width"
+msgstr ""
+
+#: FInspector.class:25
+#, fuzzy
+#| msgid "Line"
+msgid "Line type"
+msgstr "Čára"
+
+#: FInspector.class:30
+msgid "Radious"
+msgstr "Radikální"
+
+#: fLayers.form:15
+#, fuzzy
+#| msgid "Layer"
+msgid "Layers"
+msgstr "Vrstva"
+
+#: fLayers.form:34
+msgid "Hace que este Layer sea el actual"
+msgstr ""
+
+#: fLayers.form:35
+msgid "Actual"
+msgstr ""
+
+#: fLayers.form:40
+msgid "Crea un nuevo Layer"
+msgstr ""
+
+#: fLayers.form:41
+msgid "Nuevo"
+msgstr ""
+
+#: fLayers.form:46
+msgid "Elimina el Layer"
+msgstr ""
+
+#: fLayers.form:47
+msgid "Eliminar"
+msgstr ""
+
+#: fLayers.form:56
+msgid "Aplica los cambios en el grafico y cierra a ventana"
+msgstr ""
+
+#: fLayers.form:57
+msgid "Aceptar"
+msgstr ""
+
+#: fLayers.form:62
+msgid "Cierra esta ventana sin guardar"
+msgstr ""
+
+#: fLayers.form:63
+msgid "Cancelar"
+msgstr ""
+
+#: fLayers.class:43
+msgid "Nombre"
+msgstr ""
+
+#: fLayers.class:44
+msgid "Ver"
+msgstr ""
+
+#: fLayers.class:45
+msgid "Congelar"
+msgstr ""
+
+#: fLayers.class:46
+msgid "Bloquear"
+msgstr ""
+
+#: fLayers.class:48
+msgid "Espesor"
+msgstr ""
+
+#: fLayers.class:49
+msgid "Tipo de linea"
+msgstr ""
+
+#: fLayers.class:50
+msgid "Imprimir"
+msgstr ""
+
+#: fLayers.class:51
+msgid "ShowMode"
+msgstr ""
+
+#: fLayers.class:134
+msgid "El Layer actual sera invisible"
+msgstr ""
+
+#: fLayers.class:185
+msgid "Ya existe un Layer con ese nombre"
+msgstr ""
+
+#: fLayers.class:200
+msgid "Enter the line width in mm, for example 0.35"
+msgstr ""
+
+#: fLayers.class:235
+msgid "No se puede eliminar el Layer actual"
+msgstr ""
+
+#: fLayers.class:240
+msgid "No se puede eliminar un Layer que contiene graficos"
+msgstr ""
+
+#: fLayers.class:255
+msgid "Nombre del nuevo Layer"
+msgstr ""
+
+#: fLayers.class:255
+#, fuzzy
+#| msgid "Layer"
+msgid "Nuevo Layer"
+msgstr "Vrstva"
+
+#: FLibrary.form:36
+msgid "Search the whole library by name"
+msgstr ""
+
+#: FLibrary.form:37
+msgid "Search the library"
+msgstr ""
+
+#: FLibrary.form:50
+msgid ""
+"Add the selected file to this drawing as a block; double click it to insert "
+"it"
+msgstr ""
+
+#: FLibrary.form:51
+msgid "Add to drawing"
+msgstr ""
+
+#: FLibrary.class:62
+msgid "All"
+msgstr ""
+
+#: FLibrary.class:142
+msgid "&1 is now a block of this drawing"
+msgstr ""
+
+#: fMain.form:119
+msgid "Open (the arrow: recent files)"
+msgstr ""
+
+#: fMain.form:133
+msgid "Save as"
+msgstr "Uložit jako"
+
+#: fMain.form:140
+msgid "Print"
+msgstr ""
+
+#: fMain.form:169
+msgid "Cut (Ctrl+X)"
+msgstr ""
+
+#: fMain.form:176
+msgid "Copy (Ctrl+C): the selected entities, also as a list for spreadsheets"
+msgstr ""
+
+#: fMain.form:183
+msgid "Paste (Ctrl+V): entities, images or tables from a spreadsheet"
+msgstr ""
+
+#: fMain.form:194
+msgid "Zoom to a defined window"
+msgstr ""
+
+#: fMain.form:201
+msgid "Zoom to view all drawing"
+msgstr ""
+
+#: fMain.form:212
+#, fuzzy
+#| msgid "Layer"
+msgid "Layer table"
+msgstr "Vrstva"
+
+#: fMain.form:218
+msgid "Current layer"
+msgstr ""
+
+#: fMain.form:224
+msgid "Current color"
+msgstr ""
+
+#: fMain.form:230
+msgid "Current line type"
+msgstr ""
+
+#: fMain.form:235
+msgid "Current line width"
+msgstr ""
+
+#: fMain.form:244
+msgid "Current dimension style"
+msgstr ""
+
+#: fMain.form:252
+msgid "Dimension styles"
+msgstr ""
+
+#: fMain.form:262
+msgid "Font for new texts"
+msgstr ""
+
+#: fMain.form:268
+msgid "Height for new texts"
+msgstr ""
+
+#: fMain.form:269
+msgid "0.1"
+msgstr ""
+
+#: fMain.form:269
+msgid "0.2"
+msgstr ""
+
+#: fMain.form:269
+msgid "0.25"
+msgstr ""
+
+#: fMain.form:269
+msgid "0.5"
+msgstr ""
+
+#: fMain.form:269
+msgid "1"
+msgstr ""
+
+#: fMain.form:269
+msgid "2"
+msgstr ""
+
+#: fMain.form:269
+msgid "2.5"
+msgstr ""
+
+#: fMain.form:269
+msgid "5"
+msgstr ""
+
+#: fMain.form:269
+msgid "10"
+msgstr ""
+
+#: fMain.form:275
+msgid "Bold text"
+msgstr ""
+
+#: fMain.form:277
+msgid "B"
+msgstr ""
+
+#: fMain.form:284
+#, fuzzy
+#| msgid "Inserts a text"
+msgid "Italic text"
+msgstr "Vloží text"
+
+#: fMain.form:286
+msgid "I"
+msgstr ""
+
+#: fMain.form:293
+msgid "Strike-through text"
+msgstr ""
+
+#: fMain.form:295
+msgid "S"
+msgstr ""
+
+#: fMain.form:302
+#, fuzzy
+#| msgid "Inserts a multiline text"
+msgid "Underlined text"
+msgstr "Vloží víceřádkový text"
+
+#: fMain.form:304
+msgid "U"
+msgstr ""
+
+#: fMain.form:315
+msgid "Preferences"
+msgstr ""
+
+#: fMain.form:322
+#, fuzzy
+#| msgid "Insert a beam"
+msgid "Report a problem"
+msgstr "Vložte paprsek"
+
+#: fMain.form:329
+msgid "About this program"
+msgstr ""
+
+#: fMain.form:358
+#, fuzzy
+#| msgid "Selected"
+msgid "Selection"
+msgstr "Vybraný"
+
+#: fMain.form:367
+#, fuzzy
+#| msgid "Select entities"
+msgid "Entities"
+msgstr "Vyberte entity"
+
+#: fMain.form:376
+msgid "Dimmensions"
+msgstr ""
+
+#: fMain.form:385
+msgid "Blocks"
+msgstr ""
+
+#: fMain.form:394
+msgid "Tools"
+msgstr "Nástroje"
+
+#: fMain.form:403
+msgid "Inquiry"
+msgstr ""
+
+#: fMain.form:427
+msgid "Console"
+msgstr ""
+
+#: fMain.form:439
+#, fuzzy
+#| msgid "Coords"
+msgid "Coord X"
+msgstr "Coords"
+
+#: fMain.form:444
+msgid "Cursor X; type a value and press the arrow to go there"
+msgstr ""
+
+#: fMain.form:456
+msgid "Cursor Y; type a value and press the arrow to go there"
+msgstr ""
+
+#: fMain.form:462
+msgid "Center the view on these coordinates"
+msgstr ""
+
+#: fMain.form:472
+msgid "Drawing units: click to change them in the drawing settings"
+msgstr ""
+
+#: fMain.form:502
+msgid "Debugging window"
+msgstr ""
+
+#: fMain.form:524
+msgid "Props"
+msgstr ""
+
+#: fMain.form:546
+msgid "Properties"
+msgstr ""
+
+#: fMain.form:575
+msgid "Library"
+msgstr ""
+
+#: fMain.form:583
+msgid "Caddy"
+msgstr ""
+
+#: fMain.form:603
+msgid "Help"
+msgstr ""
+
+#: fMain.class:990
+msgid "(style font)"
+msgstr ""
+
+#: fMain.class:1530
+msgid "Ray"
+msgstr ""
+
+#: fMain.class:1531
+msgid "Circle"
+msgstr "Kruh"
+
+#: fMain.class:1532
+msgid "Arc"
+msgstr "Oblouk"
+
+#: fMain.class:1533
+#, fuzzy
+#| msgid "mark points"
+msgid "Arc 3 point"
+msgstr "označte body"
+
+#: fMain.class:1534
+msgid "Polyline"
+msgstr "Polyline"
+
+#: fMain.class:1535
+msgid "Multiline"
+msgstr ""
+
+#: fMain.class:1536
+msgid "Ellipse"
+msgstr "Elipsa"
+
+#: fMain.class:1537
+msgid "Attribute definition"
+msgstr ""
+
+#: fMain.class:1539
+msgid "3D text"
+msgstr ""
+
+#: fMain.class:1540
+msgid "Leader"
+msgstr "Vůdce"
+
+#: fMain.class:1541
+msgid "Multileader"
+msgstr ""
+
+#: fMain.class:1542
+#, fuzzy
+#| msgid "a line"
+msgid "Spline"
+msgstr "řádek"
+
+#: fMain.class:1543
+msgid "Rectangle"
+msgstr "Obdélník"
+
+#: fMain.class:1544
+msgid "Polygon"
+msgstr "Polygon"
+
+#: fMain.class:1546
+msgid "Solid"
+msgstr "Pevný"
+
+#: fMain.class:1547
+msgid "3D face"
+msgstr ""
+
+#: fMain.class:1551
+msgid "Linear dimmension"
+msgstr ""
+
+#: fMain.class:1552
+msgid "Aligned dimmension"
+msgstr ""
+
+#: fMain.class:1553
+msgid "Angle dimmension"
+msgstr ""
+
+#: fMain.class:1554
+msgid "Diameter dimmension"
+msgstr ""
+
+#: fMain.class:1555
+msgid "Radius dimmension"
+msgstr ""
+
+#: fMain.class:1556
+msgid "Ordinate dimmension"
+msgstr ""
+
+#: fMain.class:1557
+msgid "Arc dimmension"
+msgstr ""
+
+#: fMain.class:1558
+msgid "Horizontal dimmension"
+msgstr ""
+
+#: fMain.class:1559
+msgid "Vertical dimmension"
+msgstr ""
+
+#: fMain.class:1560
+msgid "Baseline dimmension"
+msgstr ""
+
+#: fMain.class:1561
+msgid "Continue dimmension"
+msgstr ""
+
+#: fMain.class:1564
+#, fuzzy
+#| msgid "Select blocks"
+msgid "Create block"
+msgstr "Vyberte bloky"
+
+#: fMain.class:1566
+msgid "New sheet"
+msgstr ""
+
+#: fMain.class:1567
+msgid "Viewport"
+msgstr ""
+
+#: fMain.class:1569
+msgid "Drawing settings"
+msgstr ""
+
+#: fMain.class:1572
+msgid "Copy"
+msgstr "kopírovat"
+
+#: fMain.class:1573
+msgid "Move"
+msgstr "Přestěhovat se"
+
+#: fMain.class:1576
+msgid "Stretch"
+msgstr "Protáhnout se"
+
+#: fMain.class:1578
+msgid "Fillet"
+msgstr "Filé"
+
+#: fMain.class:1579
+#, fuzzy
+#| msgid "Chamfer"
+msgid "Chamfler"
+msgstr "Zkosení"
+
+#: fMain.class:1580
+msgid "Explode"
+msgstr "Explodovat"
+
+#: fMain.class:1581
+msgid "Trim"
+msgstr "Oříznout"
+
+#: fMain.class:1582
+msgid "Array"
+msgstr "Pole"
+
+#: fMain.class:1586
+msgid "Offset"
+msgstr "Offset"
+
+#: fMain.class:1589
+#, fuzzy
+#| msgid "Distance"
+msgid "Distance measure"
+msgstr "Vzdálenost"
+
+#: fMain.class:1590
+msgid "Angle measure"
+msgstr ""
+
+#: fMain.class:1591
+msgid "Area measure"
+msgstr ""
+
+#: fMain.class:1592
+msgid "Alter properties"
+msgstr ""
+
+#: fMain.class:1596
+msgid "New Selection"
+msgstr ""
+
+#: fMain.class:1597
+#, fuzzy
+#| msgid "Select first line"
+msgid "Select with polyline"
+msgstr "Vyberte první řádek"
+
+#: fMain.class:1600
+msgid "Show grid"
+msgstr ""
+
+#: fMain.class:1601
+#, fuzzy
+#| msgid "enter size"
+msgid "Change grid size"
+msgstr "zadejte velikost"
+
+#: fMain.class:1602
+#, fuzzy
+#| msgid "Orthogonal or polar"
+msgid "Orthogonal drawing"
+msgstr "Ortogonální nebo polární"
+
+#: fMain.class:1603
+msgid "Show true line widths"
+msgstr ""
+
+#: fMain.class:1604
+msgid "Show scale bar"
+msgstr ""
+
+#: fMain.class:1605
+msgid "Show dynamic input (F6)"
+msgstr ""
+
+#: fMain.class:1606
+msgid "Show dX,dY"
+msgstr ""
+
+#: fMain.class:1610
+msgid "Snap apparent intersection"
+msgstr ""
+
+#: fMain.class:1611
+#, fuzzy
+#| msgid "mark center"
+msgid "Snap center"
+msgstr "střed značky"
+
+#: fMain.class:1612
+#, fuzzy
+#| msgid "Base point"
+msgid "Snap end point"
+msgstr "Základní bod"
+
+#: fMain.class:1613
+msgid "Snap apparent center"
+msgstr ""
+
+#: fMain.class:1614
+#, fuzzy
+#| msgid "mark first point"
+msgid "Snap insert point"
+msgstr "označte první bod"
+
+#: fMain.class:1615
+msgid "Snap intersection"
+msgstr ""
+
+#: fMain.class:1616
+#, fuzzy
+#| msgid "Final point"
+msgid "Snap mid point"
+msgstr "Poslední bod"
+
+#: fMain.class:1617
+msgid "Snap nearest"
+msgstr ""
+
+#: fMain.class:1618
+msgid "Snap node"
+msgstr ""
+
+#: fMain.class:1619
+msgid "Snap perpendicular"
+msgstr ""
+
+#: fMain.class:1620
+msgid "Snap quadrant"
+msgstr ""
+
+#: fMain.class:1621
+msgid "Snap tangent"
+msgstr ""
+
+#: fMain.class:1865
+#, fuzzy
+#| msgid "Open"
+msgid "On"
+msgstr "otevřeno"
+
+#: fMain.class:1867
+msgid "Frz"
+msgstr ""
+
+#: fMain.class:1869
+msgid "Lck"
+msgstr ""
+
+#: FolderPack.module:45
+msgid "Folder not found: &1"
+msgstr ""
+
+#: FolderPack.module:89
+msgid "File not found: &1"
+msgstr ""
+
+#: FolderPack.module:95
+msgid "Not a packed folder: &1"
+msgstr ""
+
+#: FolderPack.module:186
+msgid "Path too long for the archive: &1"
+msgstr ""
+
+#: FolderPack.module:251
+msgid "Damaged archive (bad header checksum)"
+msgstr ""
+
+#: FolderPack.module:258
+msgid "Unsupported archive (file too large)"
+msgstr ""
+
+#: FolderPack.module:281
+msgid "Unsafe path in the archive: &1"
+msgstr ""
+
+#: FPlotPens.form:23
+msgid ""
+"Pen width used to print each color. Empty: the entity's own lineweight. "
+"Double click a width to change it."
+msgstr ""
+
+#: FPlotPens.form:43
+msgid "Load AutoCAD pens (.ctb)"
+msgstr ""
+
+#: FPlotPens.form:48
+msgid "Clear"
+msgstr ""
+
+#: FPlotPens.class:26
+msgid "Pen (mm)"
+msgstr ""
+
+#: FPlotPens.class:53
+msgid "Loaded from &1"
+msgstr ""
+
+#: FPlotPens.class:80
+msgid "Enter the pen width in mm, for example 0.35"
+msgstr ""
+
+#: FPlotPens.class:93
+msgid "Load AutoCAD pen table"
+msgstr ""
+
+#: FPlotPens.class:94
+msgid "AutoCAD color dependent plot styles"
+msgstr ""
+
+#: FPlotPens.class:94
+msgid "All files"
+msgstr ""
+
+#: FPlotPens.class:99
+msgid "Could not read the pen table"
+msgstr ""
+
+#: fPoiOptions.form:17
+msgid "Snap options"
+msgstr ""
+
+#: fPoiOptions.form:41
+msgid "Perpendicular"
+msgstr ""
+
+#: fPoiOptions.form:46
+msgid "Quadrants"
+msgstr ""
+
+#: fPoiOptions.form:61
+msgid "Tangent"
+msgstr ""
+
+#: fPrint.form:74
+#, fuzzy
+#| msgid "Preview"
+msgid "Print Preview"
+msgstr "Náhled"
+
+#: fPrint.form:79
+msgid "Graphics Scale"
+msgstr ""
+
+#: fPrint.form:83
+msgid "Fit to page"
+msgstr ""
+
+#: fPrint.form:89
+#, fuzzy
+#| msgid "Scale"
+msgid "Scale:"
+msgstr "Měřítko"
+
+#: fPrint.form:107
+msgid "Drawing"
+msgstr ""
+
+#: fPrint.form:120
+msgid "Paper"
+msgstr ""
+
+#: fPrint.form:126
+msgid "What to print"
+msgstr ""
+
+#: fPrint.form:130
+msgid "All drawing"
+msgstr ""
+
+#: fPrint.form:136
+msgid "Current viewport"
+msgstr ""
+
+#: fPrint.form:141
+msgid "Window"
+msgstr ""
+
+#: fPrint.form:146
+#, fuzzy
+#| msgid "Selected"
+msgid "Select"
+msgstr "Vybraný"
+
+#: fPrint.form:152
+msgid "Paper fitting"
+msgstr ""
+
+#: fPrint.form:157
+#, fuzzy
+#| msgid "enter size"
+msgid "Center page"
+msgstr "zadejte velikost"
+
+#: fPrint.form:164
+msgid "Top left"
+msgstr ""
+
+#: fPrint.form:170
+msgid "Custom (cm):"
+msgstr ""
+
+#: fPrint.form:175
+msgid "Left"
+msgstr ""
+
+#: fPrint.form:181
+msgid "0"
+msgstr ""
+
+#: fPrint.form:200
+msgid "Colors"
+msgstr ""
+
+#: fPrint.form:211
+msgid "Monochrome"
+msgstr ""
+
+#: fPrint.form:217
+msgid "Gray scale"
+msgstr ""
+
+#: fPrint.form:224
+msgid "Printer and paper"
+msgstr ""
+
+#: fPrint.form:228
+msgid "Portrait"
+msgstr ""
+
+#: fPrint.form:238
+msgid "Landscape"
+msgstr ""
+
+#: fPrint.form:244
+msgid "Invert"
+msgstr ""
+
+#: fPrint.form:249
+#, fuzzy
+#| msgid "enter size"
+msgid "Paper size"
+msgstr "zadejte velikost"
+
+#: fPrint.form:261
+msgid "Width"
+msgstr ""
+
+#: fPrint.form:285
+msgid "Pens"
+msgstr ""
+
+#: fPrint.form:291
+msgid "Use pen table"
+msgstr ""
+
+#: fPrint.form:297
+msgid "Use screen size"
+msgstr ""
+
+#: fPrint.form:303
+msgid "Fixed pen size:"
+msgstr ""
+
+#: fPrint.form:326
+msgid "Print Styles"
+msgstr ""
+
+#: fPrint.form:330
+msgid "Create new:"
+msgstr ""
+
+#: fPrint.form:344
+msgid "Use"
+msgstr ""
+
+#: fPrint.class:53
+msgid "Print to PDF file"
+msgstr ""
+
+#: fPrint.class:144
+msgid "Print - &1"
+msgstr ""
+
+#: fPrint.class:188
+msgid "Wrong scale"
+msgstr ""
+
+#: fPrint.class:193
+#, fuzzy
+#| msgid "enter size"
+msgid "Wrong paper size"
+msgstr "zadejte velikost"
+
+#: fPrint.class:264
+#, fuzzy
+#| msgid "Save as"
+msgid "Save as PDF"
+msgstr "Uložit jako"
+
+#: fPrint.class:265
+msgid "PDF files"
+msgstr ""
+
+#: fPrint.class:515
+msgid "Wrong print area"
+msgstr ""
+
+#: fPrint.class:653
+msgid "No name"
+msgstr ""
+
+#: fPrint.class:659
+msgid "There is a PrintStyle with that name, overwrite?"
+msgstr ""
+
+#: fPrint.class:659
+msgid "Yes"
+msgstr ""
+
+#: fProps.form:43
+msgid "Apply"
+msgstr ""
+
+#: fProps.class:15
+msgid "Entity"
+msgstr ""
+
+#: fProps.class:27
+#, fuzzy
+#| msgid "Point"
+msgid "Points"
+msgstr "Směřovat"
+
+#: fProps.class:33
+#, fuzzy
+#| msgid "Rectangle"
+msgid "Start angle"
+msgstr "Obdélník"
+
+#: fProps.class:35
+msgid "End angle"
+msgstr ""
+
+#: fProps.class:41
+#, fuzzy
+#| msgid "Scale"
+msgid "X scale"
+msgstr "Měřítko"
+
+#: fProps.class:43
+#, fuzzy
+#| msgid "Scale"
+msgid "Y scale"
+msgstr "Měřítko"
+
+#: fProps.class:49
+msgid "Font"
+msgstr ""
+
+#: fProps.class:53
+msgid "Thickness"
+msgstr ""
+
+#: fProps.class:57
+msgid "Horizontal justification"
+msgstr ""
+
+#: fProps.class:59
+msgid "Vertical justification"
+msgstr ""
+
+#: fProps.class:61
+msgid "Attribute &1"
+msgstr ""
+
+#: fProps.class:107
+msgid "All types"
+msgstr ""
+
+#: fProps.class:201
+msgid "Selection (&1)"
+msgstr ""
+
+#: fProps.class:428
+msgid "&1 must be a number"
+msgstr ""
+
+#: fProps.class:446
+msgid "varies"
+msgstr ""
+
+#: fSettings.form:18
+msgid "Settings"
+msgstr ""
+
+#: fSettings.form:31
+msgid "Search settings"
+msgstr ""
+
+#: fSettings.form:64
+msgid "Restore defaults"
+msgstr ""
+
+#: fSettings.form:65
+msgid "Restore the default values of the settings shown"
+msgstr ""
+
+#: fSettings.class:93
+msgid "No setting matches"
+msgstr ""
+
+#: fSettings.class:210
+#, fuzzy
+#| msgid "Open"
+msgid "Open..."
+msgstr "otevřeno"
+
+#: fSettings.class:369
+msgid "The new icon set will be used after restarting GambasCAD."
+msgstr ""
+
+#: fSheet.form:42
+msgid "Sheets"
+msgstr ""
+
+#: fSheet.form:172
+msgid "Paper Size"
+msgstr ""
+
+#: fSheet.form:227
+msgid "Sheet:"
+msgstr ""
+
+#: fSheet.form:237
+msgid "Sheet name:"
+msgstr ""
+
+#: fSheet.class:50
+msgid "(new sheet)"
+msgstr ""
+
+#: fSheet.class:117
+msgid "The sheet needs a name"
+msgstr ""
+
+#: fSheet.class:122
+msgid "There is already a sheet or a block with that name"
+msgstr ""
+
+#: fSheet.class:127
+msgid "A paper sheet name can't start with Model"
+msgstr ""
+
+#: fSheet.class:131
+msgid "The paper size is not valid"
+msgstr ""
+
+#: gcd.module:801
+msgid "Acces denied to temp file"
+msgstr ""
+
+#: gcd.module:805
+msgid "File corrupt"
+msgstr ""
+
+#: gcd.module:809
+msgid "Conversion failed"
+msgstr ""
+
+#: gcd.module:813
+msgid "Could't empty temp dir"
+msgstr ""
+
+#: JsonFile.module:118
+msgid "Error saving file "
+msgstr ""
+
+#: LineCorner.class:40
+msgid "Pick two different lines"
+msgstr ""
+
+#: LineCorner.class:67
+msgid "A line has no length"
+msgstr ""
+
+#: LineCorner.class:77
+msgid "The lines are parallel"
+msgstr ""
+
+#: LineCorner.class:133
+msgid "The line ends at the corner"
+msgstr ""
+
+#: main.module:673
+msgid "more colors..."
+msgstr ""
+
+#: main.module:690
+msgid "Cut"
+msgstr ""
+
+#: main.module:709
+msgid "Make group"
+msgstr ""
+
+#: main.module:714
+#, fuzzy
+#| msgid "Break"
+msgid "Break group"
+msgstr "Přestávka"
+
+#: main.module:723
+msgid "Hide these layers"
+msgstr ""
+
+#: main.module:736
+msgid ""
+";Snap to...;;;;<nothing>;_nothing;;4;;;;4;End point;_end;end_point;4;Mid "
+"point;_mid;mId_point;4;Perpendicular;_per;perpendicular;4"
+msgstr ""
+
+#: main.module:737
+msgid ";Quadrant;_qua;quadrant;4"
+msgstr ""
+
+#: main.module:738
+msgid ";Center;_cen;center_point;4"
+msgstr ""
+
+#: main.module:739
+msgid ";Intersection;_int;intersection;4"
+msgstr ""
+
+#: main.module:740
+msgid ";Tangent;_tan;tangent;4"
+msgstr ""
+
+#: main.module:741
+msgid ";Nearest;_nea;nearest;4"
+msgstr ""
+
+#: main.module:742
+msgid ";Base point;_bas;base_point;4"
+msgstr ""
+
+#: main.module:744
+msgid ";;;;;Cancel;_CANCEL;;"
+msgstr ""
+
+#: PlotPens.module:83
+msgid "Not an AutoCAD plot style file"
+msgstr ""
+
+#: PlotPens.module:84
+msgid "Only color dependent plot styles (.ctb) are supported"
+msgstr ""
+
+#: PlotPens.module:87
+msgid "Could not decompress the file"
+msgstr ""
+
+#: .project:2
+msgid "Software for CAD made in Gambas."
+msgstr ""
+
+#: StepHelp.module:26
+msgid ""
+"Select the entities: click them or drag a window. Then press Enter or right "
+"click to go on."
+msgstr ""
+
+#: StepHelp.module:30
+msgid ""
+"Type the fillet radius and press Enter, or press Enter or right click to "
+"keep the one in brackets. With 0 the lines are only trimmed or extended to "
+"their corner."
+msgstr ""
+
+#: StepHelp.module:32
+msgid ""
+"Click the first line, on the part that stays. A straight segment of a "
+"polyline also works: the polyline is exploded into lines and arcs."
+msgstr ""
+
+#: StepHelp.module:34
+msgid ""
+"Click the second line, on the part that stays. Both lines are trimmed or "
+"extended to the arc. Enter or right click: finish without a fillet."
+msgstr ""
+
+#: StepHelp.module:36
+msgid ""
+"Type the chamfer distance, measured from the corner along each line, and "
+"press Enter, or press Enter or right click to keep the one in brackets. With "
+"0 the lines are only trimmed or extended to their corner."
+msgstr ""
+
+#: StepHelp.module:40
+msgid ""
+"Click the second line, on the part that stays. Enter or right click: finish "
+"without a chamfer."
+msgstr ""
+
+#: StepHelp.module:42
+msgid ""
+"Type the offset distance and press Enter, or press Enter or right click to "
+"keep the one in brackets."
+msgstr ""
+
+#: StepHelp.module:44
+msgid ""
+"Click the line, polyline, circle, arc, ellipse or spline to copy. Enter or "
+"right click: finish."
+msgstr ""
+
+#: StepHelp.module:46
+msgid ""
+"Click on the side where the copy goes. Then you can pick another entity; "
+"Enter or right click: finish."
+msgstr ""
+
+#: StepHelp.module:48
+msgid ""
+"Select the cutting edges (click them or drag a window), then press Enter or "
+"right click."
+msgstr ""
+
+#: StepHelp.module:50
+msgid ""
+"Click each entity on the part to remove, or drag a crossing window to trim "
+"several. A polyline is exploded and the clicked segment is trimmed. Enter or "
+"right click: finish."
+msgstr ""
+
+#: StepHelp.module:52
+msgid ""
+"Click the base point, or type it as x,y and press Enter. Enter or right "
+"click: cancel."
+msgstr ""
+
+#: StepHelp.module:54
+msgid ""
+"Click where the base point goes, or type it as x,y or @dx,dy (from the base "
+"point) and press Enter. Enter or right click: where the mouse is."
+msgstr ""
+
+#: StepHelp.module:56
+msgid ""
+"Click the center of the rotation, or type it as x,y and press Enter. Enter "
+"or right click: cancel."
+msgstr ""
+
+#: StepHelp.module:58
+msgid ""
+"Move the mouse to rotate and click, or type the angle in degrees "
+"(counterclockwise) and press Enter. Enter or right click: the angle shown."
+msgstr ""
+
+#: StepHelp.module:60
+msgid ""
+"Click the base point, the one that stays still, or type it as x,y and press "
+"Enter. Enter or right click: cancel."
+msgstr ""
+
+#: StepHelp.module:62
+msgid ""
+"Move the mouse to scale and click, or type the scale factor and press Enter. "
+"Enter or right click: the size shown."
+msgstr ""
+
+#: StepHelp.module:64
+msgid ""
+"Click the first point of the mirror line, or type it as x,y and press Enter. "
+"Enter or right click: cancel."
+msgstr ""
+
+#: StepHelp.module:66
+msgid ""
+"Click the second point of the mirror line, or type its angle in degrees and "
+"press Enter. Enter or right click: 90 (a vertical line)."
+msgstr ""
+
+#: StepHelp.module:68
+msgid ""
+"Keep the originals? Type Y or N and press Enter. Enter or right click: Y."
+msgstr ""
+
+#: StepHelp.module:70
+msgid ""
+"Type O for a rectangular array (rows and columns) or P for a polar one "
+"(around a center) and press Enter. Enter or right click: the letter in "
+"brackets."
+msgstr ""
+
+#: StepHelp.module:72
+msgid ""
+"Type the number of columns and press Enter. Enter or right click: the value "
+"in brackets."
+msgstr ""
+
+#: StepHelp.module:74
+msgid ""
+"Type the distance between columns (negative goes to the left) and press "
+"Enter. Enter or right click: the value in brackets."
+msgstr ""
+
+#: StepHelp.module:76
+msgid ""
+"Type the number of rows and press Enter. Enter or right click: the value in "
+"brackets."
+msgstr ""
+
+#: StepHelp.module:78
+msgid ""
+"Type the distance between rows (negative goes down) and press Enter. Enter "
+"or right click: the value in brackets."
+msgstr ""
+
+#: StepHelp.module:80
+msgid ""
+"Type the number of copies around the center and press Enter. Enter or right "
+"click: the value in brackets."
+msgstr ""
+
+#: StepHelp.module:82
+msgid ""
+"Type the angle between copies, in degrees, and press Enter. Enter or right "
+"click: the value in brackets."
+msgstr ""
+
+#: StepHelp.module:84
+msgid ""
+"Click the center of the polar array, or type it as x,y and press Enter. "
+"Enter or right click: cancel."
+msgstr ""
+
+#: StepHelp.module:86
+msgid ""
+"Select one line, polyline, circle, arc, ellipse or spline, then press Enter "
+"or right click."
+msgstr ""
+
+#: StepHelp.module:88
+msgid ""
+"Click the point where the entity is split in two. Enter or right click: "
+"finish."
+msgstr ""
+
+#: StepHelp.module:90
+msgid "Click on the line the first end of the part to remove."
+msgstr ""
+
+#: StepHelp.module:92
+msgid ""
+"Click on the line the other end: the part between both points is removed."
+msgstr ""
+
+#: StepHelp.module:94
+msgid "Click a point on the first side of the angle."
+msgstr ""
+
+#: StepHelp.module:96
+msgid "Click the vertex of the angle."
+msgstr ""
+
+#: StepHelp.module:98
+msgid ""
+"Click a point on the second side: the angle shows in the status bar. Enter "
+"or right click: finish."
+msgstr ""
+
+#: StepHelp.module:100
+#, fuzzy
+#| msgid "mark first point"
+msgid "Click the first point."
+msgstr "označte první bod"
+
+#: StepHelp.module:102
+msgid ""
+"Click the next point: the status bar shows the last segment and the total "
+"length. Enter or right click: finish."
+msgstr ""
+
+#: StepHelp.module:104
+msgid ""
+"Click the corners of the area: the status bar shows its area and perimeter. "
+"Enter or right click: finish."
+msgstr ""
+
+#: StepHelp.module:106
+msgid "Select the entities to delete, then press Enter or right click."
+msgstr ""
+
+#: StepHelp.module:108
+msgid ""
+"Click the entity to explode: blocks, dimensions, polylines (into lines and "
+"arcs) and hatches."
+msgstr ""
+
+#: StepHelp.module:110
+msgid ""
+"Choose the pattern, its scale and angle, and how to give the boundary, in "
+"the dialog."
+msgstr ""
+
+#: StepHelp.module:112
+msgid ""
+"Select the entities that close the boundary, then press Enter or right click."
+msgstr ""
+
+#: StepHelp.module:114
+msgid ""
+"Click inside each area to hatch, then press Enter or right click to see the "
+"options again."
+msgstr ""
+
+#: StepHelp.module:116
+msgid ""
+"Type the text. Click to place it, or drag from one point to another to give "
+"its width. Enter ends, Control+Enter adds a line."
+msgstr ""
+
+#: StepHelp.module:118
+msgid ""
+"Click the insertion point of the block (the snaps help). Esc goes back to "
+"the block creator without it."
+msgstr ""
+
+#: StepHelp.module:120
+msgid ""
+"Select the entities of the block: click them or drag a window, then press "
+"Enter or right click to go back to the block creator. Esc goes back without "
+"them."
+msgstr ""
+
+#: StepHelp.module:122
+msgid "Drag a window around what you want to see."
+msgstr ""
+
+#: StepHelp.module:126
+msgid "Click the start point, or type it as x,y and press Enter."
+msgstr ""
+
+#: StepHelp.module:128
+msgid ""
+"Click the end point, or type it as x,y or @dx,dy (from the start) and press "
+"Enter."
+msgstr ""
+
+#: StepHelp.module:130
+msgid ""
+"Click a point the ray passes through, then another point for its direction."
+msgstr ""
+
+#: StepHelp.module:132
+msgid "Click the center, or type it as x,y and press Enter."
+msgstr ""
+
+#: StepHelp.module:134
+msgid "Move the mouse and click, or type the radius and press Enter."
+msgstr ""
+
+#: StepHelp.module:136
+msgid "Click the center of the arc, or type it as x,y and press Enter."
+msgstr ""
+
+#: StepHelp.module:140
+msgid ""
+"Click the start of the arc, or type its angle in degrees and press Enter."
+msgstr ""
+
+#: StepHelp.module:142
+msgid ""
+"Click the end of the arc, or type its angle in degrees and press Enter. The "
+"arc goes counterclockwise from the start."
+msgstr ""
+
+#: StepHelp.module:144
+msgid "Click the start point of the arc."
+msgstr ""
+
+#: StepHelp.module:146
+msgid "Click a point the arc passes through."
+msgstr ""
+
+#: StepHelp.module:148
+msgid "Click the end point of the arc."
+msgstr ""
+
+#: StepHelp.module:150
+msgid ""
+"Click each vertex, or type it as x,y or @dx,dy and press Enter. The segments "
+"already drawn also snap. Enter ends the polyline. Its menu (right click) can "
+"close it, undo the last point or end it."
+msgstr ""
+
+#: StepHelp.module:152
+msgid ""
+"Click each control point, or type it as x,y and press Enter. Enter ends the "
+"spline. Its menu (right click) can close it, undo the last point or end it."
+msgstr ""
+
+#: StepHelp.module:154
+msgid ""
+"Click each point of the multiline, or type it as x,y and press Enter. Enter "
+"ends. Its menu (right click) can end, close, undo the last point or change "
+"the justification."
+msgstr ""
+
+#: StepHelp.module:156
+msgid ""
+"Click the arrow point, then the next points. Enter ends the points and asks "
+"for the text (Enter: no text). Its menu (right click) can end, undo the last "
+"point or make it curved or straight."
+msgstr ""
+
+#: StepHelp.module:160
+msgid "Click the end of the major axis: it gives its length and direction."
+msgstr ""
+
+#: StepHelp.module:162
+msgid ""
+"Move the mouse, or type the ratio of the minor to the major axis and press "
+"Enter (Enter: 0.5)."
+msgstr ""
+
+#: StepHelp.module:164
+msgid "Type the start angle in degrees and press Enter (Enter: 0)."
+msgstr ""
+
+#: StepHelp.module:166
+msgid ""
+"Type the end angle in degrees and press Enter (Enter: 360, the whole "
+"ellipse)."
+msgstr ""
+
+#: StepHelp.module:168
+msgid "Click the insertion point of the attribute."
+msgstr ""
+
+#: StepHelp.module:170
+msgid ""
+"Move the mouse and click, or type the angle in degrees and press Enter "
+"(Enter: 0)."
+msgstr ""
+
+#: StepHelp.module:172
+msgid "Type the tag (no spaces) and press Enter."
+msgstr ""
+
+#: StepHelp.module:174
+msgid ""
+"Type the question shown when the block is inserted and press Enter (Enter: "
+"the tag)."
+msgstr ""
+
+#: StepHelp.module:176
+msgid "Type the default value and press Enter (it can be empty)."
+msgstr ""
+
+#: StepHelp.module:178
+msgid ""
+"Click the insertion point of the text, or type it as x,y and press Enter."
+msgstr ""
+
+#: StepHelp.module:180
+msgid "Type the text height and press Enter (Enter: the value in brackets)."
+msgstr ""
+
+#: StepHelp.module:182
+msgid ""
+"Type the thickness, 0 for a flat text, and press Enter (Enter: the value in "
+"brackets)."
+msgstr ""
+
+#: StepHelp.module:184
+msgid "Type the text and press Enter."
+msgstr ""
+
+#: StepHelp.module:186
+msgid "Click a corner, or type it as x,y and press Enter."
+msgstr ""
+
+#: StepHelp.module:188
+msgid "Click the opposite corner, or type it as x,y or @dx,dy and press Enter."
+msgstr ""
+
+#: StepHelp.module:190
+msgid "Type the number of sides and press Enter."
+msgstr ""
+
+#: StepHelp.module:194
+msgid ""
+"Move the mouse and click, or type the radius of the circle through its "
+"corners and press Enter."
+msgstr ""
+
+#: StepHelp.module:196
+msgid "Click where the point goes, or type it as x,y and press Enter."
+msgstr ""
+
+#: StepHelp.module:198
+msgid ""
+"Click the four corners in zigzag: the first two on one side, the other two "
+"on the opposite side."
+msgstr ""
+
+#: StepHelp.module:200
+msgid ""
+"Click the corners. After the third, Enter makes a triangle. Its menu (right "
+"click) can make the next edge invisible or end it as a triangle."
+msgstr ""
+
+#: StepHelp.module:202
+msgid "Click a corner of the viewport on the sheet."
+msgstr ""
+
+#: StepHelp.module:204
+msgid "Click the opposite corner of the viewport."
+msgstr ""
+
+#: StepHelp.module:206
+msgid ""
+"Click a corner of the part of the Model to show, or press Enter to show the "
+"whole drawing."
+msgstr ""
+
+#: StepHelp.module:208
+msgid "Click the opposite corner of the part of the Model to show."
+msgstr ""
+
+#: StepHelp.module:210
+msgid "Click the first point to measure (the snaps help)."
+msgstr ""
+
+#: StepHelp.module:212
+msgid "Click the second point to measure."
+msgstr ""
+
+#: StepHelp.module:214
+msgid "Click where the dimension line goes."
+msgstr ""
+
+#: StepHelp.module:220
+msgid "Click a point on the second side of the angle."
+msgstr ""
+
+#: StepHelp.module:222
+msgid "Click where the dimension arc goes."
+msgstr ""
+
+#: StepHelp.module:224
+msgid "Click the center of the arc."
+msgstr ""
+
+#: StepHelp.module:226
+msgid "Click the start of the arc."
+msgstr ""
+
+#: StepHelp.module:228
+msgid "Click the end of the arc."
+msgstr ""
+
+#: StepHelp.module:230
+msgid "Click the center of the circle or arc."
+msgstr ""
+
+#: StepHelp.module:232
+msgid "Click a point on the circle or arc."
+msgstr ""
+
+#: StepHelp.module:234
+msgid "Click where the text goes."
+msgstr ""
+
+#: StepHelp.module:236
+msgid "Click the apparent center, where the dimension line starts."
+msgstr ""
+
+#: StepHelp.module:238
+msgid "Click where the jog goes."
+msgstr ""
+
+#: StepHelp.module:240
+msgid "Click the origin the coordinates are measured from."
+msgstr ""
+
+#: StepHelp.module:242
+msgid "Click the point to measure."
+msgstr ""
+
+#: StepHelp.module:244
+msgid ""
+"Click the end of the leader: its direction decides whether X or Y is "
+"measured."
+msgstr ""
+
+#: SvgImport.module:73
+msgid "Not an SVG file"
+msgstr ""
+
+#: ToolsBase.class:83
+msgid "Finish;_FINISH;;;Cancel;_CANCEL;;"
+msgstr ""
+
+#: ToolsBase.class:445
+#, fuzzy
+#| msgid "Selected"
+msgid "&1 selected: &2"
+msgstr "Vybraný"
+
+#: UiStatus.module:23
+msgid "Ready"
+msgstr ""
+
+#: UiStatus.module:48
+msgid "Ready."
+msgstr ""
+
+#: UiStatus.module:49
+msgid "Click a tool on the left, or type its name and press Enter."
+msgstr ""
+
+#: UiStatus.module:50
+msgid ""
+"Click an entity to select it, or drag a window: to the right it selects what "
+"is fully inside, to the left also what it crosses."
+msgstr ""
+
+#: UiStatus.module:51
+msgid ""
+"Del erases the selection; Esc clears what was typed, then the selection."
+msgstr ""
+
+#: UiStatus.module:52
+msgid "Mouse wheel: zoom. Middle button: pan."
+msgstr ""
+
+#: UiStatus.module:56
+msgid "entity"
+msgstr ""
+
+#: UiStatus.module:69
+msgid "Right click: the menu of the entity, with its options and the snaps."
+msgstr ""
+
+#: UiStatus.module:75
+msgid ""
+"Type a value and press Enter to give it exactly. Enter or right click: "
+"finish."
+msgstr ""
+
+#: UiStatus.module:78
+msgid "Esc: cancel."
+msgstr ""
+
+#: UiStatus.module:90
+#, fuzzy
+#| msgid "Line"
+msgid "in"
+msgstr "Čára"
+
+#: UiStatus.module:92
+msgid "ft"
+msgstr ""
+
+#: UiStatus.module:96
+msgid "cm"
+msgstr ""
+
+#: UiStatus.module:98
+msgid "m"
+msgstr ""
+
+#: Undo.class:66
+msgid "<no description>"
+msgstr ""
+
+#~ msgid "Can't determine array type"
+#~ msgstr "Nelze určit typ pole"
+
+#~ msgid "Breakpoint of entity"
+#~ msgstr "Bod zlomu entity"
+
+#~ msgid "Insert a wall column"
+#~ msgstr "Vložte sloupec na zeď"
+
+#~ msgid "Insert a column"
+#~ msgstr "Vložte sloupec"
+
+#~ msgid "enter a valid text size"
+#~ msgstr "zadejte platnou velikost textu"
+
+#~ msgid "Panning"
+#~ msgstr "Posouvání"
+
+#~ msgid "a polygon"
+#~ msgstr "mnohoúhelník"
+
+#~ msgid "Insert a slab"
+#~ msgstr "Vložte desku"
+
+#~ msgid "Insert a triangular slab"
+#~ msgstr "Vložte trojúhelníkovou desku"
+
+#~ msgid "Stretch "
+#~ msgstr "Protáhnout se"
+
+#~ msgid "entities to cut"
+#~ msgstr "entity snížit"
+
+#~ msgid "Folder"
+#~ msgstr "Složka"
+
+#~ msgid "Remove areas"
+#~ msgstr "Odstraňte oblasti"
+
+#~ msgid "File"
+#~ msgstr "Soubor"
+
+#~ msgid "Quit"
+#~ msgstr "Přestat"

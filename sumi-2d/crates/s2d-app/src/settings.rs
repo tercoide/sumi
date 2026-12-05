@@ -1,0 +1,504 @@
+//! Settings (Gambas' `fSettings`, from `DrawingSettings.Behaviour` and `Config.Behaviour`): one dialog for the
+//! drawing's settings (saved in it) and for the program's (saved in `config.json` of sumi-2d's configuration
+//! folder, with Gambas' key names). Rows by section, a search box over all of them, Restore defaults, Cancel,
+//! Apply, OK.
+//!
+//! The program's settings here are those sumi-2d uses so far; Gambas' others (icons, the
+//! assistant, DWG...) come with their features.
+
+use std::path::PathBuf;
+
+use egui::Ui;
+use serde_json::{json, Map, Value};
+
+use s2d_core::Settings;
+use crate::i18n::tr;
+
+/// The program's settings (Gambas' `Config`), with Gambas' defaults.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    /// How close the cursor must be to pick an entity, pixels (`SelectTolerancePixDistance`)
+    pub pick_pixels: i32,
+    /// How close the cursor must be to snap to a point, pixels (`SnapDistancePix`)
+    pub snap_pixels: i32,
+    /// Grip size, pixels (`GripSize`)
+    pub grip_pixels: i32,
+    /// Decimals of the coordinates bar (`DigitsCoord`)
+    pub digits_coord: i32,
+    /// Decimals of distances, areas and other inquiries (`DigitsInquiries`)
+    pub digits_inquiries: i32,
+    /// How wide line widths look in the Model, pixels a mm (`LwDisplayScale`)
+    pub lw_display_scale: f64,
+    /// The Model's background (`ModelBackgroundColor`)
+    pub background: [u8; 3],
+    /// The scale bar at the view's lower right corner (`ShowScaleBar`)
+    pub show_scale_bar: bool,
+    /// Minutes between copies of a drawing with unsaved changes; 0 never (`AutoSaveMinutes`)
+    pub autosave_minutes: i32,
+    /// From which level the log is written: 0 debug, 1 info, 2 warning, 3 error (`LogLevel`, saved by its name)
+    pub log_level: i32,
+}
+
+/// The log levels' names, as `config.json` keeps them
+pub const LOG_LEVELS: [&str; 4] = ["debug", "info", "warning", "error"];
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { pick_pixels: 8, snap_pixels: 32, grip_pixels: 8, digits_coord: 2, digits_inquiries: 2, lw_display_scale: 4.0, background: [0, 0, 0], show_scale_bar: true, autosave_minutes: 15, log_level: 1 }
+    }
+}
+
+/// sumi-2d's configuration folder: $XDG_CONFIG_HOME or ~/.config (%APPDATA% on Windows), then sumi-2d.
+pub fn config_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("sumi-2d"))
+}
+
+impl Config {
+    /// Reads `config.json`; what it lacks keeps its default, as do unreadable files.
+    pub fn load() -> Config {
+        let text = config_dir().and_then(|d| std::fs::read_to_string(d.join("config.json")).ok()).unwrap_or_default();
+        Config::from_json(&serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    pub fn from_json(v: &Value) -> Config {
+        let mut c = Config::default();
+        let int = |k: &str, d: i32| v.get(k).and_then(Value::as_f64).map_or(d, |x| x as i32);
+        c.pick_pixels = int("SelectTolerancePixDistance", c.pick_pixels).clamp(1, 50);
+        c.snap_pixels = int("SnapDistancePix", c.snap_pixels).clamp(2, 100);
+        c.grip_pixels = int("GripSize", c.grip_pixels).clamp(3, 30);
+        c.digits_coord = int("DigitsCoord", c.digits_coord).clamp(0, 8);
+        c.digits_inquiries = int("DigitsInquiries", c.digits_inquiries).clamp(0, 8);
+        c.lw_display_scale = v.get("LwDisplayScale").and_then(Value::as_f64).unwrap_or(c.lw_display_scale).clamp(1.0, 20.0);
+        // Gambas keeps colours as 0xRRGGBB
+        if let Some(x) = v.get("ModelBackgroundColor").and_then(Value::as_i64) {
+            c.background = [(x >> 16 & 255) as u8, (x >> 8 & 255) as u8, (x & 255) as u8];
+        }
+        c.autosave_minutes = int("AutoSaveMinutes", c.autosave_minutes).clamp(0, 1440);
+        c.show_scale_bar = v.get("ShowScaleBar").and_then(Value::as_bool).unwrap_or(c.show_scale_bar);
+        if let Some(l) = v.get("LogLevel").and_then(Value::as_str) {
+            // as AppLog.SetLevel: an unknown name is info
+            c.log_level = LOG_LEVELS.iter().position(|n| *n == l.trim().to_lowercase()).unwrap_or(1) as i32;
+        }
+        c
+    }
+
+    /// Writes `config.json`, keeping what else the file has.
+    pub fn save(&self) -> Result<(), String> {
+        let dir = config_dir().ok_or("No configuration folder")?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("config.json");
+        let mut map = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Map<String, Value>>(&t).ok()).unwrap_or_default();
+        if let Value::Object(mine) = self.to_json() {
+            map.extend(mine);
+        }
+        let text = serde_json::to_string_pretty(&Value::Object(map)).map_err(|e| e.to_string())?;
+        std::fs::write(&path, text).map_err(|e| e.to_string())
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "SelectTolerancePixDistance": self.pick_pixels, "SnapDistancePix": self.snap_pixels, "GripSize": self.grip_pixels,
+            "DigitsCoord": self.digits_coord, "DigitsInquiries": self.digits_inquiries, "LwDisplayScale": self.lw_display_scale,
+            "ModelBackgroundColor": (self.background[0] as i64) << 16 | (self.background[1] as i64) << 8 | self.background[2] as i64,
+            "ShowScaleBar": self.show_scale_bar, "AutoSaveMinutes": self.autosave_minutes,
+            "LogLevel": self.log_name(),
+        })
+    }
+
+    /// The log level's name (`LogLevel`)
+    pub fn log_name(&self) -> &'static str {
+        LOG_LEVELS[self.log_level.clamp(0, 3) as usize]
+    }
+}
+
+/// What a row edits.
+#[derive(Clone, Copy)]
+enum Kind {
+    Float(f64, f64),
+    Int(i32, i32),
+    Switch,
+    /// Choices: (what people see, the value)
+    List(&'static [(&'static str, i32)]),
+    /// The drawing's multiline styles
+    MLineStyles,
+    /// A button that opens another dialog (the plot pens)
+    Button,
+    /// A colour (red, green, blue)
+    Color,
+}
+
+/// One setting: section, label, editor, help, key (Gambas' `Behaviour` entries).
+struct Row {
+    section: &'static str,
+    label: &'static str,
+    kind: Kind,
+    help: &'static str,
+    key: &'static str,
+}
+
+const fn row(section: &'static str, label: &'static str, kind: Kind, help: &'static str, key: &'static str) -> Row {
+    Row { section, label, kind, help, key }
+}
+
+/// `DrawingSettings.Behaviour`. Plot pens are a button in Gambas, they come with printing.
+const DRAWING_ROWS: &[Row] = &[
+    row(
+        "Units",
+        "Drawing units",
+        Kind::List(&[("Unitless", 0), ("Inches", 1), ("Feet", 2), ("Millimeters", 4), ("Centimeters", 5), ("Meters", 6)]),
+        "What one drawing unit is. Used for DXF/DWG exchange and inserted blocks.",
+        "Units",
+    ),
+    row("Units", "Metric", Kind::Switch, "Metric hatch patterns and line types.", "Metric"),
+    row("Drawing", "Text height", Kind::Float(0.01, 100000.0), "Height of new texts.", "TextHeight"),
+    row("Drawing", "Line type scale", Kind::Float(0.001, 100000.0), "General scale of the dashes of all line types.", "LinetypeScale"),
+    row("Drawing", "Show line widths", Kind::Switch, "Show line widths in model space (LWT button).", "ShowLineWidths"),
+    row("Editing", "Fillet radius", Kind::Float(0.0, 1000000.0), "", "FilletRadius"),
+    row("Editing", "Chamfer first distance", Kind::Float(0.0, 1000000.0), "", "ChamferDistance1"),
+    row("Editing", "Chamfer second distance", Kind::Float(0.0, 1000000.0), "", "ChamferDistance2"),
+    row("Multilines", "Style", Kind::MLineStyles, "Style of new multilines.", "MLineStyle"),
+    row("Multilines", "Scale", Kind::Float(0.001, 100000.0), "Separation of the lines of new multilines.", "MLineScale"),
+    row("Multilines", "Justification", Kind::List(&[("Top", 0), ("Zero", 1), ("Bottom", 2)]), "Which line of new multilines follows the points.", "MLineJustification"),
+    row(
+        "Plotting",
+        "Color style",
+        Kind::List(&[("Black", 0), ("Grayscale", 1), ("Color", 2)]),
+        "How paper sheets are plotted and shown. Saved in DXF as the sheets' plot style table (monochrome.ctb, grayscale.ctb or a color one).",
+        "PlotColorStyle",
+    ),
+    row("Plotting", "Plot pens", Kind::Button, "Plot width for each color. Used on paper sheets and when printing.", "PlotPens"),
+];
+
+/// The part of `Config.Behaviour` sumi-2d has.
+const PROGRAM_ROWS: &[Row] = &[
+    row("Display", "Background color", Kind::Color, "Background of the Model.", "ModelBackgroundColor"),
+    row("Display", "Show scale bar", Kind::Switch, "A bar of a round length at the lower right corner of the drawing.", "ShowScaleBar"),
+    row("Display", "Line width display (pixels per mm)", Kind::Float(1.0, 20.0), "How wide line widths look in model space when they are shown (LWT button). Widths up to 0.25 mm are always one pixel.", "LwDisplayScale"),
+    row(
+        "Display",
+        "Log level",
+        Kind::List(&[("debug", 0), ("info", 1), ("warning", 2), ("error", 3)]),
+        "How much sumi-2d writes to its log (the logs folder of its configuration folder). Warnings and errors are always written.",
+        "LogLevel",
+    ),
+    row("Files", "Autosave every (minutes)", Kind::Int(0, 1440), "A copy of a drawing with unsaved changes, offered at the next start if sumi-2d closes without saving it. 0: never.", "AutoSaveMinutes"),
+    row("Snap and selection", "Snap distance (pixels)", Kind::Int(2, 100), "How close the cursor must be to snap to a point.", "SnapDistancePix"),
+    row("Snap and selection", "Pick tolerance (pixels)", Kind::Int(1, 50), "How close the cursor must be to pick an entity.", "SelectTolerancePixDistance"),
+    row("Snap and selection", "Grip size (pixels)", Kind::Int(3, 30), "", "GripSize"),
+    row("Units", "Decimals for coordinates", Kind::Int(0, 8), "Digits after the decimal point in the coordinates bar.", "DigitsCoord"),
+    row("Units", "Decimals for inquiries", Kind::Int(0, 8), "Digits after the decimal point in distances, areas and other inquiries.", "DigitsInquiries"),
+];
+
+/// A setting's value while editing.
+#[derive(Debug, Clone, PartialEq)]
+enum Val {
+    F(f64),
+    I(i32),
+    B(bool),
+    S(String),
+    C([u8; 3]),
+}
+
+/// The settings dialog, for the drawing's settings or the program's.
+pub struct SettingsDialog {
+    pub for_drawing: bool,
+    pub drawing: Settings,
+    pub config: Config,
+    section: &'static str,
+    search: String,
+    /// Changed since opened or applied
+    changed: bool,
+}
+
+/// What the dialog asks of the app.
+#[derive(Debug, PartialEq)]
+pub enum Answer {
+    /// Put these settings in use (Apply), and close too (OK)
+    Apply { close: bool },
+    Cancel,
+    /// Open the plot pens (the dialog stays open)
+    PlotPens,
+}
+
+impl SettingsDialog {
+    pub fn new(for_drawing: bool, drawing: &Settings, config: &Config) -> SettingsDialog {
+        let rows = if for_drawing { DRAWING_ROWS } else { PROGRAM_ROWS };
+        SettingsDialog { for_drawing, drawing: drawing.clone(), config: config.clone(), section: rows[0].section, search: String::new(), changed: false }
+    }
+
+    fn rows(&self) -> &'static [Row] {
+        if self.for_drawing { DRAWING_ROWS } else { PROGRAM_ROWS }
+    }
+
+    fn get(&self, key: &str) -> Val {
+        value(&self.drawing, &self.config, key)
+    }
+
+    fn set(&mut self, key: &str, v: Val) {
+        set_value(&mut self.drawing, &mut self.config, key, v);
+    }
+
+    /// Puts the drawing settings the dialog edits in `target`, leaving the others (the current layer, ...).
+    pub fn apply_drawing(&self, target: &mut Settings) {
+        let mut unused = self.config.clone();
+        for r in DRAWING_ROWS {
+            set_value(target, &mut unused, r.key, self.get(r.key));
+        }
+    }
+
+    /// The defaults of what the dialog shows (Restore defaults).
+    pub fn restore_defaults(&mut self) {
+        if self.for_drawing {
+            let defaults = Settings::default();
+            for r in DRAWING_ROWS {
+                self.set(r.key, value(&defaults, &self.config, r.key));
+            }
+        } else {
+            self.config = Config::default();
+        }
+        self.changed = true;
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, mline_styles: &[String]) -> Option<Answer> {
+        let mut answer = None;
+        let mut open = true;
+        let title = if self.for_drawing { "Drawing settings" } else { "Settings" };
+        egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).default_width(620.0).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(tr("Search"));
+                ui.text_edit_singleline(&mut self.search);
+            });
+            ui.separator();
+            ui.horizontal_top(|ui| {
+                // the sections, unless searching
+                ui.vertical(|ui| {
+                    ui.set_width(150.0);
+                    let mut sections: Vec<&'static str> = Vec::new();
+                    for r in self.rows() {
+                        if !sections.contains(&r.section) {
+                            sections.push(r.section);
+                        }
+                    }
+                    ui.add_enabled_ui(self.search.trim().is_empty(), |ui| {
+                        for s in sections {
+                            ui.selectable_value(&mut self.section, s, s);
+                        }
+                    });
+                });
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.set_width(440.0);
+                    ui.set_min_height(260.0);
+                    if let Some(a) = self.table(ui, mline_styles) {
+                        answer = Some(a);
+                    }
+                });
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button(tr("Restore defaults")).clicked() {
+                    self.restore_defaults();
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(tr("OK")).clicked() {
+                        answer = Some(Answer::Apply { close: true });
+                    }
+                    if ui.add_enabled(self.changed, egui::Button::new(tr("Apply"))).clicked() {
+                        answer = Some(Answer::Apply { close: false });
+                        self.changed = false;
+                    }
+                    if ui.button(tr("Cancel")).clicked() {
+                        answer = Some(Answer::Cancel);
+                    }
+                });
+            });
+        });
+        if !open {
+            answer = Some(Answer::Cancel);
+        }
+        answer
+    }
+
+    fn table(&mut self, ui: &mut Ui, mline_styles: &[String]) -> Option<Answer> {
+        let mut answer = None;
+        let filter = self.search.trim().to_lowercase();
+        let mut last_section = "";
+        let mut shown = 0;
+        egui::Grid::new("settings_rows").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            for r in self.rows() {
+                let matches = |s: &str| s.to_lowercase().contains(&filter);
+                if filter.is_empty() {
+                    if r.section != self.section {
+                        continue;
+                    }
+                } else {
+                    if !(matches(r.label) || matches(r.help) || matches(r.section)) {
+                        continue;
+                    }
+                    if r.section != last_section {
+                        ui.strong(tr(r.section));
+                        ui.end_row();
+                        last_section = r.section;
+                    }
+                }
+                shown += 1;
+                let label = ui.label(tr(r.label));
+                if !r.help.is_empty() {
+                    label.on_hover_text(tr(r.help));
+                }
+                let before = self.get(r.key);
+                let mut v = before.clone();
+                match (r.kind, &mut v) {
+                    (Kind::Float(lo, hi), Val::F(x)) => {
+                        ui.add(egui::DragValue::new(x).range(lo..=hi).speed(0.01).max_decimals(6));
+                    }
+                    (Kind::Int(lo, hi), Val::I(x)) => {
+                        ui.add(egui::DragValue::new(x).range(lo..=hi));
+                    }
+                    (Kind::Switch, Val::B(x)) => {
+                        ui.checkbox(x, "");
+                    }
+                    (Kind::List(choices), Val::I(x)) => {
+                        let text = choices.iter().find(|c| c.1 == *x).map_or(x.to_string(), |c| c.0.to_string());
+                        egui::ComboBox::from_id_salt(r.key).selected_text(text).show_ui(ui, |ui| {
+                            for (name, value) in choices {
+                                ui.selectable_value(x, *value, *name);
+                            }
+                        });
+                    }
+                    (Kind::MLineStyles, Val::S(x)) => {
+                        egui::ComboBox::from_id_salt(r.key).selected_text(x.as_str()).show_ui(ui, |ui| {
+                            for name in mline_styles {
+                                ui.selectable_value(x, name.clone(), name);
+                            }
+                        });
+                    }
+                    (Kind::Color, Val::C(c)) => {
+                        ui.color_edit_button_srgb(c);
+                    }
+                    (Kind::Button, _) => {
+                        if ui.button(tr("Edit…")).clicked() {
+                            answer = Some(Answer::PlotPens);
+                        }
+                    }
+                    _ => {
+                        ui.label("");
+                    }
+                }
+                if v != before {
+                    self.set(r.key, v);
+                    self.changed = true;
+                }
+                ui.end_row();
+            }
+            if shown == 0 {
+                ui.label(tr("No setting matches"));
+                ui.end_row();
+            }
+        });
+        answer
+    }
+}
+
+/// A setting's value by its key.
+fn value(d: &Settings, c: &Config, key: &str) -> Val {
+    match key {
+        "Units" => Val::I(d.units),
+        "Metric" => Val::B(d.metric),
+        "TextHeight" => Val::F(d.text_height),
+        "LinetypeScale" => Val::F(d.line_type_scale),
+        "ShowLineWidths" => Val::B(d.show_line_widths),
+        "FilletRadius" => Val::F(d.fillet_radius),
+        "ChamferDistance1" => Val::F(d.chamfer_distance1),
+        "ChamferDistance2" => Val::F(d.chamfer_distance2),
+        "MLineStyle" => Val::S(d.mline_style.clone()),
+        "MLineScale" => Val::F(d.mline_scale),
+        "MLineJustification" => Val::I(d.mline_justification),
+        "PlotColorStyle" => Val::I(d.plot_color_style),
+        "LwDisplayScale" => Val::F(c.lw_display_scale),
+        "SnapDistancePix" => Val::I(c.snap_pixels),
+        "SelectTolerancePixDistance" => Val::I(c.pick_pixels),
+        "GripSize" => Val::I(c.grip_pixels),
+        "ModelBackgroundColor" => Val::C(c.background),
+        "ShowScaleBar" => Val::B(c.show_scale_bar),
+        "AutoSaveMinutes" => Val::I(c.autosave_minutes),
+        "LogLevel" => Val::I(c.log_level),
+        "DigitsCoord" => Val::I(c.digits_coord),
+        "DigitsInquiries" => Val::I(c.digits_inquiries),
+        _ => Val::I(0),
+    }
+}
+
+/// Sets a setting by its key.
+fn set_value(d: &mut Settings, c: &mut Config, key: &str, v: Val) {
+    match (key, v) {
+        ("Units", Val::I(x)) => d.units = x,
+        ("Metric", Val::B(x)) => d.metric = x,
+        ("TextHeight", Val::F(x)) => d.text_height = x,
+        ("LinetypeScale", Val::F(x)) => d.line_type_scale = x,
+        ("ShowLineWidths", Val::B(x)) => d.show_line_widths = x,
+        ("FilletRadius", Val::F(x)) => d.fillet_radius = x,
+        ("ChamferDistance1", Val::F(x)) => d.chamfer_distance1 = x,
+        ("ChamferDistance2", Val::F(x)) => d.chamfer_distance2 = x,
+        ("MLineStyle", Val::S(x)) => d.mline_style = x,
+        ("MLineScale", Val::F(x)) => d.mline_scale = x,
+        ("MLineJustification", Val::I(x)) => d.mline_justification = x,
+        ("PlotColorStyle", Val::I(x)) => d.plot_color_style = x,
+        ("LwDisplayScale", Val::F(x)) => c.lw_display_scale = x,
+        ("SnapDistancePix", Val::I(x)) => c.snap_pixels = x,
+        ("SelectTolerancePixDistance", Val::I(x)) => c.pick_pixels = x,
+        ("GripSize", Val::I(x)) => c.grip_pixels = x,
+        ("ModelBackgroundColor", Val::C(x)) => c.background = x,
+        ("ShowScaleBar", Val::B(x)) => c.show_scale_bar = x,
+        ("AutoSaveMinutes", Val::I(x)) => c.autosave_minutes = x,
+        ("LogLevel", Val::I(x)) => c.log_level = x,
+        ("DigitsCoord", Val::I(x)) => c.digits_coord = x,
+        ("DigitsInquiries", Val::I(x)) => c.digits_inquiries = x,
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn background_and_scale_bar_in_config_json() {
+        let c = Config::from_json(&json!({"ModelBackgroundColor": 0x102030, "ShowScaleBar": false}));
+        assert_eq!((c.background, c.show_scale_bar), ([16, 32, 48], false));
+        assert_eq!(c.to_json()["ModelBackgroundColor"], json!(0x102030));
+        assert!(Config::from_json(&Value::Null).show_scale_bar);
+    }
+
+    #[test]
+    fn config_from_and_to_json() {
+        let c = Config::from_json(&json!({"SnapDistancePix": 20, "DigitsCoord": 99, "LwDisplayScale": 6.5, "Other": 1}));
+        assert_eq!((c.snap_pixels, c.digits_coord, c.lw_display_scale, c.pick_pixels), (20, 8, 6.5, 8));
+        assert_eq!(Config::from_json(&c.to_json()), c);
+        // the log level by its name, as Gambas writes it
+        let c = Config::from_json(&json!({"LogLevel": "Warning"}));
+        assert_eq!((c.log_level, c.to_json()["LogLevel"].clone()), (2, json!("warning")));
+        assert_eq!(Config::from_json(&json!({"LogLevel": "x"})).log_level, 1);
+    }
+
+    #[test]
+    fn rows_edit_their_settings() {
+        let mut dlg = SettingsDialog::new(true, &Settings::default(), &Config::default());
+        dlg.set("TextHeight", Val::F(5.0));
+        dlg.set("Units", Val::I(6));
+        assert_eq!((dlg.drawing.text_height, dlg.drawing.units), (5.0, 6));
+        dlg.restore_defaults();
+        assert_eq!((dlg.drawing.text_height, dlg.drawing.units), (2.5, 4));
+        // every row has its value
+        for r in DRAWING_ROWS.iter().chain(PROGRAM_ROWS) {
+            let v = dlg.get(r.key);
+            dlg.set(r.key, v.clone());
+            assert_eq!(dlg.get(r.key), v, "{}", r.key);
+            assert!(!matches!((r.kind, v), (Kind::Switch, Val::I(_))), "{}", r.key);
+        }
+    }
+}

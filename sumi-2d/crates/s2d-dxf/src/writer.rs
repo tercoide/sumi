@@ -1533,13 +1533,12 @@ fn layout_object(out: &mut Out, sheet: Option<&s2d_core::Sheet>, name: &str, h: 
             }
         }
         None => {
-            for (c, v) in [(1, ""), (2, ""), (4, "A3"), (6, ""), (40, "7.5"), (41, "20"), (42, "7.5"), (43, "20")] {
-                out.tag(c, v);
-            }
-            out.f(44, w);
-            out.f(45, hh);
-            for (c, v) in [(46, "0"), (47, "0"), (48, "0"), (49, "0"), (140, "0"), (141, "0"), (142, "1"), (143, "1"), (70, if name == "Model" { "1024" } else { "0" }), (72, "1"), (73, "0"), (74, "5"), (7, "monochrome.ctb"), (75, "16"), (147, "1"), (76, "0"), (77, "2"), (78, "300"), (148, "0"), (149, "0")] {
-                out.tag(c, v);
+            for (c, v) in s2d_core::sheets::default_plot_settings(w, hh, name == "Model") {
+                if c == 44 || c == 45 {
+                    out.f(c, if c == 44 { w } else { hh });
+                } else {
+                    out.tag(c, &v);
+                }
             }
         }
     }

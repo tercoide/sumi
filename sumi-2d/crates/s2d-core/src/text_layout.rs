@@ -69,6 +69,8 @@ struct Piece<'a> {
     format: &'a CharFormat,
     kind: PieceKind,
     width: f64,
+    /// Its first position in the text (`RichText::count`'s positions)
+    start: usize,
 }
 
 impl Piece<'_> {
@@ -201,33 +203,41 @@ impl Metrics<'_> {
 /// The pieces of the text: each run, cut into words and spaces when lines may break, and each paragraph's end.
 fn pieces(t: &RichText, words: bool) -> Vec<Piece<'_>> {
     let mut out = Vec::new();
+    let mut start = 0;
     for p in &t.paragraphs {
         for r in &p.runs {
             match &r.content {
                 RunContent::Text(text) => {
                     if !words {
-                        out.push(Piece { format: &r.format, kind: PieceKind::Text(text.clone()), width: 0.0 });
+                        out.push(Piece { format: &r.format, kind: PieceKind::Text(text.clone()), width: 0.0, start });
+                        start += text.chars().count();
                         continue;
                     }
                     let mut cur = String::new();
                     for c in text.chars() {
                         if !cur.is_empty() && (c == ' ') != cur.ends_with(' ') {
-                            out.push(Piece { format: &r.format, kind: PieceKind::Text(std::mem::take(&mut cur)), width: 0.0 });
+                            let n = cur.chars().count();
+                            out.push(Piece { format: &r.format, kind: PieceKind::Text(std::mem::take(&mut cur)), width: 0.0, start });
+                            start += n;
                         }
                         cur.push(c);
                     }
                     if !cur.is_empty() {
-                        out.push(Piece { format: &r.format, kind: PieceKind::Text(cur), width: 0.0 });
+                        let n = cur.chars().count();
+                        out.push(Piece { format: &r.format, kind: PieceKind::Text(cur), width: 0.0, start });
+                        start += n;
                     }
                 }
                 RunContent::Stack { top, bottom, kind } => {
-                    out.push(Piece { format: &r.format, kind: PieceKind::Stack { top: top.clone(), bottom: bottom.clone(), kind: *kind }, width: 0.0 })
+                    out.push(Piece { format: &r.format, kind: PieceKind::Stack { top: top.clone(), bottom: bottom.clone(), kind: *kind }, width: 0.0, start });
+                    start += 1;
                 }
             }
         }
         let format = p.runs.last().map(|r| &r.format);
         static DEFAULT: std::sync::OnceLock<CharFormat> = std::sync::OnceLock::new();
-        out.push(Piece { format: format.unwrap_or_else(|| DEFAULT.get_or_init(CharFormat::default)), kind: PieceKind::End(p.format.clone()), width: 0.0 });
+        out.push(Piece { format: format.unwrap_or_else(|| DEFAULT.get_or_init(CharFormat::default)), kind: PieceKind::End(p.format.clone()), width: 0.0, start });
+        start += 1;
     }
     out
 }
@@ -236,6 +246,8 @@ fn pieces(t: &RichText, words: bool) -> Vec<Piece<'_>> {
 struct Line {
     from: usize,
     to: usize,
+    /// Where it ends with its trailing spaces (and its paragraph's end, on a paragraph's last line)
+    end: usize,
     par: usize,
     first: bool,
     last: bool,
@@ -243,10 +255,16 @@ struct Line {
     height: f64,
 }
 
-/// The text's strokes in the MTEXT's own frame, before turning; and the first line's width.
-fn build(t: &RichText, m: &Metrics, box_width: f64, attach_col: i32) -> (TextShapes, f64) {
+/// Where a caret is in the MTEXT's own frame: its foot (on the baseline) and the line's height.
+type CaretAt = Option<(DVec2, f64)>;
+
+/// The text's strokes in the MTEXT's own frame, before turning; the first line's width; where the caret at
+/// position `caret` is.
+fn build(t: &RichText, m: &Metrics, box_width: f64, attach_col: i32, caret: Option<usize>) -> (TextShapes, f64, CaretAt) {
     let wrap = box_width > 0.0;
     let mut ps = pieces(t, wrap);
+    // the text of each piece as it was (a broken line's leading spaces are emptied), for the caret
+    let texts: Vec<String> = ps.iter().map(|p| if let PieceKind::Text(s) = &p.kind { s.clone() } else { String::new() }).collect();
     for p in ps.iter_mut() {
         p.width = m.measure(p);
     }
@@ -261,7 +279,7 @@ fn build(t: &RichText, m: &Metrics, box_width: f64, attach_col: i32) -> (TextSha
     let (mut from, mut w, mut first) = (0, 0.0, true);
     for i in 0..ps.len() {
         if matches!(ps[i].kind, PieceKind::End(_)) {
-            lines.push(Line { from, to: i, par: i, first, last: true, width: 0.0, height: 0.0 });
+            lines.push(Line { from, to: i, end: i + 1, par: i, first, last: true, width: 0.0, height: 0.0 });
             from = i + 1;
             w = 0.0;
             first = true;
@@ -277,7 +295,7 @@ fn build(t: &RichText, m: &Metrics, box_width: f64, attach_col: i32) -> (TextSha
             let pf = par_format(i, &ps);
             let avail = box_width - (pf.indent_left + pf.indent_right + if first { pf.indent_first } else { 0.0 }) * t.height;
             if w + ps[i].width > avail {
-                lines.push(Line { from, to: i, par: par_of(i, &ps), first, last: false, width: 0.0, height: 0.0 });
+                lines.push(Line { from, to: i, end: i, par: par_of(i, &ps), first, last: false, width: 0.0, height: 0.0 });
                 from = i;
                 w = 0.0;
                 first = false;
@@ -319,6 +337,7 @@ fn build(t: &RichText, m: &Metrics, box_width: f64, attach_col: i32) -> (TextSha
     };
 
     let mut out = TextShapes::default();
+    let mut caret_at = None;
     for (n, l) in lines.iter().enumerate() {
         let pf = par_format(l.par, &ps);
         let align = if pf.align < 0 { attach_col } else { pf.align };
@@ -337,15 +356,25 @@ fn build(t: &RichText, m: &Metrics, box_width: f64, attach_col: i32) -> (TextSha
             }
             _ => {}
         }
-        for p in &ps[l.from..l.to] {
-            draw_piece(p, m, x, bases[n] + dy, l.height, &mut out);
+        for (k, p) in ps.iter().enumerate().take(l.end).skip(l.from) {
+            if let (Some(c), None) = (caret, caret_at) {
+                let len = if let PieceKind::Text(_) = p.kind { texts[k].chars().count() } else { 1 };
+                if c >= p.start && c < p.start + len {
+                    let before: String = texts[k].chars().take(c - p.start).collect();
+                    let dx = if p.width > 0.0 { m.advance(&before, m.char_height(p.format), p.format) } else { 0.0 };
+                    caret_at = Some((DVec2::new(x + dx, bases[n] + dy), l.height));
+                }
+            }
+            if k < l.to {
+                draw_piece(p, m, x, bases[n] + dy, l.height, &mut out);
+            }
             x += p.width;
             if extra > 0.0 && p.is_space() && p.width > 0.0 {
                 x += extra;
             }
         }
     }
-    (out, lines.first().map_or(0.0, |l| l.width))
+    (out, lines.first().map_or(0.0, |l| l.width), caret_at)
 }
 
 /// One piece with its baseline at `base` (`DrawRun`).
@@ -403,6 +432,17 @@ fn draw_piece(p: &Piece, m: &Metrics, x: f64, base: f64, line_h: f64, out: &mut 
 
 /// What the MTEXT draws, in world coordinates. `style_font` is its text style's font (file name or font name).
 pub fn mtext_shapes(mt: &MText, style_font: &str) -> TextShapes {
+    layout(mt, style_font, None).0
+}
+
+/// Where the caret before position `caret` is drawn: a segment from below the baseline to the line's top, in
+/// world coordinates (Gambas' `rtext.Caret`).
+pub fn mtext_caret(mt: &MText, style_font: &str, caret: usize) -> Option<[DVec2; 2]> {
+    let (_, at) = layout(mt, style_font, Some(caret));
+    at
+}
+
+fn layout(mt: &MText, style_font: &str, caret: Option<usize>) -> (TextShapes, Option<[DVec2; 2]>) {
     let t = &mt.content;
     let at = mt.at.truncate();
     let mut m = Metrics { height: t.height, width_scale: 1.0, style_font };
@@ -415,7 +455,7 @@ pub fn mtext_shapes(mt: &MText, style_font: &str) -> TextShapes {
             (0.0, 0, if d.length() > 0.0 { d.y.atan2(d.x) } else { t.rotation })
         }
     };
-    let (mut shapes, first_width) = build(t, &m, box_width, col);
+    let (mut shapes, first_width, mut caret_at) = build(t, &m, box_width, col, caret);
     if let TextFrame::Fit { end } | TextFrame::Aligned { end } = t.frame {
         let dist = (end.truncate() - at).length();
         if dist > 0.0 && first_width > 0.0 {
@@ -423,16 +463,18 @@ pub fn mtext_shapes(mt: &MText, style_font: &str) -> TextShapes {
                 TextFrame::Fit { .. } => m.width_scale = dist / first_width,
                 _ => m.height *= dist / first_width,
             }
-            shapes = build(t, &m, 0.0, 0).0;
+            (shapes, _, caret_at) = build(t, &m, 0.0, 0, caret);
         }
     } else if angle.is_nan() {
         angle = 0.0;
     }
     let (s, c) = angle.sin_cos();
+    let world = |p: DVec2| at + DVec2::new(p.x * c - p.y * s, p.x * s + p.y * c);
     for p in shapes.points_mut() {
-        *p = at + DVec2::new(p.x * c - p.y * s, p.x * s + p.y * c);
+        *p = world(*p);
     }
-    shapes
+    let caret = caret_at.map(|(foot, h)| [world(foot - DVec2::new(0.0, h * 0.25)), world(foot + DVec2::new(0.0, h * 1.1))]);
+    (shapes, caret)
 }
 
 #[cfg(test)]
@@ -482,5 +524,23 @@ mod tests {
         m.content.frame = TextFrame::Box { width: 6.0 };
         let boxed = bounds(&strokes_of(&m, "romans"));
         assert!(boxed.1.x - boxed.0.x <= 6.0 + 1e-9 && boxed.0.y < free.0.y);
+    }
+
+    #[test]
+    fn the_caret_follows_the_text() {
+        let m = mtext("ab\\Pcd", 1);
+        let c = |i| mtext_caret(&m, "romans", i).unwrap();
+        // before "a": at the insertion point's left, on the first line
+        let [foot, _] = c(0);
+        assert!(foot.x.abs() < 1e-9);
+        // after "b" (the paragraph's end) further right, on the same line
+        let [end, _] = c(2);
+        assert!(end.x > 0.5 && (end.y - foot.y).abs() < 1e-9);
+        // "c" starts the next line, lower
+        let [next, _] = c(3);
+        assert!(next.x.abs() < 1e-9 && next.y < foot.y - 2.0);
+        // the end of the text
+        assert!(c(5)[0].x > 0.5);
+        assert!(mtext_caret(&m, "romans", 6).is_none());
     }
 }

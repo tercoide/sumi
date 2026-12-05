@@ -14,8 +14,12 @@ path = "src/main.rs"
 s2d-core = { path = "../s2d-core" }
 s2d-dxf = { path = "../s2d-dxf" }
 s2d-render = { path = "../s2d-render" }
+sumi-report = { path = "../../../shared/sumi-report" }
+image = { version = "0.25", default-features = false, features = ["png"] }
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11", "accesskit"] }
 egui = "0.37"
 egui-wgpu = "0.37"
 rfd = "0.18"
 glam.workspace = true
+serde_json.workspace = true
+indexmap = "2"

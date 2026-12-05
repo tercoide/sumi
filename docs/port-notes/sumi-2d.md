@@ -309,3 +309,375 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
   (3..1000 sides; a typed radius puts the first vertex on +X as Gambas, a clicked point is the first vertex: better
   than Gambas, which only took its distance), Ellipse (center, axis, ratio [0.5] or a point, start [0], end [360];
   a ratio over 1 swaps the axes), Point. Each builder shows the entity it would make (`Job::ghost`).
+- **2026-12-04, Offset, Trim, Break, Divide.** `s2d_core::curves` is Gambas' `Curves` module: each curve's
+  parameter (`range`, `point_at`, `param_at`; LINE 0..1, ARC and CIRCLE radians, ELLIPSE its parametric angle,
+  LWPOLYLINE segment + fraction, SPLINE its knots; closed curves go round), `part` (a closed curve's part may go past
+  the end; split bulges keep their piece's angle; splines split by knot insertion, Boehm, weights included),
+  `pieces` and `intersect` (segments and arcs exactly; ellipses and splines as 360 segments; SOLID, 3DFACE, MLINE
+  by their outline; RAY 1e7 long), `crossings`, `trim_ranges` (a cut right at an end counts: that side goes
+  whole), `apply_ranges`, `offset` (lines, circles, arcs, ellipses with both half axes changed alike, polylines
+  with straight corners joined and arcs keeping their bulge, splines as a 200-point polyline). Tools as
+  `cadOffset` (distance, remembered while the program runs, as `Config.ToolParams` until there is a settings
+  file; entity; side; again), `cadTrim` (edges until Enter, none = all; each click or crossing window trims, a
+  window of several at its center; trimmed edges and their pieces still cut; one undo step a pick), `cadBreak`
+  (a closed polyline opens; circles need Divide), `cadDivide`. New in the tool flow: steps that go back to the
+  tool on the first pick (`Input::Picked`, `AskSelection`'s `bFirstOnly`), `Doc::edit` (changed, deleted and
+  added entities as one command). Polyline bulges of 0.001 or less are drawn straight, as Gambas.
+  Fixed on the way: a toolbar button kept the focus, so Enter pressed it again (the tool restarted instead of
+  taking Enter); the click that finished a tool also selected what was under it.
+  **Deliberate difference:** a spline's part drops the closed / periodic flags (Gambas keeps them).
+  Unit tests: lines, circles, polylines, ellipses, splines in `curves`; Offset, Trim (all edges, an edge's piece
+  cutting, a circle, a cut at an end), Break and Divide through `Job`. Driven in Xvfb (`focus` first: without
+  it no key reaches the window): each tool from its button, then undo back to the file.
+- **2026-12-04, Fillet, Chamfer, Explode, Array, Stretch.** `s2d_core::corner` is `LineCorner` with
+  `cadFillet.DoFillet` / `cadChamfer.DoChamfer`: lines or straight segments of polylines (a polyline is exploded
+  first, two segments of the same one too), each keeping the side it was picked on, the far end cut or
+  lengthened to the tangent point (R / tan(angle / 2)) or the chamfer distance; the arc is the short one, with
+  the first line's look; 0 only takes them to the crossing. The size typed becomes $FILLETRAD / $CHAMFERA, as
+  Gambas. `s2d_core::explode`: INSERT (each MINSERT cell; visible ATTRIBs as texts), DIMENSION (its block's
+  parts on its layer, ByBlock as its own), LWPOLYLINE (lines and arcs), MLINE (its lines), HATCH (closed
+  polylines and the pattern's lines, dots as POINTs). `transform::stretch`: each gender's points as its
+  `Translate` with only the selected points (line, polyline, spline control and fit points, solid / 3D face
+  corners, leader and MLINE vertices, the ellipse's center and axis end each; a hatch's boundaries wholly caught;
+  texts, inserts, circles, arcs, points, images, viewports whole by their reference point). Tools: Fillet /
+  Chamfer (size, then two picks; a failure says why and asks for the first line again), Explode (one pick, or
+  the selection there was, at once), Array (O: columns, dx, rows, dy; P: count, angle, center; the last values
+  offered; at most 10000 copies), Stretch (crossing windows only, as Gambas' `AskSelection` with single picks
+  off; base and destination; a selection made before moves whole). `Doc::copy_selection`,
+  `Doc::stretch_selection`, `Doc::edit_with_blocks`.
+  **Deliberate differences:** Explode takes an INSERT apart one level (nested inserts stay inserts, AutoCAD's
+  way; Gambas flattens them all); its parts on layer "0" take the insert's layer and ByBlock colour / width /
+  line type the insert's (the rule this program draws with; Gambas puts every part on the insert's layer and
+  leaves ByBlock); an insert scaled differently in X and Y is refused (its arcs and texts can't stay arcs and
+  texts). A dimension stretches only whole (all its points caught; Gambas moves the caught points and rebuilds
+  it: that waits for the dimension builder).
+  Not yet: exploding LEADER / MULTILEADER; Stretch's live preview (Gambas moves the entities as the mouse goes).
+  Unit tests: fillet and chamfer (crossing lines, a polyline's own corner, too large, parallel), explode
+  (polyline, insert turned and scaled, refused non-uniform), the tools through `Job` (Fillet picks, the same line
+  twice, Chamfer too large, Explode, orthogonal and polar arrays with remembered values and the copy limit,
+  Stretch by a window). Driven in Xvfb: fillet, polar array, stretch, explode of a typed rectangle.
+- **2026-12-04, Ruler, Protractor, Area** (`cadRuler`, `cadProtractor`, `cadArea`). Points with the snaps, the
+  path drawn as it grows (the area closed), the result on the prompt as the mouse moves (two decimals, Gambas'
+  `FormatInquiries`) and on the status line when it ends (Gambas writes it to the log). Ruler: the last segment and
+  the whole length, Enter ends. Protractor: first point, center, last point, counterclockwise 0 to 360. Area:
+  corners until Enter. Commands RULER / DIST / DI, PROTRACTOR / MEASUREANGLE, AREA / AA.
+  **Deliberate difference:** Area's perimeter includes the closing side (Gambas' `PoligonLength` leaves it out,
+  a bug). Not yet: Area's fill (blue, red when the polygon crosses itself).
+  Unit test through `Job`; driven in Xvfb.
+- **2026-12-04, the text builder** (`cadTextBuilder`; `s2d-app/src/textedit.rs`). An MTEXT typed in the
+  drawing: a new one follows the mouse until a click, or a drag gives its point 1 and 2 (a box as wide as the
+  drag, turned along it). Letters at the caret, Ctrl+Enter a new paragraph, Enter ends, Esc cancels, Left /
+  Right / Home / End, Backspace / Delete; a blinking caret (`text_layout::mtext_caret`). A double click on an
+  MTEXT edits it: the original is hidden until the edit ends, then replaced in one undo step. `RichText` gained
+  editing by position (`count`, `type_text`, `type_paragraph`, `delete`, `set_general`). Commands MTEXT / MT /
+  TEXT / T. **Not yet:** the text bar has only height, bold, italic, underline and strike (no font, colour,
+  stacking or selecting part of the text); the format applies to the whole text.
+  Unit test; driven in Xvfb (write, place, edit by double click, undo).
+- **2026-12-04, the hatch builder** (`cadHatchBuilder`, `HatchBoundary`; `s2d-core/src/boundary.rs`,
+  `s2d-core/src/patterns.rs`). The dialog: pattern (SOLID and the 14 `.pat` files of GambasCAD, bundled), scale
+  ×2 / ÷2, angle ±15°, Select objects, Pick points, OK, Cancel; the marked boundaries drawn in cyan, the last
+  pattern, scale and angle remembered. Pick points finds the smallest closed region around the point in the
+  graph of what can bound (lines, arcs, circles, polylines, ellipses, splines, split where they cross) with its
+  islands; Select objects takes each connected group's outside. The hatch's loops are closed polylines (flags 3
+  then 2). Commands HATCH / H / BHATCH.
+  **Deviations:** no preview in the dialog; no "add pattern" file button (only the bundled ones); selected
+  objects give each group's outer boundary through the graph instead of Gambas' `ChainStrips` trimming; picked
+  points search all the entities, not first those on screen.
+  Unit test; driven in Xvfb (Parquet_Wood_Floor in three regions, one of them half the circle).
+- **2026-12-04, dimensions** (`cadDimension` and each kind's `MakeBlock`; `s2d-core/src/dimension.rs`,
+  `s2d-app/src/dimtool.rs`). The block of a dimension from its points and its style with its overrides: extension
+  lines (DIMEXO, DIMEXE, DIMSE1/2), the dimension line (DIMDLE with ticks, DIMSD1/2, DIMTOFL, DIMSOXD), the markers
+  (`_CLOSEDFILLED` … `_INTEGRAL`, ticks by DIMTSZ, or the user's block), the text (DIMTAD, DIMTVP, DIMJUST,
+  DIMTIH / DIMTOH, DIMTIX, DIMATFIT, DIMGAP, DIMLFAC, DIMRND, DIMDEC, DIMZIN, DIMDSEP, DIMPOST, DIMADEC, DIMAZIN,
+  the override with `<>`), the text moved by hand with its leader, center marks (DIMCEN). Linear, aligned, radius,
+  diameter, angular, arc length and ordinate; the block is `*D<n>` and the measure and text point are set as the
+  DXF has them. LARGE_RADIAL keeps its file's block (Gambas has no tool for it either). Tools: Linear (the angle
+  by where the line goes), Horizontal, Vertical, Continue and Baseline (from the last linear or aligned one,
+  Baseline DIMDLI further out), Aligned, Angle, Arc, Radius, Diameter, Ordinate; each shown as it would be while
+  the mouse moves; one undo step with its block. Commands DIMLINEAR / DLI, DIMALIGNED / DAL, DIMANGULAR / DAN,
+  DIMDIAMETER / DDI, DIMRADIUS / DRA, DIMORDINATE / DOR, DIMARC / DAR, DIMHORIZONTAL / DHO, DIMVERTICAL / DVE,
+  DIMBASELINE / DBA, DIMCONTINUE / DCO.
+  **Not checked against Gambas' blocks part by part** (no oracle run for them yet): the layout follows
+  `cadDimension`'s rules, but positions may differ by a gap here and there. Dimensions have no grips yet (moving,
+  rotating, scaling and mirroring carry their block).
+  Unit tests (numbers, each kind, the tools with continue / baseline and undo); driven in Xvfb (linear, radius,
+  angle, diameter).
+- **2026-12-04, the clipboard** (`CadClipboard`; `s2d-app/src/clipboard.rs`, `s2d-dxf/src/gcd_write.rs`).
+  Ctrl+C / Ctrl+X / Ctrl+V and Edit's Cut, Copy, Paste. Copy puts GambasCAD's JSON on the clipboard
+  (`{"format": "gambascad", "version": 1, "units", "unit_name", "entities"}`, inserts exploded, each entity as
+  `JsonFile.EntityToJson` writes it) and keeps the entities with their blocks: pasting what is still on the
+  clipboard pastes those. Another GambasCAD's (or sumi-2d's) JSON pastes its entities on their layer if the
+  drawing has it, else the current one; sumi-e's pastes its "plan" scaled from meters. One line of text becomes
+  an MTEXT; text with tabs or several lines a table (TABLE<n> block of lines and texts, numbers to the right).
+  What is pasted is selected and follows the mouse (Move) from its lower left corner or the base point copied.
+  `gcd::read_entities` reads the entities for a drawing.
+  **Not yet:** pasting images or image files (egui gives only text), Copy with a base point (`cadCopyBase`),
+  the list of entities for a spreadsheet (`EntitiesTable`). Not written to JSON: MULTILEADER, VIEWPORT, ATTDEF
+  (inserts are exploded first).
+  Unit tests (copy and paste here and in another drawing, text, a table, the JSON read back); driven in Xvfb.
+  Phase 3 is complete but for what each entry says is not there yet.
+- **2026-12-05, phase 4: layers, dimension styles, the toolbar** (`fLayers`, `fDimStyles`, `fColors`;
+  `s2d-app/src/dialogs.rs`, `s2d-app/src/dimstyles.rs`).
+  - Layer manager (Format › Layers…, the panel's Manage…, LAYER / LA): name, on, frozen, locked, colour, width,
+    line type, print; Current, New, Delete (marks it; not the current one, layer 0, nor one with entities),
+    Accept / Cancel. Nothing changes until Accept; not undoable, as in Gambas. A rename follows into every
+    block's entities and ATTRIBs, block layers, viewports' frozen layers, the current layer, and the entities
+    undo keeps (`Drawing::rename_layer`, `Doc::rename_in_history`; in Gambas layers are objects, so they
+    follow by themselves). **Deviation:** Gambas' Accept looks the renamed layer up by its new name and
+    misses it (a bug); here renaming works. ShowMode isn't there (the 3D column of the table).
+  - The side panel: a click on a layer makes it current (Gambas has a layer list in its toolbar).
+  - The colour palette (`fColors`): the 255 colours as AutoCAD lays them out, ByLayer / ByBlock where they
+    apply. The properties panel edits colour, line type and line width of the selection with it (one undo
+    step each).
+  - Dimension styles (Format › Dimension styles…, DIMSTYLE / D / DDIM): choose, New (like the one shown),
+    Rename (the dimensions follow, undo history too), Delete (not the last one nor one in use), Set current;
+    the tabs Lines, Symbols, Text, Fit, Units with Gambas' fields and their mapping to the variables
+    (arrowheads: DIMBLK when both ends are the same, else DIMBLK1 / DIMBLK2 with DIMSAH; DIMTAD, DIMTIH / DIMTOH
+    as three choices, DIMZIN / DIMAZIN bits); the preview of Gambas' samples (an L piece with linear, aligned
+    and a short dimension, a radius, an angle) built with the edited style. Save style rebuilds the
+    dimensions that use it, Apply to selected gives them the style and keeps what differs as overrides, Reset
+    text position: each one undo step (`Doc::rebuild_dimensions`: the parts of each dimension's block are
+    replaced; Gambas doesn't undo these). Unsaved changes ask Save / Discard / Cancel on changing style or
+    closing. New and Rename take the name from a field beside them (Gambas asks in an InputBox).
+  - Toolbar: grouped (Select; Draw; Modify; Dimension and Measure as lists showing the tool at work; the
+    snaps), two rows instead of three. Still words, not icons.
+  Unit tests (layers added, renamed, deleted; styles saved with undo, new, renamed, applied with overrides,
+  not deleted in use; every tool in the toolbar); driven in Xvfb (a layer added red and made current; ticks
+  saved into a style redraw the drawing's dimension).
+- **2026-12-05, settings** (`fSettings` with `DrawingSettings.Behaviour` and `Config.Behaviour`;
+  `s2d-app/src/settings.rs`). One dialog, two uses: Format › Drawing settings… (UNITS / UN / DRAWINGSETTINGS)
+  edits the drawing's (units, metric, text height, line type scale, line widths shown, fillet radius, chamfer
+  distances, multiline style / scale / justification, plot colour style), Format › Settings… (SETTINGS /
+  OPTIONS / OP) the program's. Sections, a search over labels, help and sections, Restore defaults, Cancel,
+  Apply, OK. Apply copies only the fields the dialog shows, so what changed meanwhile (the current layer) stays.
+  The program's settings are saved in `config.json` of sumi-2d's own configuration folder (`$XDG_CONFIG_HOME`
+  or `~/.config`, `%APPDATA%` on Windows, then `sumi-2d`), with Gambas' key names; the file's other keys are
+  kept. So far those sumi-2d uses: line width display, snap distance, pick tolerance, grip size, decimals of
+  coordinates and of inquiries. **Changed:** their defaults are now Gambas' (snap 32 px, pick 8, grip 8,
+  coordinates with 2 decimals); before, sumi-2d had its own fixed 12, 5, 6 and 4 decimals.
+  **Not yet:** the plot pens button (with printing), and Gambas' program settings for what sumi-2d lacks
+  (background and grip line colours, icons, default line width, arc density, regeneration, on-screen
+  font, the assistant, DWG converter, autosave).
+  While a dialog is open the drawing takes no keys (Gambas' dialogs are modal; here the drawing still takes
+  the mouse).
+  Unit tests (config.json read and written, every row reads and writes its setting, defaults); driven in Xvfb.
+- **2026-12-05, blocks** (`fBlocks2`, `FBlocks`, `cadBlocks`, `FAttrib`, `cadInsert.AddAttribs`;
+  `s2d-core/src/blocks.rs`, `s2d-app/src/blockui.rs`). The left panel switches between Layers and Blocks. The
+  Blocks tab lists the blocks people insert (not the sheets', `*` or `_` ones) with a drawn preview, a search,
+  scale, angle and mirror; a double click or Insert (or INSERT / I with one chosen) places the block with the
+  mouse, held by its base point unless that is far from its contents (then their middle, Gambas' `GrabPoint`),
+  in the current layer, colour and line width, one Undo step. ATTDEFs that aren't constant ask their values
+  (prompt or tag, the default filled in) before the insert is made; Cancel inserts nothing; on layer 0 the
+  ATTRIBs take the insert's layer. A right click offers Insert and "Remove from the drawing", refused while a
+  sheet or another block inserts it. The block creator (New block…, or BLOCK / B / BMAKE) takes the selection
+  (Add the selection, Remove entities), a name, the insertion point typed or picked in the drawing with snaps,
+  "Include layer, line and colors" (else layer 0, ByBlock colour, the first line type) and "Explode all
+  inserts"; the drawing's entities stay where they are. As in Gambas, creating and removing blocks are not undone.
+  **Changed:** Gambas' creator shrinks to a help line while one selects in the drawing; here it stays open
+  (it isn't modal) and takes what is selected when "Add the selection" is pressed.
+  **Not yet:** the block library (`FLibrary`, `FAddToLibrary`, "Export to database"), importing SVG / DXF files as
+  blocks.
+  Unit tests (made with and without data, grab point near and far, placed turned, ATTRIBs with their values and
+  layer, in use; created, inserted at scale, refused removal, undone, removed; attributes asked); driven in Xvfb.
+- **2026-12-05, plot pens** (`FPlotPens`, `PlotPens`; `s2d-core/src/plot_pens.rs`, `s2d-app/src/pens.rs`). A pen
+  width in mm for each colour 1..255 (`Drawing::plot_pens`, empty when none), read from the .gcd's
+  `drawing.plotpens` / `plotpensfile`, edited in Format › Plot pens… (PLOTPENS / PENS, or the button in Drawing
+  settings › Plotting): the 255 colours with their swatch, a width typed with a point or a comma (0 to 10, empty
+  = none), Load AutoCAD pens (.ctb) (zlib text after the header, or found further on as Gambas does), Clear, Ok,
+  Cancel. On paper sheets (their own entities and the Model through viewports) a stroke whose colour has a pen
+  takes its width; the Model tab keeps the entities' widths.
+  **Changed:** the pen follows the colour the stroke is drawn with (ByBlock parts of an insert: the insert's);
+  Gambas' `PenFor` takes the part's layer colour for ByBlock. **Not kept:** sumi-2d saves DXF, which (as in
+  Gambas) has no place for the pens, so they last until the drawing is closed unless it came from a .gcd.
+  Unit tests (a .ctb packed in the test, widths typed and refused, Clear); driven in Xvfb (red 1 mm and magenta
+  2 mm on the Autodesk sample's paper sheet).
+- **2026-12-05, printing** (`fPrint`, `fPrintPreview`, `PaintPlot`; `s2d-core/src/print.rs`, `s2d-core/src/pdf.rs`,
+  `s2d-app/src/printing.rs`). File › Print… (PRINT / PLOT). The Model: paper A0..A5 (portrait or landscape) or a
+  custom size, fit to page (85 % of it, centred, as Gambas) or a scale (Gambas' list, or paper : drawing typed;
+  drawing units in mm by $INSUNITS, `MMPerUnit`), all the drawing, the view on screen or a window picked with two
+  corners (only what falls in it), placed centred, top left or at a distance from the left and top edges. A paper
+  sheet prints 1:1 on its own size, the Model through each viewport that is on (clipped to it, without the layers
+  frozen there), then the sheet's entities, not its own viewport. Both: layers not to plot are left out; colour,
+  black (`PlotColor`: everything black) or grays (whites black, no lighter than 153), one setting with the
+  drawing's paper sheets as in Gambas; widths by the plot pens, else the entities' (at least 0.05 mm); round ends
+  and joints. Print Preview draws the page in the dialog. "Print to PDF file" asks where, next to the drawing
+  named drawing-sheet.pdf; a printer (CUPS' `lpstat -e` list) gets the same PDF through `lp`.
+  **Changed:** Gambas prints through Qt's Printer; sumi-2d writes the PDF itself (vector, zlib-packed) and hands
+  printers that file. Gambas' "Top left" and "Custom" place the area from the page's lower edge (its Paint
+  translation); here Top left is the top left corner and Custom's "Top" is measured from the top. **Not yet:**
+  named print styles (Gambas' "Print Styles" box, saved in its configuration), keeping the dialog's choices in
+  the sheet's plot settings, images (Gambas prints them first).
+  **Fixed on the way:** paper sheets on screen centred each viewport's piece of the Model on the middle of the
+  screen instead of placing it by the viewport's pan and scale, so viewports away from the middle showed the wrong
+  part of the Model (seen in the Autodesk sample: STAIR SECTION 1 and STAIR DETAIL 2 were empty).
+  Unit tests (colours, fitted and 1:2 top left pages, pens, layers not plotted, the PDF's clip, colours, size,
+  title and xref, the dialog's paper, area and placing); driven in Xvfb (preview of the Model fitted, a window
+  picked, the paper sheet in colour); PDFs of the sample's Model and sheet checked with poppler.
+- **2026-12-05, the block library** (`BlockLibrary`, `FLibrary`, `FAddToLibrary`, `fBlocks2.AddFromLibrary`,
+  `btnImport_Click`; `s2d-core/src/library.rs`, `s2d-app/src/libui.rs`). A third tab on the left, Library: the
+  families (folders) and subfamilies (All, or one) of the library folder, a search over all of it (at most 300
+  files), each file with its drawing. A double click makes the file a block of the drawing and places it (scale
+  1, no turn, as `InsertFile`); "Add to drawing" only makes it a block. When the drawing has a block by that name
+  it asks: Use it, Load as a new block (Name1, Name2...), Cancel. The file's Model becomes the block, its entities
+  on layer 0, the line types, text and dimension styles it uses brought along when the drawing lacks them, and
+  the blocks its inserts use (a named one the drawing has is used as it is; anonymous ones get free names).
+  "Import files…" brings DXF files from anywhere, each with a free name. In the Blocks tab, "Add to library…"
+  asks the name, family and subfamily (written or chosen; no / \ : * ? " < > |), asks before replacing a file,
+  and saves the block as a DXF of its own: inserts exploded, hidden parts left out, its base point at the origin,
+  with the layers, line types and styles it uses.
+  **Changed:** the library folder is GambasCAD's (`~/.config/gambascad/blocks`) when it exists, so both programs
+  share it; else `blocks` in sumi-2d's configuration folder. Files are read with the DXF reader only: SVG files
+  (Gambas' `SvgImport`) aren't blocks yet. The block creator's "Export to database" is the Blocks tab's "Add to
+  library…" here.
+  Unit tests (names, a block saved with its nested insert exploded and brought back, an insert's block brought
+  along, the dialog's path, the tab's listing by family, subfamily and search, the name question, importing);
+  every file of the user's GambasCAD library (14) loads as a block; driven in Xvfb (the families, a file placed).
+- **2026-12-05, the properties table** (`fProps.FillProperties`, `ApplyChanges`, `Cmd.DoSet`;
+  `s2d-core/src/props.rs`, the panel in `app.rs`). Under the common rows (layer, colour, line type, width) the
+  panel shows what depends on the type, as Gambas' table: points, centre, radius, start and end angles (degrees),
+  base point, block, X / Y scale, rotation, an MTEXT's text with its codes, height and style, an INSERT's
+  attributes by tag. Several entities show each row once, `<< varies >>` where they differ, and with more than one
+  type a filter (All types, or one). A value typed and confirmed with Enter changes every shown entity that has
+  the row, in one Undo step ("Change properties"); Escape or leaving the field gives the value back. As `DoSet`,
+  all are checked first (a number, a point as "x, y" with a point or comma, height and radius over 0, scale not
+  0) so nothing is half done; rotation turns about the base point and the X / Y scale are in the block's own axes,
+  its attributes going along; a new centre or base point moves the entity.
+  **Changed:** Gambas shows a polyline's points in one row edited with `fPointsEdit`; here one row a vertex (the
+  first 100), and the start and end of a line in two rows. A line also shows its length. TEXT is read as MTEXT
+  here, so its rows are MTEXT's. Types the table doesn't know (hatch, attdef, viewport) show their values read-only.
+  Unit tests (numbers and points, a line, an arc, an insert turned and scaled); driven in Xvfb (a circle's radius
+  changed and undone, a mixed selection with varies).
+- **2026-12-05, the sheet dialog** (`fSheet`; `s2d-core/src/sheets.rs`, `s2d-app/src/sheetui.rs`). Format ›
+  Sheets…, the command SHEET, the "+" after the sheet tabs (a new one) and a paper tab's right click "Sheet…" open
+  it. As Gambas: the sheet (or "(new sheet)"), its name, the paper (A0–A5 or a custom size in mm), portrait or
+  landscape, and colours. Create makes a paper sheet after the others with the name written (taken: "Name (2)";
+  none: "SheetN") and shows it; Save changes the name (not another sheet's or a block's, not starting with Model)
+  and the paper: the border keeps its corner and takes the size (in inches when the plot settings say so), the
+  plot settings read from the file get the size and the paper's name (rotation 0), and the paper's viewport 1 the
+  new border. Not undoable, as in Gambas.
+  **Changed:** the colours are the drawing's (`plot_color_style`, which the print dialog also uses), not each
+  sheet's own. A new sheet's block is `*Paper_SpaceN`, as the DXF wants (Gambas names it as the sheet). The form's
+  scale and pen frames, which Gambas' code never reads, aren't here.
+  Unit tests (names, a new sheet, a sheet changed with its plot settings; the dialog new then changed); driven in
+  Xvfb (a sheet made, saved as DXF and read back, renamed and turned to A4 portrait, saved again).
+- **2026-12-05, named print styles** (`PrintStyle`, `main.LoadPrintStyles` / `SavePrintStyles`, `fPrint.ShowStyle`,
+  `SetStyle`, `btnCreateNewPrintStyle_Click`; `s2d-app/src/printstyles.rs`). The print dialog starts with Print
+  style: choosing one fills the dialog (paper by its name, else a custom size; orientation; fit or scale; what to
+  print, with its window; placing and offsets; colours), and "Save style" keeps the dialog under the name written,
+  asking before replacing one. Each style is a JSON file named as it, with Gambas' keys; the keys sumi-2d doesn't
+  use (margins, PrintInvert, PlotFlags...) are kept as the file had them, and a new style gets PrintStyle's
+  defaults for them.
+  **Changed:** the folder is GambasCAD's (`~/.config/gambascad/printstyles`) when it exists, so both programs share
+  the styles; else `printstyles` in sumi-2d's configuration folder. A style is written when it is saved, not when
+  the program closes. Gambas fills the dialog with the first style when it opens (the folder's order); here the
+  dialog opens as it was and a style is used when chosen. "Current viewport" keeps the view's corners in the style,
+  as Gambas' window.
+  Unit test (a style saved and shown again; a Gambas file with an extra key kept; a file that isn't JSON passed
+  over); driven in Xvfb with HOME on a copy of the user's styles (A4 chosen, a new style saved, the overwrite
+  question).
+- **2026-12-05, leaders drawn whole and exploded; Stretch's preview; Area's fill** (`cadLeader.MakePolyLine`,
+  `cadMULTILEADER.MakePolyLine`, `cadExplode`, `cadArea.Draw`; `dimension::leader_parts`). A LEADER is drawn with
+  its arrow (DIMLDRBLK of its style) and its path as a curve when it is a spline (12 pieces between points,
+  Catmull-Rom as Gambas); a MULTILEADER with its arrows, landing (dogleg) and text (before, only their lines were
+  drawn). Explode makes them those parts (lines, the arrow's solid, the text as MTEXT), colour and width the
+  leader's. As Gambas the text goes at its point with the attachment of the file's first 171, so texts AutoCAD
+  sets to the left of a landing pointing right sit a little apart here too. Stretch shows the entities as they'd
+  be while the second point is asked (what moves whole, moved). Area fills the polygon in blue, or outlines it in
+  red without filling when it crosses itself. Unit tests (a leader and a multileader exploded, a crossing
+  polygon); driven in Xvfb (the multileaders of the architectural sample, a stretch, Area both ways).
+- **2026-12-05, Copy / Cut with a base point, Copy as table** (`cadCopyBase`, `CadClipboard.Copy(pBase)`,
+  `EntitiesTable`). Edit › Copy (Cut) with base point and the commands COPYBASE / CUTBASE ask the point that
+  follows the mouse when pasting (Enter: none, the lower left corner as a plain copy); it goes in the JSON as
+  `base`, so another drawing or GambasCAD pastes by it too. Edit › Copy as table puts the selection on the
+  clipboard as tab-separated rows for a spreadsheet: type, id, layer, colour, line type, first point, a line's
+  second point, length, radius, area (circles and closed polylines), text, block. **Changed:** Gambas has the
+  function but nothing calls it; here it has its menu item. A polyline's length and area are measured along
+  what is drawn (its arcs in pieces), as Gambas' `PolyLine`. Unit tests (the base point in the JSON, here and in
+  another drawing; the table's cells); driven in Xvfb (a circle copied by its centre and pasted).
+- **2026-12-05, IMAGEs shown and printed** (Gambas' `cadImage` drawing and `PaintPlot`'s images first). The
+  picture of an IMAGE (PNG or JPEG, read with the `image` crate the suite already uses; larger than 4096 pixels a
+  side, made smaller) is laid on its corners under everything else: on screen a textured pass in `s2d-render`
+  (`pictures.wgsl`, each file read once), so it shows in the Model, in blocks and through paper viewports; in the
+  PDF as an image object on the same corners (grays when printing in grays). Before, only its frame was drawn.
+  **Not yet:** the print dialog's preview shows the frame only; transparency (70 & 8), clipping boundaries,
+  brightness / contrast / fade aren't applied; other picture formats (BMP, GIF, TIFF) aren't read.
+  Unit test (a picture in the PDF on its corners); checked on screen and in a PDF (pdftoppm) with a test IMAGE.
+- **2026-12-05, the print dialog's choices kept with the drawing** (`fPrint.SetStyle` into the sheet's
+  `PrintStyle`, written by `objLayout.SaveDxf`). Printing the Model keeps the paper (4 as the dialog names it, 44,
+  45), offsets (46, 47), area (74: 0 all, 1 view, 2 window, Gambas' values) with its window (48, 49, 140, 141) and
+  scale (142 drawing units, 143 paper) in the Model's plot settings, which the DXF writes; the dialog opens with
+  them. **Changed:** Gambas keeps fit-to-page and placing only in its .gcd's PrintStyle; here they go in the DXF's
+  own codes as AutoCAD reads them (75: 0 fit, 16 a scale; 70 & 4 centred), so they come back from a DXF too. A
+  file whose Model has no paper size leaves the dialog as it starts. Paper sheets print 1:1 and keep nothing. The
+  .gcd's per-sheet PrintStyle isn't read or written. The default plot settings are one function
+  (`sheets::default_plot_settings`) for the writer and the dialog. Unit test (the choices written and read back).
+- **2026-12-05, background colour and scale bar** (`Config.ModelBackgroundColor`, `ShowScaleBar`,
+  `DrawingAids.DrawScaleBar`). Program settings › Display has the Model's background colour (config.json's
+  `ModelBackgroundColor`, 0xRRGGBB as Gambas keeps it) and "Show scale bar". The bar is Gambas': a power of ten at
+  most a tenth of the view's width, at the lower right corner, white on a black box, written in the drawing's units
+  (mm on paper; nothing when unitless), the text in a gap of the bar or above it when the bar is short. Paper sheets
+  keep their grey surround. Gambas' "selected" and grip line colours aren't used by Gambas itself and aren't ported.
+  Unit test (config.json's keys); checked on screen.
+- **2026-12-05, autosave and recovered drawings** (`AutoSave`, `ErrorReport.OfferRecovery`). Every
+  `AutoSaveMinutes` (Program settings › Files, 15 by default, 0 never; checked once a minute), a drawing with
+  unsaved changes and no tool half used is copied to `recovery/autosave-<process id>-<name>.dxf` in sumi-2d's
+  configuration folder (written to a .tmp first). The copy goes when the drawing is saved or closed, and all go on a
+  clean exit. At the start, copies of a sumi-2d no longer running (its process id not in /proc) are offered: Open
+  each (as a new drawing: Save asks where, the copy is removed), Discard all, or Later. **Changed:** the copies are
+  DXF, not .gcd (sumi-2d writes DXF only); one drawing open, so one copy. A panic writes one too (see the
+  error report, below). Unit test (names, kept,
+  offered, removed); checked in the app with a left-over copy.
+- **2026-12-05, the text bar's font and colour** (`fMain.cmbTextFont`, `cadTextBuilder.ApplyFormat` /
+  `TopBarColor`). While writing or editing an MTEXT the bar has the font list ("(style font)", then the LFF fonts,
+  Gambas' `FontList`): the whole text takes it at once, as the height and B / I / U / S; the toolbar's current
+  colour chosen while writing colours the text. Editing a text shows its font and colour. **Not ported:** Gambas' builder also has
+  codes at the caret (symbols, stacked fractions), overline, width factor / oblique / tracking, paragraph
+  alignment and clear format, but no part of Gambas' interface calls them; formatting a part of the text (a
+  selection) isn't in Gambas either. Unit test (font and colour set and shown again); checked in the app.
+- **2026-12-05, current colour, line type and line width** (`Drawing.CurrColor`, `CurrLineType`, `CurrLineWt`;
+  the `color_*`, `ltype_change_*`, `linewt_change_*` actions; `EntityBase.NewEntity`). The toolbar has the
+  colour (palette, ByLayer, ByBlock), line type and line width of new entities: every entity the user draws,
+  writes, dimensions, inserts or pastes as a block takes them with the current layer (`Doc::new_entity`). A choice
+  also changes the selected entities (one undo step) and clears the selection, as Gambas. They are the DXF's
+  `$CECOLOR`, `$CELTYPE`, `$CELWEIGHT`, read and written; a drawing opened or new starts with ByLayer line type
+  (`UpdateLTypeButton`). Gambas' "more colours" dialog (FColors) is the same palette here. Unit test (new
+  entities with each); checked in the app (a red line drawn).
+- **2026-12-05, translations (in progress)** (Gambas' `.lang`). `s2d-app/src/i18n.rs`: GambasCAD's .po files
+  that have translations (cs, de, es, es_AR, es_ES, fr, it, pl, pt, ru) are built in (`lang/`), plus sumi-2d's own
+  Spanish for texts Gambas lacks (`lang/sumi-2d/es.po`, usted as Gambas). Language: `SUMI_LANG`, else LC_ALL /
+  LC_MESSAGES / LANG; es_AR falls back to es.po (which keeps the obsolete `#~` entries, e.g. the menus). `tr()`
+  and `tf("… {0}", args)` wrap the menus, buttons, labels, hovers, window titles, tool names, settings rows,
+  prompts, status and error messages; tests always run in English. **Left:** a few formatted messages, the
+  snap / colour names in s2d-core, other languages' texts sumi-2d adds; packaging not started.
+- **2026-12-05, the last forms** (`FErrorReport` / `ErrorReport` / `AppLog`, `FCompletion`, `FInspector`, `fDebug`,
+  `fAbout`; `s2d-app/src/errors.rs`, `completion.rs`, `infowin.rs`). Of Gambas' 29 forms, these were the ones
+  its interface reaches that sumi-2d lacked.
+  - **Log and error reports** (the suite's `sumi-report`, as sumi-designer): the log in `logs/sumi-2d-<date>.log`
+    of the configuration folder (the last 7 days), from `LogLevel` (Settings › Display › Log level, saved by name
+    as Gambas); opening and saving are logged. A panic in a frame is caught: a drawing with unsaved changes is
+    copied where the autosave puts its copies (so the next start offers it, and the clean-exit cleanup leaves it),
+    the report goes to `reports/`, and the report fills the window (copy, save, "Report on GitHub…" when
+    config.json has `IssuesUrl`; Gambas' address is GambasCAD's own, so it isn't built in). Closing it closes
+    sumi-2d. Help › Report a problem shows the same window without an error. `SUMI_CRASH_TEST=1` panics once a
+    drawing is open, to try it.
+  - **Command completion** (`FCompletion`): while selecting, a word typed shows the commands it begins in a list
+    over the command line (8 rows, scrolled): Up / Down choose (wrapping), Esc closes it until the text changes,
+    Enter takes the one chosen, a click runs it. **Changed:** the list is the long names sumi-2d understands
+    (tools and dialogs), not Gambas' entity classes; and a short form typed (L, CO…) is a command, so Enter on "L"
+    draws a line where Gambas would take LAYER from the list. The list sits over the command line, as sumi-2d has
+    no box of typed text at the cursor.
+  - **Inspector** (`FInspector`, F5): the first selected entity next to the mouse: handle and type, layer, and for
+    a LINE its length, for a CIRCLE its radius, with line width and type (Gambas fills only those two). F5
+    without a selection hides it; it goes when the entity does.
+  - **Debugging window** (`fDebug`): View › Debugging window, the log's last 300 lines white on black, following
+    the end. Gambas' F3 opened it with internal state; F3 is the snaps' switch here (AutoCAD).
+  - **About** (`fAbout`): Help › About this program: name, version, authors and thanks as Gambas, its logo
+    (`res/logo.png`, Gambas' 256 px one), the forum and GambasCAD's page. The DWG libraries' lines are left out
+    until sumi-2d reads DWG.
+  - **Not ported:** `fSplash` (sumi-2d's window is up at once: nothing to wait for); `fAI`, the assistant's
+    window, comes with the assistant (`Cmd`, `AIClient`, `AssistantBridge`, `AssistantTools`, ~3.3k lines);
+    `FColors16`, `fFloatInput`, `fLayersOnScreen` and `fPoiOptions` are in Gambas' source but nothing opens them.
+  Unit tests (the list for what is typed, every command understood, dialog commands opening their dialogs,
+  the inspector's rows, the report's text and title, the log level in config.json); checked in the app under
+  Xvfb (completion with arrows / Esc / Enter, F5 on a line, the debugging window, About, Report a problem, the
+  crash with its copy offered at the next start).

@@ -364,3 +364,103 @@ mod tests {
         assert!(t.text_angle(0.0).rem_euclid(TAU).abs() < 1e-9);
     }
 }
+
+/// What Stretch does to an entity.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stretched {
+    Unchanged,
+    /// All of it moves (a dimension's own block too)
+    Whole,
+    Changed(Entity),
+}
+
+/// Stretch (Gambas' `Translate` with only the selected points): the points `caught` by the selection window move
+/// by `d`, the rest stay. Lines, polylines, splines, solids, 3D faces, leaders, MLINEs and an ellipse's center and
+/// axis end move point by point; a hatch moves the boundaries wholly caught; texts, inserts, circles, arcs, points,
+/// images and viewports move whole when their reference point is caught. A dimension moves whole when all its
+/// points are caught, else stays (it can't be rebuilt yet).
+pub fn stretch(e: &Entity, caught: &dyn Fn(DVec2) -> bool, d: DVec2) -> Stretched {
+    let mut out = e.clone();
+    let mut moved = false;
+    let mut mv = |p: &mut DVec3| {
+        if caught(p.truncate()) {
+            *p += d.extend(0.0);
+            moved = true;
+        }
+    };
+    let whole_if = |p: DVec3| if caught(p.truncate()) { Stretched::Whole } else { Stretched::Unchanged };
+    match &mut out.kind {
+        EntityKind::Line(l) => {
+            mv(&mut l.start);
+            mv(&mut l.end);
+        }
+        EntityKind::Ray(r) => {
+            mv(&mut r.base);
+            mv(&mut r.through);
+        }
+        EntityKind::LwPolyline(p) => {
+            for v in &mut p.vertices {
+                let mut q = v.at.extend(0.0);
+                mv(&mut q);
+                v.at = q.truncate();
+            }
+        }
+        EntityKind::Polyline(p) => p.vertices.iter_mut().for_each(|v| mv(&mut v.at)),
+        EntityKind::Spline(s) => {
+            s.control_points.iter_mut().for_each(&mut mv);
+            s.fit_points.iter_mut().for_each(&mut mv);
+        }
+        EntityKind::Solid(s) => s.corners.iter_mut().for_each(&mut mv),
+        EntityKind::Face3d(f) => f.corners.iter_mut().for_each(&mut mv),
+        EntityKind::Leader(l) => l.points.iter_mut().for_each(&mut mv),
+        EntityKind::MLine(m) => m.vertices.iter_mut().for_each(|v| mv(&mut v.at)),
+        EntityKind::Ellipse(el) => {
+            // the axis' end is a point of its own: it stays where it is if only the center moves
+            let mut end = el.center + el.major_axis;
+            mv(&mut el.center);
+            mv(&mut end);
+            el.major_axis = end - el.center;
+        }
+        EntityKind::Hatch(h) => {
+            let mut any = false;
+            let mut all = true;
+            let bare = h_without_loops(h);
+            for l in &mut h.loops {
+                let pts: Vec<DVec2> = l.edges.iter().flat_map(crate::geometry::hatch_edge).collect();
+                if !pts.is_empty() && pts.iter().all(|p| caught(*p)) {
+                    let mut one = Entity { kind: EntityKind::Hatch(crate::entity::Hatch { loops: vec![l.clone()], ..bare.clone() }), ..e.clone() };
+                    transform(&mut one, &Similarity::translation(d));
+                    if let EntityKind::Hatch(x) = one.kind {
+                        *l = x.loops.into_iter().next().unwrap_or_else(|| l.clone());
+                    }
+                    any = true;
+                } else {
+                    all = false;
+                }
+            }
+            if all && any {
+                return Stretched::Whole;
+            }
+            moved = any;
+        }
+        EntityKind::Dimension(dim) => {
+            let pts: Vec<DVec3> = dim.points.iter().enumerate().filter(|(i, p)| *i == 0 || **p != DVec3::ZERO).map(|(_, p)| *p).collect();
+            return if !pts.is_empty() && pts.iter().all(|p| caught(p.truncate())) { Stretched::Whole } else { Stretched::Unchanged };
+        }
+        EntityKind::Point(p) => return whole_if(p.at),
+        EntityKind::Circle(c) => return whole_if(c.center),
+        EntityKind::Arc(a) => return whole_if(a.center),
+        EntityKind::MText(m) => return whole_if(m.at),
+        EntityKind::Attdef(a) | EntityKind::Attrib(a) => return whole_if(a.at),
+        EntityKind::Insert(i) | EntityKind::Table(i) => return whole_if(i.at),
+        EntityKind::Image(i) => return whole_if(i.at),
+        EntityKind::MultiLeader(m) => return whole_if(m.text_at),
+        EntityKind::Viewport(v) => return whole_if(((v.min + v.max) / 2.0).extend(0.0)),
+    }
+    if moved { Stretched::Changed(out) } else { Stretched::Unchanged }
+}
+
+/// A hatch's data but its boundaries, to move one boundary alone.
+fn h_without_loops(h: &crate::entity::Hatch) -> crate::entity::Hatch {
+    crate::entity::Hatch { loops: vec![], ..h.clone() }
+}

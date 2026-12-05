@@ -1,0 +1,652 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: sumi-2d\n"
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+# sumi-2d's texts that GambasCAD's es.po does not have (in its style: usted).
+
+msgid "(none)"
+msgstr "(ninguno)"
+
+msgid "A bar of a round length at the lower right corner of the drawing."
+msgstr "Una barra de largo redondo en la esquina inferior derecha del dibujo."
+
+msgid "A copy of a drawing with unsaved changes, offered at the next start if sumi-2d closes without saving it. 0: never."
+msgstr "Una copia del dibujo con cambios sin guardar, que se ofrece al arrancar si sumi-2d se cierra sin guardarlo. 0: nunca."
+
+msgid "A new style like this one, with this name"
+msgstr "Un estilo nuevo como este, con este nombre"
+
+msgid "Accept"
+msgstr "Aceptar"
+
+msgid "Add the selection"
+msgstr "Agregar la selección"
+
+msgid "Aligned dim"
+msgstr "Cota alineada"
+
+msgid "Angle dim"
+msgstr "Cota angular"
+
+msgid "Applies the changes and closes"
+msgstr "Aplica los cambios y cierra"
+
+msgid "Arc 3P"
+msgstr "Arco 3P"
+
+msgid "Arc dim"
+msgstr "Cota de arco"
+
+msgid "Arc: center"
+msgstr "Arco: centro"
+
+msgid "Arc: end angle, or a point (counterclockwise)"
+msgstr "Arco: ángulo final, o un punto (antihorario)"
+
+msgid "Arc: first point"
+msgstr "Arco: primer punto"
+
+msgid "Arc: radius, or a point at that distance"
+msgstr "Arco: radio, o un punto a esa distancia"
+
+msgid "Arc: second point"
+msgstr "Arco: segundo punto"
+
+msgid "Arc: start angle, or a point"
+msgstr "Arco: ángulo inicial, o un punto"
+
+msgid "Arc: third point"
+msgstr "Arco: tercer punto"
+
+msgid "Areas marked: {0}. Click inside more areas, or press Enter"
+msgstr "Áreas marcadas: {0}. Haga clic dentro de más áreas, o presione Enter"
+
+msgid "Array: angle [{0}]"
+msgstr "Matriz: ángulo [{0}]"
+
+msgid "Array: center point (Enter cancels)"
+msgstr "Matriz: punto central (Enter cancela)"
+
+msgid "Array: columns [{0}]"
+msgstr "Matriz: columnas [{0}]"
+
+msgid "Array: distance X [{0}]"
+msgstr "Matriz: distancia X [{0}]"
+
+msgid "Array: distance Y [{0}]"
+msgstr "Matriz: distancia Y [{0}]"
+
+msgid "Array: orthogonal or polar (O/P) [{0}]"
+msgstr "Matriz: ortogonal o polar (O/P) [{0}]"
+
+msgid "Array: repetitions [{0}]"
+msgstr "Matriz: repeticiones [{0}]"
+
+msgid "Array: rows [{0}]"
+msgstr "Matriz: filas [{0}]"
+
+msgid "Attributes"
+msgstr "Atributos"
+
+msgid "Background of the Model."
+msgstr "Fondo del Modelo."
+
+msgid "Baseline dim"
+msgstr "Cota desde línea base"
+
+msgid "Block library"
+msgstr "Biblioteca de bloques"
+
+msgid "Boundary"
+msgstr "Contorno"
+
+msgid "Break: point where the entity breaks"
+msgstr "Partir: punto donde se parte la entidad"
+
+msgid "Chamfer distance [{0}]"
+msgstr "Distancia del chaflán [{0}]"
+
+msgid "Circle: a point on it, or the radius"
+msgstr "Círculo: un punto sobre él, o el radio"
+
+msgid "Circle: center"
+msgstr "Círculo: centro"
+
+msgid "Click the point in the drawing"
+msgstr "Haga clic en el punto en el dibujo"
+
+msgid "Click two corners in the drawing"
+msgstr "Haga clic en dos esquinas en el dibujo"
+
+msgid "Colour"
+msgstr "Color"
+
+msgid "Command, or click / drag a window to select"
+msgstr "Comando, o haga clic / arrastre una ventana para seleccionar"
+
+msgid "Continue dim"
+msgstr "Cota continua"
+
+msgid "Copy as table"
+msgstr "Copiar como tabla"
+
+msgid "Copy with base point"
+msgstr "Copiar con punto base"
+
+msgid "Copy: base point (M: multiple copies)"
+msgstr "Copiar: punto base (M: varias copias)"
+
+msgid "Copy: base point for the next copy (Enter ends)"
+msgstr "Copiar: punto base de la próxima copia (Enter termina)"
+
+msgid "Creates a new layer with this name"
+msgstr "Crea una capa nueva con este nombre"
+
+msgid "Current"
+msgstr "Actual"
+
+msgid "Custom (mm):"
+msgstr "A medida (mm):"
+
+msgid "Custom size in mm"
+msgstr "Tamaño a medida en mm"
+
+msgid "Cut with base point"
+msgstr "Cortar con punto base"
+
+msgid "DXF files from any folder, as blocks of this drawing"
+msgstr "Archivos DXF de cualquier carpeta, como bloques de este dibujo"
+
+msgid "Diameter"
+msgstr "Diámetro"
+
+msgid "Diameter dim"
+msgstr "Cota de diámetro"
+
+msgid "Dimension"
+msgstr "Cota"
+
+msgid "Display"
+msgstr "Pantalla"
+
+msgid "Divide: first break point"
+msgstr "Dividir: primer punto de corte"
+
+msgid "Divide: second break point"
+msgstr "Dividir: segundo punto de corte"
+
+msgid "Editing"
+msgstr "Edición"
+
+msgid "Editing the text. Enter or a click in the drawing ends, Ctrl+Enter adds a line"
+msgstr "Editando el texto. Enter o un clic en el dibujo termina, Ctrl+Enter agrega un renglón"
+
+msgid "Ellipse: center"
+msgstr "Elipse: centro"
+
+msgid "Ellipse: end angle [360]"
+msgstr "Elipse: ángulo final [360]"
+
+msgid "Ellipse: end of the first axis"
+msgstr "Elipse: extremo del primer eje"
+
+msgid "Ellipse: ratio of the other axis, or a point [0.5]"
+msgstr "Elipse: proporción del otro eje, o un punto [0.5]"
+
+msgid "Ellipse: start angle [0]"
+msgstr "Elipse: ángulo inicial [0]"
+
+msgid "Erase"
+msgstr "Borrar"
+
+msgid "Explode: select an entity"
+msgstr "Descomponer: seleccione una entidad"
+
+msgid "Extents"
+msgstr "Extensión"
+
+msgid "F3 turns every snap off and on"
+msgstr "F3 apaga y prende todos los enganches"
+
+msgid "Files"
+msgstr "Archivos"
+
+msgid "Fillet radius [{0}]"
+msgstr "Radio del empalme [{0}]"
+
+msgid "Format"
+msgstr "Formato"
+
+msgid "Frozen"
+msgstr "Congelada"
+
+msgid "Gives this style that name"
+msgstr "Le da ese nombre a este estilo"
+
+msgid "Handle"
+msgstr "Identificador"
+
+msgid "Hatch: choose the pattern and mark the boundary"
+msgstr "Sombreado: elija el patrón y marque el contorno"
+
+msgid "Horizontal dim"
+msgstr "Cota horizontal"
+
+msgid "Insert: choose a block in the Blocks tab"
+msgstr "Insertar: elija un bloque en la pestaña Bloques"
+
+msgid "Insert: the attribute values"
+msgstr "Insertar: los valores de los atributos"
+
+msgid "Insertion point of block {0}"
+msgstr "Punto de inserción del bloque {0}"
+
+msgid "Kind"
+msgstr "Clase"
+
+msgid "Line widths"
+msgstr "Grosores de línea"
+
+msgid "Line: first point"
+msgstr "Línea: primer punto"
+
+msgid "Line: next point, or a length (Enter ends)"
+msgstr "Línea: próximo punto, o un largo (Enter termina)"
+
+msgid "Linear dim"
+msgstr "Cota lineal"
+
+msgid "Locked"
+msgstr "Bloqueada"
+
+msgid "Make it a block of this drawing, without inserting it"
+msgstr "Hacerlo un bloque de este dibujo, sin insertarlo"
+
+msgid "Makes this layer the current one"
+msgstr "Hace actual a esta capa"
+
+msgid "Marks the layer to be deleted (again: not)"
+msgstr "Marca la capa para borrarla (de nuevo: no)"
+
+msgid "Measure"
+msgstr "Medir"
+
+msgid "Mirror: first point of the mirror line"
+msgstr "Simetría: primer punto del eje de simetría"
+
+msgid "Mirror: keep originals (Y/N) [Y]"
+msgstr "Simetría: conservar los originales (Y/N) [Y]"
+
+msgid "Mirror: second point of the mirror line, or its angle [90]"
+msgstr "Simetría: segundo punto del eje de simetría, o su ángulo [90]"
+
+msgid "Multilines"
+msgstr "Multilíneas"
+
+msgid "New block…"
+msgstr "Bloque nuevo…"
+
+msgid "New name"
+msgstr "Nombre nuevo"
+
+msgid "New paper sheet"
+msgstr "Hoja de papel nueva"
+
+msgid "No"
+msgstr "No"
+
+msgid "No blocks"
+msgstr "No hay bloques"
+
+msgid "Nothing selected."
+msgstr "Nada seleccionado."
+
+msgid "Offset distance [{0}]"
+msgstr "Distancia de la equidistancia [{0}]"
+
+msgid "Offset: entity to offset (Enter ends)"
+msgstr "Equidistancia: entidad a copiar (Enter termina)"
+
+msgid "Offset: side to offset"
+msgstr "Equidistancia: lado hacia el que se copia"
+
+msgid "Ordinate dim"
+msgstr "Cota de coordenada"
+
+msgid "Overall scale (multiplies all sizes)"
+msgstr "Escala general (multiplica todos los tamaños)"
+
+msgid "Pen width used to print each color. Empty: the entity's own lineweight."
+msgstr "Grosor de pluma con que se imprime cada color. Vacío: el grosor propio de la entidad."
+
+msgid "Pick"
+msgstr "Marcar"
+
+msgid "Pick…"
+msgstr "Marcar…"
+
+msgid "Plotting"
+msgstr "Impresión"
+
+msgid "Point: where (Enter ends)"
+msgstr "Punto: dónde (Enter termina)"
+
+msgid "Polygon: a vertex, or the radius"
+msgstr "Polígono: un vértice, o el radio"
+
+msgid "Polygon: center"
+msgstr "Polígono: centro"
+
+msgid "Polygon: number of sides (3 to 1000)"
+msgstr "Polígono: cantidad de lados (3 a 1000)"
+
+msgid "Polyline: first point"
+msgstr "Polilínea: primer punto"
+
+msgid "Polyline: next point, or a length (C closes, Enter ends)"
+msgstr "Polilínea: próximo punto, o un largo (C cierra, Enter termina)"
+
+msgid "Prefix / suffix (<> is the value)"
+msgstr "Prefijo / sufijo (<> es el valor)"
+
+msgid "Print style"
+msgstr "Estilo de impresión"
+
+msgid "Protractor"
+msgstr "Transportador"
+
+msgid "Radius dim"
+msgstr "Cota de radio"
+
+msgid "Recovered drawings"
+msgstr "Dibujos recuperados"
+
+msgid "Rectangle: first corner"
+msgstr "Rectángulo: primera esquina"
+
+msgid "Rectangle: opposite corner, or @width,height"
+msgstr "Rectángulo: esquina opuesta, o @ancho,alto"
+
+msgid "Rotate: angle, or click a point [{0}]"
+msgstr "Rotar: ángulo, o haga clic en un punto [{0}]"
+
+msgid "Ruler"
+msgstr "Regla"
+
+msgid "Save as DXF…"
+msgstr "Guardar como DXF…"
+
+msgid "Saves the style and builds again its dimensions"
+msgstr "Guarda el estilo y vuelve a armar sus cotas"
+
+msgid "Saves these settings as a print style"
+msgstr "Guarda esta configuración como un estilo de impresión"
+
+msgid "Scale: factor, or move the mouse and click [{0}]"
+msgstr "Escala: factor, o mueva el mouse y haga clic [{0}]"
+
+msgid "Search"
+msgstr "Buscar"
+
+msgid "Select all"
+msgstr "Seleccionar todo"
+
+msgid "Select in the drawing, then press this"
+msgstr "Seleccione en el dibujo y después presione esto"
+
+msgid "Select objects"
+msgstr "Seleccionar objetos"
+
+msgid "Sheet"
+msgstr "Hoja"
+
+msgid "Sheet…"
+msgstr "Hoja…"
+
+msgid "Snap and selection"
+msgstr "Enganche y selección"
+
+msgid "Snap:"
+msgstr "Enganche:"
+
+msgid "Stretch: select with crossing windows, Enter when done"
+msgstr "Estirar: seleccione con ventanas de cruce, Enter al terminar"
+
+msgid "The block creator"
+msgstr "El creador de bloques"
+
+msgid "The current layer is off: what you draw won't show."
+msgstr "La capa actual está apagada: lo que dibuje no se verá."
+
+msgid "The selection's data, one row each, to paste in a spreadsheet"
+msgstr "Los datos de la selección, una fila cada una, para pegar en una planilla"
+
+msgid "There is a print style with that name, overwrite?"
+msgstr "Ya hay un estilo de impresión con ese nombre, ¿reemplazarlo?"
+
+msgid "Tick size (0: arrowheads)"
+msgstr "Tamaño del trazo oblicuo (0: flechas)"
+
+msgid "Trim: click the parts to trim (Enter ends)"
+msgstr "Recortar: haga clic en las partes a recortar (Enter termina)"
+
+msgid "Trim: select cutting edges (Enter: all)"
+msgstr "Recortar: seleccione los bordes de corte (Enter: todos)"
+
+msgid "Type the text; click to place it, or drag from point 1 to point 2. Enter ends, Ctrl+Enter adds a line"
+msgstr "Escriba el texto; haga clic para ubicarlo, o arrastre del punto 1 al punto 2. Enter termina, Ctrl+Enter agrega un renglón"
+
+msgid "Vertical dim"
+msgstr "Cota vertical"
+
+msgid "View"
+msgstr "Ver"
+
+msgid "name"
+msgstr "nombre"
+
+msgid "new layer"
+msgstr "capa nueva"
+
+msgid "not chosen yet"
+msgstr "todavía sin elegir"
+
+msgid "{0}: base point"
+msgstr "{0}: punto base"
+
+msgid "{0}: destination point, or @dx,dy"
+msgstr "{0}: punto de destino, o @dx,dy"
+
+msgid "{0}: select entities, Enter when done"
+msgstr "{0}: seleccione entidades, Enter al terminar"
+
+msgid "{0}: select first line"
+msgstr "{0}: seleccione la primera línea"
+
+msgid "{0}: select only one entity"
+msgstr "{0}: seleccione una sola entidad"
+
+msgid "{0}: select second line"
+msgstr "{0}: seleccione la segunda línea"
+
+msgid "A layer needs a name"
+msgstr "Una capa necesita un nombre"
+
+msgid "A layer with entities can't be deleted"
+msgstr "Una capa con entidades no se puede borrar"
+
+msgid "A style name can't have / or \\"
+msgstr "El nombre de un estilo no puede tener / ni \\"
+
+msgid "Bad input: Y or N"
+msgstr "Valor no válido: Y o N"
+
+msgid "Bad input: a factor between 1e-6 and 1e6"
+msgstr "Valor no válido: un factor entre 1e-6 y 1e6"
+
+msgid "Block created: {0}"
+msgstr "Bloque creado: {0}"
+
+msgid "Block removed: {0}"
+msgstr "Bloque quitado: {0}"
+
+msgid "Center"
+msgstr "Centro"
+
+msgid "Choose a block in the Blocks tab"
+msgstr "Elija un bloque en la pestaña Bloques"
+
+msgid "Click away from the base point"
+msgstr "Haga clic lejos del punto base"
+
+msgid "Click away from the center"
+msgstr "Haga clic lejos del centro"
+
+msgid "Draw"
+msgstr "Dibujar"
+
+msgid "End"
+msgstr "Fin"
+
+msgid "Inter"
+msgstr "Intersección"
+
+msgid "Layer 0 can't be deleted"
+msgstr "La capa 0 no se puede borrar"
+
+msgid "Layer 0 can't be renamed"
+msgstr "La capa 0 no se puede renombrar"
+
+msgid "Manage…"
+msgstr "Administrar…"
+
+msgid "Mark the boundary first: select its entities, or pick points inside it"
+msgstr "Marque primero el contorno: seleccione sus entidades, o marque puntos dentro de él"
+
+msgid "Mid"
+msgstr "Medio"
+
+msgid "Modify"
+msgstr "Modificar"
+
+msgid "Near"
+msgstr "Cercano"
+
+msgid "No dimension selected"
+msgstr "No hay cotas seleccionadas"
+
+msgid "Node"
+msgstr "Nodo"
+
+msgid "None of the selected entities can be a boundary (lines, polylines, arcs, circles, ellipses or splines)"
+msgstr "Ninguna de las entidades seleccionadas puede ser un contorno (líneas, polilíneas, arcos, círculos, elipses o splines)"
+
+msgid "Nothing in the clipboard could be pasted"
+msgstr "No se pudo pegar nada del portapapeles"
+
+msgid "Paste: click where it goes"
+msgstr "Pegar: haga clic donde va"
+
+msgid "Perp"
+msgstr "Perpendicular"
+
+msgid "Pick one line"
+msgstr "Marque una línea"
+
+msgid "Print style {0} saved"
+msgstr "Estilo de impresión {0} guardado"
+
+msgid "Quad"
+msgstr "Cuadrante"
+
+msgid "Select entities first"
+msgstr "Seleccione primero las entidades"
+
+msgid "Select entities, then Enter"
+msgstr "Seleccione entidades y después Enter"
+
+msgid "That layer is to be deleted"
+msgstr "Esa capa está marcada para borrar"
+
+msgid "That would leave it without size"
+msgstr "Eso lo dejaría sin tamaño"
+
+msgid "The axis ratio must be more than 0"
+msgstr "La proporción de los ejes tiene que ser mayor que 0"
+
+msgid "The current layer can't be deleted"
+msgstr "La capa actual no se puede borrar"
+
+msgid "The mirror line needs two points"
+msgstr "El eje de simetría necesita dos puntos"
+
+msgid "The radius must be more than 0"
+msgstr "El radio tiene que ser mayor que 0"
+
+msgid "The same point twice"
+msgstr "El mismo punto dos veces"
+
+msgid "The selected entities close no area"
+msgstr "Las entidades seleccionadas no cierran ningún área"
+
+msgid "The settings could not be saved: {0}"
+msgstr "No se pudo guardar la configuración: {0}"
+
+msgid "There is already a layer with that name"
+msgstr "Ya hay una capa con ese nombre"
+
+msgid "Too far: coordinates up to 1e9"
+msgstr "Demasiado lejos: coordenadas hasta 1e9"
+
+msgid "Type the new layer's name"
+msgstr "Escriba el nombre de la capa nueva"
+
+msgid "Type the new style's name"
+msgstr "Escriba el nombre del estilo nuevo"
+
+msgid "What was copied in sumi has nothing to show in plan"
+msgstr "Lo copiado en sumi no tiene nada para mostrar en planta"
+
+msgid "{0} entities, read in {1} s"
+msgstr "{0} entidades, leídas en {1} s"
+
+msgid "{0} is now a block of this drawing"
+msgstr "{0} ahora es un bloque de este dibujo"
+
+msgid "{0} selected"
+msgstr "{0} seleccionadas"
+
+msgid "sumi-2d - Unexpected error"
+msgstr "sumi-2d - Error inesperado"
+
+msgid "sumi-2d - Report a problem"
+msgstr "sumi-2d - Informar un problema"
+
+msgid "sumi-2d found an unexpected error and has to close."
+msgstr "sumi-2d encontró un error inesperado y debe cerrarse."
+
+msgid "{0} open drawing(s) were saved and will be offered the next time you start sumi-2d."
+msgstr "Se guardaron {0} dibujo(s) abiertos, que se ofrecerán la próxima vez que inicie sumi-2d."
+
+msgid "Opening the issue page; the report is in the clipboard too"
+msgstr "Abriendo la página del reporte; el reporte también está en el portapapeles"
+
+msgid "Copied"
+msgstr "Copiado"
+
+msgid "Saved {0}"
+msgstr "Guardado {0}"
+
+msgid "Close sumi-2d"
+msgstr "Cerrar sumi-2d"
+
+msgid "Version"
+msgstr "Versión"
+
+msgid "The port of GambasCAD"
+msgstr "El port de GambasCAD"
+
+msgid "How much sumi-2d writes to its log (the logs folder of its configuration folder). Warnings and errors are always written."
+msgstr "Cuánto escribe sumi-2d en su registro (la carpeta logs de su carpeta de configuración). Las advertencias y los errores se escriben siempre."

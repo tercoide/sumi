@@ -269,7 +269,7 @@ mod tests {
     use crate::Handle;
 
     fn stroke(a: DVec2, b: DVec2) -> Stroke {
-        Stroke { points: vec![a, b], rgb: [255; 3], owner: Handle(1), width: 0.25 }
+        Stroke { points: vec![a, b], rgb: [255; 3], owner: Handle(1), width: 0.25, pen: 0.0 }
     }
 
     #[test]

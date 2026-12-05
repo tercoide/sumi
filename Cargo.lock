@@ -3222,10 +3222,14 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "glam",
+ "image",
+ "indexmap",
  "rfd",
  "s2d-core",
  "s2d-dxf",
  "s2d-render",
+ "serde_json",
+ "sumi-report",
 ]
 
 [[package]]
@@ -3233,7 +3237,9 @@ name = "s2d-core"
 version = "0.1.0"
 dependencies = [
  "earcutr",
+ "flate2",
  "glam",
+ "image",
  "indexmap",
  "ttf-parser",
 ]
@@ -3256,6 +3262,7 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "glam",
+ "image",
  "s2d-core",
 ]
 

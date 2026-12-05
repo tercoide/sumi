@@ -223,6 +223,55 @@ impl DimStyle {
         self.dimzin = 0;
     }
 
+    /// The variables that differ from `base`, as text, to keep as a dimension's overrides (`Differences`).
+    pub fn differences(&self, base: &DimStyle) -> Vec<(String, String)> {
+        Self::VARS
+            .iter()
+            .filter_map(|(name, _)| {
+                let (mine, theirs) = (self.get(name)?, base.get(name)?);
+                (mine != theirs).then(|| {
+                    let text = match mine {
+                        DimValue::Int(i) => i.to_string(),
+                        DimValue::Float(f) => f.to_string(),
+                        DimValue::Text(t) => t,
+                    };
+                    (name.to_string(), text)
+                })
+            })
+            .collect()
+    }
+
+    /// The markers a style can choose, with their names for people (`MarkerList`); "" is the closed filled one.
+    pub const MARKERS: [(&'static str, &'static str); 16] = [
+        ("", "Closed filled"),
+        ("_CLOSEDBLANK", "Closed blank"),
+        ("_CLOSED", "Closed"),
+        ("_OPEN", "Open"),
+        ("_OPEN30", "Open 30°"),
+        ("_OPEN90", "Right angle"),
+        ("_OBLIQUE", "Oblique (tick)"),
+        ("_ARCHTICK", "Architectural tick"),
+        ("_DOT", "Dot"),
+        ("_DOTSMALL", "Dot small"),
+        ("_DOTBLANK", "Dot blank"),
+        ("_ORIGIN", "Origin indicator"),
+        ("_BOXFILLED", "Box filled"),
+        ("_BOXBLANK", "Box blank"),
+        ("_INTEGRAL", "Integral"),
+        ("_NONE", "None"),
+    ];
+
+    /// The marker of end 1 or 2 (`Marker`): ticks when DIMTSZ > 0, else DIMBLK, or DIMBLK1 / DIMBLK2.
+    pub fn marker(&self, end: i32) -> String {
+        if self.dimtsz > 0.0 {
+            return "_OBLIQUE".into();
+        }
+        if self.dimsah != 0 {
+            return if end == 1 { self.dimblk1.clone() } else { self.dimblk2.clone() };
+        }
+        self.dimblk.clone()
+    }
+
     /// Arrow names in upper case, "" for the closed filled one; a user block keeps its name (`NormalizeMarker`).
     pub fn normalize_marker(name: &str) -> String {
         let upper = name.trim().to_uppercase();

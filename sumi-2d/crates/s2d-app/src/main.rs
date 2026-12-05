@@ -9,11 +9,29 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod autosave;
+mod blockui;
+mod clipboard;
+mod completion;
+mod dialogs;
+mod i18n;
+mod dimstyles;
+mod dimtool;
 mod doc;
+mod errors;
+mod infowin;
+mod libui;
+mod pens;
 mod pick;
+mod printing;
+mod printstyles;
+mod textedit;
+mod settings;
+mod sheetui;
 mod tools;
 
 fn main() -> eframe::Result {
+    errors::start(settings::Config::load().log_name());
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let window = args.iter().position(|a| a == "--window").and_then(|i| {
         let v: Vec<f64> = args.drain(i..(i + 5).min(args.len())).skip(1).filter_map(|x| x.parse().ok()).collect();

@@ -267,6 +267,141 @@ impl RichText {
 }
 
 /// The codes of what a run's format changes from the default.
+/// One position of the text as the editor sees it (Gambas' `rtext` records): a character, a fraction, or the end
+/// of a paragraph (with that paragraph's format).
+#[derive(Debug, Clone, PartialEq)]
+enum Item {
+    Char(char, CharFormat),
+    Stack(Run),
+    Break(ParagraphFormat),
+}
+
+/// Editing in the drawing (Gambas' `rtext.TypeText`, `TypeParagraph`, `Delete`, `SetGeneral`): positions count the
+/// characters, each fraction as one and each paragraph's end as one; the caret at `i` is before position `i`.
+impl RichText {
+    /// How many positions: where the caret can go is 0 to this.
+    pub fn count(&self) -> usize {
+        let chars: usize = self.paragraphs.iter().flat_map(|p| &p.runs).map(run_len).sum();
+        chars + self.paragraphs.len().saturating_sub(1)
+    }
+
+    /// Nothing that shows: only spaces, or nothing (an empty text isn't kept).
+    pub fn blank(&self) -> bool {
+        self.paragraphs.iter().flat_map(|p| &p.runs).all(|r| matches!(&r.content, RunContent::Text(t) if t.trim().is_empty()))
+    }
+
+    /// Writes `s` at `i` with the format there (the character before, else the one after, else `typing`);
+    /// returns the position after it.
+    pub fn type_text(&mut self, i: usize, s: &str, typing: &CharFormat) -> usize {
+        let (mut items, last) = self.items();
+        let i = i.min(items.len());
+        let format = typing_format(&items, i, typing);
+        for (k, c) in s.chars().enumerate() {
+            items.insert(i + k, Item::Char(c, format.clone()));
+        }
+        self.set_items(items, last);
+        i + s.chars().count()
+    }
+
+    /// A new paragraph at `i`, with the format of the one it is cut from; returns the position after it.
+    pub fn type_paragraph(&mut self, i: usize) -> usize {
+        let (mut items, last) = self.items();
+        let i = i.min(items.len());
+        let format = items[i..].iter().find_map(|x| if let Item::Break(f) = x { Some(f.clone()) } else { None }).unwrap_or_else(|| last.clone());
+        items.insert(i, Item::Break(format));
+        self.set_items(items, last);
+        i + 1
+    }
+
+    /// Deletes position `i` (a paragraph's end joins it to the next).
+    pub fn delete(&mut self, i: usize) {
+        let (mut items, last) = self.items();
+        if i < items.len() {
+            items.remove(i);
+            self.set_items(items, last);
+        }
+    }
+
+    /// Changes the common format, and with it each run's (what the text bar chooses): a run with the old common
+    /// font takes the new one; bold, italic, strike and underline that change change in every run.
+    pub fn set_general(&mut self, font: &str, bold: bool, italic: bool, strike: bool, underline: bool) {
+        let old = self.general();
+        for r in self.paragraphs.iter_mut().flat_map(|p| p.runs.iter_mut()) {
+            let f = &mut r.format;
+            if f.font == old.font {
+                f.font = font.to_string();
+            }
+            if old.bold != bold {
+                f.bold = bold;
+            }
+            if old.italic != italic {
+                f.italic = italic;
+            }
+            if old.strike != strike {
+                f.strike = strike;
+            }
+            if old.underline != underline {
+                f.underline = underline;
+            }
+        }
+    }
+
+    /// The positions, and the last paragraph's format (it has no end of its own).
+    fn items(&self) -> (Vec<Item>, ParagraphFormat) {
+        let mut out = Vec::new();
+        for (n, p) in self.paragraphs.iter().enumerate() {
+            if n > 0 {
+                out.push(Item::Break(self.paragraphs[n - 1].format.clone()));
+            }
+            for r in &p.runs {
+                match &r.content {
+                    RunContent::Text(t) => out.extend(t.chars().map(|c| Item::Char(c, r.format.clone()))),
+                    RunContent::Stack { .. } => out.push(Item::Stack(r.clone())),
+                }
+            }
+        }
+        let last = self.paragraphs.last().map(|p| p.format.clone()).unwrap_or_default();
+        (out, last)
+    }
+
+    /// The paragraphs again from positions: characters of the same format in a row are one run.
+    fn set_items(&mut self, items: Vec<Item>, last: ParagraphFormat) {
+        let mut pars = Vec::new();
+        let mut runs: Vec<Run> = Vec::new();
+        for x in items {
+            match x {
+                Item::Char(c, f) => match runs.last_mut() {
+                    Some(Run { format, content: RunContent::Text(t) }) if *format == f => t.push(c),
+                    _ => runs.push(Run { format: f, content: RunContent::Text(c.to_string()) }),
+                },
+                Item::Stack(r) => runs.push(r),
+                Item::Break(format) => pars.push(Paragraph { format, runs: std::mem::take(&mut runs) }),
+            }
+        }
+        pars.push(Paragraph { format: last, runs });
+        self.paragraphs = pars;
+    }
+}
+
+/// A run's positions: its characters, or 1 for a fraction.
+fn run_len(r: &Run) -> usize {
+    match &r.content {
+        RunContent::Text(t) => t.chars().count(),
+        RunContent::Stack { .. } => 1,
+    }
+}
+
+/// The format to write with at `i` (Gambas' `TypingFormat`): the character before, else the first one, else
+/// `typing`.
+fn typing_format(items: &[Item], i: usize, typing: &CharFormat) -> CharFormat {
+    let fmt = |x: &Item| match x {
+        Item::Char(_, f) => Some(f.clone()),
+        Item::Stack(r) => Some(r.format.clone()),
+        Item::Break(_) => None,
+    };
+    items[..i].iter().rev().find_map(fmt).or_else(|| items.iter().find_map(fmt)).unwrap_or_else(|| typing.clone())
+}
+
 fn format_codes(f: &CharFormat, style_font: &str) -> String {
     let d = CharFormat::default();
     let mut s = String::new();
@@ -684,5 +819,31 @@ mod tests {
         let t = load("{\\fArial;\\C1;a}{\\fArial;\\C2;b}");
         let g = t.general();
         assert_eq!((g.font.as_str(), g.color), ("Arial", -1));
+    }
+
+    #[test]
+    fn typing_and_deleting() {
+        let mut t = load("ab{\\C1;cd}");
+        assert_eq!(t.count(), 4);
+        // typed after "c" takes its colour
+        let i = t.type_text(3, "X", &CharFormat::default());
+        assert_eq!(i, 4);
+        assert_eq!(t.to_codes(""), "ab{\\C1;cXd}");
+        // a new paragraph, then joined again
+        let i = t.type_paragraph(2);
+        assert_eq!((i, t.paragraphs.len(), t.count()), (3, 2, 6));
+        assert_eq!(t.plain(), "ab\ncXd");
+        t.delete(2);
+        assert_eq!(t.plain(), "abcXd");
+        assert_eq!(t.paragraphs.len(), 1);
+        // from nothing: the typing format
+        let mut e = RichText::new();
+        assert!(e.blank());
+        let bold = CharFormat { bold: true, ..Default::default() };
+        e.type_text(0, "hi", &bold);
+        assert!(!e.blank() && e.general().bold);
+        e.set_general("", false, true, false, false);
+        let g = e.general();
+        assert!(!g.bold && g.italic);
     }
 }

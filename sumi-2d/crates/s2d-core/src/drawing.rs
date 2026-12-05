@@ -27,6 +27,10 @@ pub struct Drawing {
     pub raw_tables: Vec<(String, Vec<RawRecord>)>,
     /// The next free handle ($HANDSEED)
     pub next_handle: u64,
+    /// The plot pens: mm for each colour 1..255, 0 the entity's own width; empty when none (`plot_pens`)
+    pub plot_pens: Vec<f64>,
+    /// Where the pens came from (an AutoCAD .ctb), shown in their dialog
+    pub plot_pens_file: String,
 }
 
 impl Drawing {
@@ -124,6 +128,53 @@ impl Drawing {
             .max()
             .map_or(1, |m| m + 1);
         format!("{prefix}{n}")
+    }
+
+    /// Whether some entity, of any block, is on the layer (Gambas won't delete such a layer).
+    pub fn layer_in_use(&self, name: &str) -> bool {
+        self.blocks.values().flat_map(|b| b.entities.values()).any(|e| e.layer == name || attribs(e).iter().any(|a| a.layer == name))
+    }
+
+    /// Renames a layer and everything that names it: entities (and their ATTRIBs) of every block, blocks,
+    /// viewports' frozen layers, the current layer. Its place in the table stays. False if `old` isn't a layer
+    /// or `new` already is one.
+    pub fn rename_layer(&mut self, old: &str, new: &str) -> bool {
+        if old == new {
+            return self.layers.contains_key(old);
+        }
+        if self.layers.contains_key(new) {
+            return false;
+        }
+        let Some(index) = self.layers.get_index_of(old) else { return false };
+        let (_, mut layer) = self.layers.shift_remove_index(index).expect("the index was just found");
+        layer.name = new.to_string();
+        self.layers.shift_insert(index, new.to_string(), layer);
+        let rename = |s: &mut String| {
+            if s == old {
+                *s = new.to_string();
+            }
+        };
+        for b in self.blocks.values_mut() {
+            rename(&mut b.layer);
+            for e in b.entities.values_mut() {
+                rename(&mut e.layer);
+                match &mut e.kind {
+                    EntityKind::Insert(i) | EntityKind::Table(i) => i.attribs.iter_mut().for_each(|a| rename(&mut a.layer)),
+                    EntityKind::Viewport(v) => v.frozen_layers.iter_mut().for_each(|l| rename(l)),
+                    _ => {}
+                }
+            }
+        }
+        rename(&mut self.settings.current_layer);
+        true
+    }
+}
+
+/// An insert's ATTRIBs (none for other entities).
+fn attribs(e: &Entity) -> &[Entity] {
+    match &e.kind {
+        EntityKind::Insert(i) | EntityKind::Table(i) => &i.attribs,
+        _ => &[],
     }
 }
 

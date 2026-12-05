@@ -12,3 +12,4 @@ egui = "0.37"
 egui-wgpu = "0.37"
 glam.workspace = true
 bytemuck.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

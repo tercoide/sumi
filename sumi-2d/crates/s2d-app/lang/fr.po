@@ -1,0 +1,4697 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: GambasCAD\n"
+"POT-Creation-Date: 2026-11-15 15:15 UTC\n"
+"PO-Revision-Date: 2026-11-15 18:00 UTC\n"
+"Last-Translator: GambasCAD\n"
+"Language-Team: GambasCAD\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: actions.module:77
+msgid "Opening the file..."
+msgstr "Ouverture du fichier..."
+
+#: actions.module:92
+msgid "Select File"
+msgstr "Choisir un fichier"
+
+#: actions.module:95
+msgid "Drawings"
+msgstr "Dessins"
+
+#: actions.module:95
+msgid "GambasCAD drawings"
+msgstr "Dessins GambasCAD"
+
+#: actions.module:95
+msgid "DXF drawings"
+msgstr "Dessins DXF"
+
+#: actions.module:95
+msgid "DWG drawings"
+msgstr "Dessins DWG"
+
+#: actions.module:95
+msgid "DGN MicroStation drawings"
+msgstr "Dessins DGN MicroStation"
+
+#: actions.module:129
+msgid "There was an error opening the file"
+msgstr "Une erreur s'est produite à l'ouverture du fichier"
+
+#: actions.module:163
+msgid "Can't open file: Error On conversion"
+msgstr "Impossible d'ouvrir le fichier : erreur de conversion"
+
+#: actions.module:286
+msgid "the new drawing"
+msgstr "le nouveau dessin"
+
+#: actions.module:287
+msgid "Save the changes to &1 before closing?"
+msgstr "Enregistrer les modifications de &1 avant de fermer ?"
+
+#: actions.module:287
+msgid "Save"
+msgstr "Enregistrer"
+
+#: actions.module:287
+msgid "Don't save"
+msgstr "Ne pas enregistrer"
+
+#: actions.module:287
+msgid "Cancel"
+msgstr "Annuler"
+
+#: actions.module:593
+msgid "DXF drawings (2010)"
+msgstr "Dessins DXF (2010)"
+
+#: actions.module:593
+msgid "DWG drawings (2010)"
+msgstr "Dessins DWG (2010)"
+
+#: actions.module:603
+msgid "The file exist"
+msgstr "Le fichier existe"
+
+#: actions.module:603
+msgid "Replace"
+msgstr "Remplacer"
+
+#: actions.module:674
+msgid "Color &1"
+msgstr "Couleur &1"
+
+#: actions.module:844
+msgid "Grid spacing, in drawing units"
+msgstr "Pas de la grille, en unités du dessin"
+
+#: actions.module:844
+msgid "Grid"
+msgstr "Grille"
+
+#: actions.module:848
+msgid "Bad grid spacing: &1"
+msgstr "Pas de grille incorrect : &1"
+
+#: AIClient.module:234
+msgid "Only JPG, PNG, GIF, WebP and PDF files can be attached"
+msgstr "Seuls les fichiers JPG, PNG, GIF, WebP et PDF peuvent être joints"
+
+#: AIClient.module:240
+msgid "The PDF is too big (32 MB at most)"
+msgstr "Le PDF est trop gros (32 Mo au maximum)"
+
+#: AIClient.module:286
+msgid "Unexpected answer from the server (HTTP &1)"
+msgstr "Réponse inattendue du serveur (HTTP &1)"
+
+#: AIClient.module:297
+msgid "HTTP error &1"
+msgstr "Erreur HTTP &1"
+
+#: AIClient.module:303
+msgid "The model declined this request."
+msgstr "Le modèle a refusé cette demande."
+
+#: AIClient.module:312
+msgid "The answer was cut off (too long). Try a smaller request."
+msgstr ""
+"La réponse a été coupée (trop longue). Essayez une demande plus petite."
+
+#: AIClient.module:347
+msgid "The answer has no script"
+msgstr "La réponse ne contient pas de script"
+
+#: AIClient.module:353
+msgid "The script is not valid JSON"
+msgstr "Le script n'est pas un JSON valide"
+
+#: AIClient.module:357
+msgid "The script steps are not a list"
+msgstr "Les étapes du script ne sont pas une liste"
+
+#: AIClient.module:471
+msgid "Invalid step"
+msgstr "Étape non valide"
+
+#: AssistantBridge.module:235
+msgid "Assistant"
+msgstr "Assistant"
+
+#: AssistantBridge.module:333
+msgid "The assistant wants to delete &1 entities. Allow it?"
+msgstr "L'assistant veut supprimer &1 entités. L'autoriser ?"
+
+#: AssistantBridge.module:335
+msgid "The assistant wants to change &1 entities. Allow it?"
+msgstr "L'assistant veut modifier &1 entités. L'autoriser ?"
+
+#: AssistantBridge.module:345
+msgid "Allow"
+msgstr "Autoriser"
+
+#: AssistantBridge.module:345
+msgid "Don't allow"
+msgstr "Ne pas autoriser"
+
+#: BusyNotice.module:62
+msgid "This can take a while, please wait."
+msgstr "Cela peut prendre un moment, veuillez patienter."
+
+#: cad3DFACE.class:32
+msgid "3D face: first corner"
+msgstr "Face 3D : premier coin"
+
+#: cad3DFACE.class:35
+msgid ""
+"Next edge invisible;I;;;Triangle (end at the third "
+"corner);_TRIANGLE;;;Cancel;CANCEL;;"
+msgstr ""
+"Arête suivante invisible;I;;;Triangle (finir au troisième "
+"coin);_TRIANGLE;;;Annuler;CANCEL;;"
+
+#: cad3DFACE.class:71
+msgid "fourth corner, Enter for a triangle"
+msgstr "quatrième coin, Entrée pour un triangle"
+
+#: cad3DFACE.class:72
+msgid "next corner"
+msgstr "coin suivant"
+
+#: cad3DFACE.class:79
+msgid "the edge from the next corner will be invisible"
+msgstr "l'arête depuis le coin suivant sera invisible"
+
+#: cad3DFACE.class:255
+msgid "Move corner"
+msgstr "Déplacer le coin"
+
+#: cadArc3point.class:7
+msgid "Draw an arc by 3 points: start point"
+msgstr "Arc par 3 points : point de départ"
+
+#: cadArc3point.class:31
+msgid "second point"
+msgstr "deuxième point"
+
+#: cadArc3point.class:46
+msgid "third point"
+msgstr "troisième point"
+
+#: cadArc3point.class:58
+msgid "The three points are aligned"
+msgstr "Les trois points sont alignés"
+
+#: cadARC_DIMENSION.class:38
+msgid "Arc length dimension: center of the arc"
+msgstr "Cote de longueur d'arc : centre de l'arc"
+
+#: cadARC_DIMENSION.class:44
+msgid "Move center;Move start;Move end;Move dimension arc;Move text"
+msgstr ""
+"Déplacer le centre;Déplacer le début;Déplacer la fin;Déplacer l'arc de "
+"cote;Déplacer le texte"
+
+#: cadArc.class:27
+msgid "Draw an arc: center"
+msgstr "Arc : centre"
+
+#: cadArc.class:51
+msgid "radius"
+msgstr "rayon"
+
+#: cadArc.class:62
+msgid "The radius must be greater than zero"
+msgstr "Le rayon doit être supérieur à zéro"
+
+#: cadArc.class:66
+msgid "start angle"
+msgstr "angle de départ"
+
+#: cadArc.class:78
+msgid "end angle"
+msgstr "angle de fin"
+
+#: cadArc.class:89
+msgid "The end angle must differ from the start angle"
+msgstr "L'angle de fin doit être différent de l'angle de départ"
+
+#: cadArc.class:219
+msgid "Move center"
+msgstr "Déplacer le centre"
+
+#: cadArea.class:39
+msgid "Click the corners of the area (Enter ends)"
+msgstr "Cliquez sur les coins de la zone (Entrée termine)"
+
+#: cadArea.class:93
+msgid "Area = &1 - Perimeter = &2"
+msgstr "Aire = &1 - Périmètre = &2"
+
+#: cadArea.class:152
+msgid "Area"
+msgstr "Aire"
+
+#: cadArea.class:153
+msgid "Perimeter"
+msgstr "Périmètre"
+
+#: cadArray.class:68
+msgid "Select entities"
+msgstr "Sélectionner des entités"
+
+#: cadArray.class:74
+msgid "orthogonal or polar"
+msgstr "orthogonal ou polaire"
+
+#: cadArray.class:83
+msgid "At most &1 copies"
+msgstr "&1 copies au maximum"
+
+#: cadArray.class:105
+msgid "Columns"
+msgstr "Colonnes"
+
+#: cadArray.class:109
+msgid "Repetitions"
+msgstr "Répétitions"
+
+#: cadArray.class:111
+msgid "Bad input"
+msgstr "Saisie incorrecte"
+
+#: cadArray.class:123
+msgid "Distance"
+msgstr "Distance"
+
+#: cadArray.class:126
+msgid "Rows"
+msgstr "Lignes"
+
+#: cadArray.class:162
+msgid "Angle"
+msgstr "Angle"
+
+#: cadArray.class:169
+msgid "Center point"
+msgstr "Point central"
+
+#: cadAttdef.class:30
+msgid "Inserts an attdef: insertion point"
+msgstr "Définition d'attribut : point d'insertion"
+
+#: cadAttdef.class:91
+msgid "Tag"
+msgstr "Étiquette"
+
+#: cadAttdef.class:101
+msgid "Prompt"
+msgstr "Invite"
+
+#: cadAttdef.class:111
+msgid "Default value"
+msgstr "Valeur par défaut"
+
+#: cadAttrib.class:29
+msgid "Inserts an attribute"
+msgstr "Insère un attribut"
+
+#: cadBreak.class:57
+msgid "Point where the entity breaks"
+msgstr "Point où l'entité est coupée"
+
+#: cadBreak.class:61
+msgid "Can't break that entity"
+msgstr "Impossible de couper cette entité"
+
+#: cadBreak.class:72
+msgid "Select only one entity"
+msgstr "Sélectionnez une seule entité"
+
+#: cadBreak.class:122
+msgid "A closed curve is broken at two points: use Divide"
+msgstr "Une courbe fermée se coupe en deux points : utilisez Diviser"
+
+#: cadBreak.class:128
+msgid "Can't break at an end"
+msgstr "Impossible de couper à une extrémité"
+
+#: cadBreak.class:135
+msgid "Break"
+msgstr "Couper"
+
+#: cadChamfer.class:47
+msgid "Chamfer distance"
+msgstr "Distance du chanfrein"
+
+#: cadChamfer.class:90
+msgid "Select first line"
+msgstr "Sélectionnez la première ligne"
+
+#: cadChamfer.class:112
+msgid "Pick a line or a straight segment of a polyline"
+msgstr "Choisissez une ligne ou un segment droit d'une polyligne"
+
+#: cadChamfer.class:121
+msgid "Select second line"
+msgstr "Sélectionnez la deuxième ligne"
+
+#: cadChamfer.class:147
+msgid "Distance too large for these lines"
+msgstr "Distance trop grande pour ces lignes"
+
+#: cadCircle.class:29
+msgid "Draw a circle: center point"
+msgstr "Cercle : centre"
+
+#: cadCircle.class:235
+msgid "Change radius"
+msgstr "Modifier le rayon"
+
+#: CadClipboard.module:47
+msgid "Nothing selected to copy"
+msgstr "Rien de sélectionné à copier"
+
+#: CadClipboard.module:95
+msgid "The clipboard is empty"
+msgstr "Le presse-papiers est vide"
+
+#: CadClipboard.module:132
+msgid "Type"
+msgstr "Type"
+
+#: CadClipboard.module:132
+msgid "Id"
+msgstr "Id"
+
+#: CadClipboard.module:132
+msgid "Layer"
+msgstr "Calque"
+
+#: CadClipboard.module:132
+msgid "Color"
+msgstr "Couleur"
+
+#: CadClipboard.module:132
+msgid "Linetype"
+msgstr "Type de ligne"
+
+#: CadClipboard.module:132
+msgid "Length"
+msgstr "Longueur"
+
+#: CadClipboard.module:132
+msgid "Radius"
+msgstr "Rayon"
+
+#: CadClipboard.module:132
+msgid "Text"
+msgstr "Texte"
+
+#: CadClipboard.module:132
+msgid "Block"
+msgstr "Bloc"
+
+#: CadClipboard.module:291
+msgid "Paste"
+msgstr "Coller"
+
+#: CadClipboard.module:319
+msgid "Could not save the pasted image"
+msgstr "Impossible d'enregistrer l'image collée"
+
+#: CadClipboard.module:344
+msgid "Paste image"
+msgstr "Coller l'image"
+
+#: CadClipboard.module:714
+msgid "Could not copy the image"
+msgstr "Impossible de copier l'image"
+
+#: cadCopy.class:101
+msgid "destination point"
+msgstr "point de destination"
+
+#: cadCopy.class:148
+msgid "base point for the next copy (Enter ends)"
+msgstr "point de base de la copie suivante (Entrée termine)"
+
+#: cadCopy.class:149
+msgid "base point (M: multiple copies)"
+msgstr "point de base (M : copies multiples)"
+
+#: cadDIMENSION_ALIGNED.class:36
+msgid "Aligned dimension: first point"
+msgstr "Cote alignée : premier point"
+
+#: cadDIMENSION_ALIGNED.class:42
+msgid "Move first point;Move second point;Move dimension line;Move text"
+msgstr ""
+"Déplacer le premier point;Déplacer le deuxième point;Déplacer la ligne de "
+"cote;Déplacer le texte"
+
+#: cadDIMENSION_ALIGNED.class:64
+msgid "The two points are the same"
+msgstr "Les deux points sont identiques"
+
+#: cadDIMENSION_ALIGNED.class:67
+msgid "dimension line location"
+msgstr "position de la ligne de cote"
+
+#: cadDIMENSION_ANG3PT.class:38
+msgid "Angular dimension: vertex of the angle"
+msgstr "Cote angulaire : sommet de l'angle"
+
+#: cadDIMENSION_ANG3PT.class:44
+msgid "Move vertex;Move first side;Move second side;Move arc;Move text"
+msgstr ""
+"Déplacer le sommet;Déplacer le premier côté;Déplacer le deuxième "
+"côté;Déplacer l'arc;Déplacer le texte"
+
+#: cadDIMENSION_ANG3PT.class:58
+msgid "point on first side"
+msgstr "point sur le premier côté"
+
+#: cadDIMENSION_ANG3PT.class:66
+msgid "The point is on the vertex"
+msgstr "Le point est sur le sommet"
+
+#: cadDIMENSION_ANG3PT.class:69
+msgid "point on second side"
+msgstr "point sur le deuxième côté"
+
+#: cadDIMENSION_ANG3PT.class:81
+msgid "The two sides are the same line"
+msgstr "Les deux côtés sont la même ligne"
+
+#: cadDIMENSION_ANG3PT.class:85
+msgid "arc location"
+msgstr "position de l'arc"
+
+#: cadDIMENSION_DIAMETER.class:36
+msgid "Diameter dimension: center"
+msgstr "Cote de diamètre : centre"
+
+#: cadDIMENSION_DIAMETER.class:42
+msgid "Move point on the curve;Move opposite point;Move text"
+msgstr ""
+"Déplacer le point sur la courbe;Déplacer le point opposé;Déplacer le texte"
+
+#: cadDIMENSION_DIAMETER.class:55
+msgid "point on the curve"
+msgstr "point sur la courbe"
+
+#: cadDIMENSION_DIAMETER.class:65
+msgid "The point is on the center"
+msgstr "Le point est sur le centre"
+
+#: cadDIMENSION_DIAMETER.class:68
+msgid "text location"
+msgstr "position du texte"
+
+#: cadDIMENSION_LINEAR.class:37
+msgid "Linear dimension: first point"
+msgstr "Cote linéaire : premier point"
+
+#: cadDIMENSION_ORDINATE.class:37
+msgid "Ordinate dimension: origin"
+msgstr "Cote d'ordonnée : origine"
+
+#: cadDIMENSION_ORDINATE.class:43
+msgid "Move origin;Move measured point;Move leader end;Move text"
+msgstr ""
+"Déplacer l'origine;Déplacer le point mesuré;Déplacer la fin de la ligne de "
+"repère;Déplacer le texte"
+
+#: cadDIMENSION_ORDINATE.class:56
+msgid "point to measure"
+msgstr "point à mesurer"
+
+#: cadDIMENSION_ORDINATE.class:66
+msgid "leader end"
+msgstr "fin de la ligne de repère"
+
+#: cadDIMENSION_RADIUS.class:36
+msgid "Radius dimension: center"
+msgstr "Cote de rayon : centre"
+
+#: cadDIMENSION_RADIUS.class:42
+msgid "Move center;Move point on the curve;Move text"
+msgstr "Déplacer le centre;Déplacer le point sur la courbe;Déplacer le texte"
+
+#: cadDivide.class:58
+msgid "First break point"
+msgstr "Premier point de coupure"
+
+#: cadDivide.class:62
+msgid "Can't divide that entity"
+msgstr "Impossible de diviser cette entité"
+
+#: cadDivide.class:117
+msgid "Second break point"
+msgstr "Deuxième point de coupure"
+
+#: cadDivide.class:139
+msgid "Nothing would remain: use Erase"
+msgstr "Il ne resterait rien : utilisez Effacer"
+
+#: cadDivide.class:144
+msgid "Divide"
+msgstr "Diviser"
+
+#: cadDxfText.class:33
+msgid "Text: insertion point"
+msgstr "Texte : point d'insertion"
+
+#: cadDxfText.class:77
+msgid "Height"
+msgstr "Hauteur"
+
+#: cadDxfText.class:380
+msgid "Move base"
+msgstr "Déplacer la base"
+
+#: cadDxfText.class:392
+msgid "Text height"
+msgstr "Hauteur du texte"
+
+#: cadDxfText.class:406
+msgid "Rotate text"
+msgstr "Faire pivoter le texte"
+
+#: cadEllipse.class:28
+msgid "Draw an ellipse: center point"
+msgstr "Ellipse : centre"
+
+#: cadEllipse.class:61
+msgid "end of the first axis"
+msgstr "extrémité du premier axe"
+
+#: cadEllipse.class:74
+msgid "The axis point is on the center"
+msgstr "Le point de l'axe est sur le centre"
+
+#: cadEllipse.class:77
+msgid "ratio of the other axis"
+msgstr "rapport de l'autre axe"
+
+#: cadEllipse.class:96
+msgid "The axis ratio must be greater than zero"
+msgstr "Le rapport de l'axe doit être supérieur à zéro"
+
+#: cadEllipse.class:309
+msgid "Change major axis"
+msgstr "Modifier le grand axe"
+
+#: cadEllipse.class:311
+msgid "Change minor axis"
+msgstr "Modifier le petit axe"
+
+#: cadEllipse.class:318
+msgid "Change start angle"
+msgstr "Modifier l'angle de départ"
+
+#: cadEllipse.class:319
+msgid "Change end angle"
+msgstr "Modifier l'angle de fin"
+
+#: cadEntityBuilder.class:63
+msgid "Cancel;_CANCEL;;"
+msgstr "Annuler;_CANCEL;;"
+
+#: cadEntityBuilder.class:97
+msgid "Can't create entity"
+msgstr "Impossible de créer l'entité"
+
+#: cadEntityBuilder.class:178
+msgid "Expected a point like 12.4,9.5 or @12.34,10.5"
+msgstr "Un point était attendu, comme 12.4,9.5 ou @12.34,10.5"
+
+#: cadEntityBuilder.class:225
+msgid "Expected a text, not a point"
+msgstr "Un texte était attendu, pas un point"
+
+#: cadEntityBuilder.class:230
+msgid "Expected a number"
+msgstr "Un nombre était attendu"
+
+#: cadEntityBuilder.class:596
+msgid "Draw a"
+msgstr "Dessiner un"
+
+#: cadErase.class:36
+msgid "Select entities to delete"
+msgstr "Sélectionnez les entités à effacer"
+
+#: cadExplode.class:33
+msgid "Select an entity"
+msgstr "Sélectionnez une entité"
+
+#: cadFillet.class:47
+msgid "Fillet radius"
+msgstr "Rayon du raccord"
+
+#: cadFillet.class:151
+msgid "Radius too large for these lines"
+msgstr "Rayon trop grand pour ces lignes"
+
+#: cadHatchBuilder.class:58
+msgid "Select the boundary entities, then press Enter"
+msgstr "Sélectionnez les entités du contour, puis appuyez sur Entrée"
+
+#: cadHatchBuilder.class:67
+msgid "Click inside the areas to hatch, then press Enter"
+msgstr "Cliquez à l'intérieur des zones à hachurer, puis appuyez sur Entrée"
+
+#: cadHatchBuilder.class:76
+msgid "Mark the boundary first: select its entities, or pick points inside it."
+msgstr ""
+"Indiquez d'abord le contour : sélectionnez ses entités ou choisissez des "
+"points à l'intérieur."
+
+#: cadHatchBuilder.class:104
+msgid ""
+"None of the selected entities can be a boundary (lines, polylines, arcs, "
+"circles, ellipses or splines)."
+msgstr ""
+"Aucune des entités sélectionnées ne peut servir de contour (lignes, "
+"polylignes, arcs, cercles, ellipses ou splines)."
+
+#: cadHatchBuilder.class:123
+msgid "There is no closed area around that point"
+msgstr "Il n'y a pas de zone fermée autour de ce point"
+
+#: cadHatchBuilder.class:130
+msgid "That area is already marked"
+msgstr "Cette zone est déjà marquée"
+
+#: cadHatchBuilder.class:138
+msgid "Areas marked: &1. Click inside more areas, or press Enter"
+msgstr "Zones marquées : &1. Cliquez dans d'autres zones ou appuyez sur Entrée"
+
+#: cadHatch.class:28
+msgid "Hatch"
+msgstr "Hachure"
+
+#: cadImage.class:36
+msgid "Image"
+msgstr "Image"
+
+#: cadInsert.class:26
+msgid "Inserts a block"
+msgstr "Insère un bloc"
+
+#: cadInsert.class:870
+msgid "Rotate insert"
+msgstr "Faire pivoter l'insertion"
+
+#: cadInsert.class:888
+msgid "Scale insert"
+msgstr "Mettre l'insertion à l'échelle"
+
+#: cadInsert.class:906
+msgid "Mirror X"
+msgstr "Miroir X"
+
+#: cadInsert.class:924
+msgid "Mirror Y"
+msgstr "Miroir Y"
+
+#: cadLARGE_RADIAL_DIMENSION.class:37
+msgid "Jogged radius dimension: center"
+msgstr "Cote de rayon avec raccourci : centre"
+
+#: cadLARGE_RADIAL_DIMENSION.class:43
+msgid ""
+"Move center;Move point on the curve;Move apparent center;Move jog;Move text"
+msgstr ""
+"Déplacer le centre;Déplacer le point sur la courbe;Déplacer le centre "
+"apparent;Déplacer le raccourci;Déplacer le texte"
+
+#: cadLARGE_RADIAL_DIMENSION.class:69
+msgid "apparent center"
+msgstr "centre apparent"
+
+#: cadLARGE_RADIAL_DIMENSION.class:80
+msgid "jog location"
+msgstr "position du raccourci"
+
+#: cadLeader.class:39
+msgid "Leader: arrow point"
+msgstr "Ligne de repère : pointe de la flèche"
+
+#: cadLeader.class:41
+msgid "Arrow point"
+msgstr "Pointe de la flèche"
+
+#: cadLeader.class:43
+msgid "End points;_END;;;Undo last point;_UNDO;;;Curved / straight;_SPLINE;;"
+msgstr ""
+"Terminer les points;_END;;;Annuler le dernier point;_UNDO;;;Courbe / "
+"droite;_SPLINE;;"
+
+#: cadLeader.class:108
+msgid "Next point; Enter ends the leader"
+msgstr "Point suivant ; Entrée termine la ligne de repère"
+
+#: cadLeader.class:129
+msgid "A leader needs at least two points. Next point"
+msgstr "Une ligne de repère nécessite au moins deux points. Point suivant"
+
+#: cadLeader.class:132
+msgid "Leader text (Enter: no text)"
+msgstr "Texte de la ligne de repère (Entrée : sans texte)"
+
+#: cadLine.class:28
+msgid "Draw a line: start point"
+msgstr "Ligne : point de départ"
+
+#: cadLine.class:51
+msgid "end point"
+msgstr "point final"
+
+#: cadLine.class:60
+msgid "The end point is the start point"
+msgstr "Le point final est le point de départ"
+
+#: cadLWPolyline.class:29
+msgid "Draw a polyline: first point"
+msgstr "Polyligne : premier point"
+
+#: cadLWPolyline.class:33
+msgid ""
+"Close polyline;_CLOSE;;;Undo last point;_UNDO;;;End in last point;_END;;"
+msgstr ""
+"Fermer la polyligne;_CLOSE;;;Annuler le dernier point;_UNDO;;;Finir au "
+"dernier point;_END;;"
+
+#: cadLWPolyline.class:52
+msgid "next point"
+msgstr "point suivant"
+
+#: cadLWPolyline.class:52
+msgid "Enter ends, C closes, U undo"
+msgstr "Entrée termine, C ferme, U annule"
+
+#: cadLWPolyline.class:62
+msgid "Closing needs at least three points"
+msgstr "Pour fermer, il faut au moins trois points"
+
+#: cadMirror.class:73
+msgid "first point of the mirror line"
+msgstr "premier point de l'axe de symétrie"
+
+#: cadMirror.class:87
+msgid "Second point of the mirror line, or its angle"
+msgstr "Deuxième point de l'axe de symétrie, ou son angle"
+
+#: cadMirror.class:111
+msgid "Keep originals"
+msgstr "Conserver les originaux"
+
+#: cadMLine.class:39
+msgid "Multiline: first point"
+msgstr "Multiligne : premier point"
+
+#: cadMLine.class:41
+msgid "Point"
+msgstr "Point"
+
+#: cadMLine.class:43
+msgid "End;_END;;;Close;_CLOSE;;;Undo last point;_UNDO;;;Justification;_JUST;;"
+msgstr ""
+"Terminer;_END;;;Fermer;_CLOSE;;;Annuler le dernier "
+"point;_UNDO;;;Justification;_JUST;;"
+
+#: cadMLine.class:185
+msgid "A multiline needs at least two points"
+msgstr "Une multiligne nécessite au moins deux points"
+
+#: cadMLine.class:210
+msgid "top"
+msgstr "haut"
+
+#: cadMLine.class:210
+msgid "zero"
+msgstr "zéro"
+
+#: cadMLine.class:210
+msgid "bottom"
+msgstr "bas"
+
+#: cadMLine.class:212
+msgid "Next point"
+msgstr "Point suivant"
+
+#: cadMLine.class:212
+msgid "Enter ends, C closes, U undo, J justification"
+msgstr "Entrée termine, C ferme, U annule, J justification"
+
+#: cadMLine.class:212
+msgid "scale"
+msgstr "échelle"
+
+#: cadMove.class:63
+msgid "base point"
+msgstr "point de base"
+
+#: cadMText.class:35
+msgid "Inserts a multiline text: insertion point"
+msgstr "Texte multiligne : point d'insertion"
+
+#: cadMText.class:415
+msgid "Move text"
+msgstr "Déplacer le texte"
+
+#: cadMText.class:416
+msgid "Direction and width of the text"
+msgstr "Direction et largeur du texte"
+
+#: cadMText.class:419
+msgid "To left"
+msgstr "Vers la gauche"
+
+#: cadMText.class:420
+msgid "To right, without point 2"
+msgstr "Vers la droite, sans point 2"
+
+#: cadMText.class:421
+msgid "To bottom"
+msgstr "Vers le bas"
+
+#: cadMText.class:422
+msgid "To top"
+msgstr "Vers le haut"
+
+#: cadMText.class:423
+msgid "Align right"
+msgstr "Aligner à droite"
+
+#: cadMText.class:424
+msgid "Fit between the points"
+msgstr "Ajuster entre les points"
+
+#: cadMULTILEADER.class:40
+msgid "Multileader: arrow point"
+msgstr "Ligne de repère multiple : pointe de la flèche"
+
+#: cadMULTILEADER.class:142
+msgid "Text (Enter: no text)"
+msgstr "Texte (Entrée : sans texte)"
+
+#: cadOffset.class:44
+msgid "Offset distance"
+msgstr "Distance de décalage"
+
+#: cadOffset.class:69
+msgid "Side to offset"
+msgstr "Côté du décalage"
+
+#: cadOffset.class:76
+msgid "Can't offset those entities"
+msgstr "Impossible de décaler ces entités"
+
+#: cadOffset.class:85
+msgid "Entity to offset (Enter ends)"
+msgstr "Entité à décaler (Entrée termine)"
+
+#: cadPoint.class:27
+msgid "Draw a point: location"
+msgstr "Point : position"
+
+#: cadPolygon.class:29
+msgid "Draw a polygon: number of sides"
+msgstr "Polygone : nombre de côtés"
+
+#: cadPolygon.class:43
+msgid "A polygon needs from 3 to 1000 sides"
+msgstr "Un polygone doit avoir de 3 à 1000 côtés"
+
+#: cadPolygon.class:43
+msgid "number of sides"
+msgstr "nombre de côtés"
+
+#: cadPolygon.class:51
+msgid "center of the polygon"
+msgstr "centre du polygone"
+
+#: cadPolygon.class:64
+msgid "radius of the circle"
+msgstr "rayon du cercle"
+
+#: cadPolyline.class:29
+msgid "Draw a polyline of segments: first point"
+msgstr "Polyligne de segments : premier point"
+
+#: cadProtractor.class:39
+msgid "mark first point"
+msgstr "marquez le premier point"
+
+#: cadProtractor.class:63
+msgid "mark center"
+msgstr "marquez le centre"
+
+#: cadProtractor.class:66
+msgid "mark last point"
+msgstr "marquez le dernier point"
+
+#: cadProtractor.class:97
+msgid "Angle = &1"
+msgstr "Angle = &1"
+
+#: cadRay.class:28
+msgid "Draw a ray: start point"
+msgstr "Demi-droite : point de départ"
+
+#: cadRectangle.class:29
+msgid "Draw a rectangle: first corner"
+msgstr "Rectangle : premier coin"
+
+#: cadRectangle.class:54
+msgid "opposite corner"
+msgstr "coin opposé"
+
+#: cadRectangle.class:62
+msgid "The rectangle has no area"
+msgstr "Le rectangle n'a pas d'aire"
+
+#: cadRotate.class:83
+msgid "Rotation angle, or click a point"
+msgstr "Angle de rotation, ou cliquez sur un point"
+
+#: cadRuler.class:40
+msgid "Click the points to measure (Enter ends)"
+msgstr "Cliquez sur les points à mesurer (Entrée termine)"
+
+#: cadRuler.class:72
+msgid "Last segment = &1 - Total length = &2"
+msgstr "Dernier segment = &1 - Longueur totale = &2"
+
+#: cadRuler.class:99
+msgid "Last segment"
+msgstr "Dernier segment"
+
+#: cadRuler.class:100
+msgid "Total length"
+msgstr "Longueur totale"
+
+#: cadScale.class:82
+msgid "Scale factor, or move the mouse and click"
+msgstr "Facteur d'échelle, ou déplacez la souris et cliquez"
+
+#: cadSelection.class:115
+msgid "Selected &1 entities. New/Add(Ctrl)/Remove(Shift)/P: previous selection"
+msgstr ""
+"&1 entités sélectionnées. Nouvelle/Ajouter(Ctrl)/Retirer(Maj)/P : sélection "
+"précédente"
+
+#: cadSelection.class:345
+msgid "Selected &1 entities"
+msgstr "&1 entités sélectionnées"
+
+#: cadSelection.class:373
+msgid " in "
+msgstr " dans"
+
+#: cadSelection.class:624
+msgid "Command not recognized"
+msgstr "Commande non reconnue"
+
+#: cadSeqEnd.class:28
+msgid "<empty>"
+msgstr "<vide>"
+
+#: cadSolid.class:28
+msgid "Solid: first point"
+msgstr "Solide : premier point"
+
+#: cadSolid.class:49
+msgid "The solid has no area"
+msgstr "Le solide n'a pas d'aire"
+
+#: cadSPLine.class:18
+msgid "Draw a spline: first point"
+msgstr "Spline : premier point"
+
+#: cadSPLine.class:22
+msgid "Close SPLine;_CLOSE;;;Undo last point;_UNDO;;;End in last point;_END;;"
+msgstr ""
+"Fermer la spline;_CLOSE;;;Annuler le dernier point;_UNDO;;;Finir au dernier "
+"point;_END;;"
+
+#: cadSPLine.class:595
+msgid "Move control point"
+msgstr "Déplacer le point de contrôle"
+
+#: cadTable.class:12
+msgid "A table"
+msgstr "Un tableau"
+
+#: cadTextBuilder.class:69
+msgid ""
+"Type the text; click to place it, or drag from point 1 to point 2. Enter "
+"ends, Control+Enter adds a line"
+msgstr ""
+"Tapez le texte ; cliquez pour le placer, ou faites glisser du point 1 au "
+"point 2. Entrée termine, Ctrl+Entrée ajoute une ligne"
+
+#: cadTextBuilder.class:101
+msgid ""
+"Editing the text. Enter or a click in the drawing ends, Control+Enter adds a "
+"line"
+msgstr ""
+"Modification du texte. Entrée ou un clic dans le dessin termine, Ctrl+Entrée "
+"ajoute une ligne"
+
+#: cadTextBuilder.class:404
+msgid "Edit"
+msgstr "Modifier"
+
+#: cadText.class:35
+msgid "3D text: insertion point"
+msgstr "Texte 3D : point d'insertion"
+
+#: cadText.class:114
+msgid "Thickness, 0 = flat"
+msgstr "Épaisseur, 0 = plat"
+
+#: cadTrim.class:44
+msgid "Select cutting edges (Enter: all)"
+msgstr "Sélectionnez les arêtes de coupe (Entrée : toutes)"
+
+#: cadTrim.class:84
+msgid "Click the parts to trim (Enter ends)"
+msgstr "Cliquez sur les parties à ajuster (Entrée termine)"
+
+#: cadTrim.class:132
+msgid "Can't trim that entity"
+msgstr "Impossible d'ajuster cette entité"
+
+#: cadTrim.class:146
+msgid "Nothing cuts that entity there"
+msgstr "Rien ne coupe cette entité à cet endroit"
+
+#: cadVertex_2D.class:8
+msgid "a 3D point"
+msgstr "un point 3D"
+
+#: cadViewport.class:8
+msgid "Viewport: first corner"
+msgstr "Fenêtre : premier coin"
+
+#: cadViewport.class:39
+msgid "Viewports go on a paper sheet"
+msgstr "Les fenêtres se placent sur une feuille de papier"
+
+#: cadViewport.class:57
+msgid "Other corner of the viewport"
+msgstr "Autre coin de la fenêtre"
+
+#: cadViewport.class:70
+msgid "Window to show: first corner in the Model (Enter: all the drawing)"
+msgstr ""
+"Zone à afficher : premier coin dans le Modèle (Entrée : tout le dessin)"
+
+#: cadViewport.class:90
+msgid "Window to show: other corner"
+msgstr "Zone à afficher : autre coin"
+
+#: cadZoomW.class:38
+msgid "Drag a window to zoom in"
+msgstr "Faites glisser une fenêtre pour zoomer"
+
+#: cadZoomW.class:54
+msgid "Release at the other corner"
+msgstr "Relâchez à l'autre coin"
+
+#: cadZoomW.class:78
+msgid "Window is too small"
+msgstr "La fenêtre est trop petite"
+
+#: clsEntities.class:89
+msgid "Preparing the selection..."
+msgstr "Préparation de la sélection..."
+
+#: clsEntities.class:169
+msgid "Updating the view..."
+msgstr "Mise à jour de la vue..."
+
+#: clsEntities.class:462
+msgid "Delete entities"
+msgstr "Effacer des entités"
+
+#: clsEntities.class:683
+msgid "Building the geometry..."
+msgstr "Construction de la géométrie..."
+
+#: clsMouseTracking.class:379
+msgid "End point"
+msgstr "Extrémité"
+
+#: clsMouseTracking.class:390
+msgid "Mid point"
+msgstr "Milieu"
+
+#: clsMouseTracking.class:396
+msgid "Intersection"
+msgstr "Intersection"
+
+#: clsMouseTracking.class:402
+msgid "Center"
+msgstr "Centre"
+
+#: clsMouseTracking.class:407
+msgid "Quadrant"
+msgstr "Quadrant"
+
+#: clsMouseTracking.class:412
+msgid "Base point"
+msgstr "Point de base"
+
+#: clsMouseTracking.class:417
+msgid "Nearest"
+msgstr "Proche"
+
+#: Cmd.module:51
+msgid "Applying the changes..."
+msgstr "Application des modifications..."
+
+#: Cmd.module:287
+msgid "Add entities"
+msgstr "Ajouter des entités"
+
+#: Cmd.module:435
+msgid "Move entities"
+msgstr "Déplacer des entités"
+
+#: Cmd.module:459
+msgid "Copy entities"
+msgstr "Copier des entités"
+
+#: Cmd.module:488
+msgid "Rotate"
+msgstr "Rotation"
+
+#: Cmd.module:519
+msgid "Scale"
+msgstr "Échelle"
+
+#: Cmd.module:549
+msgid "Mirror"
+msgstr "Miroir"
+
+#: Cmd.module:680
+msgid "Add leader"
+msgstr "Ajouter une ligne de repère"
+
+#: Cmd.module:733
+msgid "Add multiline"
+msgstr "Ajouter une multiligne"
+
+#: Cmd.module:759
+msgid "Add multileader"
+msgstr "Ajouter une ligne de repère multiple"
+
+#: Cmd.module:793
+msgid "Add table"
+msgstr "Ajouter un tableau"
+
+#: Cmd.module:832
+msgid "Add image"
+msgstr "Ajouter une image"
+
+#: Cmd.module:889
+msgid "Insert block"
+msgstr "Insérer un bloc"
+
+#: Cmd.module:1172
+msgid "Change properties"
+msgstr "Modifier les propriétés"
+
+#: Cmd.module:1393
+msgid "Redo"
+msgstr "Rétablir"
+
+#: Cmd.module:1400
+msgid "Undo"
+msgstr "Annuler"
+
+#: Cmd.module:1825
+msgid "Error"
+msgstr "Erreur"
+
+#: Cmd.module:1826
+msgid "created"
+msgstr "créées"
+
+#: Cmd.module:1827
+msgid "modified"
+msgstr "modifiées"
+
+#: Cmd.module:1828
+msgid "deleted"
+msgstr "effacées"
+
+#: Cmd.module:1829
+msgid "not found"
+msgstr "introuvables"
+
+#: Cmd.module:1830
+msgid "on locked layers"
+msgstr "sur des calques verrouillés"
+
+#: Cmd.module:1831
+msgid "entities"
+msgstr "entités"
+
+#: Config.class:149
+msgid "Background color"
+msgstr "Couleur de fond"
+
+#: Config.class:149
+msgid ""
+"Background of the drawing area. White and black entities switch "
+"automatically to stay visible."
+msgstr ""
+"Fond de la zone de dessin. Les entités blanches et noires s'inversent "
+"automatiquement pour rester visibles."
+
+#: Config.class:150
+msgid "Grip link line color"
+msgstr "Couleur de la ligne entre poignées"
+
+#: Config.class:150
+msgid "Line joining a grip to the grip it depends on."
+msgstr "Ligne qui relie une poignée à la poignée dont elle dépend."
+
+#: Config.class:151
+msgid "Icon set"
+msgstr "Jeu d'icônes"
+
+#: Config.class:151
+msgid "Takes effect after restarting GambasCAD."
+msgstr "Prend effet après le redémarrage de GambasCAD."
+
+#: Config.class:152
+msgid "Log level"
+msgstr "Niveau du journal"
+
+#: Config.class:152
+msgid ""
+"How much GambasCAD writes to its log (~/.config/gambascad/logs). Warnings "
+"and errors are always written."
+msgstr ""
+"Quantité d'informations que GambasCAD écrit dans son journal (~/.config/"
+"gambascad/logs). Les avertissements et les erreurs sont toujours écrits."
+
+#: Config.class:155
+msgid "Default line width (mm)"
+msgstr "Épaisseur de ligne par défaut (mm)"
+
+#: Config.class:155
+msgid "Used for entities and layers with the Default line width."
+msgstr "Utilisée pour les entités et les calques avec l'épaisseur Par défaut."
+
+#: Config.class:156
+msgid "Line width display (pixels per mm)"
+msgstr "Affichage de l'épaisseur de ligne (pixels par mm)"
+
+#: Config.class:156
+msgid ""
+"How wide line widths look in model space when they are shown (LWT button). "
+"Widths up to 0.25 mm are always one pixel."
+msgstr ""
+"Largeur des épaisseurs de ligne dans l'espace objet quand elles sont "
+"affichées (bouton LWT). Les épaisseurs jusqu'à 0,25 mm font toujours un "
+"pixel."
+
+#: Config.class:157
+msgid "Arc segment length (pixels)"
+msgstr "Longueur des segments d'arc (pixels)"
+
+#: Config.class:157
+msgid "Smaller values draw smoother arcs, circles and splines."
+msgstr ""
+"Des valeurs plus petites dessinent des arcs, cercles et splines plus lisses."
+
+#: Config.class:158
+msgid "Regenerate on zoom"
+msgstr "Régénérer au zoom"
+
+#: Config.class:158
+msgid "Rebuild the geometry when the zoom changes a lot."
+msgstr "Reconstruit la géométrie quand le zoom change beaucoup."
+
+#: Config.class:159
+msgid "Zoom factor for regeneration"
+msgstr "Facteur de zoom pour la régénération"
+
+#: Config.class:159
+msgid "How many times the zoom must change before regenerating."
+msgstr "Combien de fois le zoom doit changer avant de régénérer."
+
+#: Config.class:162
+msgid "Snap distance (pixels)"
+msgstr "Distance d'accrochage (pixels)"
+
+#: Config.class:162
+msgid "How close the cursor must be to snap to a point."
+msgstr "Distance à laquelle le curseur s'accroche à un point."
+
+#: Config.class:163
+msgid "Pick tolerance (pixels)"
+msgstr "Tolérance de sélection (pixels)"
+
+#: Config.class:163
+msgid "How close the cursor must be to pick an entity."
+msgstr "Distance à laquelle le curseur sélectionne une entité."
+
+#: Config.class:164
+msgid "Grip size (pixels)"
+msgstr "Taille des poignées (pixels)"
+
+#: Config.class:165
+msgid "On-screen text font"
+msgstr "Police du texte à l'écran"
+
+#: Config.class:165
+msgid "Font of the measurements shown while drawing."
+msgstr "Police des mesures affichées pendant le dessin."
+
+#: Config.class:168
+msgid "Decimals for coordinates"
+msgstr "Décimales des coordonnées"
+
+#: Config.class:168
+msgid "Digits after the decimal point in the coordinates bar."
+msgstr "Chiffres après la virgule dans la barre des coordonnées."
+
+#: Config.class:169
+msgid "Decimals for inquiries"
+msgstr "Décimales des requêtes"
+
+#: Config.class:169
+msgid "Digits after the decimal point in distances, areas and other inquiries."
+msgstr ""
+"Chiffres après la virgule dans les distances, aires et autres requêtes."
+
+#: Config.class:172
+msgid "AI provider"
+msgstr "Fournisseur d'IA"
+
+#: Config.class:172
+msgid "Claude (cloud)"
+msgstr "Claude (cloud)"
+
+#: Config.class:172
+msgid "Local server (Ollama)"
+msgstr "Serveur local (Ollama)"
+
+#: Config.class:172
+msgid "Where the requests of the AI assistant go."
+msgstr "Où vont les demandes de l'assistant IA."
+
+#: Config.class:173
+msgid "Local server address"
+msgstr "Adresse du serveur local"
+
+#: Config.class:173
+msgid "Address of the Ollama server, used with the local provider."
+msgstr "Adresse du serveur Ollama, utilisée avec le fournisseur local."
+
+#: Config.class:174
+msgid "Local model"
+msgstr "Modèle local"
+
+#: Config.class:174
+msgid "Name of a model installed in the local server."
+msgstr "Nom d'un modèle installé sur le serveur local."
+
+#: Config.class:175
+msgid "Local context size"
+msgstr "Taille du contexte local"
+
+#: Config.class:175
+msgid ""
+"Tokens the local model can read. The instructions alone take about 9000; "
+"more needs more memory."
+msgstr ""
+"Jetons que le modèle local peut lire. Les instructions seules en prennent "
+"environ 9000 ; plus demande plus de mémoire."
+
+#: Config.class:176
+msgid "Model"
+msgstr "Modèle"
+
+#: Config.class:176
+msgid "Claude model that turns your instructions into drawing commands."
+msgstr "Modèle Claude qui transforme vos instructions en commandes de dessin."
+
+#: Config.class:177
+msgid "Effort"
+msgstr "Effort"
+
+#: Config.class:177
+msgid ""
+"Higher effort thinks longer: better results for complex requests, but slower "
+"and more expensive."
+msgstr ""
+"Plus d'effort réfléchit plus longtemps : meilleurs résultats pour les "
+"demandes complexes, mais plus lent et plus cher."
+
+#: Config.class:178
+msgid "Offline test mode"
+msgstr "Mode de test hors ligne"
+
+#: Config.class:178
+msgid ""
+"Do not call the API: the request is written to ~/.config/gambascad/ai and "
+"the reply is read from reply.json in that folder."
+msgstr ""
+"N'appelle pas l'API : la demande est écrite dans ~/.config/gambascad/ai et "
+"la réponse est lue dans reply.json de ce dossier."
+
+#: Config.class:181
+msgid "DWG converter"
+msgstr "Convertisseur DWG"
+
+#: Config.class:181
+msgid "External program used to open and save DWG files."
+msgstr "Programme externe utilisé pour ouvrir et enregistrer les fichiers DWG."
+
+#: Config.class:182
+msgid "Autosave every (minutes)"
+msgstr "Enregistrement automatique toutes les (minutes)"
+
+#: Config.class:182
+msgid ""
+"Saves a recovery copy of the drawings with unsaved changes. If GambasCAD "
+"hangs or is killed, the copies are offered the next time it starts. 0 turns "
+"it off."
+msgstr ""
+"Enregistre une copie de récupération des dessins dont les modifications ne "
+"sont pas enregistrées. Si GambasCAD se bloque ou est tué, les copies sont "
+"proposées au démarrage suivant. 0 le désactive."
+
+#: Curves.module:380
+msgid "The distance must be greater than zero"
+msgstr "La distance doit être supérieure à zéro"
+
+#: Curves.module:390
+msgid "The line has no length"
+msgstr "La ligne n'a pas de longueur"
+
+#: Curves.module:402
+msgid "The distance is larger than the radius"
+msgstr "La distance est plus grande que le rayon"
+
+#: Curves.module:419
+msgid "The distance is larger than the minor axis"
+msgstr "La distance est plus grande que le petit axe"
+
+#: Curves.module:434
+msgid "Can't offset that entity"
+msgstr "Impossible de décaler cette entité"
+
+#: Curves.module:860
+msgid "The polyline has no length"
+msgstr "La polyligne n'a pas de longueur"
+
+#: Curves.module:882
+msgid "The distance is larger than the radius of an arc"
+msgstr "La distance est plus grande que le rayon d'un arc"
+
+#: Curves.module:1136
+msgid "The spline has no length"
+msgstr "La spline n'a pas de longueur"
+
+#: DimStyle.class:240
+msgid "Closed filled"
+msgstr "Fermée pleine"
+
+#: DimStyle.class:240
+msgid "Closed blank"
+msgstr "Fermée vide"
+
+#: DimStyle.class:240
+msgid "Closed"
+msgstr "Fermée"
+
+#: DimStyle.class:240
+msgid "Open"
+msgstr "Ouverte"
+
+#: DimStyle.class:240
+msgid "Open 30°"
+msgstr "Ouverte 30°"
+
+#: DimStyle.class:240
+msgid "Right angle"
+msgstr "Angle droit"
+
+#: DimStyle.class:240
+msgid "Oblique (tick)"
+msgstr "Oblique (trait)"
+
+#: DimStyle.class:240
+msgid "Architectural tick"
+msgstr "Trait architectural"
+
+#: DimStyle.class:240
+msgid "Dot"
+msgstr "Point"
+
+#: DimStyle.class:240
+msgid "Dot small"
+msgstr "Petit point"
+
+#: DimStyle.class:240
+msgid "Dot blank"
+msgstr "Point vide"
+
+#: DimStyle.class:240
+msgid "Origin indicator"
+msgstr "Indicateur d'origine"
+
+#: DimStyle.class:240
+msgid "Box filled"
+msgstr "Carré plein"
+
+#: DimStyle.class:240
+msgid "Box blank"
+msgstr "Carré vide"
+
+#: DimStyle.class:240
+msgid "Integral"
+msgstr "Intégrale"
+
+#: DimStyle.class:240
+msgid "None"
+msgstr "Aucune"
+
+#: DrawingAids.class:194
+msgid "Changes the default line type for this layer"
+msgstr "Modifie le type de ligne par défaut de ce calque"
+
+#: DrawingAids.class:197
+msgid "Help unavailable."
+msgstr "Aide non disponible."
+
+#: DrawingAids.class:332
+msgid "mm"
+msgstr ""
+
+#: DrawingAids.class:371
+msgid "&1 to &2"
+msgstr "&1 vers &2"
+
+#: DrawingSettings.class:80
+msgid "Drawing units"
+msgstr "Unités du dessin"
+
+#: DrawingSettings.class:80
+msgid "Unitless"
+msgstr "Sans unité"
+
+#: DrawingSettings.class:80
+msgid "Inches"
+msgstr "Pouces"
+
+#: DrawingSettings.class:80
+msgid "Feet"
+msgstr "Pieds"
+
+#: DrawingSettings.class:80
+msgid "Millimeters"
+msgstr "Millimètres"
+
+#: DrawingSettings.class:80
+msgid "Centimeters"
+msgstr "Centimètres"
+
+#: DrawingSettings.class:80
+msgid "Meters"
+msgstr "Mètres"
+
+#: DrawingSettings.class:80
+msgid ""
+"What one drawing unit is. Used for DXF/DWG exchange and inserted blocks."
+msgstr ""
+"Ce que vaut une unité du dessin. Utilisé pour les échanges DXF/DWG et les "
+"blocs insérés."
+
+#: DrawingSettings.class:81
+msgid "Metric"
+msgstr "Métrique"
+
+#: DrawingSettings.class:81
+msgid "Metric hatch patterns and line types."
+msgstr "Motifs de hachure et types de ligne métriques."
+
+#: DrawingSettings.class:83
+msgid "Height of new texts."
+msgstr "Hauteur des nouveaux textes."
+
+#: DrawingSettings.class:84
+msgid "Line type scale"
+msgstr "Échelle des types de ligne"
+
+#: DrawingSettings.class:84
+msgid "General scale of the dashes of all line types."
+msgstr "Échelle générale des tirets de tous les types de ligne."
+
+#: DrawingSettings.class:85
+msgid "Show line widths"
+msgstr "Afficher les épaisseurs de ligne"
+
+#: DrawingSettings.class:85
+msgid "Show line widths in model space (LWT button)."
+msgstr "Affiche les épaisseurs de ligne dans l'espace objet (bouton LWT)."
+
+#: DrawingSettings.class:88
+msgid "Chamfer first distance"
+msgstr "Première distance du chanfrein"
+
+#: DrawingSettings.class:89
+msgid "Chamfer second distance"
+msgstr "Deuxième distance du chanfrein"
+
+#: DrawingSettings.class:91
+msgid "Style"
+msgstr "Style"
+
+#: DrawingSettings.class:91
+msgid "Style of new multilines."
+msgstr "Style des nouvelles multilignes."
+
+#: DrawingSettings.class:92
+msgid "Separation of the lines of new multilines."
+msgstr "Écart entre les lignes des nouvelles multilignes."
+
+#: DrawingSettings.class:93
+msgid "Justification"
+msgstr "Justification"
+
+#: DrawingSettings.class:93
+msgid "Top"
+msgstr "Haut"
+
+#: DrawingSettings.class:93
+msgid "Zero"
+msgstr "Zéro"
+
+#: DrawingSettings.class:93
+msgid "Bottom"
+msgstr "Bas"
+
+#: DrawingSettings.class:93
+msgid "Which line of new multilines follows the points."
+msgstr "Quelle ligne des nouvelles multilignes suit les points."
+
+#: DrawingSettings.class:95
+msgid "Color style"
+msgstr "Style de couleur"
+
+#: DrawingSettings.class:95
+msgid "Black"
+msgstr "Noir"
+
+#: DrawingSettings.class:95
+msgid "Grayscale"
+msgstr "Niveaux de gris"
+
+#: DrawingSettings.class:95
+msgid ""
+"How paper sheets are plotted and shown. Saved in DXF as the sheets' plot "
+"style table (monochrome.ctb, grayscale.ctb or a color one)."
+msgstr ""
+"Comment les feuilles de papier sont tracées et affichées. Enregistré dans le "
+"DXF comme table de styles de tracé des feuilles (monochrome.ctb, "
+"grayscale.ctb ou une table couleur)."
+
+#: DrawingSettings.class:96
+msgid "Plot pens"
+msgstr "Plumes de tracé"
+
+#: DrawingSettings.class:96
+msgid "Plot width for each color. Used on paper sheets and when printing."
+msgstr ""
+"Largeur de tracé pour chaque couleur. Utilisée sur les feuilles de papier et "
+"à l'impression."
+
+#: dxf.module:224
+msgid "Reading the entities..."
+msgstr "Lecture des entités..."
+
+#: dxf.module:948
+msgid "Saving the file..."
+msgstr "Enregistrement du fichier..."
+
+#: dxf.module:974
+msgid "Saved to "
+msgstr "Enregistré dans"
+
+#: EntityBase.class:28
+msgid "EntityBase"
+msgstr ""
+
+#: EntityBase.class:30
+msgid "<no action>"
+msgstr "<aucune action>"
+
+#: EntityBase.class:32
+msgid "Undo;UNDO;;;Cancel;CANCEL;;"
+msgstr "Annuler;UNDO;;;Abandonner;CANCEL;;"
+
+#: EntityBase.class:356
+msgid "Move point"
+msgstr "Déplacer le point"
+
+#: ErrorReport.module:143
+msgid ""
+"GambasCAD closed unexpectedly last time. &1 drawing(s) were saved before "
+"closing. Open them now?"
+msgstr ""
+"GambasCAD s'est fermé de façon inattendue la dernière fois. &1 dessin(s) ont "
+"été enregistrés avant la fermeture. Les ouvrir maintenant ?"
+
+#: ErrorReport.module:143
+msgid "Discard"
+msgstr "Abandonner"
+
+#: ErrorReport.module:143
+msgid "Later"
+msgstr "Plus tard"
+
+#: ErrorReport.module:219
+msgid "The full report is in the clipboard: paste it here."
+msgstr "Le rapport complet est dans le presse-papiers : collez-le ici."
+
+#: fAbout.form:23
+msgid "About"
+msgstr "À propos"
+
+#: fAbout.form:35
+msgid "https://github.com/tercoide/GambasCAD"
+msgstr ""
+
+#: fAbout.form:41
+msgid "GambasCAD"
+msgstr ""
+
+#: fAbout.form:46
+msgid "Please check for updates, report issues and request new features at:"
+msgstr ""
+"Vérifiez les mises à jour, signalez les problèmes et demandez de nouvelles "
+"fonctions sur :"
+
+#: fAbout.form:51
+msgid "https://github.com/LibreDWG/libredwg"
+msgstr ""
+
+#: fAbout.form:56
+msgid "In order to read DWG files you need one of these libraries installed:"
+msgstr ""
+"Pour lire les fichiers DWG, il faut installer l'une de ces bibliothèques :"
+
+#: fAbout.form:61
+msgid "https://www.opendesign.com/guestfiles/oda_file_converter"
+msgstr ""
+
+#: fAbout.form:67
+msgid "https://gambas-es.org/"
+msgstr ""
+
+#: fAbout.form:72
+msgid "Special thanks  to everyone at the spanish forum:"
+msgstr "Remerciements particuliers à tous les membres du forum hispanophone :"
+
+#: fAbout.form:78
+msgid "Many thanks to:"
+msgstr "Merci beaucoup à :"
+
+#: fAbout.form:83
+msgid "Benoit  for the Gambas IDE"
+msgstr "Benoit pour l'EDI Gambas"
+
+#: fAbout.form:92
+msgid "my family for the stolen hours"
+msgstr "ma famille pour les heures volées"
+
+#: fAbout.form:97
+msgid "and all the linux community"
+msgstr "et toute la communauté Linux"
+
+#: fAbout.form:102
+msgid "SofiC  for the logo"
+msgstr "SofiC pour le logo"
+
+#: fAbout.form:107
+msgid "writen by  Martin Cristia and Martin Belmonte"
+msgstr "écrit par Martin Cristia et Martin Belmonte"
+
+#: FAddToLibrary.form:20
+msgid "Add to library"
+msgstr "Ajouter à la bibliothèque"
+
+#: FAddToLibrary.form:32
+msgid "Name"
+msgstr "Nom"
+
+#: FAddToLibrary.form:47
+msgid "Family"
+msgstr "Famille"
+
+#: FAddToLibrary.form:62
+msgid "Subfamily"
+msgstr "Sous-famille"
+
+#: FAddToLibrary.form:82
+msgid "OK"
+msgstr "D'accord"
+
+#: FAddToLibrary.class:13
+msgid "General"
+msgstr "Général"
+
+#: FAddToLibrary.class:52
+msgid ""
+"The name can't be empty or have any of these characters: / \\ : * ? \" < > |"
+msgstr ""
+"Le nom ne peut pas être vide ni contenir l'un de ces caractères : / \\ : * ? "
+"\" < > |"
+
+#: FAddToLibrary.class:57
+msgid ""
+"Choose or write a family, without any of these characters: / \\ : * ? \" < > "
+"|"
+msgstr ""
+"Choisissez ou écrivez une famille, sans aucun de ces caractères : / \\ : * ? "
+"\" < > |"
+
+#: FAddToLibrary.class:62
+msgid "The subfamily can't have any of these characters: / \\ : * ? \" < > |"
+msgstr ""
+"La sous-famille ne peut contenir aucun de ces caractères : / \\ : * ? \" < > "
+"|"
+
+#: FAddToLibrary.class:71
+msgid "The library already has &1 in that family."
+msgstr "La bibliothèque contient déjà &1 dans cette famille."
+
+#: fAI.form:46
+msgid "Remove the attached file"
+msgstr "Retirer le fichier joint"
+
+#: fAI.form:47
+msgid "✗"
+msgstr ""
+
+#: fAI.form:64
+msgid "Start a new conversation: the assistant forgets this one"
+msgstr "Commencer une nouvelle conversation : l'assistant oublie celle-ci"
+
+#: fAI.form:65
+msgid "New"
+msgstr "Nouveau"
+
+#: fAI.form:71
+msgid ""
+"Attach an image or a PDF to send with the request, e.g. a photo of a sketch "
+"to draw"
+msgstr ""
+"Joindre une image ou un PDF à envoyer avec la demande, par exemple la photo "
+"d'un croquis à dessiner"
+
+#: fAI.form:72
+msgid "Attach"
+msgstr "Joindre"
+
+#: fAI.form:78
+msgid "Send"
+msgstr "Envoyer"
+
+#: fAI.class:26
+msgid "Write what to draw and press Enter"
+msgstr "Écrivez ce qu'il faut dessiner et appuyez sur Entrée"
+
+#: fAI.class:65
+msgid "Attach a file"
+msgstr "Joindre un fichier"
+
+#: fAI.class:66
+msgid "Images and PDF"
+msgstr "Images et PDF"
+
+#: fAI.class:71
+msgid "Could not attach the file"
+msgstr "Impossible de joindre le fichier"
+
+#: fAI.class:77
+msgid "Attached: &1"
+msgstr "Joint : &1"
+
+#: fAI.class:108
+msgid "No drawing open"
+msgstr "Aucun dessin ouvert"
+
+#: fAI.class:113
+msgid "Claude API key. It is saved in ~/.config/gambascad/config.json"
+msgstr ""
+"Clé de l'API Claude. Elle est enregistrée dans ~/.config/gambascad/"
+"config.json"
+
+#: fAI.class:113
+msgid "AI assistant"
+msgstr "Assistant IA"
+
+#: fAI.class:123
+msgid "The local model only receives text: the attached file was not sent."
+msgstr ""
+"Le modèle local ne reçoit que du texte : le fichier joint n'a pas été envoyé."
+
+#: fAI.class:135
+msgid "Offline: waiting for &1"
+msgstr "Hors ligne : en attente de &1"
+
+#: fAI.class:145
+msgid "Sending to &1, waiting for the answer..."
+msgstr "Envoi à &1, en attente de la réponse..."
+
+#: fAI.class:153
+msgid "Cancelled"
+msgstr "Annulé"
+
+#: fAI.class:178
+msgid "Connection error"
+msgstr "Erreur de connexion"
+
+#: fAI.class:227
+msgid "Round &1 of &2"
+msgstr "Tour &1 sur &2"
+
+#: fAI.class:233
+msgid "Done in &1 s"
+msgstr "Terminé en &1 s"
+
+#: fAI.class:270
+msgid "User"
+msgstr "Utilisateur"
+
+#: FAttrib.form:13
+msgid "Block attributes"
+msgstr "Attributs du bloc"
+
+#: FAttrib.form:42
+msgid "Ok"
+msgstr ""
+
+#: FAttrib.class:29
+msgid "Block: &1"
+msgstr "Bloc : &1"
+
+#: fBlocks2.form:32
+msgid "Insert"
+msgstr "Insérer"
+
+#: fBlocks2.form:36
+msgid "Remove from the drawing"
+msgstr "Retirer du dessin"
+
+#: fBlocks2.form:43
+msgid "In this drawing"
+msgstr "Dans ce dessin"
+
+#: fBlocks2.form:48
+msgid "Show only the blocks whose name contains this text"
+msgstr "Afficher seulement les blocs dont le nom contient ce texte"
+
+#: fBlocks2.form:49
+msgid "Search the blocks"
+msgstr "Rechercher dans les blocs"
+
+#: fBlocks2.form:102
+msgid "Insert the selected block; you can also double click it"
+msgstr "Insérer le bloc sélectionné ; vous pouvez aussi double-cliquer dessus"
+
+#: fBlocks2.form:114
+msgid "Add DXF or SVG files from any folder as blocks of this drawing"
+msgstr ""
+"Ajouter des fichiers DXF ou SVG de n'importe quel dossier comme blocs de ce "
+"dessin"
+
+#: fBlocks2.form:115
+msgid "Import files"
+msgstr "Importer des fichiers"
+
+#: fBlocks2.form:122
+msgid "Save the selected block in your library, to use it in other drawings"
+msgstr ""
+"Enregistrer le bloc sélectionné dans votre bibliothèque, pour l'utiliser "
+"dans d'autres dessins"
+
+#: fBlocks2.class:198
+msgid "Insertion point of block &1"
+msgstr "Point d'insertion du bloc &1"
+
+#: fBlocks2.class:213
+msgid "The block &1 is inserted in the drawing, it can't be removed."
+msgstr "Le bloc &1 est inséré dans le dessin, il ne peut pas être retiré."
+
+#: fBlocks2.class:220
+msgid "The block &1 is used inside the block &2, it can't be removed."
+msgstr "Le bloc &1 est utilisé dans le bloc &2, il ne peut pas être retiré."
+
+#: fBlocks2.class:255
+msgid "The drawing already has a block named &1."
+msgstr "Le dessin a déjà un bloc nommé &1."
+
+#: fBlocks2.class:255
+msgid "Use it"
+msgstr "Utiliser celui-ci"
+
+#: fBlocks2.class:255
+msgid "Load as a new block"
+msgstr "Charger comme nouveau bloc"
+
+#: fBlocks2.class:267
+msgid "Could not load &1"
+msgstr "Impossible de charger &1"
+
+#: fBlocks2.class:282
+msgid "Import files as blocks"
+msgstr "Importer des fichiers comme blocs"
+
+#: fBlocks2.class:283
+msgid "Block files"
+msgstr "Fichiers de blocs"
+
+#: fBlocks2.class:283
+msgid "SVG images"
+msgstr "Images SVG"
+
+#: fBlocks2.class:298
+msgid "Could not import:"
+msgstr "Impossible d'importer :"
+
+#: fBlocks2.class:313
+msgid "The block &1 is empty."
+msgstr "Le bloc &1 est vide."
+
+#: fBlocks2.class:324
+msgid "Could not write in &1"
+msgstr "Impossible d'écrire dans &1"
+
+#: fBlocks2.class:331
+msgid "&1 added to the library"
+msgstr "&1 ajouté à la bibliothèque"
+
+#: FBlocks.form:27
+msgid "Block creator"
+msgstr "Créateur de blocs"
+
+#: FBlocks.form:41
+msgid "Done"
+msgstr "Terminé"
+
+#: FBlocks.form:78
+msgid "Remove entities"
+msgstr "Retirer des entités"
+
+#: FBlocks.form:83
+msgid "Insertion point"
+msgstr "Point d'insertion"
+
+#: FBlocks.form:89
+msgid "X"
+msgstr ""
+
+#: FBlocks.form:95
+msgid "Y"
+msgstr ""
+
+#: FBlocks.form:101
+msgid "Set"
+msgstr "Définir"
+
+#: FBlocks.form:106
+msgid "Export to database"
+msgstr "Exporter vers la base de données"
+
+#: FBlocks.form:111
+msgid "Include layer, line and colors"
+msgstr "Inclure calque, ligne et couleurs"
+
+#: FBlocks.form:117
+msgid "Explode all inserts"
+msgstr "Décomposer toutes les insertions"
+
+#: FBlocks.form:124
+msgid "0.00"
+msgstr ""
+
+#: FBlocks.form:137
+msgid "Create"
+msgstr "Créer"
+
+#: FBlocks.form:144
+msgid "Name:"
+msgstr "Nom :"
+
+#: FBlocks.class:122
+msgid "Set the insertion point"
+msgstr "Définir le point d'insertion"
+
+#: FBlocks.class:134
+msgid "Select entities for the new block, then press Enter or right click"
+msgstr ""
+"Sélectionnez les entités du nouveau bloc, puis appuyez sur Entrée ou faites "
+"un clic droit"
+
+#: FBlocks.class:170
+msgid "Block name is empty"
+msgstr "Le nom du bloc est vide"
+
+#: FBlocks.class:175
+msgid "Block name is in use"
+msgstr "Le nom du bloc est déjà utilisé"
+
+#: FBlocks.class:187
+msgid "Block already exist in the database, use another name"
+msgstr "Le bloc existe déjà dans la base de données, utilisez un autre nom"
+
+#: fDimStyles.form:103
+msgid "Dimension Styles"
+msgstr "Styles de cote"
+
+#: fDimStyles.form:122
+msgid "Rename"
+msgstr "Renommer"
+
+#: fDimStyles.form:127
+msgid "Delete"
+msgstr "Supprimer"
+
+#: fDimStyles.form:132
+msgid "Set current"
+msgstr "Rendre courant"
+
+#: fDimStyles.form:143
+msgid "Lines"
+msgstr "Lignes"
+
+#: fDimStyles.form:148
+msgid "Dimension lines"
+msgstr "Lignes de cote"
+
+#: fDimStyles.form:159
+msgid "ByBlock"
+msgstr "DuBloc"
+
+#: fDimStyles.form:159
+msgid "ByLayer"
+msgstr "DuCalque"
+
+#: fDimStyles.form:168
+msgid "Lineweight"
+msgstr "Épaisseur de ligne"
+
+#: fDimStyles.form:178
+msgid "Extend beyond ticks"
+msgstr "Prolonger au-delà des traits"
+
+#: fDimStyles.form:187
+msgid "Baseline spacing"
+msgstr "Espacement des lignes de base"
+
+#: fDimStyles.form:196
+msgid "Suppress dim line 1"
+msgstr "Supprimer la ligne de cote 1"
+
+#: fDimStyles.form:201
+msgid "Suppress dim line 2"
+msgstr "Supprimer la ligne de cote 2"
+
+#: fDimStyles.form:207
+msgid "Extension lines"
+msgstr "Lignes d'attache"
+
+#: fDimStyles.form:237
+msgid "Extend beyond dim"
+msgstr "Prolonger au-delà de la cote"
+
+#: fDimStyles.form:246
+msgid "Offset from origin"
+msgstr "Décalage depuis l'origine"
+
+#: fDimStyles.form:255
+msgid "Suppress ext line 1"
+msgstr "Supprimer la ligne d'attache 1"
+
+#: fDimStyles.form:260
+msgid "Suppress ext line 2"
+msgstr "Supprimer la ligne d'attache 2"
+
+#: fDimStyles.form:263
+msgid "Symbols"
+msgstr "Symboles"
+
+#: fDimStyles.form:268
+msgid "Arrowheads"
+msgstr "Pointes de flèche"
+
+#: fDimStyles.form:273
+msgid "First"
+msgstr "Première"
+
+#: fDimStyles.form:283
+msgid "Second"
+msgstr "Deuxième"
+
+#: fDimStyles.form:293
+msgid "Arrow size"
+msgstr "Taille de la flèche"
+
+#: fDimStyles.form:302
+msgid "Tick size"
+msgstr "Taille du trait"
+
+#: fDimStyles.form:311
+msgid "(0 = use arrowheads)"
+msgstr "(0 = utiliser les pointes de flèche)"
+
+#: fDimStyles.form:317
+msgid "Center marks"
+msgstr "Marques de centre"
+
+#: fDimStyles.form:323
+msgid "Mark"
+msgstr "Marque"
+
+#: fDimStyles.form:323
+msgid "Line"
+msgstr "Ligne"
+
+#: fDimStyles.form:328
+msgid "Size"
+msgstr "Taille"
+
+#: fDimStyles.form:340
+msgid "Text appearance"
+msgstr "Apparence du texte"
+
+#: fDimStyles.form:345
+msgid "Text style"
+msgstr "Style de texte"
+
+#: fDimStyles.form:379
+msgid "Gap from line"
+msgstr "Écart par rapport à la ligne"
+
+#: fDimStyles.form:389
+msgid "Text placement"
+msgstr "Position du texte"
+
+#: fDimStyles.form:394
+msgid "Vertical"
+msgstr "Verticale"
+
+#: fDimStyles.form:400
+msgid "Centered"
+msgstr "Centré"
+
+#: fDimStyles.form:400
+msgid "Above"
+msgstr "Au-dessus"
+
+#: fDimStyles.form:400
+msgid "Outside"
+msgstr "À l'extérieur"
+
+#: fDimStyles.form:400
+msgid "Below"
+msgstr "Au-dessous"
+
+#: fDimStyles.form:405
+msgid "Horizontal"
+msgstr "Horizontale"
+
+#: fDimStyles.form:411
+msgid "At ext line 1"
+msgstr "Sur la ligne d'attache 1"
+
+#: fDimStyles.form:411
+msgid "At ext line 2"
+msgstr "Sur la ligne d'attache 2"
+
+#: fDimStyles.form:417
+msgid "Text alignment"
+msgstr "Alignement du texte"
+
+#: fDimStyles.form:423
+msgid "Aligned with dimension line"
+msgstr "Aligné sur la ligne de cote"
+
+#: fDimStyles.form:423
+msgid "ISO standard"
+msgstr "Norme ISO"
+
+#: fDimStyles.form:426
+msgid "Fit"
+msgstr "Ajustement"
+
+#: fDimStyles.form:436
+msgid "Overall scale"
+msgstr "Échelle globale"
+
+#: fDimStyles.form:445
+msgid "(multiplies all sizes)"
+msgstr "(multiplie toutes les tailles)"
+
+#: fDimStyles.form:451
+msgid "Fit options"
+msgstr "Options d'ajustement"
+
+#: fDimStyles.form:456
+msgid "If there is no room, move out"
+msgstr "S'il n'y a pas de place, placer à l'extérieur"
+
+#: fDimStyles.form:462
+msgid "Text and arrows"
+msgstr "Texte et flèches"
+
+#: fDimStyles.form:462
+msgid "Arrows"
+msgstr "Flèches"
+
+#: fDimStyles.form:462
+msgid "Best fit"
+msgstr "Meilleur ajustement"
+
+#: fDimStyles.form:467
+msgid "Always keep text between extension lines"
+msgstr "Toujours garder le texte entre les lignes d'attache"
+
+#: fDimStyles.form:472
+msgid "Suppress arrows if they don't fit"
+msgstr "Supprimer les flèches si elles ne tiennent pas"
+
+#: fDimStyles.form:477
+msgid "Draw dim line between ext lines when arrows go outside"
+msgstr ""
+"Tracer la ligne de cote entre les lignes d'attache quand les flèches sont à "
+"l'extérieur"
+
+#: fDimStyles.form:480
+msgid "Units"
+msgstr "Unités"
+
+#: fDimStyles.form:485
+msgid "Linear dimensions"
+msgstr "Cotes linéaires"
+
+#: fDimStyles.form:490
+msgid "Decimals"
+msgstr "Décimales"
+
+#: fDimStyles.form:500
+msgid "Decimal separator"
+msgstr "Séparateur décimal"
+
+#: fDimStyles.form:511
+msgid "Round off"
+msgstr "Arrondi"
+
+#: fDimStyles.form:520
+msgid "Scale factor"
+msgstr "Facteur d'échelle"
+
+#: fDimStyles.form:529
+msgid "Prefix / suffix"
+msgstr "Préfixe / suffixe"
+
+#: fDimStyles.form:538
+msgid "<> is the value"
+msgstr "<> est la valeur"
+
+#: fDimStyles.form:543
+msgid "No leading zeros"
+msgstr "Sans zéros de tête"
+
+#: fDimStyles.form:548
+msgid "No trailing zeros"
+msgstr "Sans zéros de fin"
+
+#: fDimStyles.form:554
+msgid "Angular dimensions"
+msgstr "Cotes angulaires"
+
+#: fDimStyles.form:581
+msgid "Reset text position"
+msgstr "Réinitialiser la position du texte"
+
+#: fDimStyles.form:582
+msgid "Put the text of the selected dimensions back in its default place"
+msgstr "Remettre le texte des cotes sélectionnées à sa place par défaut"
+
+#: fDimStyles.form:587
+msgid "Apply to selected"
+msgstr "Appliquer à la sélection"
+
+#: fDimStyles.form:588
+msgid ""
+"Use these settings in the selected dimensions only, as overrides of the style"
+msgstr ""
+"Utiliser ces réglages seulement dans les cotes sélectionnées, comme "
+"remplacements du style"
+
+#: fDimStyles.form:593
+msgid "Save style"
+msgstr "Enregistrer le style"
+
+#: fDimStyles.form:594
+msgid "Save the style and update all the dimensions that use it"
+msgstr "Enregistrer le style et mettre à jour toutes les cotes qui l'utilisent"
+
+#: fDimStyles.form:599
+msgid "Close"
+msgstr "Fermer"
+
+#: fDimStyles.class:72
+msgid "Default"
+msgstr "Par défaut"
+
+#: fDimStyles.class:105
+msgid "Current: &1"
+msgstr "Courant : &1"
+
+#: fDimStyles.class:124
+msgid "The style &1 has changes"
+msgstr "Le style &1 a des modifications"
+
+#: fDimStyles.class:153
+msgid "Name for the new dimension style"
+msgstr "Nom du nouveau style de cote"
+
+#: fDimStyles.class:153
+msgid "New style"
+msgstr "Nouveau style"
+
+#: fDimStyles.class:156
+msgid "Name already exists, choose another one"
+msgstr "Ce nom existe déjà, choisissez-en un autre"
+
+#: fDimStyles.class:181
+msgid "New name for the style"
+msgstr "Nouveau nom du style"
+
+#: fDimStyles.class:181
+msgid "Rename style"
+msgstr "Renommer le style"
+
+#: fDimStyles.class:216
+msgid "The drawing needs at least one dimension style"
+msgstr "Le dessin doit avoir au moins un style de cote"
+
+#: fDimStyles.class:226
+msgid "The style is used by &1 dimensions, it can't be deleted"
+msgstr "Le style est utilisé par &1 cotes, il ne peut pas être supprimé"
+
+#: fDimStyles.class:229
+msgid "Delete the style &1?"
+msgstr "Supprimer le style &1 ?"
+
+#: FErrorReport.form:18
+msgid "GambasCAD - Report a problem"
+msgstr "GambasCAD - Signaler un problème"
+
+#: FErrorReport.form:29
+msgid "What were you doing? (optional, it helps a lot)"
+msgstr "Que faisiez-vous ? (facultatif, cela aide beaucoup)"
+
+#: FErrorReport.form:39
+msgid "Report (this is what will be sent, nothing is sent without you)"
+msgstr "Rapport (c'est ce qui sera envoyé, rien n'est envoyé sans vous)"
+
+#: FErrorReport.form:54
+msgid "Report on GitHub"
+msgstr "Signaler sur GitHub"
+
+#: FErrorReport.form:59
+msgid "Copy report"
+msgstr "Copier le rapport"
+
+#: FErrorReport.form:64
+msgid "Save report"
+msgstr "Enregistrer le rapport"
+
+#: FErrorReport.class:26
+msgid "GambasCAD - Unexpected error"
+msgstr "GambasCAD - Erreur inattendue"
+
+#: FErrorReport.class:27
+msgid "GambasCAD found an unexpected error and has to close."
+msgstr "GambasCAD a rencontré une erreur inattendue et doit se fermer."
+
+#: FErrorReport.class:29
+msgid ""
+"&1 open drawing(s) were saved and will be offered the next time you start "
+"GambasCAD."
+msgstr ""
+"&1 dessin(s) ouvert(s) ont été enregistrés et seront proposés au prochain "
+"démarrage de GambasCAD."
+
+#: FErrorReport.class:31
+msgid "Please report it: the report below tells us what failed."
+msgstr "Merci de le signaler : le rapport ci-dessous nous dit ce qui a échoué."
+
+#: FErrorReport.class:32
+msgid "Close GambasCAD"
+msgstr "Fermer GambasCAD"
+
+#: FErrorReport.class:34
+msgid ""
+"Describe the problem below. The report adds the program version, your system "
+"and the recent log."
+msgstr ""
+"Décrivez le problème ci-dessous. Le rapport ajoute la version du programme, "
+"votre système et le journal récent."
+
+#: FErrorReport.class:53
+msgid "Problem report"
+msgstr "Rapport de problème"
+
+#: FErrorReport.class:57
+msgid ""
+"Could not open the web browser. The report is in the clipboard: paste it in "
+"a new issue at"
+msgstr ""
+"Impossible d'ouvrir le navigateur. Le rapport est dans le presse-papiers : "
+"collez-le dans un nouveau ticket sur"
+
+#: FErrorReport.class:70
+msgid "Text files"
+msgstr "Fichiers texte"
+
+#: FErrorReport.class:74
+msgid "Could not save the report"
+msgstr "Impossible d'enregistrer le rapport"
+
+#: FHatch.form:40
+msgid "Pattern"
+msgstr "Motif"
+
+#: FHatch.form:63
+msgid "Rotation"
+msgstr "Rotation"
+
+#: FHatch.form:78
+msgid "Add areas"
+msgstr "Ajouter des zones"
+
+#: FHatch.form:83
+msgid "Click inside closed areas; the areas inside them are left empty"
+msgstr ""
+"Cliquez à l'intérieur de zones fermées ; les zones qu'elles contiennent "
+"restent vides"
+
+#: FHatch.form:84
+msgid "Pick points"
+msgstr "Choisir des points"
+
+#: FHatch.form:90
+msgid "+"
+msgstr ""
+
+#: FHatch.form:104
+msgid "A"
+msgstr ""
+
+#: FHatch.form:110
+msgid "deg"
+msgstr "degrés"
+
+#: FHatch.class:19
+msgid "No hay ningun patron de relleno en la base de datos"
+msgstr "Il n'y a aucun motif de hachure dans la base de données"
+
+#: FHatch.class:115
+msgid "Too dense to show"
+msgstr "Trop dense pour être affiché"
+
+#: FHatch.class:182
+msgid "Hatch patterns"
+msgstr "Motifs de hachure"
+
+#: FInspector.class:22
+msgid "Line width"
+msgstr "Épaisseur de ligne"
+
+#: FInspector.class:25
+msgid "Line type"
+msgstr "Type de ligne"
+
+#: FInspector.class:30
+msgid "Radious"
+msgstr "Rayon"
+
+#: fLayers.form:15
+msgid "Layers"
+msgstr "Calques"
+
+#: fLayers.form:34
+msgid "Hace que este Layer sea el actual"
+msgstr "Rend ce calque courant"
+
+#: fLayers.form:35
+msgid "Actual"
+msgstr "Courant"
+
+#: fLayers.form:40
+msgid "Crea un nuevo Layer"
+msgstr "Crée un nouveau calque"
+
+#: fLayers.form:41
+msgid "Nuevo"
+msgstr "Nouveau"
+
+#: fLayers.form:46
+msgid "Elimina el Layer"
+msgstr "Supprime le calque"
+
+#: fLayers.form:47
+msgid "Eliminar"
+msgstr "Supprimer"
+
+#: fLayers.form:56
+msgid "Aplica los cambios en el grafico y cierra a ventana"
+msgstr "Applique les modifications au dessin et ferme la fenêtre"
+
+#: fLayers.form:57
+msgid "Aceptar"
+msgstr "Accepter"
+
+#: fLayers.form:62
+msgid "Cierra esta ventana sin guardar"
+msgstr "Ferme cette fenêtre sans enregistrer"
+
+#: fLayers.form:63
+msgid "Cancelar"
+msgstr "Annuler"
+
+#: fLayers.class:43
+msgid "Nombre"
+msgstr "Nom"
+
+#: fLayers.class:44
+msgid "Ver"
+msgstr "Visible"
+
+#: fLayers.class:45
+msgid "Congelar"
+msgstr "Geler"
+
+#: fLayers.class:46
+msgid "Bloquear"
+msgstr "Verrouiller"
+
+#: fLayers.class:48
+msgid "Espesor"
+msgstr "Épaisseur"
+
+#: fLayers.class:49
+msgid "Tipo de linea"
+msgstr "Type de ligne"
+
+#: fLayers.class:50
+msgid "Imprimir"
+msgstr "Imprimer"
+
+#: fLayers.class:51
+msgid "ShowMode"
+msgstr "Mode d'affichage"
+
+#: fLayers.class:134
+msgid "El Layer actual sera invisible"
+msgstr "Le calque courant sera invisible"
+
+#: fLayers.class:185
+msgid "Ya existe un Layer con ese nombre"
+msgstr "Un calque porte déjà ce nom"
+
+#: fLayers.class:200
+msgid "Enter the line width in mm, for example 0.35"
+msgstr "Entrez l'épaisseur de ligne en mm, par exemple 0.35"
+
+#: fLayers.class:235
+msgid "No se puede eliminar el Layer actual"
+msgstr "Impossible de supprimer le calque courant"
+
+#: fLayers.class:240
+msgid "No se puede eliminar un Layer que contiene graficos"
+msgstr "Impossible de supprimer un calque qui contient des dessins"
+
+#: fLayers.class:255
+msgid "Nombre del nuevo Layer"
+msgstr "Nom du nouveau calque"
+
+#: fLayers.class:255
+msgid "Nuevo Layer"
+msgstr "Nouveau calque"
+
+#: FLibrary.form:36
+msgid "Search the whole library by name"
+msgstr "Rechercher par nom dans toute la bibliothèque"
+
+#: FLibrary.form:37
+msgid "Search the library"
+msgstr "Rechercher dans la bibliothèque"
+
+#: FLibrary.form:50
+msgid ""
+"Add the selected file to this drawing as a block; double click it to insert "
+"it"
+msgstr ""
+"Ajouter le fichier sélectionné à ce dessin comme bloc ; double-cliquez pour "
+"l'insérer"
+
+#: FLibrary.form:51
+msgid "Add to drawing"
+msgstr "Ajouter au dessin"
+
+#: FLibrary.class:62
+msgid "All"
+msgstr "Tout"
+
+#: FLibrary.class:142
+msgid "&1 is now a block of this drawing"
+msgstr "&1 est maintenant un bloc de ce dessin"
+
+#: fMain.form:119
+msgid "Open (the arrow: recent files)"
+msgstr "Ouvrir (la flèche : fichiers récents)"
+
+#: fMain.form:133
+msgid "Save as"
+msgstr "Enregistrer sous"
+
+#: fMain.form:140
+msgid "Print"
+msgstr "Imprimer"
+
+#: fMain.form:169
+msgid "Cut (Ctrl+X)"
+msgstr "Couper (Ctrl+X)"
+
+#: fMain.form:176
+msgid "Copy (Ctrl+C): the selected entities, also as a list for spreadsheets"
+msgstr ""
+"Copier (Ctrl+C) : les entités sélectionnées, aussi sous forme de liste pour "
+"les tableurs"
+
+#: fMain.form:183
+msgid "Paste (Ctrl+V): entities, images or tables from a spreadsheet"
+msgstr "Coller (Ctrl+V) : entités, images ou tableaux d'un tableur"
+
+#: fMain.form:194
+msgid "Zoom to a defined window"
+msgstr "Zoom sur une fenêtre"
+
+#: fMain.form:201
+msgid "Zoom to view all drawing"
+msgstr "Zoom sur tout le dessin"
+
+#: fMain.form:212
+msgid "Layer table"
+msgstr "Table des calques"
+
+#: fMain.form:218
+msgid "Current layer"
+msgstr "Calque courant"
+
+#: fMain.form:224
+msgid "Current color"
+msgstr "Couleur courante"
+
+#: fMain.form:230
+msgid "Current line type"
+msgstr "Type de ligne courant"
+
+#: fMain.form:235
+msgid "Current line width"
+msgstr "Épaisseur de ligne courante"
+
+#: fMain.form:244
+msgid "Current dimension style"
+msgstr "Style de cote courant"
+
+#: fMain.form:252
+msgid "Dimension styles"
+msgstr "Styles de cote"
+
+#: fMain.form:262
+msgid "Font for new texts"
+msgstr "Police des nouveaux textes"
+
+#: fMain.form:268
+msgid "Height for new texts"
+msgstr "Hauteur des nouveaux textes"
+
+#: fMain.form:269
+msgid "0.1"
+msgstr ""
+
+#: fMain.form:269
+msgid "0.2"
+msgstr ""
+
+#: fMain.form:269
+msgid "0.25"
+msgstr ""
+
+#: fMain.form:269
+msgid "0.5"
+msgstr ""
+
+#: fMain.form:269
+msgid "1"
+msgstr ""
+
+#: fMain.form:269
+msgid "2"
+msgstr ""
+
+#: fMain.form:269
+msgid "2.5"
+msgstr ""
+
+#: fMain.form:269
+msgid "5"
+msgstr ""
+
+#: fMain.form:269
+msgid "10"
+msgstr ""
+
+#: fMain.form:275
+msgid "Bold text"
+msgstr "Texte en gras"
+
+#: fMain.form:277
+msgid "B"
+msgstr ""
+
+#: fMain.form:284
+msgid "Italic text"
+msgstr "Texte en italique"
+
+#: fMain.form:286
+msgid "I"
+msgstr ""
+
+#: fMain.form:293
+msgid "Strike-through text"
+msgstr "Texte barré"
+
+#: fMain.form:295
+msgid "S"
+msgstr ""
+
+#: fMain.form:302
+msgid "Underlined text"
+msgstr "Texte souligné"
+
+#: fMain.form:304
+msgid "U"
+msgstr ""
+
+#: fMain.form:315
+msgid "Preferences"
+msgstr "Préférences"
+
+#: fMain.form:322
+msgid "Report a problem"
+msgstr "Signaler un problème"
+
+#: fMain.form:329
+msgid "About this program"
+msgstr "À propos de ce programme"
+
+#: fMain.form:358
+msgid "Selection"
+msgstr "Sélection"
+
+#: fMain.form:367
+msgid "Entities"
+msgstr "Entités"
+
+#: fMain.form:376
+msgid "Dimmensions"
+msgstr "Cotes"
+
+#: fMain.form:385
+msgid "Blocks"
+msgstr "Blocs"
+
+#: fMain.form:394
+msgid "Tools"
+msgstr "Outils"
+
+#: fMain.form:403
+msgid "Inquiry"
+msgstr "Requêtes"
+
+#: fMain.form:427
+msgid "Console"
+msgstr "Console"
+
+#: fMain.form:439
+msgid "Coord X"
+msgstr "Coord. X"
+
+#: fMain.form:444
+msgid "Cursor X; type a value and press the arrow to go there"
+msgstr "Curseur X ; tapez une valeur et appuyez sur la flèche pour y aller"
+
+#: fMain.form:456
+msgid "Cursor Y; type a value and press the arrow to go there"
+msgstr "Curseur Y ; tapez une valeur et appuyez sur la flèche pour y aller"
+
+#: fMain.form:462
+msgid "Center the view on these coordinates"
+msgstr "Centrer la vue sur ces coordonnées"
+
+#: fMain.form:472
+msgid "Drawing units: click to change them in the drawing settings"
+msgstr ""
+"Unités du dessin : cliquez pour les modifier dans les réglages du dessin"
+
+#: fMain.form:502
+msgid "Debugging window"
+msgstr "Fenêtre de débogage"
+
+#: fMain.form:524
+msgid "Props"
+msgstr "Props."
+
+#: fMain.form:546
+msgid "Properties"
+msgstr "Propriétés"
+
+#: fMain.form:575
+msgid "Library"
+msgstr "Bibliothèque"
+
+#: fMain.form:583
+msgid "Caddy"
+msgstr ""
+
+#: fMain.form:603
+msgid "Help"
+msgstr "Aide"
+
+#: fMain.class:990
+msgid "(style font)"
+msgstr "(police du style)"
+
+#: fMain.class:1530
+msgid "Ray"
+msgstr "Demi-droite"
+
+#: fMain.class:1531
+msgid "Circle"
+msgstr "Cercle"
+
+#: fMain.class:1532
+msgid "Arc"
+msgstr "Arc"
+
+#: fMain.class:1533
+msgid "Arc 3 point"
+msgstr "Arc par 3 points"
+
+#: fMain.class:1534
+msgid "Polyline"
+msgstr "Polyligne"
+
+#: fMain.class:1535
+msgid "Multiline"
+msgstr "Multiligne"
+
+#: fMain.class:1536
+msgid "Ellipse"
+msgstr "Ellipse"
+
+#: fMain.class:1537
+msgid "Attribute definition"
+msgstr "Définition d'attribut"
+
+#: fMain.class:1539
+msgid "3D text"
+msgstr "Texte 3D"
+
+#: fMain.class:1540
+msgid "Leader"
+msgstr "Ligne de repère"
+
+#: fMain.class:1541
+msgid "Multileader"
+msgstr "Ligne de repère multiple"
+
+#: fMain.class:1542
+msgid "Spline"
+msgstr "Spline"
+
+#: fMain.class:1543
+msgid "Rectangle"
+msgstr "Rectangle"
+
+#: fMain.class:1544
+msgid "Polygon"
+msgstr "Polygone"
+
+#: fMain.class:1546
+msgid "Solid"
+msgstr "Solide"
+
+#: fMain.class:1547
+msgid "3D face"
+msgstr "Face 3D"
+
+#: fMain.class:1551
+msgid "Linear dimmension"
+msgstr "Cote linéaire"
+
+#: fMain.class:1552
+msgid "Aligned dimmension"
+msgstr "Cote alignée"
+
+#: fMain.class:1553
+msgid "Angle dimmension"
+msgstr "Cote angulaire"
+
+#: fMain.class:1554
+msgid "Diameter dimmension"
+msgstr "Cote de diamètre"
+
+#: fMain.class:1555
+msgid "Radius dimmension"
+msgstr "Cote de rayon"
+
+#: fMain.class:1556
+msgid "Ordinate dimmension"
+msgstr "Cote d'ordonnée"
+
+#: fMain.class:1557
+msgid "Arc dimmension"
+msgstr "Cote d'arc"
+
+#: fMain.class:1558
+msgid "Horizontal dimmension"
+msgstr "Cote horizontale"
+
+#: fMain.class:1559
+msgid "Vertical dimmension"
+msgstr "Cote verticale"
+
+#: fMain.class:1560
+msgid "Baseline dimmension"
+msgstr "Cote de ligne de base"
+
+#: fMain.class:1561
+msgid "Continue dimmension"
+msgstr "Cote continue"
+
+#: fMain.class:1564
+msgid "Create block"
+msgstr "Créer un bloc"
+
+#: fMain.class:1566
+msgid "New sheet"
+msgstr "Nouvelle feuille"
+
+#: fMain.class:1567
+msgid "Viewport"
+msgstr "Fenêtre"
+
+#: fMain.class:1569
+msgid "Drawing settings"
+msgstr "Réglages du dessin"
+
+#: fMain.class:1572
+msgid "Copy"
+msgstr "Copier"
+
+#: fMain.class:1573
+msgid "Move"
+msgstr "Déplacer"
+
+#: fMain.class:1576
+msgid "Stretch"
+msgstr "Étirer"
+
+#: fMain.class:1578
+msgid "Fillet"
+msgstr "Raccord"
+
+#: fMain.class:1579
+msgid "Chamfler"
+msgstr "Chanfrein"
+
+#: fMain.class:1580
+msgid "Explode"
+msgstr "Décomposer"
+
+#: fMain.class:1581
+msgid "Trim"
+msgstr "Ajuster"
+
+#: fMain.class:1582
+msgid "Array"
+msgstr "Réseau"
+
+#: fMain.class:1586
+msgid "Offset"
+msgstr "Décaler"
+
+#: fMain.class:1589
+msgid "Distance measure"
+msgstr "Mesurer une distance"
+
+#: fMain.class:1590
+msgid "Angle measure"
+msgstr "Mesurer un angle"
+
+#: fMain.class:1591
+msgid "Area measure"
+msgstr "Mesurer une aire"
+
+#: fMain.class:1592
+msgid "Alter properties"
+msgstr "Modifier les propriétés"
+
+#: fMain.class:1596
+msgid "New Selection"
+msgstr "Nouvelle sélection"
+
+#: fMain.class:1597
+msgid "Select with polyline"
+msgstr "Sélectionner avec une polyligne"
+
+#: fMain.class:1600
+msgid "Show grid"
+msgstr "Afficher la grille"
+
+#: fMain.class:1601
+msgid "Change grid size"
+msgstr "Modifier la taille de la grille"
+
+#: fMain.class:1602
+msgid "Orthogonal drawing"
+msgstr "Dessin orthogonal"
+
+#: fMain.class:1603
+msgid "Show true line widths"
+msgstr "Afficher les épaisseurs de ligne réelles"
+
+#: fMain.class:1604
+msgid "Show scale bar"
+msgstr "Afficher la barre d'échelle"
+
+#: fMain.class:1605
+msgid "Show dynamic input (F6)"
+msgstr "Afficher la saisie dynamique (F6)"
+
+#: fMain.class:1606
+msgid "Show dX,dY"
+msgstr "Afficher dX,dY"
+
+#: fMain.class:1610
+msgid "Snap apparent intersection"
+msgstr "Accrochage intersection apparente"
+
+#: fMain.class:1611
+msgid "Snap center"
+msgstr "Accrochage centre"
+
+#: fMain.class:1612
+msgid "Snap end point"
+msgstr "Accrochage extrémité"
+
+#: fMain.class:1613
+msgid "Snap apparent center"
+msgstr "Accrochage centre apparent"
+
+#: fMain.class:1614
+msgid "Snap insert point"
+msgstr "Accrochage point d'insertion"
+
+#: fMain.class:1615
+msgid "Snap intersection"
+msgstr "Accrochage intersection"
+
+#: fMain.class:1616
+msgid "Snap mid point"
+msgstr "Accrochage milieu"
+
+#: fMain.class:1617
+msgid "Snap nearest"
+msgstr "Accrochage proche"
+
+#: fMain.class:1618
+msgid "Snap node"
+msgstr "Accrochage nœud"
+
+#: fMain.class:1619
+msgid "Snap perpendicular"
+msgstr "Accrochage perpendiculaire"
+
+#: fMain.class:1620
+msgid "Snap quadrant"
+msgstr "Accrochage quadrant"
+
+#: fMain.class:1621
+msgid "Snap tangent"
+msgstr "Accrochage tangente"
+
+#: fMain.class:1865
+msgid "On"
+msgstr "Vis"
+
+#: fMain.class:1867
+msgid "Frz"
+msgstr "Gel"
+
+#: fMain.class:1869
+msgid "Lck"
+msgstr "Verr"
+
+#: FolderPack.module:45
+msgid "Folder not found: &1"
+msgstr "Dossier introuvable : &1"
+
+#: FolderPack.module:89
+msgid "File not found: &1"
+msgstr "Fichier introuvable : &1"
+
+#: FolderPack.module:95
+msgid "Not a packed folder: &1"
+msgstr "Ce n'est pas un dossier empaqueté : &1"
+
+#: FolderPack.module:186
+msgid "Path too long for the archive: &1"
+msgstr "Chemin trop long pour l'archive : &1"
+
+#: FolderPack.module:251
+msgid "Damaged archive (bad header checksum)"
+msgstr "Archive endommagée (somme de contrôle d'en-tête incorrecte)"
+
+#: FolderPack.module:258
+msgid "Unsupported archive (file too large)"
+msgstr "Archive non prise en charge (fichier trop gros)"
+
+#: FolderPack.module:281
+msgid "Unsafe path in the archive: &1"
+msgstr "Chemin non sûr dans l'archive : &1"
+
+#: FPlotPens.form:23
+msgid ""
+"Pen width used to print each color. Empty: the entity's own lineweight. "
+"Double click a width to change it."
+msgstr ""
+"Largeur de plume utilisée pour imprimer chaque couleur. Vide : l'épaisseur "
+"propre de l'entité. Double-cliquez sur une largeur pour la modifier."
+
+#: FPlotPens.form:43
+msgid "Load AutoCAD pens (.ctb)"
+msgstr "Charger des plumes AutoCAD (.ctb)"
+
+#: FPlotPens.form:48
+msgid "Clear"
+msgstr "Effacer"
+
+#: FPlotPens.class:26
+msgid "Pen (mm)"
+msgstr "Plume (mm)"
+
+#: FPlotPens.class:53
+msgid "Loaded from &1"
+msgstr "Chargé depuis &1"
+
+#: FPlotPens.class:80
+msgid "Enter the pen width in mm, for example 0.35"
+msgstr "Entrez la largeur de plume en mm, par exemple 0.35"
+
+#: FPlotPens.class:93
+msgid "Load AutoCAD pen table"
+msgstr "Charger une table de plumes AutoCAD"
+
+#: FPlotPens.class:94
+msgid "AutoCAD color dependent plot styles"
+msgstr "Styles de tracé AutoCAD dépendants de la couleur"
+
+#: FPlotPens.class:94
+msgid "All files"
+msgstr "Tous les fichiers"
+
+#: FPlotPens.class:99
+msgid "Could not read the pen table"
+msgstr "Impossible de lire la table de plumes"
+
+#: fPoiOptions.form:17
+msgid "Snap options"
+msgstr "Options d'accrochage"
+
+#: fPoiOptions.form:41
+msgid "Perpendicular"
+msgstr "Perpendiculaire"
+
+#: fPoiOptions.form:46
+msgid "Quadrants"
+msgstr "Quadrants"
+
+#: fPoiOptions.form:61
+msgid "Tangent"
+msgstr "Tangente"
+
+#: fPrint.form:74
+msgid "Print Preview"
+msgstr "Aperçu avant impression"
+
+#: fPrint.form:79
+msgid "Graphics Scale"
+msgstr "Échelle graphique"
+
+#: fPrint.form:83
+msgid "Fit to page"
+msgstr "Ajuster à la page"
+
+#: fPrint.form:89
+msgid "Scale:"
+msgstr "Échelle :"
+
+#: fPrint.form:107
+msgid "Drawing"
+msgstr "Dessin"
+
+#: fPrint.form:120
+msgid "Paper"
+msgstr "Papier"
+
+#: fPrint.form:126
+msgid "What to print"
+msgstr "Que faut-il imprimer"
+
+#: fPrint.form:130
+msgid "All drawing"
+msgstr "Tout le dessin"
+
+#: fPrint.form:136
+msgid "Current viewport"
+msgstr "Fenêtre courante"
+
+#: fPrint.form:141
+msgid "Window"
+msgstr "Fenêtre"
+
+#: fPrint.form:146
+msgid "Select"
+msgstr "Sélectionner"
+
+#: fPrint.form:152
+msgid "Paper fitting"
+msgstr "Ajustement au papier"
+
+#: fPrint.form:157
+msgid "Center page"
+msgstr "Centrer sur la page"
+
+#: fPrint.form:164
+msgid "Top left"
+msgstr "En haut à gauche"
+
+#: fPrint.form:170
+msgid "Custom (cm):"
+msgstr "Personnalisé (cm) :"
+
+#: fPrint.form:175
+msgid "Left"
+msgstr "Gauche"
+
+#: fPrint.form:181
+msgid "0"
+msgstr ""
+
+#: fPrint.form:200
+msgid "Colors"
+msgstr "Couleurs"
+
+#: fPrint.form:211
+msgid "Monochrome"
+msgstr "Monochrome"
+
+#: fPrint.form:217
+msgid "Gray scale"
+msgstr "Niveaux de gris"
+
+#: fPrint.form:224
+msgid "Printer and paper"
+msgstr "Imprimante et papier"
+
+#: fPrint.form:228
+msgid "Portrait"
+msgstr "Portrait"
+
+#: fPrint.form:238
+msgid "Landscape"
+msgstr "Paysage"
+
+#: fPrint.form:244
+msgid "Invert"
+msgstr "Inverser"
+
+#: fPrint.form:249
+msgid "Paper size"
+msgstr "Format du papier"
+
+#: fPrint.form:261
+msgid "Width"
+msgstr "Largeur"
+
+#: fPrint.form:285
+msgid "Pens"
+msgstr "Plumes"
+
+#: fPrint.form:291
+msgid "Use pen table"
+msgstr "Utiliser la table de plumes"
+
+#: fPrint.form:297
+msgid "Use screen size"
+msgstr "Utiliser la taille de l'écran"
+
+#: fPrint.form:303
+msgid "Fixed pen size:"
+msgstr "Taille de plume fixe :"
+
+#: fPrint.form:326
+msgid "Print Styles"
+msgstr "Styles d'impression"
+
+#: fPrint.form:330
+msgid "Create new:"
+msgstr "Créer un nouveau :"
+
+#: fPrint.form:344
+msgid "Use"
+msgstr "Utiliser"
+
+#: fPrint.class:53
+msgid "Print to PDF file"
+msgstr "Imprimer dans un fichier PDF"
+
+#: fPrint.class:144
+msgid "Print - &1"
+msgstr "Imprimer - &1"
+
+#: fPrint.class:188
+msgid "Wrong scale"
+msgstr "Échelle incorrecte"
+
+#: fPrint.class:193
+msgid "Wrong paper size"
+msgstr "Format de papier incorrect"
+
+#: fPrint.class:264
+msgid "Save as PDF"
+msgstr "Enregistrer en PDF"
+
+#: fPrint.class:265
+msgid "PDF files"
+msgstr "Fichiers PDF"
+
+#: fPrint.class:515
+msgid "Wrong print area"
+msgstr "Zone d'impression incorrecte"
+
+#: fPrint.class:653
+msgid "No name"
+msgstr "Sans nom"
+
+#: fPrint.class:659
+msgid "There is a PrintStyle with that name, overwrite?"
+msgstr "Un style d'impression porte ce nom, le remplacer ?"
+
+#: fPrint.class:659
+msgid "Yes"
+msgstr "Oui"
+
+#: fProps.form:43
+msgid "Apply"
+msgstr "Appliquer"
+
+#: fProps.class:15
+msgid "Entity"
+msgstr "Entité"
+
+#: fProps.class:27
+msgid "Points"
+msgstr "Points"
+
+#: fProps.class:33
+msgid "Start angle"
+msgstr "Angle de départ"
+
+#: fProps.class:35
+msgid "End angle"
+msgstr "Angle de fin"
+
+#: fProps.class:41
+msgid "X scale"
+msgstr "Échelle X"
+
+#: fProps.class:43
+msgid "Y scale"
+msgstr "Échelle Y"
+
+#: fProps.class:49
+msgid "Font"
+msgstr "Police"
+
+#: fProps.class:53
+msgid "Thickness"
+msgstr "Épaisseur"
+
+#: fProps.class:57
+msgid "Horizontal justification"
+msgstr "Justification horizontale"
+
+#: fProps.class:59
+msgid "Vertical justification"
+msgstr "Justification verticale"
+
+#: fProps.class:61
+msgid "Attribute &1"
+msgstr "Attribut &1"
+
+#: fProps.class:107
+msgid "All types"
+msgstr "Tous les types"
+
+#: fProps.class:201
+msgid "Selection (&1)"
+msgstr "Sélection (&1)"
+
+#: fProps.class:428
+msgid "&1 must be a number"
+msgstr "&1 doit être un nombre"
+
+#: fProps.class:446
+msgid "varies"
+msgstr "variable"
+
+#: fSettings.form:18
+msgid "Settings"
+msgstr "Réglages"
+
+#: fSettings.form:31
+msgid "Search settings"
+msgstr "Rechercher dans les réglages"
+
+#: fSettings.form:64
+msgid "Restore defaults"
+msgstr "Rétablir les valeurs par défaut"
+
+#: fSettings.form:65
+msgid "Restore the default values of the settings shown"
+msgstr "Rétablir les valeurs par défaut des réglages affichés"
+
+#: fSettings.class:93
+msgid "No setting matches"
+msgstr "Aucun réglage ne correspond"
+
+#: fSettings.class:210
+msgid "Open..."
+msgstr "Ouvrir..."
+
+#: fSettings.class:369
+msgid "The new icon set will be used after restarting GambasCAD."
+msgstr ""
+"Le nouveau jeu d'icônes sera utilisé après le redémarrage de GambasCAD."
+
+#: fSheet.form:42
+msgid "Sheets"
+msgstr "Feuilles"
+
+#: fSheet.form:172
+msgid "Paper Size"
+msgstr "Format du papier"
+
+#: fSheet.form:227
+msgid "Sheet:"
+msgstr "Feuille :"
+
+#: fSheet.form:237
+msgid "Sheet name:"
+msgstr "Nom de la feuille :"
+
+#: fSheet.class:50
+msgid "(new sheet)"
+msgstr "(nouvelle feuille)"
+
+#: fSheet.class:117
+msgid "The sheet needs a name"
+msgstr "La feuille a besoin d'un nom"
+
+#: fSheet.class:122
+msgid "There is already a sheet or a block with that name"
+msgstr "Il existe déjà une feuille ou un bloc avec ce nom"
+
+#: fSheet.class:127
+msgid "A paper sheet name can't start with Model"
+msgstr "Le nom d'une feuille de papier ne peut pas commencer par Model"
+
+#: fSheet.class:131
+msgid "The paper size is not valid"
+msgstr "Le format de papier n'est pas valide"
+
+#: gcd.module:801
+msgid "Acces denied to temp file"
+msgstr "Accès refusé au fichier temporaire"
+
+#: gcd.module:805
+msgid "File corrupt"
+msgstr "Fichier endommagé"
+
+#: gcd.module:809
+msgid "Conversion failed"
+msgstr "La conversion a échoué"
+
+#: gcd.module:813
+msgid "Could't empty temp dir"
+msgstr "Impossible de vider le dossier temporaire"
+
+#: JsonFile.module:118
+msgid "Error saving file "
+msgstr "Erreur à l'enregistrement du fichier"
+
+#: LineCorner.class:40
+msgid "Pick two different lines"
+msgstr "Choisissez deux lignes différentes"
+
+#: LineCorner.class:67
+msgid "A line has no length"
+msgstr "Une ligne n'a pas de longueur"
+
+#: LineCorner.class:77
+msgid "The lines are parallel"
+msgstr "Les lignes sont parallèles"
+
+#: LineCorner.class:133
+msgid "The line ends at the corner"
+msgstr "La ligne se termine au coin"
+
+#: main.module:673
+msgid "more colors..."
+msgstr "plus de couleurs..."
+
+#: main.module:690
+msgid "Cut"
+msgstr "Couper"
+
+#: main.module:709
+msgid "Make group"
+msgstr "Grouper"
+
+#: main.module:714
+msgid "Break group"
+msgstr "Dissocier"
+
+#: main.module:723
+msgid "Hide these layers"
+msgstr "Masquer ces calques"
+
+#: main.module:736
+msgid ""
+";Snap to...;;;;<nothing>;_nothing;;4;;;;4;End point;_end;end_point;4;Mid "
+"point;_mid;mId_point;4;Perpendicular;_per;perpendicular;4"
+msgstr ""
+";Accrocher à...;;;;"
+"<rien>;_nothing;;4;;;;4;Extrémité;_end;end_point;4;Milieu;_mid;mId_point;4;Perpendiculaire;_per;perpendicular;4"
+
+#: main.module:737
+msgid ";Quadrant;_qua;quadrant;4"
+msgstr ";Quadrant;_qua;quadrant;4"
+
+#: main.module:738
+msgid ";Center;_cen;center_point;4"
+msgstr ";Centre;_cen;center_point;4"
+
+#: main.module:739
+msgid ";Intersection;_int;intersection;4"
+msgstr ";Intersection;_int;intersection;4"
+
+#: main.module:740
+msgid ";Tangent;_tan;tangent;4"
+msgstr ";Tangente;_tan;tangent;4"
+
+#: main.module:741
+msgid ";Nearest;_nea;nearest;4"
+msgstr ";Proche;_nea;nearest;4"
+
+#: main.module:742
+msgid ";Base point;_bas;base_point;4"
+msgstr ";Point de base;_bas;base_point;4"
+
+#: main.module:744
+msgid ";;;;;Cancel;_CANCEL;;"
+msgstr ";;;;;Annuler;_CANCEL;;"
+
+#: PlotPens.module:83
+msgid "Not an AutoCAD plot style file"
+msgstr "Ce n'est pas un fichier de styles de tracé AutoCAD"
+
+#: PlotPens.module:84
+msgid "Only color dependent plot styles (.ctb) are supported"
+msgstr ""
+"Seuls les styles de tracé dépendants de la couleur (.ctb) sont pris en charge"
+
+#: PlotPens.module:87
+msgid "Could not decompress the file"
+msgstr "Impossible de décompresser le fichier"
+
+#: .project:2
+msgid "Software for CAD made in Gambas."
+msgstr "Logiciel de CAO réalisé en Gambas."
+
+#: StepHelp.module:26
+msgid ""
+"Select the entities: click them or drag a window. Then press Enter or right "
+"click to go on."
+msgstr ""
+"Sélectionnez les entités : cliquez dessus ou faites glisser une fenêtre. "
+"Puis appuyez sur Entrée ou faites un clic droit pour continuer."
+
+#: StepHelp.module:30
+msgid ""
+"Type the fillet radius and press Enter, or press Enter or right click to "
+"keep the one in brackets. With 0 the lines are only trimmed or extended to "
+"their corner."
+msgstr ""
+"Tapez le rayon du raccord et appuyez sur Entrée, ou appuyez sur Entrée ou "
+"faites un clic droit pour garder celui entre crochets. Avec 0, les lignes "
+"sont seulement ajustées ou prolongées jusqu'à leur coin."
+
+#: StepHelp.module:32
+msgid ""
+"Click the first line, on the part that stays. A straight segment of a "
+"polyline also works: the polyline is exploded into lines and arcs."
+msgstr ""
+"Cliquez sur la première ligne, sur la partie qui reste. Un segment droit de "
+"polyligne fonctionne aussi : la polyligne est décomposée en lignes et arcs."
+
+#: StepHelp.module:34
+msgid ""
+"Click the second line, on the part that stays. Both lines are trimmed or "
+"extended to the arc. Enter or right click: finish without a fillet."
+msgstr ""
+"Cliquez sur la deuxième ligne, sur la partie qui reste. Les deux lignes sont "
+"ajustées ou prolongées jusqu'à l'arc. Entrée ou clic droit : terminer sans "
+"raccord."
+
+#: StepHelp.module:36
+msgid ""
+"Type the chamfer distance, measured from the corner along each line, and "
+"press Enter, or press Enter or right click to keep the one in brackets. With "
+"0 the lines are only trimmed or extended to their corner."
+msgstr ""
+"Tapez la distance du chanfrein, mesurée depuis le coin le long de chaque "
+"ligne, et appuyez sur Entrée, ou appuyez sur Entrée ou faites un clic droit "
+"pour garder celle entre crochets. Avec 0, les lignes sont seulement ajustées "
+"ou prolongées jusqu'à leur coin."
+
+#: StepHelp.module:40
+msgid ""
+"Click the second line, on the part that stays. Enter or right click: finish "
+"without a chamfer."
+msgstr ""
+"Cliquez sur la deuxième ligne, sur la partie qui reste. Entrée ou clic "
+"droit : terminer sans chanfrein."
+
+#: StepHelp.module:42
+msgid ""
+"Type the offset distance and press Enter, or press Enter or right click to "
+"keep the one in brackets."
+msgstr ""
+"Tapez la distance de décalage et appuyez sur Entrée, ou appuyez sur Entrée "
+"ou faites un clic droit pour garder celle entre crochets."
+
+#: StepHelp.module:44
+msgid ""
+"Click the line, polyline, circle, arc, ellipse or spline to copy. Enter or "
+"right click: finish."
+msgstr ""
+"Cliquez sur la ligne, polyligne, cercle, arc, ellipse ou spline à copier. "
+"Entrée ou clic droit : terminer."
+
+#: StepHelp.module:46
+msgid ""
+"Click on the side where the copy goes. Then you can pick another entity; "
+"Enter or right click: finish."
+msgstr ""
+"Cliquez du côté où va la copie. Vous pouvez ensuite choisir une autre "
+"entité ; Entrée ou clic droit : terminer."
+
+#: StepHelp.module:48
+msgid ""
+"Select the cutting edges (click them or drag a window), then press Enter or "
+"right click."
+msgstr ""
+"Sélectionnez les arêtes de coupe (cliquez dessus ou faites glisser une "
+"fenêtre), puis appuyez sur Entrée ou faites un clic droit."
+
+#: StepHelp.module:50
+msgid ""
+"Click each entity on the part to remove, or drag a crossing window to trim "
+"several. A polyline is exploded and the clicked segment is trimmed. Enter or "
+"right click: finish."
+msgstr ""
+"Cliquez sur chaque entité, sur la partie à enlever, ou faites glisser une "
+"fenêtre de capture pour en ajuster plusieurs. Une polyligne est décomposée "
+"et le segment cliqué est ajusté. Entrée ou clic droit : terminer."
+
+#: StepHelp.module:52
+msgid ""
+"Click the base point, or type it as x,y and press Enter. Enter or right "
+"click: cancel."
+msgstr ""
+"Cliquez sur le point de base, ou tapez-le sous la forme x,y et appuyez sur "
+"Entrée. Entrée ou clic droit : annuler."
+
+#: StepHelp.module:54
+msgid ""
+"Click where the base point goes, or type it as x,y or @dx,dy (from the base "
+"point) and press Enter. Enter or right click: where the mouse is."
+msgstr ""
+"Cliquez à l'endroit où va le point de base, ou tapez-le sous la forme x,y ou "
+"@dx,dy (depuis le point de base) et appuyez sur Entrée. Entrée ou clic "
+"droit : à la position de la souris."
+
+#: StepHelp.module:56
+msgid ""
+"Click the center of the rotation, or type it as x,y and press Enter. Enter "
+"or right click: cancel."
+msgstr ""
+"Cliquez sur le centre de rotation, ou tapez-le sous la forme x,y et appuyez "
+"sur Entrée. Entrée ou clic droit : annuler."
+
+#: StepHelp.module:58
+msgid ""
+"Move the mouse to rotate and click, or type the angle in degrees "
+"(counterclockwise) and press Enter. Enter or right click: the angle shown."
+msgstr ""
+"Déplacez la souris pour faire pivoter et cliquez, ou tapez l'angle en degrés "
+"(sens antihoraire) et appuyez sur Entrée. Entrée ou clic droit : l'angle "
+"affiché."
+
+#: StepHelp.module:60
+msgid ""
+"Click the base point, the one that stays still, or type it as x,y and press "
+"Enter. Enter or right click: cancel."
+msgstr ""
+"Cliquez sur le point de base, celui qui reste fixe, ou tapez-le sous la "
+"forme x,y et appuyez sur Entrée. Entrée ou clic droit : annuler."
+
+#: StepHelp.module:62
+msgid ""
+"Move the mouse to scale and click, or type the scale factor and press Enter. "
+"Enter or right click: the size shown."
+msgstr ""
+"Déplacez la souris pour mettre à l'échelle et cliquez, ou tapez le facteur "
+"d'échelle et appuyez sur Entrée. Entrée ou clic droit : la taille affichée."
+
+#: StepHelp.module:64
+msgid ""
+"Click the first point of the mirror line, or type it as x,y and press Enter. "
+"Enter or right click: cancel."
+msgstr ""
+"Cliquez sur le premier point de l'axe de symétrie, ou tapez-le sous la forme "
+"x,y et appuyez sur Entrée. Entrée ou clic droit : annuler."
+
+#: StepHelp.module:66
+msgid ""
+"Click the second point of the mirror line, or type its angle in degrees and "
+"press Enter. Enter or right click: 90 (a vertical line)."
+msgstr ""
+"Cliquez sur le deuxième point de l'axe de symétrie, ou tapez son angle en "
+"degrés et appuyez sur Entrée. Entrée ou clic droit : 90 (une ligne "
+"verticale)."
+
+#: StepHelp.module:68
+msgid ""
+"Keep the originals? Type Y or N and press Enter. Enter or right click: Y."
+msgstr ""
+"Conserver les originaux ? Tapez Y ou N et appuyez sur Entrée. Entrée ou clic "
+"droit : Y."
+
+#: StepHelp.module:70
+msgid ""
+"Type O for a rectangular array (rows and columns) or P for a polar one "
+"(around a center) and press Enter. Enter or right click: the letter in "
+"brackets."
+msgstr ""
+"Tapez O pour un réseau rectangulaire (lignes et colonnes) ou P pour un "
+"réseau polaire (autour d'un centre) et appuyez sur Entrée. Entrée ou clic "
+"droit : la lettre entre crochets."
+
+#: StepHelp.module:72
+msgid ""
+"Type the number of columns and press Enter. Enter or right click: the value "
+"in brackets."
+msgstr ""
+"Tapez le nombre de colonnes et appuyez sur Entrée. Entrée ou clic droit : la "
+"valeur entre crochets."
+
+#: StepHelp.module:74
+msgid ""
+"Type the distance between columns (negative goes to the left) and press "
+"Enter. Enter or right click: the value in brackets."
+msgstr ""
+"Tapez la distance entre les colonnes (négative vers la gauche) et appuyez "
+"sur Entrée. Entrée ou clic droit : la valeur entre crochets."
+
+#: StepHelp.module:76
+msgid ""
+"Type the number of rows and press Enter. Enter or right click: the value in "
+"brackets."
+msgstr ""
+"Tapez le nombre de lignes et appuyez sur Entrée. Entrée ou clic droit : la "
+"valeur entre crochets."
+
+#: StepHelp.module:78
+msgid ""
+"Type the distance between rows (negative goes down) and press Enter. Enter "
+"or right click: the value in brackets."
+msgstr ""
+"Tapez la distance entre les lignes (négative vers le bas) et appuyez sur "
+"Entrée. Entrée ou clic droit : la valeur entre crochets."
+
+#: StepHelp.module:80
+msgid ""
+"Type the number of copies around the center and press Enter. Enter or right "
+"click: the value in brackets."
+msgstr ""
+"Tapez le nombre de copies autour du centre et appuyez sur Entrée. Entrée ou "
+"clic droit : la valeur entre crochets."
+
+#: StepHelp.module:82
+msgid ""
+"Type the angle between copies, in degrees, and press Enter. Enter or right "
+"click: the value in brackets."
+msgstr ""
+"Tapez l'angle entre les copies, en degrés, et appuyez sur Entrée. Entrée ou "
+"clic droit : la valeur entre crochets."
+
+#: StepHelp.module:84
+msgid ""
+"Click the center of the polar array, or type it as x,y and press Enter. "
+"Enter or right click: cancel."
+msgstr ""
+"Cliquez sur le centre du réseau polaire, ou tapez-le sous la forme x,y et "
+"appuyez sur Entrée. Entrée ou clic droit : annuler."
+
+#: StepHelp.module:86
+msgid ""
+"Select one line, polyline, circle, arc, ellipse or spline, then press Enter "
+"or right click."
+msgstr ""
+"Sélectionnez une ligne, polyligne, cercle, arc, ellipse ou spline, puis "
+"appuyez sur Entrée ou faites un clic droit."
+
+#: StepHelp.module:88
+msgid ""
+"Click the point where the entity is split in two. Enter or right click: "
+"finish."
+msgstr ""
+"Cliquez sur le point où l'entité est coupée en deux. Entrée ou clic droit : "
+"terminer."
+
+#: StepHelp.module:90
+msgid "Click on the line the first end of the part to remove."
+msgstr "Cliquez sur la ligne à la première extrémité de la partie à enlever."
+
+#: StepHelp.module:92
+msgid ""
+"Click on the line the other end: the part between both points is removed."
+msgstr ""
+"Cliquez sur la ligne à l'autre extrémité : la partie entre les deux points "
+"est enlevée."
+
+#: StepHelp.module:94
+msgid "Click a point on the first side of the angle."
+msgstr "Cliquez sur un point du premier côté de l'angle."
+
+#: StepHelp.module:96
+msgid "Click the vertex of the angle."
+msgstr "Cliquez sur le sommet de l'angle."
+
+#: StepHelp.module:98
+msgid ""
+"Click a point on the second side: the angle shows in the status bar. Enter "
+"or right click: finish."
+msgstr ""
+"Cliquez sur un point du deuxième côté : l'angle s'affiche dans la barre "
+"d'état. Entrée ou clic droit : terminer."
+
+#: StepHelp.module:100
+msgid "Click the first point."
+msgstr "Cliquez sur le premier point."
+
+#: StepHelp.module:102
+msgid ""
+"Click the next point: the status bar shows the last segment and the total "
+"length. Enter or right click: finish."
+msgstr ""
+"Cliquez sur le point suivant : la barre d'état affiche le dernier segment et "
+"la longueur totale. Entrée ou clic droit : terminer."
+
+#: StepHelp.module:104
+msgid ""
+"Click the corners of the area: the status bar shows its area and perimeter. "
+"Enter or right click: finish."
+msgstr ""
+"Cliquez sur les coins de la zone : la barre d'état affiche son aire et son "
+"périmètre. Entrée ou clic droit : terminer."
+
+#: StepHelp.module:106
+msgid "Select the entities to delete, then press Enter or right click."
+msgstr ""
+"Sélectionnez les entités à effacer, puis appuyez sur Entrée ou faites un "
+"clic droit."
+
+#: StepHelp.module:108
+msgid ""
+"Click the entity to explode: blocks, dimensions, polylines (into lines and "
+"arcs) and hatches."
+msgstr ""
+"Cliquez sur l'entité à décomposer : blocs, cotes, polylignes (en lignes et "
+"arcs) et hachures."
+
+#: StepHelp.module:110
+msgid ""
+"Choose the pattern, its scale and angle, and how to give the boundary, in "
+"the dialog."
+msgstr ""
+"Choisissez le motif, son échelle et son angle, et la façon de donner le "
+"contour, dans la boîte de dialogue."
+
+#: StepHelp.module:112
+msgid ""
+"Select the entities that close the boundary, then press Enter or right click."
+msgstr ""
+"Sélectionnez les entités qui ferment le contour, puis appuyez sur Entrée ou "
+"faites un clic droit."
+
+#: StepHelp.module:114
+msgid ""
+"Click inside each area to hatch, then press Enter or right click to see the "
+"options again."
+msgstr ""
+"Cliquez à l'intérieur de chaque zone à hachurer, puis appuyez sur Entrée ou "
+"faites un clic droit pour revoir les options."
+
+#: StepHelp.module:116
+msgid ""
+"Type the text. Click to place it, or drag from one point to another to give "
+"its width. Enter ends, Control+Enter adds a line."
+msgstr ""
+"Tapez le texte. Cliquez pour le placer, ou faites glisser d'un point à un "
+"autre pour donner sa largeur. Entrée termine, Ctrl+Entrée ajoute une ligne."
+
+#: StepHelp.module:118
+msgid ""
+"Click the insertion point of the block (the snaps help). Esc goes back to "
+"the block creator without it."
+msgstr ""
+"Cliquez sur le point d'insertion du bloc (les accrochages aident). Échap "
+"revient au créateur de blocs sans lui."
+
+#: StepHelp.module:120
+msgid ""
+"Select the entities of the block: click them or drag a window, then press "
+"Enter or right click to go back to the block creator. Esc goes back without "
+"them."
+msgstr ""
+"Sélectionnez les entités du bloc : cliquez dessus ou faites glisser une "
+"fenêtre, puis appuyez sur Entrée ou faites un clic droit pour revenir au "
+"créateur de blocs. Échap revient sans elles."
+
+#: StepHelp.module:122
+msgid "Drag a window around what you want to see."
+msgstr "Faites glisser une fenêtre autour de ce que vous voulez voir."
+
+#: StepHelp.module:126
+msgid "Click the start point, or type it as x,y and press Enter."
+msgstr ""
+"Cliquez sur le point de départ, ou tapez-le sous la forme x,y et appuyez sur "
+"Entrée."
+
+#: StepHelp.module:128
+msgid ""
+"Click the end point, or type it as x,y or @dx,dy (from the start) and press "
+"Enter."
+msgstr ""
+"Cliquez sur le point final, ou tapez-le sous la forme x,y ou @dx,dy (depuis "
+"le départ) et appuyez sur Entrée."
+
+#: StepHelp.module:130
+msgid ""
+"Click a point the ray passes through, then another point for its direction."
+msgstr ""
+"Cliquez sur un point par lequel passe la demi-droite, puis sur un autre "
+"point pour sa direction."
+
+#: StepHelp.module:132
+msgid "Click the center, or type it as x,y and press Enter."
+msgstr ""
+"Cliquez sur le centre, ou tapez-le sous la forme x,y et appuyez sur Entrée."
+
+#: StepHelp.module:134
+msgid "Move the mouse and click, or type the radius and press Enter."
+msgstr ""
+"Déplacez la souris et cliquez, ou tapez le rayon et appuyez sur Entrée."
+
+#: StepHelp.module:136
+msgid "Click the center of the arc, or type it as x,y and press Enter."
+msgstr ""
+"Cliquez sur le centre de l'arc, ou tapez-le sous la forme x,y et appuyez sur "
+"Entrée."
+
+#: StepHelp.module:140
+msgid ""
+"Click the start of the arc, or type its angle in degrees and press Enter."
+msgstr ""
+"Cliquez sur le début de l'arc, ou tapez son angle en degrés et appuyez sur "
+"Entrée."
+
+#: StepHelp.module:142
+msgid ""
+"Click the end of the arc, or type its angle in degrees and press Enter. The "
+"arc goes counterclockwise from the start."
+msgstr ""
+"Cliquez sur la fin de l'arc, ou tapez son angle en degrés et appuyez sur "
+"Entrée. L'arc va dans le sens antihoraire depuis le début."
+
+#: StepHelp.module:144
+msgid "Click the start point of the arc."
+msgstr "Cliquez sur le point de départ de l'arc."
+
+#: StepHelp.module:146
+msgid "Click a point the arc passes through."
+msgstr "Cliquez sur un point par lequel passe l'arc."
+
+#: StepHelp.module:148
+msgid "Click the end point of the arc."
+msgstr "Cliquez sur le point final de l'arc."
+
+#: StepHelp.module:150
+msgid ""
+"Click each vertex, or type it as x,y or @dx,dy and press Enter. The segments "
+"already drawn also snap. Enter ends the polyline. Its menu (right click) can "
+"close it, undo the last point or end it."
+msgstr ""
+"Cliquez sur chaque sommet, ou tapez-le sous la forme x,y ou @dx,dy et "
+"appuyez sur Entrée. Les segments déjà dessinés servent aussi à l'accrochage. "
+"Entrée termine la polyligne. Son menu (clic droit) permet de la fermer, "
+"d'annuler le dernier point ou de la terminer."
+
+#: StepHelp.module:152
+msgid ""
+"Click each control point, or type it as x,y and press Enter. Enter ends the "
+"spline. Its menu (right click) can close it, undo the last point or end it."
+msgstr ""
+"Cliquez sur chaque point de contrôle, ou tapez-le sous la forme x,y et "
+"appuyez sur Entrée. Entrée termine la spline. Son menu (clic droit) permet "
+"de la fermer, d'annuler le dernier point ou de la terminer."
+
+#: StepHelp.module:154
+msgid ""
+"Click each point of the multiline, or type it as x,y and press Enter. Enter "
+"ends. Its menu (right click) can end, close, undo the last point or change "
+"the justification."
+msgstr ""
+"Cliquez sur chaque point de la multiligne, ou tapez-le sous la forme x,y et "
+"appuyez sur Entrée. Entrée termine. Son menu (clic droit) permet de "
+"terminer, fermer, annuler le dernier point ou modifier la justification."
+
+#: StepHelp.module:156
+msgid ""
+"Click the arrow point, then the next points. Enter ends the points and asks "
+"for the text (Enter: no text). Its menu (right click) can end, undo the last "
+"point or make it curved or straight."
+msgstr ""
+"Cliquez sur la pointe de la flèche, puis sur les points suivants. Entrée "
+"termine les points et demande le texte (Entrée : sans texte). Son menu (clic "
+"droit) permet de terminer, d'annuler le dernier point ou de la rendre courbe "
+"ou droite."
+
+#: StepHelp.module:160
+msgid "Click the end of the major axis: it gives its length and direction."
+msgstr ""
+"Cliquez sur l'extrémité du grand axe : elle donne sa longueur et sa "
+"direction."
+
+#: StepHelp.module:162
+msgid ""
+"Move the mouse, or type the ratio of the minor to the major axis and press "
+"Enter (Enter: 0.5)."
+msgstr ""
+"Déplacez la souris, ou tapez le rapport entre le petit et le grand axe et "
+"appuyez sur Entrée (Entrée : 0.5)."
+
+#: StepHelp.module:164
+msgid "Type the start angle in degrees and press Enter (Enter: 0)."
+msgstr "Tapez l'angle de départ en degrés et appuyez sur Entrée (Entrée : 0)."
+
+#: StepHelp.module:166
+msgid ""
+"Type the end angle in degrees and press Enter (Enter: 360, the whole "
+"ellipse)."
+msgstr ""
+"Tapez l'angle de fin en degrés et appuyez sur Entrée (Entrée : 360, "
+"l'ellipse entière)."
+
+#: StepHelp.module:168
+msgid "Click the insertion point of the attribute."
+msgstr "Cliquez sur le point d'insertion de l'attribut."
+
+#: StepHelp.module:170
+msgid ""
+"Move the mouse and click, or type the angle in degrees and press Enter "
+"(Enter: 0)."
+msgstr ""
+"Déplacez la souris et cliquez, ou tapez l'angle en degrés et appuyez sur "
+"Entrée (Entrée : 0)."
+
+#: StepHelp.module:172
+msgid "Type the tag (no spaces) and press Enter."
+msgstr "Tapez l'étiquette (sans espaces) et appuyez sur Entrée."
+
+#: StepHelp.module:174
+msgid ""
+"Type the question shown when the block is inserted and press Enter (Enter: "
+"the tag)."
+msgstr ""
+"Tapez la question affichée à l'insertion du bloc et appuyez sur Entrée "
+"(Entrée : l'étiquette)."
+
+#: StepHelp.module:176
+msgid "Type the default value and press Enter (it can be empty)."
+msgstr ""
+"Tapez la valeur par défaut et appuyez sur Entrée (elle peut être vide)."
+
+#: StepHelp.module:178
+msgid ""
+"Click the insertion point of the text, or type it as x,y and press Enter."
+msgstr ""
+"Cliquez sur le point d'insertion du texte, ou tapez-le sous la forme x,y et "
+"appuyez sur Entrée."
+
+#: StepHelp.module:180
+msgid "Type the text height and press Enter (Enter: the value in brackets)."
+msgstr ""
+"Tapez la hauteur du texte et appuyez sur Entrée (Entrée : la valeur entre "
+"crochets)."
+
+#: StepHelp.module:182
+msgid ""
+"Type the thickness, 0 for a flat text, and press Enter (Enter: the value in "
+"brackets)."
+msgstr ""
+"Tapez l'épaisseur, 0 pour un texte plat, et appuyez sur Entrée (Entrée : la "
+"valeur entre crochets)."
+
+#: StepHelp.module:184
+msgid "Type the text and press Enter."
+msgstr "Tapez le texte et appuyez sur Entrée."
+
+#: StepHelp.module:186
+msgid "Click a corner, or type it as x,y and press Enter."
+msgstr ""
+"Cliquez sur un coin, ou tapez-le sous la forme x,y et appuyez sur Entrée."
+
+#: StepHelp.module:188
+msgid "Click the opposite corner, or type it as x,y or @dx,dy and press Enter."
+msgstr ""
+"Cliquez sur le coin opposé, ou tapez-le sous la forme x,y ou @dx,dy et "
+"appuyez sur Entrée."
+
+#: StepHelp.module:190
+msgid "Type the number of sides and press Enter."
+msgstr "Tapez le nombre de côtés et appuyez sur Entrée."
+
+#: StepHelp.module:194
+msgid ""
+"Move the mouse and click, or type the radius of the circle through its "
+"corners and press Enter."
+msgstr ""
+"Déplacez la souris et cliquez, ou tapez le rayon du cercle passant par ses "
+"coins et appuyez sur Entrée."
+
+#: StepHelp.module:196
+msgid "Click where the point goes, or type it as x,y and press Enter."
+msgstr ""
+"Cliquez à l'endroit où va le point, ou tapez-le sous la forme x,y et appuyez "
+"sur Entrée."
+
+#: StepHelp.module:198
+msgid ""
+"Click the four corners in zigzag: the first two on one side, the other two "
+"on the opposite side."
+msgstr ""
+"Cliquez sur les quatre coins en zigzag : les deux premiers d'un côté, les "
+"deux autres du côté opposé."
+
+#: StepHelp.module:200
+msgid ""
+"Click the corners. After the third, Enter makes a triangle. Its menu (right "
+"click) can make the next edge invisible or end it as a triangle."
+msgstr ""
+"Cliquez sur les coins. Après le troisième, Entrée fait un triangle. Son menu "
+"(clic droit) permet de rendre invisible l'arête suivante ou de finir en "
+"triangle."
+
+#: StepHelp.module:202
+msgid "Click a corner of the viewport on the sheet."
+msgstr "Cliquez sur un coin de la fenêtre sur la feuille."
+
+#: StepHelp.module:204
+msgid "Click the opposite corner of the viewport."
+msgstr "Cliquez sur le coin opposé de la fenêtre."
+
+#: StepHelp.module:206
+msgid ""
+"Click a corner of the part of the Model to show, or press Enter to show the "
+"whole drawing."
+msgstr ""
+"Cliquez sur un coin de la partie du Modèle à afficher, ou appuyez sur Entrée "
+"pour afficher tout le dessin."
+
+#: StepHelp.module:208
+msgid "Click the opposite corner of the part of the Model to show."
+msgstr "Cliquez sur le coin opposé de la partie du Modèle à afficher."
+
+#: StepHelp.module:210
+msgid "Click the first point to measure (the snaps help)."
+msgstr "Cliquez sur le premier point à mesurer (les accrochages aident)."
+
+#: StepHelp.module:212
+msgid "Click the second point to measure."
+msgstr "Cliquez sur le deuxième point à mesurer."
+
+#: StepHelp.module:214
+msgid "Click where the dimension line goes."
+msgstr "Cliquez à l'endroit où va la ligne de cote."
+
+#: StepHelp.module:220
+msgid "Click a point on the second side of the angle."
+msgstr "Cliquez sur un point du deuxième côté de l'angle."
+
+#: StepHelp.module:222
+msgid "Click where the dimension arc goes."
+msgstr "Cliquez à l'endroit où va l'arc de cote."
+
+#: StepHelp.module:224
+msgid "Click the center of the arc."
+msgstr "Cliquez sur le centre de l'arc."
+
+#: StepHelp.module:226
+msgid "Click the start of the arc."
+msgstr "Cliquez sur le début de l'arc."
+
+#: StepHelp.module:228
+msgid "Click the end of the arc."
+msgstr "Cliquez sur la fin de l'arc."
+
+#: StepHelp.module:230
+msgid "Click the center of the circle or arc."
+msgstr "Cliquez sur le centre du cercle ou de l'arc."
+
+#: StepHelp.module:232
+msgid "Click a point on the circle or arc."
+msgstr "Cliquez sur un point du cercle ou de l'arc."
+
+#: StepHelp.module:234
+msgid "Click where the text goes."
+msgstr "Cliquez à l'endroit où va le texte."
+
+#: StepHelp.module:236
+msgid "Click the apparent center, where the dimension line starts."
+msgstr "Cliquez sur le centre apparent, là où commence la ligne de cote."
+
+#: StepHelp.module:238
+msgid "Click where the jog goes."
+msgstr "Cliquez à l'endroit où va le raccourci."
+
+#: StepHelp.module:240
+msgid "Click the origin the coordinates are measured from."
+msgstr "Cliquez sur l'origine depuis laquelle les coordonnées sont mesurées."
+
+#: StepHelp.module:242
+msgid "Click the point to measure."
+msgstr "Cliquez sur le point à mesurer."
+
+#: StepHelp.module:244
+msgid ""
+"Click the end of the leader: its direction decides whether X or Y is "
+"measured."
+msgstr ""
+"Cliquez sur la fin de la ligne de repère : sa direction décide si X ou Y est "
+"mesuré."
+
+#: SvgImport.module:73
+msgid "Not an SVG file"
+msgstr "Ce n'est pas un fichier SVG"
+
+#: ToolsBase.class:83
+msgid "Finish;_FINISH;;;Cancel;_CANCEL;;"
+msgstr "Terminer;_FINISH;;;Annuler;_CANCEL;;"
+
+#: ToolsBase.class:445
+msgid "&1 selected: &2"
+msgstr "&1 sélectionnées : &2"
+
+#: UiStatus.module:23
+msgid "Ready"
+msgstr "Prêt"
+
+#: UiStatus.module:48
+msgid "Ready."
+msgstr "Prêt."
+
+#: UiStatus.module:49
+msgid "Click a tool on the left, or type its name and press Enter."
+msgstr "Cliquez sur un outil à gauche, ou tapez son nom et appuyez sur Entrée."
+
+#: UiStatus.module:50
+msgid ""
+"Click an entity to select it, or drag a window: to the right it selects what "
+"is fully inside, to the left also what it crosses."
+msgstr ""
+"Cliquez sur une entité pour la sélectionner, ou faites glisser une fenêtre : "
+"vers la droite, elle sélectionne ce qui est entièrement à l'intérieur, vers "
+"la gauche aussi ce qu'elle traverse."
+
+#: UiStatus.module:51
+msgid ""
+"Del erases the selection; Esc clears what was typed, then the selection."
+msgstr ""
+"Suppr efface la sélection ; Échap efface ce qui a été tapé, puis la "
+"sélection."
+
+#: UiStatus.module:52
+msgid "Mouse wheel: zoom. Middle button: pan."
+msgstr "Molette de la souris : zoom. Bouton du milieu : panoramique."
+
+#: UiStatus.module:56
+msgid "entity"
+msgstr "entité"
+
+#: UiStatus.module:69
+msgid "Right click: the menu of the entity, with its options and the snaps."
+msgstr "Clic droit : le menu de l'entité, avec ses options et les accrochages."
+
+#: UiStatus.module:75
+msgid ""
+"Type a value and press Enter to give it exactly. Enter or right click: "
+"finish."
+msgstr ""
+"Tapez une valeur et appuyez sur Entrée pour la donner exactement. Entrée ou "
+"clic droit : terminer."
+
+#: UiStatus.module:78
+msgid "Esc: cancel."
+msgstr "Échap : annuler."
+
+#: UiStatus.module:90
+msgid "in"
+msgstr "po"
+
+#: UiStatus.module:92
+msgid "ft"
+msgstr "pi"
+
+#: UiStatus.module:96
+msgid "cm"
+msgstr ""
+
+#: UiStatus.module:98
+msgid "m"
+msgstr ""
+
+#: Undo.class:66
+msgid "<no description>"
+msgstr "<sans description>"
+
+#~ msgid "Can't determine array type"
+#~ msgstr "Impossible de déterminer le type de tableau"
+
+#~ msgid "Draws an arc"
+#~ msgstr "Dessine un arc"
+
+#~ msgid " to "
+#~ msgstr " à"
+
+#~ msgid "mark points"
+#~ msgstr "marquer des points"
+
+#~ msgid "elements"
+#~ msgstr "éléments"
+
+#~ msgid "Orthogonal or polar"
+#~ msgstr "Orthogonale ou polaire"
+
+#~ msgid "Insert a beam"
+#~ msgstr "Insérer une poutre"
+
+#~ msgid "Select two or mores entities first"
+#~ msgstr "Sélectionnez d'abord deux ou plusieurs entités"
+
+#~ msgid "Breakpoint of entity"
+#~ msgstr "Point d'arrêt de l'entité"
+
+#~ msgid "Invalid breakpoint"
+#~ msgstr "Point d'arrêt non valide"
+
+#~ msgid "Insert a wall column"
+#~ msgstr "Insérer une colonne murale"
+
+#~ msgid "enter size"
+#~ msgstr "entrer la taille"
+
+#~ msgid "Draw a circle"
+#~ msgstr "Tracez un cercle"
+
+#~ msgid "Insert a column"
+#~ msgstr "Insérer une colonne"
+
+#~ msgid "Final point"
+#~ msgstr "Dernier point"
+
+#~ msgid "First breakpoint of entity"
+#~ msgstr "Premier point d'arrêt de l'entité"
+
+#~ msgid "Second breakpoint of entity"
+#~ msgstr "Deuxième point d'arrêt de l'entité"
+
+#~ msgid "Draw an ellipse"
+#~ msgstr "Dessinez une ellipse"
+
+#~ msgid "Select blocks"
+#~ msgstr "Sélectionnez des blocs"
+
+#~ msgid "enter radious"
+#~ msgstr "entrer radieux"
+
+#~ msgid "Next Point"
+#~ msgstr "Point suivant"
+
+#~ msgid "a line"
+#~ msgstr "une ligne"
+
+#~ msgid "Inserts a multiline text"
+#~ msgstr "Insère un texte multiligne"
+
+#~ msgid "Move "
+#~ msgstr "Bouge toi"
+
+#~ msgid "enter distance"
+#~ msgstr "entrer la distance"
+
+#~ msgid "select an entity"
+#~ msgstr "sélectionner une entité"
+
+#~ msgid "enter a valid text size"
+#~ msgstr "entrez une taille de texte valide"
+
+#~ msgid "Panning"
+#~ msgstr "Panoramique"
+
+#~ msgid "a polygon"
+#~ msgstr "un polygone"
+
+#~ msgid "Insert a slab"
+#~ msgstr "Insérer une dalle"
+
+#~ msgid "Insert a triangular slab"
+#~ msgstr "Insérer une dalle triangulaire"
+
+#~ msgid "Stretch "
+#~ msgstr "Étendue"
+
+#~ msgid "Inserts a text"
+#~ msgstr "Insère un texte"
+
+#~ msgid "Select cutting edges"
+#~ msgstr "Sélectionnez les arêtes de coupe"
+
+#~ msgid "entities to cut"
+#~ msgstr "entités à couper"
+
+#~ msgid "Selected"
+#~ msgstr "Choisi"
+
+#~ msgid "Loading blocks "
+#~ msgstr "Chargement des blocs"
+
+#~ msgid "Block insertion"
+#~ msgstr "Insertion de bloc"
+
+#~ msgid "Preview"
+#~ msgstr "Aperçu"
+
+#~ msgid "Parameters"
+#~ msgstr "Paramètres"
+
+#~ msgid "Folder"
+#~ msgstr "Dossier"
+
+#~ msgid "Remove areas"
+#~ msgstr "Supprimer des zones"
+
+#~ msgid "File"
+#~ msgstr "Fichier"
+
+#~ msgid "Quit"
+#~ msgstr "Quitter"
+
+#~ msgid "Chamfer"
+#~ msgstr "Chanfreiner"
+
+#~ msgid "Coords"
+#~ msgstr "Coords"

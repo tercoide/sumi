@@ -153,6 +153,19 @@ impl Reader {
             self.drw.sheets.push(Sheet { name: "Model".into(), is_model: true, block: "*Model_Space".into(), layout_flags: 1, ..Default::default() });
         }
         self.drw.sheets.sort_by_key(|s| (!s.is_model, s.tab_order));
+        // the plot pens: colour -> mm, only those set (`PlotPens.FromJson`)
+        if let Some(d) = root.get("drawing") {
+            if let Some(pens) = d.get("plotpens").and_then(|p| p.as_object()) {
+                let mut all = vec![0.0; 256];
+                for (k, v) in pens {
+                    if let (Ok(i @ 1..=255), Some(mm)) = (k.parse::<usize>(), v.as_f64()) {
+                        all[i] = mm;
+                    }
+                }
+                self.drw.plot_pens = all;
+            }
+            self.drw.plot_pens_file = d.get("plotpensfile").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        }
         let seed = root.get("drawing").map_or(0.0, |d| f(d, "HandSeed")) as u64;
         let max = self.max_handle();
         self.drw.next_handle = self.drw.next_handle.max(seed).max(max);
@@ -890,4 +903,27 @@ fn multileader(m: &Value, p: &[DVec3]) -> Option<MultiLeader> {
         leader_type: i(m, "LeaderType"),
         branches,
     })
+}
+
+/// Entities of GambasCAD's JSON (`JsonToEntity`), as the clipboard brings them, read for `drw` (its layers,
+/// line types and styles): one that names a layer `drw` hasn't comes with an empty layer, for the caller to put
+/// on the current one. Handles are new; the blocks of dimensions that bring theirs come apart.
+pub fn read_entities(drw: &Drawing, list: &[Value]) -> (Vec<Entity>, Vec<Block>) {
+    let mut base = Drawing::new();
+    base.layers = drw.layers.clone();
+    base.line_types = drw.line_types.clone();
+    base.dim_styles = drw.dim_styles.clone();
+    base.text_styles = drw.text_styles.clone();
+    base.settings = drw.settings.clone();
+    let mut rd = Reader { drw: base, warnings: Vec::new(), skipped: HashMap::new() };
+    let mut out = Vec::new();
+    for v in list {
+        let Some(mut e) = rd.entity(v) else { continue };
+        if !drw.layers.contains_key(&s(v, "layer")) {
+            e.layer.clear();
+        }
+        out.push(e);
+    }
+    let blocks = rd.drw.blocks.into_values().filter(|b| !drw.blocks.contains_key(&b.name)).collect();
+    (out, blocks)
 }

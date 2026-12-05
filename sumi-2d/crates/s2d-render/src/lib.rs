@@ -111,8 +111,22 @@ struct Uniform {
     pixel: [f32; 2],
 }
 
+/// A picture's corner: where it is and where in the picture.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct PictureVertex {
+    hi: [f32; 2],
+    lo: [f32; 2],
+    uv: [f32; 2],
+}
+
+/// The biggest side a picture is uploaded with (larger ones are made smaller).
+const PICTURE_MAX: u32 = 4096;
+
 #[derive(Default)]
 struct Mesh {
+    /// IMAGEs: each picture's file and its two triangles
+    pictures: Vec<(String, wgpu::Buffer)>,
     lines: Option<(wgpu::Buffer, u32)>,
     tris: Option<(wgpu::Buffer, u32)>,
     dots: Option<(wgpu::Buffer, u32)>,
@@ -127,6 +141,11 @@ struct Target {
 }
 
 pub struct Renderer {
+    pictures: wgpu::RenderPipeline,
+    picture_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    /// Pictures read, by file (None: it couldn't be read)
+    textures: std::collections::HashMap<String, Option<wgpu::BindGroup>>,
     lines: wgpu::RenderPipeline,
     tris: wgpu::RenderPipeline,
     dots: wgpu::RenderPipeline,
@@ -227,8 +246,61 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        // IMAGEs: the view's uniform and the picture
+        let picture_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("pictures"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("pictures.wgsl").into()),
+        });
+        let picture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("picture"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+            ],
+        });
+        let pictures_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("pictures"),
+            bind_group_layouts: &[Some(&layout), Some(&picture_layout)],
+            immediate_size: 0,
+        });
+        let pictures = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("pictures"),
+            layout: Some(&pictures_layout),
+            vertex: wgpu::VertexState {
+                module: &picture_shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<PictureVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x2],
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &picture_shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
+            multiview_mask: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("pictures"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let (uniform, bind_group) = Self::uniforms(device, &layout, 16);
-        Renderer { lines, tris, dots, wide, layout, uniform, uniform_slots: 16, bind_group, meshes: Vec::new(), target: None, texture: None, generation: 0, last: None }
+        Renderer { pictures, picture_layout, sampler, textures: std::collections::HashMap::new(), lines, tris, dots, wide, layout, uniform, uniform_slots: 16, bind_group, meshes: Vec::new(), target: None, texture: None, generation: 0, last: None }
     }
 
     fn uniforms(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, slots: u64) -> (wgpu::Buffer, wgpu::BindGroup) {
@@ -304,8 +376,59 @@ impl Renderer {
             });
             (buf, wide.len() as u32)
         });
-        self.meshes[slot] = Mesh { lines: buffer(&lines), tris: buffer(&tris), dots: buffer(&dots), wide };
+        let mut pictures = Vec::new();
+        for p in &shapes.pictures {
+            if !self.picture(rs, &p.path) {
+                continue;
+            }
+            // the lower left corner is the picture's bottom row: v = 1
+            let uv = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+            let corner = |k: usize| {
+                let ((xh, xl), (yh, yl)) = (split(p.corners[k].x), split(p.corners[k].y));
+                PictureVertex { hi: [xh, yh], lo: [xl, yl], uv: uv[k] }
+            };
+            let v = [corner(0), corner(1), corner(2), corner(0), corner(2), corner(3)];
+            let buf = rs.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("picture"), contents: bytemuck::cast_slice(&v), usage: wgpu::BufferUsages::VERTEX });
+            pictures.push((p.path.clone(), buf));
+        }
+        self.meshes[slot] = Mesh { pictures, lines: buffer(&lines), tris: buffer(&tris), dots: buffer(&dots), wide };
         self.generation += 1;
+    }
+
+    /// Reads a picture the first time it is asked for; whether it can be drawn.
+    fn picture(&mut self, rs: &egui_wgpu::RenderState, path: &str) -> bool {
+        if let Some(t) = self.textures.get(path) {
+            return t.is_some();
+        }
+        let group = image::open(path).ok().map(|img| {
+            let img = if img.width().max(img.height()) > PICTURE_MAX { img.thumbnail(PICTURE_MAX, PICTURE_MAX) } else { img };
+            let rgba = img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            let texture = rs.device.create_texture_with_data(
+                &rs.queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("picture"),
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &rgba,
+            );
+            let view = texture.create_view(&Default::default());
+            rs.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("picture"),
+                layout: &self.picture_layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) }],
+            })
+        });
+        let ok = group.is_some();
+        self.textures.insert(path.to_string(), group);
+        ok
     }
 
     /// Draws the calls at `size` pixels and gives the texture egui shows.
@@ -369,6 +492,14 @@ impl Renderer {
                 }
                 pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
                 pass.set_bind_group(0, &self.bind_group, &[(i as u64 * UNIFORM_STRIDE) as u32]);
+                // pictures first, under the rest
+                for (path, buf) in &mesh.pictures {
+                    let Some(Some(group)) = self.textures.get(path) else { continue };
+                    pass.set_pipeline(&self.pictures);
+                    pass.set_bind_group(1, group, &[]);
+                    pass.set_vertex_buffer(0, buf.slice(..));
+                    pass.draw(0..6, 0..1);
+                }
                 if let Some((buf, n)) = &mesh.tris {
                     pass.set_pipeline(&self.tris);
                     pass.set_vertex_buffer(0, buf.slice(..));

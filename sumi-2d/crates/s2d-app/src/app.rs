@@ -11,7 +11,7 @@
 //! Enter or the right click sends it; an empty Enter takes the default or ends, and with no tool repeats the last
 //! command.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use eframe::egui;
@@ -22,27 +22,30 @@ use s2d_core::snap::{self, SnapKind};
 use s2d_core::{Drawing, EntityKind};
 use s2d_render::{DrawCall, Renderer, View};
 
+use crate::blockui::{self, AttribDialog, BlockCreator, BlocksTab, CreatorAction, TabAction};
+use crate::clipboard::Clipboard;
+use crate::dialogs::{self, LayersDialog};
+use crate::dimstyles::DimStylesDialog;
+use crate::settings::{Answer, Config, SettingsDialog};
 use crate::doc::Doc;
+use crate::libui::{self, AddToLibrary, LibAction, LibraryTab};
+use crate::pens::PensDialog;
+use crate::sheetui::{SheetAction, SheetDialog};
+use s2d_core::props;
+use crate::printing::{self, PrintAction, PrintDialog, SheetInfo};
 use crate::pick;
+use crate::textedit::TextKey;
 use crate::tools::{self, Input, Job, Tool};
+use crate::i18n::{tf, tr};
 
 /// The Model's background (GambasCAD's default: black); paper sheets lie on a dark grey.
-const MODEL_BACKGROUND: [u8; 3] = [0, 0, 0];
 const PAPER_BACKGROUND: [u8; 3] = [60, 60, 60];
 /// The selection is drawn again in this colour, on top.
 const HIGHLIGHT: [u8; 3] = [255, 180, 0];
-/// Picking reaches this many pixels around the cursor.
-const PICK_PIXELS: f64 = 5.0;
-/// A click this near a grip picks it up.
-const GRIP_PIXELS: f64 = 6.0;
 /// Grips are shown for this many selected entities at most.
 const MAX_GRIP_ENTITIES: usize = 100;
-/// Snaps reach this many pixels from the mouse (Gambas: 16).
-const SNAP_PIXELS: f64 = 12.0;
 /// At most this many points of the selection are drawn where a tool would put them.
 const PREVIEW_SEGMENTS: usize = 200_000;
-/// Line widths in the Model: pixels a mm (Gambas' default `LwDisplayScale`).
-const MODEL_PX_PER_MM: f64 = 4.0;
 
 /// Mesh slots of the renderer.
 const MESH_MODEL: usize = 0;
@@ -54,7 +57,11 @@ const MESH_VIEWPORTS: usize = 4;
 
 #[derive(Default)]
 pub struct App {
-    doc: Option<Doc>,
+    pub(crate) doc: Option<Doc>,
+    /// Copies of the drawing while it has unsaved changes
+    autosave: crate::autosave::AutoSave,
+    /// Copies left by a sumi-2d that closed without removing them: offered at the start
+    recovery: Vec<PathBuf>,
     renderer: Option<Renderer>,
     /// What the GPU has: the drawing's revision, its sheet and the selection it was given
     uploaded: Option<(u64, usize, Vec<s2d_core::Handle>)>,
@@ -80,11 +87,90 @@ pub struct App {
     snap_modes: u32,
     /// The view's pixels per drawing unit, for the tools
     zoom: f64,
+    /// A new text being dragged from its point 1
+    text_from: Option<DVec2>,
+    /// What was copied (Gambas' `CadClipboard`)
+    clipboard: Clipboard,
+    /// The layer manager, while open
+    layers_dialog: Option<LayersDialog>,
+    /// The dimension styles dialog, while open
+    dimstyles_dialog: Option<DimStylesDialog>,
+    /// The program's settings
+    config: Config,
+    /// The settings dialog (the drawing's or the program's), while open
+    settings_dialog: Option<SettingsDialog>,
+    /// What the left panel shows
+    side: Side,
+    /// The block library tab (made when first shown)
+    library_tab: Option<LibraryTab>,
+    /// Asking where a block goes in the library
+    add_to_library: Option<AddToLibrary>,
+    /// The Blocks tab
+    blocks_tab: BlocksTab,
+    /// The properties panel: the entity type shown (empty: all), and the texts being edited by row key
+    prop_filter: String,
+    prop_texts: std::collections::BTreeMap<String, String>,
+    /// The attribute values asked while a block is inserted
+    attrib_dialog: Option<AttribDialog>,
+    /// The block creator, while open
+    block_creator: Option<BlockCreator>,
+    /// The plot pens, while open
+    pens_dialog: Option<PensDialog>,
+    /// A copy with a base point waiting for the window's context: cut, and the point
+    copy_request: Option<(bool, Option<DVec2>)>,
+    /// The menu asked for a copy (false) or cut (true) with a base point
+    copy_base_start: Option<bool>,
+    /// The sheet dialog (new paper sheet, or a sheet's name and paper)
+    sheet_dialog: Option<SheetDialog>,
+    /// The print dialog, while open
+    print_dialog: Option<PrintDialog>,
+    /// Which dialog the points being picked (Tool::Pick) are for
+    pick_for: PickFor,
+    /// The size of the drawing's view, in points
+    view_size: DVec2,
+    /// The error report, while open (after a panic, the whole window)
+    pub(crate) report_win: Option<crate::errors::ReportWin>,
+    /// A panic left a recovery copy: a clean exit mustn't remove it
+    crashed: bool,
+    /// The About window (`fAbout`), while open
+    pub(crate) about: Option<crate::infowin::About>,
+    /// The log window (`fDebug`), while open
+    pub(crate) log_window: bool,
+    /// The entity shown by F5 (`FInspector`) and where the mouse was then
+    pub(crate) inspector: Option<(s2d_core::Handle, egui::Pos2)>,
+    /// The commands that start with what is typed (`FCompletion`)
+    completion: crate::completion::Completion,
+}
+
+/// What the left panel shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+enum Side {
+    #[default]
+    Layers,
+    Blocks,
+    Library,
+}
+
+/// Who asked for the points being picked in the drawing.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+enum PickFor {
+    #[default]
+    Nobody,
+    /// The block creator's insertion point
+    BlockBase,
+    /// The window to print
+    PrintWindow,
+    /// Copy or cut with a base point
+    CopyBase { cut: bool },
 }
 
 impl App {
     pub fn new() -> App {
-        App { snap_modes: snap::DEFAULT_MODES, ..Default::default() }
+        let config = Config::load();
+        tools::set_inquiry_digits(config.digits_inquiries);
+        let autosave = crate::autosave::AutoSave::default();
+        let recovery = crate::autosave::left_over(&autosave.dir, autosave.pid);
+        App { snap_modes: snap::DEFAULT_MODES, config, autosave, recovery, ..Default::default() }
     }
 
     /// Reads a DXF or GambasCAD .gcd and shows it.
@@ -96,6 +182,7 @@ impl App {
             Ok(l) => {
                 let mut doc = Doc::new(l.drawing, Some(path.to_path_buf()));
                 doc.load_seconds = start.elapsed().as_secs_f64();
+                sumi_report::log::info(&format!("Opened {} ({} warnings)", path.display(), l.warnings.len()), "App::open");
                 self.message = match l.warnings.len() {
                     0 => String::new(),
                     n => format!("{n} warnings while reading: {}", l.warnings[0]),
@@ -103,7 +190,10 @@ impl App {
                 self.doc = Some(doc);
                 self.uploaded = None;
             }
-            Err(e) => self.message = format!("{}: {e}", path.display()),
+            Err(e) => {
+                sumi_report::log::warning(&format!("Could not open {}: {e}", path.display()), "App::open");
+                self.message = format!("{}: {e}", path.display());
+            }
         }
     }
 
@@ -151,9 +241,13 @@ impl App {
             Ok(()) => {
                 doc.path = Some(path.clone());
                 doc.saved = true;
+                sumi_report::log::info(&format!("Saved {}", path.display()), "App::save");
                 self.message = format!("Saved {}", path.display());
             }
-            Err(e) => self.message = format!("Could not save {}: {e}", path.display()),
+            Err(e) => {
+                sumi_report::log::error(&format!("Could not save {}: {e}", path.display()), "App::save");
+                self.message = format!("Could not save {}: {e}", path.display());
+            }
         }
     }
 
@@ -168,40 +262,335 @@ impl App {
     }
 }
 
+/// The toolbar's groups; "Dimension" and "Measure" are lists.
+const TOOL_GROUPS: &[(&str, &[Tool])] = &[
+    ("", &[Tool::Select]),
+    (
+        "Draw",
+        &[Tool::Line, Tool::Polyline, Tool::Circle, Tool::Arc, Tool::Arc3, Tool::Rectangle, Tool::Polygon, Tool::Ellipse, Tool::Point, Tool::Text, Tool::Hatch],
+    ),
+    (
+        "Modify",
+        &[
+            Tool::Erase,
+            Tool::Move,
+            Tool::Copy,
+            Tool::Rotate,
+            Tool::Scale,
+            Tool::Mirror,
+            Tool::Offset,
+            Tool::Trim,
+            Tool::Break,
+            Tool::Divide,
+            Tool::Fillet,
+            Tool::Chamfer,
+            Tool::Explode,
+            Tool::Array,
+            Tool::Stretch,
+        ],
+    ),
+    (
+        "Dimension",
+        &[
+            Tool::DimLinear,
+            Tool::DimHorizontal,
+            Tool::DimVertical,
+            Tool::DimAligned,
+            Tool::DimContinue,
+            Tool::DimBaseline,
+            Tool::DimAngular,
+            Tool::DimArc,
+            Tool::DimRadius,
+            Tool::DimDiameter,
+            Tool::DimOrdinate,
+        ],
+    ),
+    ("Measure", &[Tool::Ruler, Tool::Protractor, Tool::Area]),
+];
+
+impl App {
+    /// The copies a sumi-2d that closed left (`OfferRecovery`): Open shows one, as a new drawing to save
+    /// somewhere; Discard removes them all; Later keeps them for the next start.
+    fn recovery_question(&mut self, ctx: &egui::Context) {
+        if self.recovery.is_empty() {
+            return;
+        }
+        let mut open = None;
+        let mut close = false;
+        egui::Window::new(tr("Recovered drawings")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label(format!("sumi-2d closed unexpectedly last time. {} drawing(s) were saved before closing.", self.recovery.len()));
+            for f in &self.recovery {
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Open")).clicked() {
+                        open = Some(f.clone());
+                    }
+                    let when = std::fs::metadata(f).and_then(|m| m.modified()).ok().map(chrono_like).unwrap_or_default();
+                    ui.label(format!("{} {when}", f.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string())));
+                });
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button(tr("Discard")).clicked() {
+                    for f in &self.recovery {
+                        let _ = std::fs::remove_file(f);
+                    }
+                    close = true;
+                }
+                if ui.button(tr("Later")).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close {
+            self.recovery.clear();
+        }
+        if let Some(f) = open {
+            self.open(&f);
+            // it is saved with "Save as", not in the recovery folder
+            if let Some(doc) = self.doc.as_mut().filter(|d| d.path.as_deref() == Some(f.as_path())) {
+                doc.path = None;
+                doc.saved = false;
+                let _ = std::fs::remove_file(&f);
+                self.message = format!("Recovered {}: save it with Save as", f.display());
+            }
+            self.recovery.retain(|x| *x != f);
+        }
+    }
+}
+
+impl App {
+    /// After a panic: a copy of the drawing if it has work to lose (`SaveRecovery`: unsaved changes), where the
+    /// autosave puts its copies, so the next start offers it. Whether one was written.
+    pub(crate) fn save_recovery(&mut self) -> bool {
+        let Some(doc) = self.doc.as_ref().filter(|d| !d.saved) else { return false };
+        // the autosave's copy, if this one fails, stays too
+        self.crashed = true;
+        let m = self.autosave.save_now(&doc.drawing, doc.path.as_deref());
+        let ok = m.starts_with("Autosaved");
+        if ok {
+            sumi_report::log::info(&format!("Recovery copy: {m}"), "App::save_recovery");
+        } else {
+            sumi_report::log::error(&format!("Could not save a recovery copy: {m}"), "App::save_recovery");
+        }
+        ok
+    }
+
+    /// What the report says sumi-2d was doing (`BuildReport`'s Context)
+    pub(crate) fn report_context(&self) -> Vec<String> {
+        let mut v = vec![format!("Active tool: {}", self.job.tool.name())];
+        if let Some(d) = &self.doc {
+            let name = d.path.as_ref().and_then(|p| p.file_name()).map_or("-".into(), |n| n.to_string_lossy().into_owned());
+            let sheet = d.drawing.sheets.get(d.sheet).map_or("-", |s| s.name.as_str());
+            let n = d.drawing.blocks.get(&d.sheet_block()).map_or(0, |b| b.entities.len());
+            v.push(format!("Drawing: {name}, sheet {sheet}, {n} entities, {} selected{}", d.selection.len(), if d.saved { "" } else { ", unsaved changes" }));
+        }
+        v
+    }
+}
+
+/// How long ago a file was written, for the recovery question.
+fn chrono_like(t: std::time::SystemTime) -> String {
+    let Ok(age) = t.elapsed() else { return String::new() };
+    let m = age.as_secs() / 60;
+    match m {
+        0 => "(just now)".into(),
+        1..=59 => format!("({m} min ago)"),
+        60..=2879 => format!("({} h ago)", m / 60),
+        _ => format!("({} days ago)", m / 1440),
+    }
+}
+
 impl eframe::App for App {
+    /// A clean exit: the copies aren't needed (`AutoSave.ForgetAll`).
+    /// After a panic the copy stays, to be offered at the next start.
+    fn on_exit(&mut self) {
+        if !self.crashed {
+            crate::autosave::forget_all(&self.autosave.dir, self.autosave.pid);
+        }
+        sumi_report::log::info("sumi-2d closed", "App::on_exit");
+    }
+
+    /// A panic in a frame is caught: the drawing is saved and the report shown (errors.rs, Gambas' ErrorReport).
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.crash_mode() {
+            self.report_window(&ctx, Some(ui));
+            return;
+        }
+        if let Err(c) = sumi_report::report::guard(|| self.frame(ui, frame)) {
+            self.crashed(c);
+            ctx.request_repaint();
+        }
+    }
+}
+
+impl App {
+    fn frame(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        crate::errors::crash_test(self.doc.as_mut());
+        self.recovery_question(&ctx);
+        let idle = self.job.tool == Tool::Select && self.job.points.is_empty();
+        let drawing = self.doc.as_ref().map(|d| (&d.drawing, d.path.as_deref(), d.saved));
+        if let Some(m) = self.autosave.tick(drawing, self.config.autosave_minutes, idle) {
+            self.message = m;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs(60));
         self.shortcuts(&ctx);
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.title()));
         let mut zoom_extents = false;
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui, &mut zoom_extents));
         egui::Panel::top("tools").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                for t in Tool::ALL {
-                    if ui.selectable_label(self.job.tool == t, t.name()).clicked() {
-                        self.start_tool(t);
+                // a button keeps no focus: else Enter (which tools take) would press it again
+                let mut chosen = None;
+                for (group, tools) in TOOL_GROUPS {
+                    ui.separator();
+                    if matches!(*group, "Dimension" | "Measure") {
+                        // a list: it shows the tool at work if it is one of them
+                        let at_work = tools.iter().find(|t| **t == self.job.tool);
+                        let label = at_work.map_or(tr(group), |t| tr(t.name()));
+                        let text = if at_work.is_some() { egui::RichText::new(label).strong() } else { egui::RichText::new(label) };
+                        egui::ComboBox::from_id_salt(*group).selected_text(text).width(120.0).show_ui(ui, |ui| {
+                            for t in *tools {
+                                if ui.selectable_label(self.job.tool == *t, tr(t.name())).clicked() {
+                                    chosen = Some(*t);
+                                }
+                            }
+                        });
+                    } else {
+                        ui.weak(tr(group));
+                        for t in *tools {
+                            let b = ui.selectable_label(self.job.tool == *t, tr(t.name()));
+                            if b.clicked() {
+                                b.surrender_focus();
+                                chosen = Some(*t);
+                            }
+                        }
                     }
                 }
+                if let Some(t) = chosen {
+                    self.start_tool(t);
+                }
+                self.current_bar(ui);
+                self.text_bar(ui);
                 ui.separator();
-                ui.label("Snap:");
+                ui.label(tr("Snap:"));
                 for k in SnapKind::ALL {
                     let on = self.snap_modes & k.bit() != 0;
-                    if ui.selectable_label(on, k.name()).on_hover_text("F3 turns every snap off and on").clicked() {
+                    let b = ui.selectable_label(on, tr(k.name())).on_hover_text(tr("F3 turns every snap off and on"));
+                    if b.clicked() {
+                        b.surrender_focus();
                         self.snap_modes ^= k.bit();
                     }
                 }
             });
         });
+        self.hatch_dialog(&ctx);
+        self.layers_dialog(&ctx);
+        if let (Some(dlg), Some(doc)) = (self.dimstyles_dialog.as_mut(), self.doc.as_mut()) {
+            if dlg.show(&ctx, doc) {
+                self.dimstyles_dialog = None;
+            }
+        }
+        self.settings_dialog(&ctx);
+        self.block_dialogs(&ctx);
+        self.print_dialog(&ctx);
+        self.add_to_library_dialog(&ctx);
+        self.sheet_dialog(&ctx);
+        self.report_window(&ctx, None);
+        self.info_windows(&ctx);
+        if let Some(cut) = self.copy_base_start.take() {
+            self.start_copy_base(cut);
+        }
+        if let Some((cut, base)) = self.copy_request.take() {
+            self.copy_at(&ctx, cut, base);
+        }
+        if let (Some(dlg), Some(doc)) = (self.pens_dialog.as_mut(), self.doc.as_mut()) {
+            match dlg.show(&ctx) {
+                Some(true) => {
+                    doc.drawing.plot_pens = dlg.result();
+                    doc.drawing.plot_pens_file = dlg.file.clone();
+                    doc.saved = false;
+                    // paper sheets show the pens' widths
+                    doc.redraw_all();
+                    self.pens_dialog = None;
+                }
+                Some(false) => self.pens_dialog = None,
+                None => {}
+            }
+        }
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
         egui::Panel::bottom("command").show(ui, |ui| self.command_line(ui));
         egui::Panel::bottom("sheets").show(ui, |ui| self.sheet_tabs(ui));
-        egui::Panel::left("layers").resizable(true).default_size(260.0).min_size(200.0).max_size(400.0).show(ui, |ui| self.layers(ui));
+        egui::Panel::left("layers").resizable(true).default_size(260.0).min_size(200.0).max_size(400.0).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.side, Side::Layers, tr("Layers"));
+                ui.selectable_value(&mut self.side, Side::Blocks, tr("Blocks"));
+                ui.selectable_value(&mut self.side, Side::Library, tr("Library"));
+            });
+            ui.separator();
+            match self.side {
+                Side::Layers => self.layers(ui),
+                Side::Blocks => self.blocks(ui),
+                Side::Library => self.library(ui),
+            }
+        });
         egui::Panel::right("properties").resizable(false).exact_size(280.0).show(ui, |ui| self.properties(ui));
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.view(ui, frame, zoom_extents));
     }
 }
 
 impl App {
+    /// Copy or cut with a base point: the point asked, Enter for none (`cadCopyBase`).
+    fn start_copy_base(&mut self, cut: bool) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        if doc.selection.is_empty() {
+            self.message = tr("Select entities first");
+            return;
+        }
+        self.job.abandon(doc);
+        self.job = Job::pick("Base point (Enter: none)", "", 1);
+        self.job.pick_optional = true;
+        self.pick_for = PickFor::CopyBase { cut };
+    }
+
+    /// Copies the selection to the clipboard, and with `cut` deletes it.
+    fn copy(&mut self, ctx: &egui::Context, cut: bool) {
+        self.copy_at(ctx, cut, None);
+    }
+
+    /// As `copy`, with the point that follows the mouse when pasting.
+    fn copy_at(&mut self, ctx: &egui::Context, cut: bool, base: Option<DVec2>) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        match self.clipboard.copy_with_base(doc, base) {
+            Some(text) => {
+                let n = doc.selection.len();
+                ctx.copy_text(text);
+                if cut {
+                    doc.delete_selection();
+                }
+                self.message = format!("{} {n} entities", if cut { "Cut" } else { "Copied" });
+            }
+            None => self.message = tr("Nothing selected to copy"),
+        }
+    }
+
+    /// Pastes the clipboard's text: what is pasted is selected and follows the mouse until a click puts it down.
+    fn paste(&mut self, text: &str) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        // where the mouse is, or the view's center
+        let at = self.mouse.map(|m| m.0).or_else(|| doc.views.get(&doc.sheet).map(|v| v.center)).unwrap_or_default();
+        match self.clipboard.paste(doc, text, at) {
+            Ok(p) => {
+                self.job.abandon(doc);
+                doc.selection = p.handles.into_iter().collect();
+                self.job = Job::move_from(p.base);
+                self.message = tr("Paste: click where it goes");
+            }
+            Err(m) => self.message = m,
+        }
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::{Key, KeyboardShortcut, Modifiers};
         let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
@@ -216,9 +605,23 @@ impl App {
         } else if pressed(Modifiers::COMMAND, Key::S) {
             self.save(false);
         }
-        // text fields keep their own keys
-        if ctx.egui_wants_keyboard_input() {
+        // text fields keep their own keys; with a dialog open (modal in Gambas) the drawing takes none
+        if ctx.egui_wants_keyboard_input() || self.layers_dialog.is_some() || self.dimstyles_dialog.is_some() || self.settings_dialog.is_some() || self.attrib_dialog.is_some() || self.pens_dialog.is_some() || self.sheet_dialog.is_some() || self.add_to_library.is_some() || (self.print_dialog.is_some() && self.job.tool != Tool::Pick) {
             return;
+        }
+        if self.job.text.is_some() {
+            self.type_text(ctx);
+            return;
+        }
+        // Ctrl+C, Ctrl+X and Ctrl+V come as these
+        let events = ctx.input(|i| i.events.clone());
+        for ev in events {
+            match ev {
+                egui::Event::Copy => self.copy(ctx, false),
+                egui::Event::Cut => self.copy(ctx, true),
+                egui::Event::Paste(text) => self.paste(&text),
+                _ => {}
+            }
         }
         let Some(doc) = self.doc.as_mut() else { return };
         if pressed(Modifiers::COMMAND, Key::Z) {
@@ -233,6 +636,22 @@ impl App {
         if pressed(Modifiers::NONE, Key::Delete) && self.command.is_empty() {
             doc.delete_selection();
         }
+        // the commands' list open: the arrows choose and Esc closes it (Enter takes the one chosen, below)
+        if self.completion.visible() {
+            if pressed(Modifiers::NONE, Key::ArrowDown) {
+                self.completion.move_sel(1);
+            }
+            if pressed(Modifiers::NONE, Key::ArrowUp) {
+                self.completion.move_sel(-1);
+            }
+            if pressed(Modifiers::NONE, Key::Escape) {
+                self.completion.hide();
+            }
+        }
+        if pressed(Modifiers::NONE, Key::F5) {
+            // the first selected entity, next to the mouse (FInspector); without a selection it goes away
+            self.inspector = doc.selected().first().map(|e| (e.handle, ctx.pointer_latest_pos().unwrap_or_default()));
+        }
         if pressed(Modifiers::NONE, Key::Escape) {
             // what was typed goes first, then a grip being moved, then the tool, then the selection
             if !self.command.is_empty() {
@@ -240,8 +659,9 @@ impl App {
             } else if self.grip.is_some() {
                 self.grip = None;
             } else if self.job.tool != Tool::Select {
+                self.job.abandon(doc);
                 self.job = Job::default();
-                self.message = "Cancelled".into();
+                self.message = tr("Cancelled");
             } else {
                 doc.selection.clear();
             }
@@ -262,13 +682,547 @@ impl App {
                 .collect()
         });
         self.command.push_str(&typed);
+        self.completion.update(&self.command, self.job.tool == Tool::Select && self.grip.is_none());
         if pressed(Modifiers::NONE, Key::Enter) {
+            self.command = self.completion.on_enter(&self.command);
             self.submit();
+        }
+    }
+
+    /// The keys while a text is written (all of them go to it): Enter ends, Ctrl+Enter is a new line, Esc
+    /// cancels.
+    fn type_text(&mut self, ctx: &egui::Context) {
+        use egui::{Event, Key};
+        let events = ctx.input(|i| i.events.clone());
+        let Some(doc) = self.doc.as_mut() else { return };
+        for ev in events {
+            let Some(t) = self.job.text.as_mut() else { break };
+            let key = match ev {
+                Event::Text(s) => TextKey::Type(s),
+                Event::Key { key, pressed: true, modifiers, .. } => match key {
+                    Key::Enter if modifiers.command => TextKey::NewLine,
+                    Key::Enter => {
+                        let mouse = self.mouse.map(|m| m.0);
+                        if let Err(e) = self.job.input(doc, Input::Text(String::new()), mouse, self.zoom) {
+                            self.message = e;
+                        }
+                        self.job = Job::default();
+                        break;
+                    }
+                    Key::Escape => {
+                        self.job.abandon(doc);
+                        self.job = Job::default();
+                        self.message = tr("Cancelled");
+                        break;
+                    }
+                    Key::Backspace => TextKey::Backspace,
+                    Key::Delete => TextKey::Delete,
+                    Key::ArrowLeft => TextKey::Left,
+                    Key::ArrowRight => TextKey::Right,
+                    Key::Home => TextKey::Home,
+                    Key::End => TextKey::End,
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            t.key(key);
+        }
+    }
+
+    /// The text bar, while a text is written: its height, bold, italic, underline, strike.
+    /// The colour, line type and line width of new entities (Gambas' colour, line type and width buttons, the
+    /// `color_*`, `ltype_change_*` and `linewt_change_*` actions): a choice also changes the selected entities (one
+    /// undo step) and clears the selection; a text being written takes the colour (`TopBarColor`).
+    fn current_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        ui.separator();
+        let st = &doc.drawing.settings;
+        let mut color = if (0..=256).contains(&st.current_color) { st.current_color } else { 256 };
+        let mut line_type = if st.current_line_type.is_empty() { "BYLAYER".to_string() } else { st.current_line_type.to_uppercase() };
+        if !matches!(line_type.as_str(), "BYLAYER" | "BYBLOCK") {
+            line_type = st.current_line_type.clone();
+        }
+        let mut width = s2d_core::lineweights::snap(st.current_line_width);
+        let color_changed = ui.scope(|ui| dialogs::color_button(ui, &mut color, true)).inner;
+        let type_changed = dialogs::line_type_combo(ui, "current_line_type", &doc.drawing, &mut line_type, true);
+        let width_changed = dialogs::width_combo(ui, "current_line_width", &mut width, true);
+        if color_changed {
+            doc.drawing.settings.current_color = color;
+            doc.modify_selection("Change colour", |e| e.color = color);
+            if let Some(t) = self.job.text.as_mut() {
+                let mut bar = t.bar.clone();
+                bar.color = color;
+                t.set_bar(bar);
+            }
+        }
+        if type_changed {
+            doc.drawing.settings.current_line_type = line_type.clone();
+            doc.modify_selection("Change line type", |e| e.line_type = line_type.clone());
+        }
+        if width_changed {
+            doc.drawing.settings.current_line_width = width;
+            doc.modify_selection("Change line width", |e| e.line_width = width);
+        }
+        if color_changed || type_changed || width_changed {
+            doc.saved = false;
+            doc.selection.clear();
+        }
+    }
+
+    fn text_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(t) = self.job.text.as_mut() else { return };
+        let mut bar = t.bar.clone();
+        ui.separator();
+        let shown = if bar.font.is_empty() { "(style font)" } else { bar.font.as_str() };
+        egui::ComboBox::from_id_salt("text_font").selected_text(shown.to_string()).width(110.0).show_ui(ui, |ui| {
+            ui.selectable_value(&mut bar.font, String::new(), tr("(style font)"));
+            for name in s2d_core::lff::names() {
+                ui.selectable_value(&mut bar.font, name.to_string(), name);
+            }
+        });
+        ui.label(tr("Height"));
+        let r = ui.add(egui::DragValue::new(&mut bar.height).range(0.001..=1e6).speed(0.05));
+        if r.lost_focus() || r.drag_stopped() {
+            r.surrender_focus();
+        }
+        for (label, on) in [("B", &mut bar.bold), ("I", &mut bar.italic), ("U", &mut bar.underline), ("S", &mut bar.strike)] {
+            let b = ui.selectable_label(*on, label);
+            if b.clicked() {
+                b.surrender_focus();
+                *on = !*on;
+            }
+        }
+        if bar != t.bar {
+            t.set_bar(bar);
+        }
+    }
+
+    /// Opens the dialog a command names (LAYER / LA, DIMSTYLE / D); false if it names none.
+    fn open_dialog_named(&mut self, command: &str) -> bool {
+        let command = command.trim().to_uppercase();
+        if matches!(command.as_str(), "SETTINGS" | "OPTIONS" | "OP") {
+            let st = self.doc.as_ref().map(|d| d.drawing.settings.clone()).unwrap_or_default();
+            self.settings_dialog = Some(SettingsDialog::new(false, &st, &self.config));
+            return true;
+        }
+        if matches!(command.as_str(), "COPYBASE" | "CUTBASE") {
+            self.start_copy_base(command == "CUTBASE");
+            return true;
+        }
+        let Some(doc) = self.doc.as_ref() else { return false };
+        match command.as_str() {
+            "DRAWINGSETTINGS" | "UNITS" | "UN" => self.settings_dialog = Some(SettingsDialog::new(true, &doc.drawing.settings, &self.config)),
+            "LAYER" | "LA" => self.layers_dialog = Some(LayersDialog::new(&doc.drawing)),
+            "DIMSTYLE" | "D" | "DDIM" => self.dimstyles_dialog = Some(DimStylesDialog::new(&doc.drawing)),
+            "BLOCK" | "B" | "BMAKE" => self.block_creator = Some(BlockCreator::new(doc)),
+            "PRINT" | "PLOT" => self.print_dialog = Some(self.new_print_dialog()),
+            "SHEET" | "SHEETS" | "LAYOUT" => self.sheet_dialog = Some(SheetDialog::new(&doc.drawing, doc.sheet)),
+            "PLOTPENS" | "PENS" => self.pens_dialog = Some(PensDialog::new(&doc.drawing.plot_pens, &doc.drawing.plot_pens_file)),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The settings dialog: Apply and OK put the settings in use (the program's are saved at once).
+    fn settings_dialog(&mut self, ctx: &egui::Context) {
+        let Some(dlg) = self.settings_dialog.as_mut() else { return };
+        let styles: Vec<String> = self.doc.as_ref().map(|d| d.drawing.mline_styles.keys().cloned().collect()).unwrap_or_default();
+        let Some(answer) = dlg.show(ctx, &styles) else { return };
+        if answer == Answer::PlotPens {
+            if let Some(doc) = self.doc.as_ref() {
+                self.pens_dialog = Some(PensDialog::new(&doc.drawing.plot_pens, &doc.drawing.plot_pens_file));
+            }
+            return;
+        }
+        if let Answer::Apply { close } = answer {
+            if dlg.for_drawing {
+                if let Some(doc) = self.doc.as_mut() {
+                    dlg.apply_drawing(&mut doc.drawing.settings);
+                    doc.saved = false;
+                    doc.redraw_all();
+                }
+            } else {
+                self.config = dlg.config.clone();
+                tools::set_inquiry_digits(self.config.digits_inquiries);
+                sumi_report::log::set_level(self.config.log_name());
+                if let Err(e) = self.config.save() {
+                    self.message = tf("The settings could not be saved: {0}", &[&e]);
+                }
+            }
+            if !close {
+                return;
+            }
+        }
+        self.settings_dialog = None;
+    }
+
+    /// The print dialog for the sheet shown: the view's corners for "Current viewport"; a paper sheet with its
+    /// box, units and own viewport.
+    fn new_print_dialog(&self) -> PrintDialog {
+        let Some(doc) = self.doc.as_ref() else { return PrintDialog::new(0, (DVec2::ZERO, DVec2::ONE), None) };
+        let view = doc.views.get(&doc.sheet).map_or((DVec2::ZERO, DVec2::ONE), |v| (v.to_world(DVec2::new(0.0, self.view_size.y), self.view_size), v.to_world(DVec2::new(self.view_size.x, 0.0), self.view_size)));
+        let sheet = doc.is_paper().then(|| SheetInfo {
+            index: doc.sheet,
+            sheet_box: paper_box(doc),
+            mm_per_unit: paper_mm_per_unit(doc),
+            frame: doc.drawing.blocks.get(&doc.sheet_block()).and_then(sheet_viewport),
+        });
+        let mut dlg = PrintDialog::new(doc.drawing.settings.plot_color_style, view, sheet);
+        // the Model: what it was printed with last (kept in its plot settings)
+        if let Some(model) = doc.drawing.sheets.iter().find(|s| s.is_model).filter(|_| !doc.is_paper()) {
+            dlg.load_from(&model.plot_settings);
+        }
+        dlg.load_styles(crate::printstyles::default_dir());
+        dlg
+    }
+
+    /// The print dialog: Print writes the PDF (or sends it to the printer) and closes; hidden while its window
+    /// is picked in the drawing.
+    fn print_dialog(&mut self, ctx: &egui::Context) {
+        if self.pick_for == PickFor::PrintWindow && self.job.tool == Tool::Pick {
+            return;
+        }
+        let (Some(dlg), Some(doc)) = (self.print_dialog.as_mut(), self.doc.as_mut()) else { return };
+        let title = doc.drawing.sheets.get(doc.sheet).map_or(String::new(), |s| s.name.clone());
+        let Some(action) = dlg.show(ctx, &doc.drawing, doc.revision, &title) else { return };
+        match action {
+            PrintAction::Close => self.print_dialog = None,
+            PrintAction::PlotPens => self.pens_dialog = Some(PensDialog::new(&doc.drawing.plot_pens, &doc.drawing.plot_pens_file)),
+            PrintAction::PickWindow => {
+                self.job.abandon(doc);
+                self.job = Job::pick("Print window: first corner", "Print window: opposite corner", 2);
+                self.pick_for = PickFor::PrintWindow;
+            }
+            PrintAction::Print => {
+                // the plot colours are the drawing's: the paper sheets use them too (`SetColorStyle`)
+                if doc.drawing.settings.plot_color_style != dlg.color_style {
+                    doc.drawing.settings.plot_color_style = dlg.color_style;
+                    doc.saved = false;
+                }
+                let page = match dlg.page(&doc.drawing) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        dlg.message = e;
+                        return;
+                    }
+                };
+                // the Model keeps what it was printed with, saved with the drawing (`SetStyle`)
+                if dlg.sheet.is_none() {
+                    if let Some(model) = doc.drawing.sheets.iter_mut().find(|s| s.is_model) {
+                        let before = model.plot_settings.clone();
+                        dlg.save_to(&mut model.plot_settings);
+                        if model.plot_settings != before {
+                            doc.saved = false;
+                        }
+                    }
+                }
+                let file_title = doc.path.as_ref().and_then(|p| p.file_stem()).map_or(title.clone(), |s| format!("{} - {title}", s.to_string_lossy()));
+                let pdf = s2d_core::pdf::write_with(&page, &file_title, dlg.color_style);
+                if dlg.printer.is_empty() {
+                    let suggested = printing::pdf_path(doc.path.as_deref(), &title);
+                    let mut ask = rfd::FileDialog::new().set_title("Save as PDF").add_filter("PDF files", &["pdf"]);
+                    if let Some(dir) = suggested.parent().filter(|d| !d.as_os_str().is_empty()) {
+                        ask = ask.set_directory(dir);
+                    }
+                    if let Some(name) = suggested.file_name() {
+                        ask = ask.set_file_name(name.to_string_lossy());
+                    }
+                    let Some(mut path) = ask.save_file() else { return };
+                    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+                        path.set_extension("pdf");
+                    }
+                    match std::fs::write(&path, pdf) {
+                        Ok(()) => self.message = format!("Printed to {}", path.display()),
+                        Err(e) => {
+                            dlg.message = format!("Could not write {}: {e}", path.display());
+                            return;
+                        }
+                    }
+                } else {
+                    match printing::send_to_printer(&dlg.printer, &pdf) {
+                        Ok(()) => self.message = format!("Sent to {}", dlg.printer),
+                        Err(e) => {
+                            dlg.message = e;
+                            return;
+                        }
+                    }
+                }
+                self.print_dialog = None;
+            }
+        }
+    }
+
+    /// A finished tool gives way to Select; a point picked for the block creator goes to it.
+    fn end_job_if_done(&mut self) {
+        if !self.job.done() {
+            return;
+        }
+        if self.job.tool == Tool::Pick {
+            let pts = self.job.points.clone();
+            match (self.pick_for, pts.as_slice()) {
+                (PickFor::BlockBase, [p, ..]) => {
+                    if let Some(c) = self.block_creator.as_mut() {
+                        c.base = *p;
+                    }
+                }
+                (PickFor::PrintWindow, [a, b, ..]) => {
+                    if let Some(d) = self.print_dialog.as_mut() {
+                        d.window = Some((*a, *b));
+                    }
+                }
+                // copied when the window has the context to reach the system's clipboard
+                (PickFor::CopyBase { cut }, pts) => self.copy_request = Some((cut, pts.first().copied())),
+                _ => {}
+            }
+            self.pick_for = PickFor::Nobody;
+        }
+        self.job = Job::default();
+    }
+
+    /// The Blocks tab: a block chosen is placed with the mouse.
+    fn blocks(&mut self, ui: &mut egui::Ui) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        match self.blocks_tab.show(ui, doc) {
+            Some(TabAction::Insert(name)) => self.start_insert(&name),
+            Some(TabAction::Remove(name)) => match blockui::remove_block(doc, &name) {
+                Ok(()) => self.message = tf("Block removed: {0}", &[&name]),
+                Err(e) => self.message = e,
+            },
+            Some(TabAction::Create) => self.block_creator = Some(BlockCreator::new(doc)),
+            Some(TabAction::AddToLibrary(name)) => {
+                let family = self.library_tab.as_ref().map_or(String::new(), |t| t.family.clone());
+                self.add_to_library = Some(AddToLibrary::new(&name, &family));
+            }
+            None => {}
+        }
+    }
+
+    /// The sheet dialog: a new sheet is shown at once; a changed one is drawn again.
+    fn sheet_dialog(&mut self, ctx: &egui::Context) {
+        let (Some(dlg), Some(doc)) = (self.sheet_dialog.as_mut(), self.doc.as_mut()) else { return };
+        let Some(action) = dlg.show(ctx, &mut doc.drawing) else { return };
+        match action {
+            SheetAction::Created(i) => {
+                doc.sheet = i;
+                doc.selection.clear();
+                doc.saved = false;
+                self.message = format!("New sheet {}", doc.drawing.sheets[i].name);
+            }
+            SheetAction::Saved => {
+                doc.saved = false;
+                doc.redraw_all();
+            }
+            SheetAction::Close => {}
+        }
+        self.sheet_dialog = None;
+    }
+
+    /// The block library: a file double clicked is placed (scale 1, no turn: Gambas' `InsertFile`).
+    fn library(&mut self, ui: &mut egui::Ui) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        let tab = self.library_tab.get_or_insert_with(|| LibraryTab::new(libui::default_root()));
+        match tab.show(ui, doc) {
+            Some(LibAction::Insert(name)) => {
+                self.job.abandon(doc);
+                self.job = Job::insert_block(&name, 1.0, 0.0, false);
+                self.blocks_tab.chosen = Some(name);
+                self.command.clear();
+            }
+            Some(LibAction::Added(name)) => {
+                self.message = tf("{0} is now a block of this drawing", &[&name]);
+                self.blocks_tab.chosen = Some(name);
+            }
+            None => {}
+        }
+    }
+
+    /// Asking where a block goes in the library; OK saves it there.
+    fn add_to_library_dialog(&mut self, ctx: &egui::Context) {
+        let (Some(dlg), Some(doc)) = (self.add_to_library.as_mut(), self.doc.as_ref()) else { return };
+        let root = self.library_tab.as_ref().map_or_else(libui::default_root, |t| t.root.clone());
+        let Some(answer) = dlg.show(ctx, &root) else { return };
+        if let Some(path) = answer {
+            match libui::save_block(doc, &dlg.block, &path) {
+                Ok(()) => {
+                    self.message = format!("{} added to the library", path.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string()));
+                    self.library_tab.get_or_insert_with(|| LibraryTab::new(root)).show_family_of(&path);
+                }
+                Err(e) => {
+                    dlg.message = e;
+                    return;
+                }
+            }
+        }
+        self.add_to_library = None;
+    }
+
+    /// Starts placing a block with the Blocks tab's scale, angle and mirror (`StartInsertBlock`).
+    fn start_insert(&mut self, name: &str) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        self.job.abandon(doc);
+        let t = &self.blocks_tab;
+        self.job = Job::insert_block(name, t.scale, t.angle, t.mirror);
+        self.blocks_tab.chosen = Some(name.to_string());
+        self.command.clear();
+    }
+
+    /// The attribute values of a block being inserted, and the block creator.
+    fn block_dialogs(&mut self, ctx: &egui::Context) {
+        if self.job.tool == Tool::Insert && self.job.step == "attribs" {
+            let pending = self.job.insert.as_ref().and_then(|i| i.pending.as_ref().map(|(_, asks)| (i.block.clone(), asks.clone())));
+            if self.attrib_dialog.is_none() {
+                if let Some((name, asks)) = &pending {
+                    self.attrib_dialog = Some(AttribDialog::new(name, asks));
+                }
+            }
+            if let (Some(dlg), Some(doc)) = (self.attrib_dialog.as_mut(), self.doc.as_mut()) {
+                if let Some(values) = dlg.show(ctx) {
+                    self.job.finish_insert(doc, values);
+                    self.attrib_dialog = None;
+                    self.end_job_if_done();
+                }
+            }
+        } else {
+            self.attrib_dialog = None;
+        }
+        if let (Some(c), Some(doc)) = (self.block_creator.as_mut(), self.doc.as_mut()) {
+            match c.show(ctx, doc) {
+                Some(CreatorAction::PickBase) => {
+                    self.job.abandon(doc);
+                    self.job = Job::pick("Block creator: the insertion point", "", 1);
+                    self.pick_for = PickFor::BlockBase;
+                }
+                Some(CreatorAction::Created(name)) => {
+                    self.message = tf("Block created: {0}", &[&name]);
+                    self.blocks_tab.chosen = Some(name);
+                    self.side = Side::Blocks;
+                    self.block_creator = None;
+                }
+                Some(CreatorAction::Close) => self.block_creator = None,
+                None => {}
+            }
+        }
+    }
+
+    /// The layer manager: on Accept its changes go in the drawing.
+    fn layers_dialog(&mut self, ctx: &egui::Context) {
+        let (Some(dlg), Some(doc)) = (self.layers_dialog.as_mut(), self.doc.as_mut()) else { return };
+        match dlg.show(ctx, &doc.drawing) {
+            Some(true) => {
+                // what undo keeps follows the new names too
+                for (old, new) in dlg.renames() {
+                    doc.rename_in_history(|e| {
+                        if e.layer == old {
+                            e.layer = new.clone();
+                        }
+                    });
+                }
+                dlg.apply(&mut doc.drawing);
+                // what is on locked or hidden layers can't be edited any more
+                let sel: Vec<_> = doc.selection.iter().copied().filter(|h| doc.selectable(h)).collect();
+                doc.selection = sel.into_iter().collect();
+                doc.saved = false;
+                doc.redraw_all();
+                self.layers_dialog = None;
+            }
+            Some(false) => self.layers_dialog = None,
+            None => {}
+        }
+    }
+
+    fn hatch_dialog(&mut self, ctx: &egui::Context) {
+        if self.job.step != "options" {
+            return;
+        }
+        let Some(h) = self.job.hatch.as_mut() else { return };
+        let mut action = "";
+        egui::Window::new(tr("Hatch")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+            egui::Grid::new("hatch").num_columns(2).show(ui, |ui| {
+                ui.label(tr("Pattern"));
+                egui::ComboBox::from_id_salt("pattern").selected_text(h.pattern.clone()).width(220.0).show_ui(ui, |ui| {
+                    for name in tools::hatch_patterns() {
+                        ui.selectable_value(&mut h.pattern, name.clone(), name);
+                    }
+                });
+                ui.end_row();
+                ui.label(tr("Scale"));
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut h.scale).range(1e-6..=1e6).speed(0.01));
+                    if ui.button(tr("×2")).clicked() {
+                        h.scale *= 2.0;
+                    }
+                    if ui.button(tr("÷2")).clicked() {
+                        h.scale /= 2.0;
+                    }
+                });
+                ui.end_row();
+                ui.label(tr("Angle"));
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut h.angle).speed(1.0).suffix("°"));
+                    if ui.button(tr("+15")).clicked() {
+                        h.angle += 15.0;
+                    }
+                    if ui.button(tr("−15")).clicked() {
+                        h.angle -= 15.0;
+                    }
+                });
+                ui.end_row();
+                ui.label(tr("Boundary"));
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Select objects")).clicked() {
+                        action = "contour";
+                    }
+                    if ui.button(tr("Pick points")).clicked() {
+                        action = "points";
+                    }
+                });
+                ui.end_row();
+                ui.label("");
+                ui.label(format!("{} boundaries marked", h.loops.len()));
+                ui.end_row();
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button(tr("OK")).clicked() {
+                    action = "ok";
+                }
+                if ui.button(tr("Cancel")).clicked() {
+                    action = "cancel";
+                }
+            });
+        });
+        let Some(doc) = self.doc.as_mut() else { return };
+        match action {
+            "contour" | "points" => self.job.hatch_mode(doc, if action == "contour" { "contour" } else { "points" }),
+            "ok" => match self.job.hatch_ok(doc) {
+                Ok(()) => {
+                    self.message.clear();
+                    self.job = Job::default();
+                }
+                Err(e) => self.message = e,
+            },
+            "cancel" => {
+                self.job = Job::default();
+                self.message = tr("Cancelled");
+            }
+            _ => {}
         }
     }
 
     /// Starts a tool (Erase with a selection erases it at once).
     fn start_tool(&mut self, tool: Tool) {
+        // INSERT: the Blocks tab, and the block chosen there follows the mouse
+        if tool == Tool::Insert {
+            self.side = Side::Blocks;
+            if let Some(name) = self.blocks_tab.chosen.clone() {
+                self.start_insert(&name);
+                return;
+            }
+        }
+        if let Some(doc) = self.doc.as_mut() {
+            self.job.abandon(doc);
+            tools::prepare(tool, doc);
+        }
         self.job = Job::start(tool, self.doc.as_ref());
         self.command.clear();
         if tool != Tool::Select {
@@ -277,6 +1231,16 @@ impl App {
         if tool == Tool::Erase && self.doc.as_ref().is_some_and(|d| !d.selection.is_empty()) {
             self.command.clear();
             self.submit();
+        }
+        // Explode with a selection explodes it at once
+        if let (Tool::Explode, Some(doc)) = (tool, self.doc.as_mut()) {
+            if !doc.selection.is_empty() {
+                match self.job.input(doc, Input::Picked { at: DVec2::ZERO, center: DVec2::ZERO }, None, self.zoom) {
+                    Ok(()) => self.message.clear(),
+                    Err(e) => self.message = e,
+                }
+                self.job = Job::default();
+            }
         }
     }
 
@@ -300,7 +1264,7 @@ impl App {
                 }
             } else if let Some(t) = Tool::from_command(&text) {
                 self.start_tool(t);
-            } else {
+            } else if !self.open_dialog_named(&text) {
                 self.message = format!("Unknown command: {}", text.trim());
             }
             return;
@@ -311,9 +1275,10 @@ impl App {
             Ok(()) => self.message.clear(),
             Err(e) => self.message = e,
         }
-        if self.job.done() {
-            self.job = Job::default();
+        if let Some(info) = self.job.info.take() {
+            self.message = info;
         }
+        self.end_job_if_done();
     }
 
     /// Puts the grip being moved at `p` (one undo step).
@@ -325,7 +1290,7 @@ impl App {
                 doc.replace_entity(&format!("Edit {}", e.kind.gender()), moved);
                 self.message.clear();
             }
-            None => self.message = "That would leave it without size".into(),
+            None => self.message = tr("That would leave it without size"),
         }
     }
 
@@ -348,66 +1313,159 @@ impl App {
             Ok(()) => self.message.clear(),
             Err(e) => self.message = e,
         }
-        if self.job.done() {
-            self.job = Job::default();
+        if let Some(info) = self.job.info.take() {
+            self.message = info;
         }
+        self.end_job_if_done();
     }
 
     /// The prompt and what is being typed.
     fn command_line(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let prompt = self.job.prompt(self.mouse.map(|m| m.0), self.zoom);
-            ui.label(egui::RichText::new(format!("{prompt}:")).strong());
-            ui.label(egui::RichText::new(format!("{}▏", self.command)).monospace());
+        let typed = ui
+            .horizontal(|ui| {
+                let prompt = self.job.prompt(self.mouse.map(|m| m.0), self.zoom);
+                ui.label(egui::RichText::new(format!("{prompt}:")).strong());
+                ui.label(egui::RichText::new(format!("{}▏", self.command)).monospace())
+            })
+            .inner;
+        self.completion_list(ui.ctx(), typed.rect);
+    }
+
+    /// The commands that start with what is typed, over it (`FCompletion`): a click runs one.
+    fn completion_list(&mut self, ctx: &egui::Context, typed: egui::Rect) {
+        if !self.completion.visible() {
+            return;
+        }
+        let mut chosen = None;
+        egui::Area::new(egui::Id::unique("completion")).order(egui::Order::Foreground).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(typed.left_top()).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(200.0);
+                let row = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0 * ui.spacing().button_padding.y + ui.spacing().item_spacing.y;
+                // eight rows at most, as Gambas
+                let h = row * self.completion.items.len().min(8) as f32;
+                egui::ScrollArea::vertical().min_scrolled_height(h).max_height(h).show(ui, |ui| {
+                    for (i, c) in self.completion.items.iter().enumerate() {
+                        let r = ui.selectable_label(i == self.completion.index, egui::RichText::new(*c).monospace());
+                        if i == self.completion.index {
+                            r.scroll_to_me(None);
+                        }
+                        if r.clicked() {
+                            chosen = Some(i);
+                        }
+                    }
+                });
+            });
         });
+        if let Some(i) = chosen {
+            // `CompletionChosen`
+            self.completion.index = i;
+            self.command = self.completion.on_enter("");
+            self.submit();
+        }
     }
 
     fn menu(&mut self, ui: &mut egui::Ui, zoom_extents: &mut bool) {
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if ui.button("New").clicked() {
+            ui.menu_button(tr("File"), |ui| {
+                if ui.button(tr("New")).clicked() {
                     self.new_drawing();
                 }
-                if ui.button("Open…").clicked() {
+                if ui.button(tr("Open…")).clicked() {
                     self.open_dialog();
                 }
                 let has = self.doc.is_some();
-                if ui.add_enabled(has, egui::Button::new("Save")).clicked() {
+                if ui.add_enabled(has, egui::Button::new(tr("Save"))).clicked() {
                     self.save(false);
                 }
-                if ui.add_enabled(has, egui::Button::new("Save as DXF…")).clicked() {
+                if ui.add_enabled(has, egui::Button::new(tr("Save as DXF…"))).clicked() {
                     self.save(true);
                 }
                 ui.separator();
-                if ui.button("Quit").clicked() {
+                if ui.add_enabled(has, egui::Button::new(tr("Print…"))).clicked() {
+                    self.open_dialog_named("PRINT");
+                }
+                ui.separator();
+                if ui.button(tr("Quit")).clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
-            ui.menu_button("Edit", |ui| {
+            ui.menu_button(tr("Edit"), |ui| {
                 let Some(doc) = self.doc.as_mut() else { return };
-                if ui.add_enabled(doc.can_undo(), egui::Button::new("Undo")).clicked() {
+                if ui.add_enabled(doc.can_undo(), egui::Button::new(tr("Undo"))).clicked() {
                     doc.undo();
                 }
-                if ui.add_enabled(doc.can_redo(), egui::Button::new("Redo")).clicked() {
+                if ui.add_enabled(doc.can_redo(), egui::Button::new(tr("Redo"))).clicked() {
                     doc.redo();
                 }
                 ui.separator();
-                if ui.add_enabled(!doc.selection.is_empty(), egui::Button::new("Delete")).clicked() {
+                let any = !doc.selection.is_empty();
+                if ui.add_enabled(any, egui::Button::new(tr("Cut"))).clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestCut);
+                }
+                if ui.add_enabled(any, egui::Button::new(tr("Copy"))).clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestCopy);
+                }
+                if ui.add_enabled(any, egui::Button::new(tr("Cut with base point"))).clicked() {
+                    self.copy_base_start = Some(true);
+                }
+                if ui.add_enabled(any, egui::Button::new(tr("Copy with base point"))).clicked() {
+                    self.copy_base_start = Some(false);
+                }
+                if ui.add_enabled(any, egui::Button::new(tr("Copy as table"))).on_hover_text(tr("The selection's data, one row each, to paste in a spreadsheet")).clicked() {
+                    let rows = crate::clipboard::entities_table(&doc.drawing, &doc.selected());
+                    ui.ctx().copy_text(rows);
+                    self.message = format!("Copied {} rows", doc.selection.len());
+                }
+                if ui.button(tr("Paste")).clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                }
+                if ui.add_enabled(!doc.selection.is_empty(), egui::Button::new(tr("Delete"))).clicked() {
                     doc.delete_selection();
                 }
-                if ui.button("Select all").clicked() {
+                if ui.button(tr("Select all")).clicked() {
                     doc.select_all();
                 }
             });
-            ui.menu_button("View", |ui| {
-                if ui.button("Extents").clicked() {
+            ui.menu_button(tr("Format"), |ui| {
+                if ui.add_enabled(self.doc.is_some(), egui::Button::new(tr("Layers…"))).clicked() {
+                    self.open_dialog_named("LAYER");
+                }
+                if ui.add_enabled(self.doc.is_some(), egui::Button::new(tr("Dimension styles…"))).clicked() {
+                    self.open_dialog_named("DIMSTYLE");
+                }
+                ui.separator();
+                if ui.add_enabled(self.doc.is_some(), egui::Button::new(tr("Drawing settings…"))).clicked() {
+                    self.open_dialog_named("DRAWINGSETTINGS");
+                }
+                if ui.add_enabled(self.doc.is_some(), egui::Button::new(tr("Sheets…"))).clicked() {
+                    self.open_dialog_named("SHEET");
+                }
+                if ui.add_enabled(self.doc.is_some(), egui::Button::new(tr("Plot pens…"))).clicked() {
+                    self.open_dialog_named("PLOTPENS");
+                }
+                if ui.button(tr("Settings…")).clicked() {
+                    self.open_dialog_named("SETTINGS");
+                }
+            });
+            ui.menu_button(tr("View"), |ui| {
+                if ui.button(tr("Extents")).clicked() {
                     *zoom_extents = true;
                 }
                 if let Some(doc) = self.doc.as_mut() {
                     // $LWDISPLAY: a drawing setting, saved with it
-                    if ui.checkbox(&mut doc.drawing.settings.show_line_widths, "Line widths").changed() {
+                    if ui.checkbox(&mut doc.drawing.settings.show_line_widths, tr("Line widths")).changed() {
                         doc.saved = false;
                     }
+                }
+                ui.separator();
+                ui.checkbox(&mut self.log_window, tr("Debugging window"));
+            });
+            ui.menu_button(tr("Help"), |ui| {
+                if ui.button(tr("Report a problem")).clicked() {
+                    self.manual_report();
+                }
+                if ui.button(tr("About this program")).clicked() {
+                    self.about = Some(crate::infowin::About::default());
                 }
             });
         });
@@ -417,10 +1475,10 @@ impl App {
         ui.horizontal(|ui| {
             if let Some(doc) = &self.doc {
                 let entities: usize = doc.drawing.blocks.values().map(|b| b.entities.len()).sum();
-                ui.label(format!("{entities} entities, read in {:.2} s", doc.load_seconds));
+                ui.label(tf("{0} entities, read in {1} s", &[&entities, &format!("{:.2}", doc.load_seconds)]));
                 ui.separator();
                 if !doc.selection.is_empty() {
-                    ui.label(format!("{} selected", doc.selection.len()));
+                    ui.label(tf("{0} selected", &[&doc.selection.len()]));
                     ui.separator();
                 }
             }
@@ -439,40 +1497,67 @@ impl App {
             order.sort_by_key(|&i| (!doc.drawing.sheets[i].is_model, doc.drawing.sheets[i].tab_order));
             for i in order {
                 let name = doc.drawing.sheets[i].name.clone();
-                if ui.selectable_label(doc.sheet == i, name).clicked() && doc.sheet != i {
+                let tab = ui.selectable_label(doc.sheet == i, name);
+                if tab.clicked() && doc.sheet != i {
                     doc.sheet = i;
                     doc.selection.clear();
                 }
+                // a paper sheet's name and paper (Gambas' sheet tab menu)
+                if !doc.drawing.sheets[i].is_model {
+                    tab.context_menu(|ui| {
+                        if ui.button(tr("Sheet…")).clicked() {
+                            self.sheet_dialog = Some(SheetDialog::new(&doc.drawing, i));
+                        }
+                    });
+                }
+            }
+            if ui.small_button("+").on_hover_text(tr("New paper sheet")).clicked() {
+                let mut dlg = SheetDialog::new(&doc.drawing, 0);
+                dlg.choose(&doc.drawing, None);
+                self.sheet_dialog = Some(dlg);
             }
         });
     }
 
     /// The layers: on / off, frozen, locked; the current one in bold.
     fn layers(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Layers");
+        ui.horizontal(|ui| {
+            ui.heading(tr("Layers"));
+            if self.doc.is_some() && ui.small_button(tr("Manage…")).clicked() {
+                self.layers_dialog = self.doc.as_ref().map(|d| LayersDialog::new(&d.drawing));
+            }
+        });
         let Some(doc) = self.doc.as_mut() else { return };
         let mut changed = false;
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::Grid::new("layers").striped(true).show(ui, |ui| {
                 ui.label("");
-                ui.label("On");
-                ui.label("Frozen");
-                ui.label("Locked");
+                ui.label(tr("On"));
+                ui.label(tr("Frozen"));
+                ui.label(tr("Locked"));
                 ui.end_row();
                 let current = doc.drawing.settings.current_layer.clone();
+                let mut make_current = None;
                 for layer in doc.drawing.layers.values_mut() {
-                    let [r, g, b] = s2d_core::color::rgb(layer.color);
-                    let text = egui::RichText::new(&layer.name).color(egui::Color32::from_rgb(r, g, b));
-                    let label = egui::Label::new(if layer.name == current { text.strong() } else { text }).truncate();
+                    // the current one highlighted; a click makes a layer the current one
+                    let text = egui::RichText::new(&layer.name).color(dialogs::color32(layer.color));
+                    let text = if layer.name == current { text.strong().background_color(ui.visuals().selection.bg_fill) } else { text };
+                    let label = egui::Label::new(text).truncate().sense(egui::Sense::click());
                     let width = (ui.available_width() - 150.0).max(80.0);
                     ui.scope(|ui| {
                         ui.set_width(width);
-                        ui.add(label).on_hover_text(&layer.name);
+                        if ui.add(label).on_hover_text(format!("{} (click: make it the current layer)", layer.name)).clicked() {
+                            make_current = Some(layer.name.clone());
+                        }
                     });
                     changed |= ui.checkbox(&mut layer.visible, "").changed();
                     changed |= ui.checkbox(&mut layer.frozen, "").changed();
                     ui.checkbox(&mut layer.locked, "");
                     ui.end_row();
+                }
+                if let Some(name) = make_current {
+                    doc.drawing.settings.current_layer = name;
+                    doc.saved = false;
                 }
             });
         });
@@ -484,7 +1569,7 @@ impl App {
 
     /// The selected entity's data; its layer and colour can be changed (one undo step each).
     fn properties(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Properties");
+        ui.heading(tr("Properties"));
         let Some(doc) = self.doc.as_mut() else { return };
         let block = doc.sheet_block();
         let selected: Vec<s2d_core::Entity> = doc
@@ -494,27 +1579,27 @@ impl App {
             .map(|b| doc.selection.iter().filter_map(|h| b.entities.get(h).cloned()).collect())
             .unwrap_or_default();
         if selected.is_empty() {
-            ui.label("Nothing selected.");
+            ui.label(tr("Nothing selected."));
             return;
         }
         let first = &selected[0];
         let same = |f: &dyn Fn(&s2d_core::Entity) -> String| {
             let v = f(first);
-            if selected.iter().all(|e| f(e) == v) { v } else { "*varies*".into() }
+            if selected.iter().all(|e| f(e) == v) { v } else { "<< varies >>".into() }
         };
         egui::Grid::new("props").num_columns(2).show(ui, |ui| {
-            ui.label("Entities");
+            ui.label(tr("Entities"));
             ui.label(selected.len().to_string());
             ui.end_row();
-            ui.label("Type");
+            ui.label(tr("Type"));
             ui.label(same(&|e| e.kind.gender().to_string()));
             ui.end_row();
             if selected.len() == 1 {
-                ui.label("Handle");
+                ui.label(tr("Handle"));
                 ui.label(format!("{:X}", first.handle.0));
                 ui.end_row();
             }
-            ui.label("Layer");
+            ui.label(tr("Layer"));
             let mut layer = same(&|e| e.layer.clone());
             let before = layer.clone();
             egui::ComboBox::from_id_salt("layer").selected_text(&layer).show_ui(ui, |ui| {
@@ -523,46 +1608,133 @@ impl App {
                 }
             });
             ui.end_row();
-            ui.label("Colour");
+            ui.label(tr("Colour"));
             let mut color = first.color;
-            let color_text = match color {
-                0 => "ByBlock".to_string(),
-                256 => "ByLayer".to_string(),
-                c => c.to_string(),
-            };
-            let changed_color = ui.add(egui::DragValue::new(&mut color).range(0..=256).custom_formatter(move |_, _| color_text.clone())).changed();
+            let changed_color = dialogs::color_button(ui, &mut color, true);
             ui.end_row();
-            ui.label("Line type");
-            ui.label(same(&|e| e.line_type.clone()));
+            ui.label(tr("Line type"));
+            let mut line_type = same(&|e| e.line_type.clone());
+            let changed_type = dialogs::line_type_combo(ui, "prop_lt", &doc.drawing, &mut line_type, true);
             ui.end_row();
-            ui.label("Line width");
-            ui.label(same(&|e| match e.line_width {
-                -1 => "ByLayer".into(),
-                -2 => "ByBlock".into(),
-                -3 => "Default".into(),
-                w => format!("{:.2} mm", w as f64 / 100.0),
-            }));
+            ui.label(tr("Line width"));
+            let mut width = if selected.iter().all(|e| e.line_width == first.line_width) { first.line_width } else { i32::MIN };
+            let changed_width = dialogs::width_combo(ui, "prop_width", &mut width, true);
             ui.end_row();
-            if selected.len() == 1 {
-                for (k, v) in describe(&first.kind) {
-                    ui.label(k);
-                    ui.label(v);
-                    ui.end_row();
-                }
-            }
             if layer != before {
                 doc.modify_selection("Change layer", |e| e.layer = layer.clone());
             }
             if changed_color {
                 doc.modify_selection("Change colour", |e| e.color = color);
             }
+            if changed_type {
+                doc.modify_selection("Change line type", |e| e.line_type = line_type.clone());
+            }
+            if changed_width {
+                doc.modify_selection("Change line width", |e| e.line_width = width);
+            }
         });
+        self.entity_rows(ui, &selected);
+    }
+
+    /// What depends on the entity type (Gambas' `fProps`): a filter by type, then each row; a value typed and
+    /// confirmed with Enter changes every selected entity of that type that has the row, in one Undo step.
+    fn entity_rows(&mut self, ui: &mut egui::Ui, selected: &[s2d_core::Entity]) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        // the types selected, for the filter
+        let mut types: Vec<&'static str> = Vec::new();
+        for e in selected {
+            if !types.contains(&e.kind.gender()) {
+                types.push(e.kind.gender());
+            }
+        }
+        if !self.prop_filter.is_empty() && !types.contains(&self.prop_filter.as_str()) {
+            self.prop_filter.clear();
+        }
+        ui.separator();
+        if types.len() > 1 {
+            let shown = if self.prop_filter.is_empty() { "All types".to_string() } else { self.prop_filter.clone() };
+            egui::ComboBox::from_id_salt("prop_filter").selected_text(shown).show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.prop_filter, String::new(), tr("All types"));
+                for t in &types {
+                    ui.selectable_value(&mut self.prop_filter, t.to_string(), *t);
+                }
+            });
+        }
+        let filter = self.prop_filter.clone();
+        let wanted = |e: &s2d_core::Entity| filter.is_empty() || e.kind.gender() == filter;
+
+        // the rows of all of them, a value that differs shown as Gambas does
+        let varies = "<< varies >>";
+        let mut rows: Vec<props::Row> = Vec::new();
+        for e in selected.iter().filter(|e| wanted(e)) {
+            for r in props::rows(&doc.drawing, e) {
+                match rows.iter_mut().find(|x| x.key == r.key) {
+                    Some(x) if x.value != r.value => x.value = varies.into(),
+                    Some(_) => {}
+                    None => rows.push(r),
+                }
+            }
+        }
+        // entities the table doesn't know show what they are
+        if rows.is_empty() && selected.len() == 1 {
+            for (k, v) in describe(&selected[0].kind) {
+                rows.push(props::Row { key: String::new(), label: k.into(), value: v, editable: false });
+            }
+        }
+        // texts not being edited follow the drawing
+        self.prop_texts.retain(|k, _| rows.iter().any(|r| &r.key == k));
+
+        let mut apply: Option<(String, String, String)> = None;
+        egui::ScrollArea::vertical().id_salt("prop_rows").show(ui, |ui| {
+            egui::Grid::new("prop_rows_grid").num_columns(2).show(ui, |ui| {
+                for r in &rows {
+                    ui.label(&r.label);
+                    if !r.editable {
+                        ui.add(egui::Label::new(egui::RichText::new(&r.value).strong()).truncate()).on_hover_text(&r.value);
+                        ui.end_row();
+                        continue;
+                    }
+                    let text = self.prop_texts.entry(r.key.clone()).or_insert_with(|| r.value.clone());
+                    let response = ui.add(egui::TextEdit::singleline(text).desired_width(150.0).font(egui::TextStyle::Body));
+                    if response.lost_focus() {
+                        if ui.input(|i| i.key_pressed(egui::Key::Enter)) && *text != r.value && *text != varies {
+                            apply = Some((r.key.clone(), r.label.clone(), text.clone()));
+                        }
+                        // Enter applies; leaving or Escape gives back the value
+                        self.prop_texts.remove(&r.key);
+                    } else if !response.has_focus() && *text != r.value {
+                        *text = r.value.clone();
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+
+        // `ApplyChanges`: first checked on copies, so nothing is half done
+        if let Some((key, label, value)) = apply {
+            let mut changed = Vec::new();
+            for e in selected.iter().filter(|e| wanted(e)) {
+                let mut after = e.clone();
+                if let Err(err) = props::set(&doc.drawing, &mut after, &key, &value) {
+                    self.message = tf("{0}: {1}", &[&label, &err]);
+                    return;
+                }
+                if after != *e {
+                    changed.push(after);
+                }
+            }
+            if !changed.is_empty() {
+                doc.edit("Change properties", changed, vec![], vec![]);
+                self.message.clear();
+            }
+        }
     }
 
     fn view(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame, zoom_extents: bool) {
         let rect = ui.max_rect();
         let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
         let size = DVec2::new(rect.width() as f64, rect.height() as f64);
+        self.view_size = size;
         let Some(doc) = self.doc.as_mut() else {
             ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
             ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "File › Open… a DXF or .gcd, or File › New", egui::FontId::proportional(16.0), egui::Color32::GRAY);
@@ -603,18 +1775,19 @@ impl App {
                 view.center += before - after;
             }
             let w = view.to_world(pixel, size);
-            self.cursor = format!("{:.4}, {:.4}", w.x, w.y);
+            let n = self.config.digits_coord as usize;
+            self.cursor = format!("{:.n$}, {:.n$}", w.x, w.y);
         }
         doc.views.insert(sheet, view);
 
         // a tool's points snap to what is drawn; the right click is Enter (as Gambas)
         self.zoom = view.zoom;
-        let snapping = self.job.wants_points() || self.grip.is_some();
+        let snapping = self.job.snaps() || self.grip.is_some();
         if let Some(pos) = response.hover_pos() {
             let w = view.to_world(pixel_of(pos), size);
             let from = self.grip.map(|g| g.2).or(self.job.last_point());
             self.mouse = Some(if snapping {
-                match doc.snap(&sheet_block, w, SNAP_PIXELS / view.zoom, self.snap_modes, from) {
+                match doc.snap(&sheet_block, w, self.config.snap_pixels as f64 / view.zoom, self.snap_modes, from) {
                     Some(sp) => (sp.at, Some(sp.kind)),
                     None => (w, None),
                 }
@@ -622,9 +1795,21 @@ impl App {
                 (w, None)
             });
         }
+        // a new text: a drag gives its point 1 and point 2
+        if self.job.text.as_ref().is_some_and(|t| !t.placed) && response.drag_started_by(egui::PointerButton::Primary) {
+            self.text_from = self.mouse.map(|m| m.0);
+        }
+        if response.drag_stopped_by(egui::PointerButton::Primary) {
+            if let (Some(a), Some((b, _))) = (self.text_from.take(), self.mouse) {
+                self.job.text_drag(a, b);
+            }
+        }
+        // a click a tool takes as a point doesn't also select (even if it ended the tool)
+        let mut tool_clicked = false;
         if self.job.wants_points() && response.clicked_by(egui::PointerButton::Primary) {
             if let Some((p, _)) = self.mouse {
                 self.tool_point(p);
+                tool_clicked = true;
             }
         }
         if response.clicked_by(egui::PointerButton::Secondary) {
@@ -640,7 +1825,7 @@ impl App {
                 grip_clicked = true;
             } else if let Some(pos) = response.interact_pointer_pos() {
                 let w = view.to_world(pixel_of(pos), size);
-                let near = self.selection_grips().into_iter().filter(|g| g.2.distance(w) * view.zoom <= GRIP_PIXELS).min_by(|a, b| a.2.distance(w).total_cmp(&b.2.distance(w)));
+                let near = self.selection_grips().into_iter().filter(|g| g.2.distance(w) * view.zoom <= self.config.grip_pixels as f64).min_by(|a, b| a.2.distance(w).total_cmp(&b.2.distance(w)));
                 if let Some(g) = near {
                     self.grip = Some(g);
                     grip_clicked = true;
@@ -649,27 +1834,30 @@ impl App {
         }
         let Some(doc) = self.doc.as_mut() else { return };
         // selection: a click picks, a drag of the left button is a window; a tool's selection step adds
-        let shift = ui.input(|i| i.modifiers.shift) || self.job.step == "select";
-        let selecting = self.job.selecting() && !grip_clicked && self.grip.is_none();
+        let shift = ui.input(|i| i.modifiers.shift) || self.job.adds_to_selection();
+        let selecting = self.job.selecting() && !grip_clicked && !tool_clicked && self.grip.is_none();
+        let mut picked: Option<(DVec2, DVec2)> = None;
         if selecting && response.drag_started_by(egui::PointerButton::Primary) {
             self.drag_from = response.interact_pointer_pos();
         }
         if response.drag_stopped_by(egui::PointerButton::Primary) {
             if let (Some(a), Some(b)) = (self.drag_from.take(), response.interact_pointer_pos()) {
                 let (pa, pb) = (view.to_world(pixel_of(a), size), view.to_world(pixel_of(b), size));
-                let crossing = b.x < a.x;
+                let crossing = b.x < a.x || self.job.crossing_only();
                 let mut got = pick::window(doc.shapes(&sheet_block), pa.min(pb), pa.max(pb), crossing);
                 got.retain(|h| doc.selectable(h));
+                self.job.note_window(pa.min(pb), pa.max(pb));
                 if !shift {
                     doc.selection.clear();
                 }
                 doc.selection.extend(got);
+                picked = Some((pb, (pa + pb) / 2.0));
             }
         }
-        if selecting && response.clicked_by(egui::PointerButton::Primary) {
+        if selecting && !self.job.windows_only() && response.clicked_by(egui::PointerButton::Primary) {
             if let Some(pos) = response.interact_pointer_pos() {
                 let w = view.to_world(pixel_of(pos), size);
-                let hit = pick::nearest(doc.shapes(&sheet_block), w, PICK_PIXELS / view.zoom).filter(|h| doc.selectable(h));
+                let hit = pick::nearest(doc.shapes(&sheet_block), w, self.config.pick_pixels as f64 / view.zoom).filter(|h| doc.selectable(h));
                 if !shift {
                     doc.selection.clear();
                 }
@@ -677,6 +1865,30 @@ impl App {
                     if !doc.selection.remove(&h) {
                         doc.selection.insert(h);
                     }
+                }
+                picked = Some((w, w));
+            }
+        }
+        // a double click on an MTEXT edits it
+        if self.job.tool == Tool::Select && response.double_clicked_by(egui::PointerButton::Primary) {
+            if let Some(pos) = response.interact_pointer_pos() {
+                let w = view.to_world(pixel_of(pos), size);
+                let hit = pick::nearest(doc.shapes(&sheet_block), w, self.config.pick_pixels as f64 / view.zoom).filter(|h| doc.selectable(h));
+                let e = hit.and_then(|h| doc.drawing.blocks.get(&sheet_block).and_then(|b| b.entities.get(&h)).cloned());
+                if let Some(job) = e.and_then(|e| Job::edit_text(doc, &e)) {
+                    self.job = job;
+                }
+            }
+        }
+        // a step that takes the first pick goes on with it
+        if let (Some((at, center)), true) = (picked, self.job.picks()) {
+            if !doc.selection.is_empty() {
+                match self.job.input(doc, Input::Picked { at, center }, Some(at), self.zoom) {
+                    Ok(()) => self.message.clear(),
+                    Err(e) => self.message = e,
+                }
+                if self.job.done() {
+                    self.job = Job::default();
                 }
             }
         }
@@ -689,10 +1901,11 @@ impl App {
         if !fresh {
             let same_drawing = self.uploaded.as_ref().is_some_and(|(rev, sh, _)| *rev == doc.revision && *sh == doc.sheet);
             if !same_drawing {
-                let model = doc.shapes(&model_block).clone();
+                // on paper the Model is seen through viewports: with the plot pens' widths
+                let model = if paper { plotted(doc.shapes(&model_block)) } else { doc.shapes(&model_block).clone() };
                 renderer.set_mesh(rs, MESH_MODEL, &model, None);
                 if paper {
-                    let shapes = doc.shapes(&sheet_block).clone();
+                    let shapes = plotted(doc.shapes(&sheet_block));
                     renderer.set_mesh(rs, MESH_PAPER, &shapes, None);
                     let (lo, hi) = paper_box(doc);
                     let white = Shapes {
@@ -702,7 +1915,7 @@ impl App {
                     renderer.set_mesh(rs, MESH_PAPER_SHEET, &white, None);
                     // viewports with layers frozen in them draw a Model of their own
                     for (i, frozen) in frozen_sets(doc).into_iter().enumerate() {
-                        let shapes = doc.shapes_hiding(&model_block, &frozen).clone();
+                        let shapes = plotted(doc.shapes_hiding(&model_block, &frozen));
                         renderer.set_mesh(rs, MESH_VIEWPORTS + i, &shapes, None);
                     }
                 }
@@ -728,7 +1941,7 @@ impl App {
         let widths = if paper {
             v.zoom / paper_mm_per_unit(doc)
         } else if doc.drawing.settings.show_line_widths {
-            MODEL_PX_PER_MM * px
+            self.config.lw_display_scale * px
         } else {
             0.0
         };
@@ -742,9 +1955,9 @@ impl App {
                     if Some(e.handle) == sheet_viewport || !vp.visible() || vp.scale == 0.0 {
                         continue;
                     }
-                    // paper = model × scale + pan
-                    let center = (vp.min + vp.max) / 2.0;
-                    let model_view = View { center: (center - vp.pan) / vp.scale, zoom: v.zoom * vp.scale };
+                    // paper = model × scale + pan: the Model point under the middle of the screen is the paper's there
+                    // taken back to the Model
+                    let model_view = View { center: (v.center - vp.pan) / vp.scale, zoom: v.zoom * vp.scale };
                     let full = DVec2::new(size_px[0] as f64, size_px[1] as f64);
                     let (a, b) = (v.to_pixel(vp.min, full), v.to_pixel(vp.max, full));
                     let clip = [a.x.min(b.x).max(0.0) as u32, a.y.min(b.y).max(0.0) as u32, a.x.max(b.x).max(0.0) as u32, a.y.max(b.y).max(0.0) as u32];
@@ -757,10 +1970,14 @@ impl App {
             calls.push(DrawCall { mesh: MESH_MODEL, view: v, clip: None, paper: false, px_per_mm: widths });
         }
         calls.push(DrawCall { mesh: MESH_HIGHLIGHT, view: v, clip: None, paper: false, px_per_mm: widths });
-        let background = if paper { PAPER_BACKGROUND } else { MODEL_BACKGROUND };
+        let background = if paper { PAPER_BACKGROUND } else { self.config.background };
         if let Some(tex) = renderer.draw(rs, &calls, size_px, background) {
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             ui.painter().image(tex, rect, uv, egui::Color32::WHITE);
+        }
+        if self.config.show_scale_bar {
+            let unit = if paper { "mm" } else { crate::clipboard::unit_name(doc.drawing.settings.units) };
+            scale_bar(ui.painter(), rect, view.zoom, unit);
         }
         // the tool's rubber band from its points to the mouse, the selection where it would go, the snap marker
         if let (Some((m, snapped)), true) = (self.mouse, self.job.wants_points()) {
@@ -770,6 +1987,12 @@ impl App {
             };
             let band = egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 255, 120));
             match (self.job.tool, self.job.step) {
+                // the print window being picked
+                (Tool::Pick, _) if self.job.picks_wanted() == 2 && self.job.points.len() == 1 => {
+                    let a = self.job.points[0];
+                    let corners = [a, DVec2::new(m.x, a.y), m, DVec2::new(a.x, m.y), a];
+                    ui.painter().add(egui::Shape::line(corners.iter().map(|p| screen(*p)).collect(), band));
+                }
                 (Tool::Circle, "radius") => {
                     if let Some(c) = self.job.points.first() {
                         ui.painter().circle_stroke(screen(*c), (c.distance(m) * view.zoom) as f32, band);
@@ -784,9 +2007,46 @@ impl App {
                 }
                 _ => {}
             }
-            if let Some(kind) = self.job.ghost(Some(m)) {
-                let e = tools::new_entity(s2d_core::Handle(0), "0", false, kind);
+            // a dimension being drawn
+            for part in self.job.dim_preview(doc, m) {
+                for st in s2d_core::geometry::entity_shapes(&doc.drawing, &part).strokes {
+                    ui.painter().add(egui::Shape::line(st.points.iter().map(|p| screen(*p)).collect(), band));
+                }
+            }
+            // a block being placed
+            if let (Tool::Insert, "point", Some(e)) = (self.job.tool, self.job.step, self.job.insert_at(doc, m)) {
                 for st in s2d_core::geometry::entity_shapes(&doc.drawing, &e).strokes {
+                    ui.painter().add(egui::Shape::line(st.points.iter().map(|p| screen(*p)).collect(), band));
+                }
+            }
+            if let Some(kind) = self.job.ghost(Some(m)) {
+                // Area: the polygon filled, blue; red and not filled when it crosses itself (Gambas' `cadArea.Draw`)
+                let mut area_drawn = false;
+                if let (Tool::Area, EntityKind::LwPolyline(p)) = (self.job.tool, &kind) {
+                    let pts: Vec<DVec2> = p.vertices.iter().map(|v| v.at).collect();
+                    if pts.len() >= 3 {
+                        let crossing = s2d_core::geometry::self_crossing(&pts);
+                        if !crossing {
+                            let mut mesh = egui::Mesh::default();
+                            let fill = egui::Color32::from_rgba_unmultiplied(0, 100, 255, 100);
+                            for t in s2d_core::geometry::triangulate(std::slice::from_ref(&pts)) {
+                                for q in t {
+                                    mesh.colored_vertex(screen(q), fill);
+                                }
+                                let k = mesh.vertices.len() as u32;
+                                mesh.add_triangle(k - 3, k - 2, k - 1);
+                            }
+                            ui.painter().add(egui::Shape::mesh(mesh));
+                        }
+                        let edge = egui::Stroke::new(1.0, if crossing { egui::Color32::RED } else { egui::Color32::from_rgb(0, 100, 255) });
+                        let mut ring: Vec<egui::Pos2> = pts.iter().map(|q| screen(*q)).collect();
+                        ring.push(ring[0]);
+                        ui.painter().add(egui::Shape::line(ring, edge));
+                        area_drawn = true;
+                    }
+                }
+                let e = tools::new_entity(s2d_core::Handle(0), "0", false, kind);
+                for st in s2d_core::geometry::entity_shapes(&doc.drawing, &e).strokes.into_iter().filter(|_| !area_drawn) {
                     ui.painter().add(egui::Shape::line(st.points.iter().map(|p| screen(*p)).collect(), band));
                 }
             }
@@ -803,8 +2063,70 @@ impl App {
                     ui.painter().add(egui::Shape::line(pts, ghost));
                 }
             }
+            if let Some((windows, d)) = self.job.stretch_preview(Some(m)) {
+                let ghost = egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 180, 0).gamma_multiply(0.8));
+                let caught = |q: DVec2| windows.is_empty() || windows.iter().any(|(lo, hi)| q.x >= lo.x && q.x <= hi.x && q.y >= lo.y && q.y <= hi.y);
+                let entities: Vec<s2d_core::Entity> = doc.drawing.blocks.get(&sheet_block).map(|b| b.entities.values().filter(|e| doc.selection.contains(&e.handle)).cloned().collect()).unwrap_or_default();
+                let mut budget = PREVIEW_SEGMENTS;
+                for e in &entities {
+                    // what moves whole is drawn moved; what stretches, as it would be
+                    let (shapes, shift) = match s2d_core::transform::stretch(e, &caught, d) {
+                        s2d_core::transform::Stretched::Unchanged => continue,
+                        s2d_core::transform::Stretched::Whole => (s2d_core::geometry::entity_shapes(&doc.drawing, e), d),
+                        s2d_core::transform::Stretched::Changed(x) => (s2d_core::geometry::entity_shapes(&doc.drawing, &x), DVec2::ZERO),
+                    };
+                    for s in &shapes.strokes {
+                        if budget < s.points.len() {
+                            break;
+                        }
+                        budget -= s.points.len();
+                        let pts: Vec<egui::Pos2> = s.points.iter().map(|p| screen(*p + shift)).collect();
+                        ui.painter().add(egui::Shape::line(pts, ghost));
+                    }
+                }
+            }
             if let Some(kind) = snapped {
                 snap_marker(ui.painter(), screen(m), kind);
+            }
+        }
+        // the text being written, its caret (blinking) and the drag giving its points
+        if let Some(t) = &self.job.text {
+            let screen = |w: DVec2| {
+                let q = view.to_pixel(w, size);
+                egui::pos2(rect.min.x + q.x as f32, rect.min.y + q.y as f32)
+            };
+            let ink = egui::Stroke::new(1.0, egui::Color32::from_rgb(230, 230, 230));
+            let mouse = self.mouse.map(|m| m.0);
+            let e = t.shown(if self.text_from.is_some() { self.text_from } else { mouse });
+            let shapes = s2d_core::geometry::entity_shapes(&doc.drawing, &e);
+            for st in &shapes.strokes {
+                ui.painter().add(egui::Shape::line(st.points.iter().map(|p| screen(*p)).collect(), ink));
+            }
+            for f in &shapes.fills {
+                for tri in &f.triangles {
+                    ui.painter().add(egui::Shape::convex_polygon(tri.iter().map(|p| screen(*p)).collect(), ink.color, egui::Stroke::NONE));
+                }
+            }
+            let time = ui.input(|i| i.time);
+            if let (EntityKind::MText(m), true) = (&e.kind, (time * 2.0) as i64 % 2 == 0) {
+                let font = s2d_core::geometry::style_font(&doc.drawing, &m.content.style);
+                if let Some([a, b]) = s2d_core::text_layout::mtext_caret(m, font, t.caret) {
+                    ui.painter().line_segment([screen(a), screen(b)], egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 255, 120)));
+                }
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            if let (Some(a), Some(b)) = (self.text_from, mouse) {
+                ui.painter().line_segment([screen(a), screen(b)], egui::Stroke::new(1.0, egui::Color32::from_rgb(180, 80, 220)));
+            }
+        }
+        // the hatch's boundaries marked
+        if let Some(h) = &self.job.hatch {
+            let screen = |w: DVec2| {
+                let q = view.to_pixel(w, size);
+                egui::pos2(rect.min.x + q.x as f32, rect.min.y + q.y as f32)
+            };
+            for l in &h.loops {
+                ui.painter().add(egui::Shape::line(l.iter().map(|p| screen(*p)).collect(), egui::Stroke::new(3.0, egui::Color32::from_rgb(0, 200, 255))));
             }
         }
         // grips: blue squares on the selection; the one being moved red, with the entity where it would be
@@ -816,7 +2138,8 @@ impl App {
             for (h, k, p) in self.selection_grips() {
                 let hot = self.grip.is_some_and(|g| g.0 == h && g.1 == k);
                 let color = if hot { egui::Color32::from_rgb(230, 40, 40) } else { egui::Color32::from_rgb(40, 110, 255) };
-                ui.painter().rect_filled(egui::Rect::from_center_size(screen(p), egui::vec2(8.0, 8.0)), 0.0, color);
+                let g = self.config.grip_pixels as f32;
+                ui.painter().rect_filled(egui::Rect::from_center_size(screen(p), egui::vec2(g, g)), 0.0, color);
             }
         }
         if let (Some((h, k, _)), Some((m, snapped))) = (self.grip, self.mouse) {
@@ -954,4 +2277,79 @@ fn describe(k: &EntityKind) -> Vec<(&'static str, String)> {
         EntityKind::Viewport(v) => vec![("Id", v.id.to_string()), ("Scale", f(v.scale))],
         _ => vec![],
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dialog_commands_open_their_dialogs() {
+        for c in crate::completion::DIALOG_COMMANDS {
+            let mut app = App { doc: Some(Doc::new(Drawing::blank(), None)), ..Default::default() };
+            assert!(app.open_dialog_named(c), "{c}");
+        }
+        let mut app = App { doc: Some(Doc::new(Drawing::blank(), None)), ..Default::default() };
+        assert!(!app.open_dialog_named("NOTHING"));
+    }
+
+    #[test]
+    fn every_tool_is_in_the_toolbar() {
+        for t in Tool::ALL {
+            let n = TOOL_GROUPS.iter().flat_map(|(_, tools)| tools.iter()).filter(|x| **x == t).count();
+            assert_eq!(n, 1, "{t:?}");
+        }
+    }
+}
+
+/// A bar of a round length (a power of ten, at most a tenth of the view's width) at the view's lower right
+/// corner, white on a black box, its length written in it (Gambas' `DrawScaleBar`).
+fn scale_bar(painter: &egui::Painter, rect: egui::Rect, zoom: f64, unit: &str) {
+    if zoom <= 0.0 || !zoom.is_finite() {
+        return;
+    }
+    let power = (rect.width() as f64 / 10.0 / zoom).log10().floor() as i32;
+    let value = 10f64.powi(power);
+    let len = (value * zoom) as f32;
+    let number = if power < 0 { format!("{:.*}", (-power) as usize, value) } else { format!("{value:.0}") };
+    let text = format!("{number}{unit}");
+    let white = egui::Color32::WHITE;
+    let font = egui::FontId::proportional(11.0);
+    let galley = painter.layout_no_wrap(text, font, white);
+    let text_w = galley.size().x;
+    let right = rect.max.x - 20.0;
+    let left = right - len;
+    let y = rect.max.y - 20.0;
+    // the text in a gap of the bar, or above it when the bar is too short
+    let gap = (len - text_w) / 2.0 - 4.0;
+    let text_x = (left + (len - text_w) / 2.0).min(right - text_w);
+    let box_x = left.min(text_x) - 6.0;
+    let mut box_y = y - 11.0;
+    if gap <= 2.0 {
+        box_y -= galley.size().y + 8.0;
+    }
+    painter.rect_filled(egui::Rect::from_min_max(egui::pos2(box_x, box_y), egui::pos2(right + 6.0, y + 11.0)), 0.0, egui::Color32::BLACK);
+    let line = |a: (f32, f32), b: (f32, f32)| painter.line_segment([egui::pos2(a.0, a.1), egui::pos2(b.0, b.1)], egui::Stroke::new(1.0, white));
+    line((left, y - 5.0), (left, y + 5.0));
+    line((right, y - 5.0), (right, y + 5.0));
+    let h = galley.size().y;
+    if gap > 2.0 {
+        line((left, y), (left + gap, y));
+        line((right - gap, y), (right, y));
+        painter.galley(egui::pos2(text_x, y - h / 2.0), galley, white);
+    } else {
+        line((left, y), (right, y));
+        painter.galley(egui::pos2(text_x, y - 8.0 - h), galley, white);
+    }
+}
+
+/// Shapes as plotted: a stroke whose colour has a plot pen takes its width (Gambas' `PlotWideBucket`).
+fn plotted(s: &Shapes) -> Shapes {
+    let mut out = s.clone();
+    for st in &mut out.strokes {
+        if st.pen > 0.0 {
+            st.width = st.pen;
+        }
+    }
+    out
 }

@@ -11,11 +11,24 @@
 //! * line widths as `Lineweights`: hundredths of a mm, -1 ByLayer, -2 ByBlock, -3 Default.
 
 pub mod color;
+pub mod corner;
+pub mod curves;
 pub mod drawing;
 pub mod entity;
+pub mod explode;
+pub mod blocks;
+pub mod boundary;
+pub mod dimension;
+pub mod patterns;
+pub mod pdf;
+pub mod plot_pens;
+pub mod print;
+pub mod props;
+pub mod sheets;
 pub mod geometry;
 pub mod grips;
 pub mod lff;
+pub mod library;
 pub mod lineweights;
 pub mod ocs;
 pub mod tables;

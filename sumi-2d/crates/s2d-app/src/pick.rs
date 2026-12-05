@@ -100,11 +100,12 @@ mod tests {
     fn shapes() -> Shapes {
         Shapes {
             strokes: vec![
-                Stroke { points: vec![DVec2::ZERO, DVec2::new(10.0, 0.0)], rgb: [255; 3], owner: Handle(1), width: 0.25 },
-                Stroke { points: vec![DVec2::new(2.0, 2.0), DVec2::new(3.0, 3.0)], rgb: [255; 3], owner: Handle(2), width: 0.25 },
+                Stroke { points: vec![DVec2::ZERO, DVec2::new(10.0, 0.0)], rgb: [255; 3], owner: Handle(1), width: 0.25, pen: 0.0 },
+                Stroke { points: vec![DVec2::new(2.0, 2.0), DVec2::new(3.0, 3.0)], rgb: [255; 3], owner: Handle(2), width: 0.25, pen: 0.0 },
             ],
             fills: vec![],
             dots: vec![],
+            pictures: vec![],
         }
     }
 

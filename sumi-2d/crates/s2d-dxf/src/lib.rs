@@ -5,6 +5,7 @@
 
 mod entities;
 pub mod gcd;
+pub mod gcd_write;
 mod hatch;
 mod header;
 mod objects;

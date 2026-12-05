@@ -24,6 +24,8 @@ pub struct Stroke {
     pub owner: Handle,
     /// Line width in mm (ByLayer / ByBlock / Default resolved)
     pub width: f64,
+    /// The plot pen of its colour in mm, used on paper instead of `width`; 0 none
+    pub pen: f64,
 }
 
 /// A filled area as triangles, its colour and entity.
@@ -41,6 +43,17 @@ pub struct Shapes {
     pub fills: Vec<Fill>,
     /// POINTs: a pixel each, whatever the zoom (Gambas draws them as GL points)
     pub dots: Vec<Dot>,
+    /// IMAGEs: their pictures, drawn under everything else (Gambas draws them first)
+    pub pictures: Vec<Picture>,
+}
+
+/// An IMAGE's picture where it is drawn: its file and its corners, from the lower left one (the file's first pixel
+/// of its last row) round counterclockwise in the image's own frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub path: String,
+    pub corners: [DVec2; 4],
+    pub owner: Handle,
 }
 
 /// A POINT entity where it is drawn.
@@ -128,6 +141,7 @@ fn entity(drw: &Drawing, e: &Entity, ctx: &Ctx, depth: usize, out: &mut Shapes) 
     };
     let width_code = if width_code < 0 { lineweights::DEFAULT } else { width_code };
     let width = width_code as f64 / 100.0;
+    let pen = crate::plot_pens::pen(&drw.plot_pens, index);
     let owner = ctx.owner;
     let transform = ctx.transform;
     let fill = |tris: Vec<[DVec2; 3]>, out: &mut Shapes| {
@@ -149,13 +163,13 @@ fn entity(drw: &Drawing, e: &Entity, ctx: &Ctx, depth: usize, out: &mut Shapes) 
     // texts and fills are never dashed
     let solid = |pts: Vec<DVec2>, out: &mut Shapes| {
         if pts.len() > 1 {
-            out.strokes.push(Stroke { points: pts.into_iter().map(|p| transform.transform_point2(p)).collect(), rgb, owner, width });
+            out.strokes.push(Stroke { points: pts.into_iter().map(|p| transform.transform_point2(p)).collect(), rgb, owner, width, pen });
         }
     };
     let mut push = |pts: Vec<DVec2>| {
         for piece in dashed(pts, &dashes) {
             if piece.len() > 1 {
-                out.strokes.push(Stroke { points: piece.into_iter().map(|p| transform.transform_point2(p)).collect(), rgb, owner, width });
+                out.strokes.push(Stroke { points: piece.into_iter().map(|p| transform.transform_point2(p)).collect(), rgb, owner, width, pen });
             }
         }
     };
@@ -220,17 +234,6 @@ fn entity(drw: &Drawing, e: &Entity, ctx: &Ctx, depth: usize, out: &mut Shapes) 
                 out.strokes.extend(f.strokes);
             }
         }
-        EntityKind::Leader(l) => push(l.points.iter().map(|p| p.truncate()).collect()),
-        EntityKind::MultiLeader(m) => {
-            for b in &m.branches {
-                for line in &b.lines {
-                    let mut pts: Vec<DVec2> = line.iter().map(|p| p.truncate()).collect();
-                    pts.push(b.connection.truncate());
-                    push(pts);
-                }
-                push(vec![b.connection.truncate(), b.connection.truncate() + b.dogleg_direction * b.dogleg_length]);
-            }
-        }
         EntityKind::MLine(m) => {
             for line in mline_lines(drw, m) {
                 push(line);
@@ -238,6 +241,10 @@ fn entity(drw: &Drawing, e: &Entity, ctx: &Ctx, depth: usize, out: &mut Shapes) 
         }
         EntityKind::Image(img) => {
             let (o, u, v) = (img.at.truncate(), img.u.truncate() * img.width_px as f64, img.v.truncate() * img.height_px as f64);
+            if !img.path.is_empty() {
+                let t = |p: DVec2| ctx.transform.transform_point2(p);
+                out.pictures.push(Picture { path: img.path.clone(), corners: [t(o), t(o + u), t(o + u + v), t(o + v)], owner: ctx.owner });
+            }
             push(vec![o, o + u, o + u + v, o + v, o]);
         }
         EntityKind::Viewport(v) => {
@@ -280,6 +287,13 @@ fn entity(drw: &Drawing, e: &Entity, ctx: &Ctx, depth: usize, out: &mut Shapes) 
                         entity(drw, be, &inner, depth + 1, out);
                     }
                 }
+            }
+        }
+        // its lines, arrow and text, built from its data, as a dimension's block
+        EntityKind::Leader(_) | EntityKind::MultiLeader(_) => {
+            let inner = Ctx { transform: ctx.transform, color: index, layer: layer_name, line_type, width: width_code, owner: ctx.owner, hidden: ctx.hidden };
+            for part in crate::dimension::leader_parts(drw, e) {
+                entity(drw, &part, &inner, depth + 1, out);
             }
         }
         EntityKind::MText(m) => {
@@ -328,7 +342,7 @@ fn entity(drw: &Drawing, e: &Entity, ctx: &Ctx, depth: usize, out: &mut Shapes) 
 }
 
 /// The font of a text style: its file's name (an LFF font when there is one of that name), else romans.
-fn style_font<'a>(drw: &'a Drawing, style: &str) -> &'a str {
+pub fn style_font<'a>(drw: &'a Drawing, style: &str) -> &'a str {
     drw.text_styles
         .get(style)
         .or_else(|| drw.text_styles.get(&style.to_lowercase()))
@@ -366,7 +380,8 @@ pub fn bulged(vertices: &[LwVertex], closed: bool) -> Vec<DVec2> {
     }
     for i in 0..segments {
         let (a, b) = (vertices[i], vertices[(i + 1) % n]);
-        if a.bulge != 0.0 {
+        // a bulge of 0.001 or less is drawn straight (as Gambas' `cadLWPolyline.MakePolyLine`)
+        if a.bulge.abs() > crate::curves::MIN_BULGE {
             let (p, q) = (a.at, b.at);
             // the arc's angle, signed (counterclockwise positive), and the center on the chord's left normal
             let sweep = 4.0 * a.bulge.atan();
@@ -429,7 +444,8 @@ pub fn spline_points(sp: &Spline) -> Vec<DVec2> {
     pts
 }
 
-fn hatch_edge(edge: &HatchEdge) -> Vec<DVec2> {
+/// A hatch boundary edge as points.
+pub fn hatch_edge(edge: &HatchEdge) -> Vec<DVec2> {
     match edge {
         HatchEdge::Line { start, end } => vec![*start, *end],
         HatchEdge::Polyline { vertices, closed } => bulged(vertices, *closed),
@@ -621,6 +637,32 @@ pub fn pattern_lines(loops: &[Vec<DVec2>], families: &[crate::entity::PatternLin
 
 /// Triangles of an area bounded by loops, by the even-odd rule: a loop inside an odd number of others is a hole
 /// of the smallest one around it.
+/// Whether a closed polygon crosses itself: two sides that aren't neighbours meet (`IsPoligonSelfIntersecting`).
+pub fn self_crossing(pts: &[DVec2]) -> bool {
+    let n = pts.len();
+    if n < 4 {
+        return false;
+    }
+    let cross = |a: DVec2, b: DVec2| a.x * b.y - a.y * b.x;
+    let meet = |p1: DVec2, p2: DVec2, q1: DVec2, q2: DVec2| {
+        let (d1, d2) = (cross(p2 - p1, q1 - p1), cross(p2 - p1, q2 - p1));
+        let (d3, d4) = (cross(q2 - q1, p1 - q1), cross(q2 - q1, p2 - q1));
+        d1 * d2 < 0.0 && d3 * d4 < 0.0
+    };
+    for i in 0..n {
+        for j in i + 2..n {
+            // the last side and the first are neighbours
+            if i == 0 && j == n - 1 {
+                continue;
+            }
+            if meet(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n]) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn triangulate(loops: &[Vec<DVec2>]) -> Vec<[DVec2; 3]> {
     let loops: Vec<&Vec<DVec2>> = loops.iter().filter(|l| l.len() >= 3).collect();
     let area = |l: &Vec<DVec2>| (0..l.len()).map(|i| l[i].perp_dot(l[(i + 1) % l.len()])).sum::<f64>().abs() / 2.0;
@@ -771,5 +813,18 @@ mod tests {
         assert!(pts.last().unwrap().distance(DVec2::new(2.0, 0.0)) < 1e-12);
         // the middle of a quadratic Bézier: (1, 0.5)
         assert!(pts[pts.len() / 2].distance(DVec2::new(1.0, 0.5)) < 1e-12);
+    }
+}
+
+#[cfg(test)]
+mod crossing_tests {
+    use super::*;
+
+    #[test]
+    fn a_bow_tie_crosses_a_square_doesnt() {
+        let sq = [DVec2::ZERO, DVec2::X, DVec2::ONE, DVec2::Y];
+        let bow = [DVec2::ZERO, DVec2::X, DVec2::Y, DVec2::ONE];
+        assert!(!self_crossing(&sq));
+        assert!(self_crossing(&bow));
     }
 }
