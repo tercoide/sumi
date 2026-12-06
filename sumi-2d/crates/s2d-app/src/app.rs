@@ -68,6 +68,10 @@ pub struct App {
     pub(crate) window: Option<(DVec2, DVec2)>,
     /// The last message for the status bar
     pub(crate) message: String,
+    /// The window's title, as last set
+    pub(crate) title: String,
+    /// The recent files, as last read (the Open button's arrow)
+    pub(crate) recent: Vec<String>,
     /// Where the cursor is, in drawing units
     /// The selection window being dragged: where it started, in pixels of the view
     pub(crate) drag_from: Option<egui::Pos2>,
@@ -266,6 +270,12 @@ impl App {
                 };
                 self.doc = Some(doc);
                 self.uploaded = None;
+                let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                // not the copies kept for recovery
+                let copy = std::fs::canonicalize(&self.autosave.dir).is_ok_and(|d| full.starts_with(d));
+                if let Err(e) = if copy { Ok(()) } else { crate::settings::add_recent(&full.to_string_lossy()) } {
+                    sumi_report::log::warning(&format!("Could not keep the recent files: {e}"), "App::open");
+                }
             }
             Err(e) => {
                 sumi_report::log::warning(&format!("Could not open {}: {e}", path.display()), "App::open");
@@ -291,7 +301,49 @@ impl App {
         }
     }
 
-    pub(crate) fn new_drawing(&mut self) {
+    /// This window is busy with a drawing: a new one or another file opens in another sumi-2d (each drawing its
+    /// own window, as GambasCAD's tabs). An untouched new drawing doesn't count.
+    fn busy(&self) -> bool {
+        self.converting.is_some() || self.doc.as_ref().is_some_and(|d| d.path.is_some() || d.can_undo() || d.can_redo())
+    }
+
+    /// Starts another sumi-2d with these arguments
+    fn another_window(&mut self, args: &[std::ffi::OsString]) {
+        let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(args).spawn());
+        match started {
+            Ok(_) => sumi_report::log::info(&format!("Another window for {args:?}"), "App::another_window"),
+            Err(e) => {
+                sumi_report::log::warning(&format!("Could not start another window: {e}"), "App::another_window");
+                self.message = tf("Could not open another window: {0}", &[&e]);
+            }
+        }
+    }
+
+    /// New: here when this window is free, else in another window
+    pub(crate) fn file_new(&mut self) {
+        if self.busy() {
+            self.another_window(&["--new".into()]);
+        } else {
+            self.new_drawing();
+        }
+    }
+
+    /// Opens a file: here when this window is free, else in another window (the drawing already shown here:
+    /// nothing to do)
+    pub(crate) fn file_open(&mut self, path: &Path) {
+        if !self.busy() {
+            self.open(path);
+            return;
+        }
+        let same = |p: &Path| std::fs::canonicalize(p).ok();
+        if self.doc.as_ref().and_then(|d| d.path.as_deref()).is_some_and(|p| same(p).is_some() && same(p) == same(path)) {
+            self.message = tr("That drawing is the one shown");
+            return;
+        }
+        self.another_window(&[path.as_os_str().to_os_string()]);
+    }
+
+    pub fn new_drawing(&mut self) {
         self.doc = Some(Doc::new(Drawing::blank(), None));
         self.uploaded = None;
         self.message.clear();
@@ -304,7 +356,7 @@ impl App {
             kinds.extend(["dwg", "DWG"]);
         }
         if let Some(f) = rfd::FileDialog::new().add_filter(tr("Drawings"), &kinds).pick_file() {
-            self.open(&f);
+            self.file_open(&f);
         }
     }
 
@@ -487,6 +539,18 @@ impl eframe::App for App {
 impl App {
     fn frame(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // the window says which drawing it has (each drawing has its own window)
+        let title = match self.doc.as_ref() {
+            Some(d) => {
+                let name = d.path.as_ref().and_then(|p| p.file_name()).map_or(tr("<new>"), |n| n.to_string_lossy().into_owned());
+                format!("{name}{} - sumi-2d", if d.saved { "" } else { " *" })
+            }
+            None => "sumi-2d".to_string(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
         // slow frames in the log (debug): with big drawings, what the screen costs
         {
             static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);

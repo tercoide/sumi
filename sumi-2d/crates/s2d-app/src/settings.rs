@@ -124,6 +124,46 @@ impl Config {
     }
 }
 
+/// The most files the recent list keeps (Gambas' `FilesLastOpen1` to `FilesLastOpen10`)
+pub const RECENT_FILES: usize = 10;
+
+/// The files opened lately, the last first (`FilesLastOpen1`... of `config.json`). Read from the file each time:
+/// other sumi-2d windows add to it too.
+pub fn recent_files() -> Vec<String> {
+    let text = config_dir().and_then(|d| std::fs::read_to_string(d.join("config.json")).ok()).unwrap_or_default();
+    recent_from_json(&serde_json::from_str(&text).unwrap_or(Value::Null))
+}
+
+fn recent_from_json(v: &Value) -> Vec<String> {
+    (1..=RECENT_FILES).filter_map(|i| v.get(format!("FilesLastOpen{i}")).and_then(Value::as_str)).filter(|s| !s.is_empty()).map(String::from).collect()
+}
+
+/// The list with `path` first: moved there if it was in it, else added, the oldest dropped (`AddFilesOpen`)
+pub fn with_recent(mut list: Vec<String>, path: &str) -> Vec<String> {
+    list.retain(|p| p != path);
+    list.insert(0, path.to_string());
+    list.truncate(RECENT_FILES);
+    list
+}
+
+/// Puts `path` first in the recent files, keeping the rest of `config.json`
+pub fn add_recent(path: &str) -> Result<(), String> {
+    set_recent(&with_recent(recent_files(), path))
+}
+
+/// Writes the recent files list
+pub fn set_recent(list: &[String]) -> Result<(), String> {
+    let dir = config_dir().ok_or("No configuration folder")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("config.json");
+    let mut map = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Map<String, Value>>(&t).ok()).unwrap_or_default();
+    for i in 1..=RECENT_FILES {
+        map.insert(format!("FilesLastOpen{i}"), Value::String(list.get(i - 1).cloned().unwrap_or_default()));
+    }
+    let text = serde_json::to_string_pretty(&Value::Object(map)).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())
+}
+
 /// What a row edits.
 #[derive(Clone, Copy)]
 enum Kind {
@@ -483,6 +523,16 @@ fn set_value(d: &mut Settings, c: &mut Config, key: &str, v: Val) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_files_last_first() {
+        let l = recent_from_json(&json!({"FilesLastOpen1": "a.dxf", "FilesLastOpen2": "", "FilesLastOpen3": "b.dxf"}));
+        assert_eq!(l, ["a.dxf", "b.dxf"]);
+        assert_eq!(with_recent(l.clone(), "b.dxf"), ["b.dxf", "a.dxf"]);
+        let many: Vec<String> = (0..RECENT_FILES).map(|i| format!("{i}.dxf")).collect();
+        let l = with_recent(many, "new.dxf");
+        assert_eq!((l.len(), l[0].as_str(), l[RECENT_FILES - 1].as_str()), (RECENT_FILES, "new.dxf", "8.dxf"));
+    }
 
     #[test]
     fn background_and_scale_bar_in_config_json() {

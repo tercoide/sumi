@@ -47,6 +47,8 @@ fn main() -> eframe::Result {
         let v: Vec<String> = args.drain(i..(i + 2).min(args.len())).collect();
         v.get(1).cloned()
     });
+    // another window's New
+    let new = args.iter().position(|a| a == "--new").map(|i| args.remove(i)).is_some();
     let file = args.first().map(std::path::PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]).with_title("sumi-2d"),
@@ -62,6 +64,8 @@ fn main() -> eframe::Result {
             let mut app = app::App::new();
             if let Some(f) = file {
                 app.open(&f);
+            } else if new {
+                app.new_drawing();
             }
             if let Some((lo, hi)) = window {
                 app.show_window(lo, hi);

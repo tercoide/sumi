@@ -693,3 +693,21 @@ msgstr "El asistente: todavía no está en sumi-2d"
 
 msgid "not in sumi-2d yet"
 msgstr "todavía no está en sumi-2d"
+
+msgid "Recent files"
+msgstr "Archivos recientes"
+
+msgid "No recent files"
+msgstr "No hay archivos recientes"
+
+msgid "The file is no longer there"
+msgstr "El archivo ya no está"
+
+msgid "That drawing is the one shown"
+msgstr "Ese dibujo es el que se muestra"
+
+msgid "Could not open another window: {0}"
+msgstr "No se pudo abrir otra ventana: {0}"
+
+msgid "<new>"
+msgstr "<nuevo>"

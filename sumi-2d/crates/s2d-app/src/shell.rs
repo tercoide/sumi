@@ -184,15 +184,45 @@ impl App {
         });
     }
 
+    /// The arrow by Open: the files opened lately (Gambas' `MenuButton1` with `mnuFiles`)
+    fn recent_menu(&mut self, ui: &mut egui::Ui) {
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(12.0, ICON + 8.0), egui::Sense::click());
+        let r = r.on_hover_text(tr("Recent files"));
+        let ink = if r.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
+        let c = rect.center();
+        ui.painter().add(egui::Shape::convex_polygon(vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)], ink, egui::Stroke::NONE));
+        if r.clicked() {
+            self.recent = crate::settings::recent_files();
+        }
+        let mut chosen = None;
+        egui::Popup::menu(&r).show(|ui| {
+            if self.recent.is_empty() {
+                ui.label(tr("No recent files"));
+            }
+            for f in &self.recent {
+                let p = std::path::Path::new(f);
+                let name = p.file_name().map_or(f.clone(), |n| n.to_string_lossy().into_owned());
+                let there = p.exists();
+                if ui.add_enabled(there, egui::Button::new(name)).on_hover_text(f).on_disabled_hover_text(tr("The file is no longer there")).clicked() {
+                    chosen = Some(p.to_path_buf());
+                }
+            }
+        });
+        if let Some(p) = chosen {
+            self.file_open(&p);
+        }
+    }
+
     fn top_bar_left(&mut self, ui: &mut egui::Ui, zoom_extents: &mut bool) {
         {
             let has = self.doc.is_some();
             if icons::button(ui, "document-new", &tr("New"), true, false, ICON).clicked() {
-                self.new_drawing();
+                self.file_new();
             }
-            if icons::button(ui, "document-open", &tr("Open"), true, false, ICON).clicked() {
+            if icons::button(ui, "document-open", &tr("Open (the arrow: recent files)"), true, false, ICON).clicked() {
                 self.open_dialog();
             }
+            self.recent_menu(ui);
             if icons::button(ui, "document-save", &tr("Save"), has, false, ICON).clicked() {
                 self.save(false);
             }

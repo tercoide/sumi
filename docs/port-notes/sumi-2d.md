@@ -760,3 +760,14 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
   if it is white), a pixel wider; looked for only when the mouse moves, in the chunks near it, and only
   entities that can be selected. Unit test (the remark colour); checked in the app (the switching in the log,
   the remark on a circle).
+- **2026-12-06, recent files; one window per drawing** (`Config.FilesLastOpen1`...`10`, `AddFilesOpen`,
+  `MenuButton1` with `mnuFiles`; GambasCAD's `tabDrawings`). The arrow by Open lists the last 10 files opened
+  (the last first; one no longer there greyed), kept in `config.json` under Gambas' keys and read again each
+  time, so every sumi-2d window adds to the same list. Recovered autosave copies are left out. Gambas swaps a
+  file opened again with the first; here it moves to the front, as the list's order says.
+  GambasCAD opens each drawing in a tab; sumi-2d gives each drawing its own window instead: with a drawing
+  shown, New (`--new`), Open and the recent files start another sumi-2d (one untouched new drawing is replaced
+  instead; the drawing already shown is not opened twice). Each window stays as quick as one alone, and big
+  drawings don't share memory or a crash. The window title is the file's name, with * when unsaved.
+  Unit test (the list's order and length); checked in the app (the arrow's list, another window opening a
+  recent file).
