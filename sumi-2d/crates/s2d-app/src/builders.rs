@@ -145,7 +145,7 @@ fn mline_style(doc: &Doc) -> String {
 }
 
 /// A multiline through these points, with its miters
-fn mline(doc: &Doc, points: &[DVec2], b: &Build, closed: bool) -> Option<MLine> {
+pub(crate) fn mline(doc: &Doc, points: &[DVec2], b: &Build, closed: bool) -> Option<MLine> {
     if points.len() < 2 {
         return None;
     }
@@ -159,7 +159,7 @@ fn mline(doc: &Doc, points: &[DVec2], b: &Build, closed: bool) -> Option<MLine> 
 }
 
 /// The current dimension style's name
-fn dim_style(doc: &Doc) -> String {
+pub(crate) fn dim_style(doc: &Doc) -> String {
     let st = &doc.drawing.settings.current_dim_style;
     if !st.is_empty() && doc.drawing.dim_styles.contains_key(st) {
         st.clone()
@@ -210,7 +210,7 @@ fn leader(doc: &Doc, points: &[DVec2], curved: bool) -> Option<Leader> {
 }
 
 /// A multileader with its arrow at the first point and its text (maybe empty) past a dogleg from the last one
-fn multileader(doc: &Doc, points: &[DVec2], curved: bool, text: &str) -> Option<MultiLeader> {
+pub(crate) fn multileader(doc: &Doc, points: &[DVec2], curved: bool, text: &str) -> Option<MultiLeader> {
     let (last, line) = points.split_last()?;
     if line.is_empty() {
         return None;
@@ -374,34 +374,11 @@ impl Job {
                     if let Some(m) = multileader(doc, &self.points, self.build().curved, &raw) {
                         add(doc, "Multileader", EntityKind::MultiLeader(m));
                     }
-                } else if let Some(mut l) = leader(doc, &self.points, self.build().curved) {
-                    let mut added = vec![];
-                    if !raw.is_empty() {
-                        let (hook, height, gap, style) = dim_sizes(doc);
-                        let (prev, last) = (self.points[self.points.len() - 2], self.points[self.points.len() - 1]);
-                        let s = side(&self.points);
-                        // the hook: a horizontal segment, unless the last one is already
-                        let mut end = last;
-                        if (last.y - prev.y).abs() > 1e-9 {
-                            end = last + DVec2::new(s * hook, 0.0);
-                            l.points.push(at(end));
-                            l.hook = 1;
-                        }
-                        let t = leader_text(doc, end + DVec2::new(s * gap, 0.0), &raw, height, &style, s > 0.0);
-                        let th = doc.drawing.new_handle();
-                        let mut te = doc.new_entity(th, EntityKind::MText(t));
-                        let shapes = s2d_core::geometry::entity_shapes(&doc.drawing, &te);
-                        let width = s2d_core::geometry::bounds(&shapes.strokes).map_or(0.0, |(a, b)| b.x - a.x);
-                        te.handle = th;
-                        l.annotation = th;
-                        l.creation = 0;
-                        l.text_height = height;
-                        l.text_width = width.max(0.0);
-                        added.push(te);
+                } else {
+                    let added = leader_entities(doc, &self.points, self.build().curved, &raw);
+                    if !added.is_empty() {
+                        doc.edit("Leader", vec![], vec![], added);
                     }
-                    let h = doc.drawing.new_handle();
-                    added.push(doc.new_entity(h, EntityKind::Leader(l)));
-                    doc.edit("Leader", vec![], vec![], added);
                 }
                 self.step = "done";
             }
@@ -713,6 +690,38 @@ impl Job {
     pub(crate) fn build_typed_only(&self) -> bool {
         self.build.is_some() && matches!(self.step, "text" | "tag" | "prompt" | "value")
     }
+}
+
+/// A leader through the points and, with a text, the hook and its MTEXT (the text first): the entities to add.
+/// None if it needs more points.
+pub(crate) fn leader_entities(doc: &mut Doc, points: &[DVec2], curved: bool, raw: &str) -> Vec<Entity> {
+    let Some(mut l) = leader(doc, points, curved) else { return vec![] };
+    let mut added = vec![];
+    if !raw.is_empty() {
+        let (hook, height, gap, style) = dim_sizes(doc);
+        let (prev, last) = (points[points.len() - 2], points[points.len() - 1]);
+        let s = side(points);
+        // the hook: a horizontal segment, unless the last one is already
+        let mut end = last;
+        if (last.y - prev.y).abs() > 1e-9 {
+            end = last + DVec2::new(s * hook, 0.0);
+            l.points.push(at(end));
+            l.hook = 1;
+        }
+        let t = leader_text(doc, end + DVec2::new(s * gap, 0.0), raw, height, &style, s > 0.0);
+        let th = doc.drawing.new_handle();
+        let te = doc.new_entity(th, EntityKind::MText(t));
+        let shapes = s2d_core::geometry::entity_shapes(&doc.drawing, &te);
+        let width = s2d_core::geometry::bounds(&shapes.strokes).map_or(0.0, |(a, b)| b.x - a.x);
+        l.annotation = th;
+        l.creation = 0;
+        l.text_height = height;
+        l.text_width = width.max(0.0);
+        added.push(te);
+    }
+    let h = doc.drawing.new_handle();
+    added.push(doc.new_entity(h, EntityKind::Leader(l)));
+    added
 }
 
 fn add(doc: &mut Doc, name: &str, kind: EntityKind) {

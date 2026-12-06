@@ -265,6 +265,26 @@ impl Doc {
         !self.redo.is_empty()
     }
 
+    /// How many steps undo has (a mark for `merge_undo`)
+    pub fn undo_len(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// The commands run since `mark` become one undo step named `name` (the assistant's request, as Gambas'
+    /// `uUndo.BeginGroup`): their changes in order, so that undo takes them back in reverse.
+    pub fn merge_undo(&mut self, mark: usize, name: &str) {
+        if mark >= self.undo.len() {
+            return;
+        }
+        let cmds: Vec<Command> = self.undo.drain(mark..).collect();
+        let mut all = Command { name: name.to_string(), changes: vec![], blocks: vec![] };
+        for c in cmds {
+            all.changes.extend(c.changes);
+            all.blocks.extend(c.blocks);
+        }
+        self.undo.push(all);
+    }
+
     /// The entities a command changes, by sheet; None if it changes more than sheets' entities (blocks: what
     /// INSERTs show, dimensions' own blocks), which needs everything drawn again.
     fn touched(&self, cmd: &Command) -> Option<Vec<(String, Vec<Handle>)>> {

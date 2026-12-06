@@ -158,6 +158,8 @@ pub struct App {
     pub(crate) text_format: crate::textedit::TextBar,
     /// The sheet to show once the drawing being converted is read (`--sheet`)
     pub(crate) pending_sheet: Option<String>,
+    /// Caddy, the assistant, and its window
+    pub(crate) ai: crate::ai::Assistant,
 }
 
 /// A DWG being converted: the DWG, when it started, and the DXF written (or why not) when done
@@ -589,6 +591,8 @@ impl App {
         self.sheet_dialog(&ctx);
         self.report_window(&ctx, None);
         self.info_windows(&ctx);
+        self.ai_poll(&ctx);
+        self.ai_window(&ctx);
         if let Some(cut) = self.copy_base_start.take() {
             self.start_copy_base(cut);
         }

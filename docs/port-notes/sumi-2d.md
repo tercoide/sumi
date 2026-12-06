@@ -795,3 +795,26 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
 - **2026-12-06, no drawing tab.** With one drawing per window the tab above the view (GambasCAD's
   `tabDrawings`) said nothing the title can't: it is gone, and the window title has the drawing's whole path
   (the home folder as ~), * when unsaved. Unit test (the path shown).
+- **2026-12-06, Caddy, the assistant** (`fAI`, `AIClient`, `AssistantBridge`, `AssistantTools`, the commands of
+  `Cmd` they call). A window floating over the drawing, as sumi-designer's, opened and closed by the Caddy tab.
+  The user writes (Enter sends, Shift+Enter a new line), may attach images, PDFs and text files (or drop them)
+  and send a picture of the window; the model answers GambasCAD's script `{message, steps, continue}` with
+  GambasCAD's `ai-api.md` as it is (`res/`, its name changed on the way) plus what this version lacks and the
+  tools' schemas. Up to six rounds a request, with the results, the drawing context again and the pictures
+  view_drawing made; the last twenty turns go with each request. All the rounds of a request are one undo step
+  (`Doc::merge_undo`, "Assistant: …"). Deleting, or changing more than 50 entities, waits for Allow / Don't
+  allow in the window. Online with `AIApiKey` (else `ANTHROPIC_API_KEY`; it can be typed in the window),
+  `AIModel` (claude-opus-5-5), `AIEffort` (medium) and the server's fallbacks for the models that take them;
+  offline (`AIOffline` or no key) through `<settings>/ai` as Gambas (`request.json`, `prompt.txt`,
+  `attachments/`, `reply.json` → `reply.done.json`, `say.txt`), a reply still being written waiting for the next
+  look. Tools: drawing_info, list_layers, list_entities, get_entity, add_entities (LINE, CIRCLE, ARC, POINT,
+  LWPOLYLINE, MTEXT, 3DFACE and the five dimensions, with `frame`), delete, move, copy, rotate, scale, mirror,
+  set_properties, add_leader, add_multileader, add_multiline, drawing_settings, dimension_style, set_layer,
+  view_drawing (the sheet drawn on the CPU, 1400 px, on black) and check_dimensions. Not yet: add_table,
+  add_image, import_svg, plot_pens (the model is told). Ids are the DXF handles. Differences: entities read
+  back in add_entities' own terms (LWPOLYLINE `closed` and `bulges`, not `iparam`/`fparam`); INSERT rotation
+  and scale only (no attribute values); what the assistant makes out of sight brings the view to the whole
+  drawing. Several dimensions in one add_entities got the same block name before their blocks were in the
+  drawing: each goes in as it is made. No local model (Ollama) yet.
+  Unit tests for each tool, the context, the questions, the script reading, the system prompt and attachments;
+  checked in the app offline (two rounds with a view and a dimension check, one undo, Allow before deleting).

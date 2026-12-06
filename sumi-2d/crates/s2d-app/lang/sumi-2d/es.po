@@ -909,3 +909,45 @@ msgstr "Haga click en la esquina opuesta de la ventana: entra en el viewport, qu
 
 msgid "Click the next corner. Enter or right click selects; C chooses between what is wholly inside and what it touches too; U undoes the last point."
 msgstr "Haga click en la próxima esquina. Enter o click derecho selecciona; C elige entre lo que está entero adentro y también lo que toca; U deshace el último punto."
+
+msgid "A picture of the window as you see it goes with your message, so the assistant sees what you mean"
+msgstr "Una imagen de la ventana tal como usted la ve va con su mensaje, así el asistente ve lo que usted quiere decir"
+
+msgid "API key"
+msgstr "Clave de la API"
+
+msgid "Claude API key. It is saved in ~/.config/sumi-2d/config.json"
+msgstr "Clave de la API de Claude. Se guarda en ~/.config/sumi-2d/config.json"
+
+msgid "Model {0}"
+msgstr "Modelo {0}"
+
+msgid "New chat"
+msgstr "Charla nueva"
+
+msgid "Offline: the request is written to {0}, the answer read from reply.json"
+msgstr "Sin conexión: el pedido se escribe en {0} y la respuesta se lee de reply.json"
+
+msgid "Remove"
+msgstr "Quitar"
+
+msgid "Send the view"
+msgstr "Enviar la vista"
+
+msgid "the view"
+msgstr "la vista"
+
+msgid "Unexpected answer from the server"
+msgstr "Respuesta inesperada del servidor"
+
+msgid "Waiting for the assistant… {0} s"
+msgstr "Esperando al asistente… {0} s"
+
+msgid "{0} is not a text file"
+msgstr "{0} no es un archivo de texto"
+
+msgid "{0} is too big: up to {1} MB"
+msgstr "{0} es demasiado grande: hasta {1} MB"
+
+msgid "{0}: only images, PDFs and text files can be attached"
+msgstr "{0}: solo se pueden adjuntar imágenes, PDF y archivos de texto"

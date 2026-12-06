@@ -8,6 +8,8 @@
 // A release build on Windows opens no console window behind the program
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod ai;
+mod ai_tools;
 mod app;
 mod autosave;
 mod blockui;

@@ -154,6 +154,16 @@ pub fn tf(s: &str, args: &[&dyn std::fmt::Display]) -> String {
     out
 }
 
+/// As `tr` for Gambas' own texts with `&1`, `&2`... (`Subst`)
+pub fn subst(s: &str, args: &[&dyn std::fmt::Display]) -> String {
+    let mut out = tr(s);
+    // from the last, so that &1 doesn't take the start of &10
+    for (i, a) in args.iter().enumerate().rev() {
+        out = out.replace(&format!("&{}", i + 1), &a.to_string());
+    }
+    out
+}
+
 pub fn lookup(t: &HashMap<String, String>, s: &str) -> Option<String> {
     if let Some(v) = t.get(s) {
         return Some(v.clone());

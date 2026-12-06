@@ -390,7 +390,10 @@ impl App {
             for (side, name) in [(Side::Props, "Props"), (Side::Layers, "Layer"), (Side::Blocks, "Blocks"), (Side::Library, "Library")] {
                 tab(ui, &mut self.side, side, &tr(name));
             }
-            ui.add_enabled(false, egui::Button::new(tr("Caddy")).frame(false)).on_disabled_hover_text(tr("The assistant: not in sumi-2d yet"));
+            // the assistant floats over the drawing: the tab opens or closes its window
+            if ui.selectable_label(self.ai.open, crate::ai::AI_NAME).on_hover_text(tr("AI assistant")).clicked() {
+                self.ai.open = !self.ai.open;
+            }
         });
         ui.separator();
         let help_h = (ui.available_height() * 0.3).clamp(120.0, 260.0);

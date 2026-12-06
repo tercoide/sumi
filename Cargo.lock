@@ -3267,6 +3267,7 @@ dependencies = [
 name = "s2d-app"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "eframe",
  "egui",
  "egui-wgpu",
@@ -3281,6 +3282,7 @@ dependencies = [
  "s2d-render",
  "serde_json",
  "sumi-report",
+ "ureq",
 ]
 
 [[package]]
