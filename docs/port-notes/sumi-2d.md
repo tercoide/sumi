@@ -792,3 +792,6 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
   reads the pixels back, `Renderer::pixels`); Xvfb's software renderer loses them, only there.
   Unit tests for each tool, a save and read back of all of them, the polygon pick; checked in the app (spline,
   leader, multiline, solid, 3D text, attribute definition, multileader, select with polyline).
+- **2026-12-06, no drawing tab.** With one drawing per window the tab above the view (GambasCAD's
+  `tabDrawings`) said nothing the title can't: it is gone, and the window title has the drawing's whole path
+  (the home folder as ~), * when unsaved. Unit test (the path shown).

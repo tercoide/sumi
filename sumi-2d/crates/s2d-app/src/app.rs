@@ -542,7 +542,7 @@ impl App {
         // the window says which drawing it has (each drawing has its own window)
         let title = match self.doc.as_ref() {
             Some(d) => {
-                let name = d.path.as_ref().and_then(|p| p.file_name()).map_or(tr("<new>"), |n| n.to_string_lossy().into_owned());
+                let name = d.path.as_deref().map_or(tr("<new>"), shown_path);
                 format!("{name}{} - sumi-2d", if d.saved { "" } else { " *" })
             }
             None => "sumi-2d".to_string(),
@@ -613,7 +613,6 @@ impl App {
         egui::Panel::right("right").resizable(true).default_size(280.0).min_size(240.0).max_size(560.0).show(ui, |ui| self.right_panel(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         egui::Panel::bottom("sheets").show(ui, |ui| self.sheet_tabs(ui));
-        egui::Panel::top("drawing_tab").show(ui, |ui| self.drawing_tab(ui));
         let view = egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             self.view(ui, frame, zoom_extents);
             ui.max_rect()
@@ -2201,6 +2200,15 @@ impl App {
     }
 }
 
+/// A drawing's path for the window title: whole, the home folder as ~
+fn shown_path(p: &Path) -> String {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    match home.as_deref().and_then(|h| p.strip_prefix(h).ok()) {
+        Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
+        None => p.display().to_string(),
+    }
+}
+
 /// The viewport that is the paper sheet itself: id 1, or when no viewport has ids the largest (it covers the sheet).
 fn sheet_viewport(b: &s2d_core::drawing::Block) -> Option<s2d_core::Handle> {
     let vps: Vec<(s2d_core::Handle, &s2d_core::entity::Viewport)> =
@@ -2393,4 +2401,16 @@ fn remark(rgb: [u8; 3], background: [u8; 3]) -> egui::Color32 {
 /// A sheet's chunks as the renderer's parts
 fn parts(c: &s2d_core::chunks::Chunked) -> Vec<PartIn<'_>> {
     c.chunks.iter().map(|k| PartIn { key: k.version, lo: k.lo, hi: k.hi, shapes: &k.shapes }).collect()
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    #[test]
+    fn the_title_shows_the_path_from_home() {
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+        assert_eq!(shown_path(&home.join("planos").join("casa.dxf")), format!("~{0}planos{0}casa.dxf", std::path::MAIN_SEPARATOR));
+        assert_eq!(shown_path(Path::new("/srv/casa.dxf")), "/srv/casa.dxf");
+    }
 }

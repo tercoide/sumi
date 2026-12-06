@@ -419,17 +419,6 @@ impl App {
         });
     }
 
-    /// The drawing's tab over the drawing (`tabDrawings`): its file's name, `<new>` for a new one
-    pub(crate) fn drawing_tab(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let Some(doc) = &self.doc else { return };
-            let name = doc.path.as_ref().and_then(|p| p.file_stem()).map_or("<new>".to_string(), |n| n.to_string_lossy().into_owned());
-            let mark = if doc.saved { "" } else { " *" };
-            let mut side = 0;
-            tab(ui, &mut side, 0, &format!("{name}{mark}"));
-        });
-    }
-
     /// The status bar (`StatusBar`): the cursor's coordinates (typed, the arrow centres the view there), the
     /// units, the snaps, the toggles and the debugging window
     pub(crate) fn status_bar(&mut self, ui: &mut egui::Ui) {
