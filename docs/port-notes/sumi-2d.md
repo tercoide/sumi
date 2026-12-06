@@ -796,7 +796,7 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
   `tabDrawings`) said nothing the title can't: it is gone, and the window title has the drawing's whole path
   (the home folder as ~), * when unsaved. Unit test (the path shown).
 - **2026-12-06, Caddy, the assistant** (`fAI`, `AIClient`, `AssistantBridge`, `AssistantTools`, the commands of
-  `Cmd` they call). A window floating over the drawing, as sumi-designer's, opened and closed by the Caddy tab.
+  `Cmd` they call). A window floating over the drawing, as sumi-designer's, opened and closed by the Caddy button on the top bar.
   The user writes (Enter sends, Shift+Enter a new line), may attach images, PDFs and text files (or drop them)
   and send a picture of the window; the model answers GambasCAD's script `{message, steps, continue}` with
   GambasCAD's `ai-api.md` as it is (`res/`, its name changed on the way) plus what this version lacks and the
@@ -818,3 +818,6 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
   drawing: each goes in as it is made. No local model (Ollama) yet.
   Unit tests for each tool, the context, the questions, the script reading, the system prompt and attachments;
   checked in the app offline (two rounds with a view and a dimension check, one undo, Allow before deleting).
+- **2026-12-06, the title fixed; Caddy on the top bar.** A title set each frame since the first window (the file
+  name alone) overwrote the one with the path: it is gone. Caddy's tab on the right panel became a button by
+  Preferences. Checked under X: the window's name has the path.

@@ -410,16 +410,6 @@ impl App {
             }
         }
     }
-
-    fn title(&self) -> String {
-        match &self.doc {
-            Some(d) => {
-                let name = d.path.as_ref().and_then(|p| p.file_name()).map_or("New drawing".into(), |n| n.to_string_lossy().into_owned());
-                format!("{}{name} - sumi-2d", if d.saved { "" } else { "*" })
-            }
-            None => "sumi-2d".into(),
-        }
-    }
 }
 
 impl App {
@@ -574,7 +564,6 @@ impl App {
         }
         ctx.request_repaint_after(std::time::Duration::from_secs(60));
         self.shortcuts(&ctx);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.title()));
         let mut zoom_extents = false;
         egui::Panel::top("tools").show(ui, |ui| self.top_bar(ui, &mut zoom_extents));
         self.hatch_dialog(&ctx);

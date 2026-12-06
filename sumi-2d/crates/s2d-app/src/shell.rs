@@ -164,7 +164,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.spacing_mut().button_padding = egui::vec2(3.0, 3.0);
-            let right = 3.0 * (ICON + 8.0) + 12.0;
+            let right = 3.0 * (ICON + 8.0) + 12.0 + 64.0;
             let w = (ui.available_width() - right).max(200.0);
             ui.allocate_ui_with_layout(egui::vec2(w, ICON + 8.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
                 ui.set_max_width(w);
@@ -179,6 +179,10 @@ impl App {
                 }
                 if icons::button(ui, "configure", &tr("Preferences"), true, false, ICON).clicked() {
                     self.open_dialog_named("SETTINGS");
+                }
+                // the assistant floats over the drawing: this opens or closes its window
+                if ui.add(egui::Button::new(crate::ai::AI_NAME).selected(self.ai.open).min_size(egui::vec2(56.0, ICON + 6.0))).on_hover_text(tr("AI assistant")).clicked() {
+                    self.ai.open = !self.ai.open;
                 }
             });
         });
@@ -389,10 +393,6 @@ impl App {
         ui.horizontal(|ui| {
             for (side, name) in [(Side::Props, "Props"), (Side::Layers, "Layer"), (Side::Blocks, "Blocks"), (Side::Library, "Library")] {
                 tab(ui, &mut self.side, side, &tr(name));
-            }
-            // the assistant floats over the drawing: the tab opens or closes its window
-            if ui.selectable_label(self.ai.open, crate::ai::AI_NAME).on_hover_text(tr("AI assistant")).clicked() {
-                self.ai.open = !self.ai.open;
             }
         });
         ui.separator();
