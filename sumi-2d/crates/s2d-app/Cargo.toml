@@ -24,3 +24,6 @@ rfd = "0.18"
 glam.workspace = true
 serde_json.workspace = true
 indexmap = "2"
+
+[dev-dependencies]
+pollster = "1"

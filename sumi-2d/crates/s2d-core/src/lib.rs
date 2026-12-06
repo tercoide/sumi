@@ -17,6 +17,7 @@ pub mod drawing;
 pub mod entity;
 pub mod explode;
 pub mod blocks;
+pub mod chunks;
 pub mod boundary;
 pub mod dimension;
 pub mod patterns;

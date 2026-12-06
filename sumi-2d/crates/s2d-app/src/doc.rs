@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use glam::DVec2;
+use s2d_core::chunks::Chunked;
 use s2d_core::geometry::{self, Shapes};
 use s2d_core::snap::{self, SnapPoint};
 use s2d_core::dimension;
@@ -42,10 +43,11 @@ pub struct Doc {
     pub sheet: usize,
     /// Each sheet's view, once shown
     pub views: HashMap<usize, View>,
-    /// What each block draws, built when needed
+    /// What each sheet draws (and without a viewport's frozen layers), in chunks, built when needed and then
+    /// kept up to date chunk by chunk
+    chunked: HashMap<String, Chunked>,
+    /// What a block definition draws, whole (the blocks' previews), built when needed
     shapes: HashMap<String, Shapes>,
-    /// Each block's fixed snap points, built when needed
-    snaps: HashMap<String, Vec<SnapPoint>>,
     /// Selected entities of the shown sheet's block
     pub selection: BTreeSet<Handle>,
     undo: Vec<Command>,
@@ -66,8 +68,8 @@ impl Doc {
             saved: true,
             sheet,
             views: HashMap::new(),
+            chunked: HashMap::new(),
             shapes: HashMap::new(),
-            snaps: HashMap::new(),
             selection: BTreeSet::new(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -88,7 +90,7 @@ impl Doc {
         self.drawing.sheets.get(self.sheet).is_some_and(|s| !s.is_model)
     }
 
-    /// What a block draws (built the first time, or after a change).
+    /// What a block draws, whole (built the first time, or after a change): for small blocks, as the previews'.
     pub fn shapes(&mut self, block: &str) -> &Shapes {
         if !self.shapes.contains_key(block) {
             let s = geometry::shapes(&self.drawing, block);
@@ -97,27 +99,63 @@ impl Doc {
         &self.shapes[block]
     }
 
-    /// Where the mouse snaps on a block (the shown sheet's), with the modes that are on.
-    pub fn snap(&mut self, block: &str, p: DVec2, tolerance: f64, modes: u32, from: Option<DVec2>) -> Option<SnapPoint> {
-        if !self.snaps.contains_key(block) {
-            let pts = snap::points(&self.drawing, block);
-            self.snaps.insert(block.to_string(), pts);
-        }
-        self.shapes(block);
-        snap::find(&self.snaps[block], &self.shapes[block], p, tolerance, modes, from)
+    /// What a sheet draws, in chunks (built the first time, then kept up to date).
+    pub fn chunks(&mut self, block: &str) -> &Chunked {
+        self.chunks_hiding(block, &[])
     }
 
-    /// What the Model draws without some layers (a viewport's frozen ones), cached by that list.
-    pub fn shapes_hiding(&mut self, block: &str, hidden: &[String]) -> &Shapes {
-        if hidden.is_empty() {
-            return self.shapes(block);
+    /// What a sheet draws without some layers (a viewport's frozen ones), in chunks, cached by that list.
+    pub fn chunks_hiding(&mut self, block: &str, hidden: &[String]) -> &Chunked {
+        let key = if hidden.is_empty() { block.to_string() } else { format!("{block}\u{0}{}", hidden.join("\u{0}")) };
+        if !self.chunked.contains_key(&key) {
+            let c = Chunked::build(&self.drawing, block, hidden);
+            self.chunked.insert(key.clone(), c);
         }
-        let key = format!("{block}\u{0}{}", hidden.join("\u{0}"));
-        if !self.shapes.contains_key(&key) {
-            let s = geometry::shapes_hiding(&self.drawing, block, hidden);
-            self.shapes.insert(key.clone(), s);
+        &self.chunked[&key]
+    }
+
+    /// Where the mouse snaps on a sheet (the shown one), with the modes that are on: only the chunks near it.
+    pub fn snap(&mut self, block: &str, p: DVec2, tolerance: f64, modes: u32, from: Option<DVec2>) -> Option<SnapPoint> {
+        let c = self.chunks(block);
+        let parts: Vec<(&[SnapPoint], &Shapes)> = c.chunks.iter().filter(|k| k.near(p, tolerance)).map(|k| (k.snaps.as_slice(), &k.shapes)).collect();
+        snap::find_parts(&parts, p, tolerance, modes, from)
+    }
+
+    /// The entity of a sheet nearest to `p` within `tolerance` (`pick::nearest` over the chunks near it).
+    pub fn pick_nearest(&mut self, block: &str, p: DVec2, tolerance: f64) -> Option<Handle> {
+        let c = self.chunks(block);
+        let parts: Vec<&Shapes> = c.chunks.iter().filter(|k| k.near(p, tolerance)).map(|k| &k.shapes).collect();
+        crate::pick::nearest_in(&parts, p, tolerance)
+    }
+
+    /// The strokes and dots of the selection (only the chunks holding it are looked at), up to about
+    /// `max_points` points.
+    pub fn selected_shapes(&mut self, block: &str, max_points: usize) -> Shapes {
+        let selection = self.selection.clone();
+        let c = self.chunks(block);
+        let mut idx: Vec<usize> = selection.iter().filter_map(|h| c.chunk_of(h)).collect();
+        idx.sort_unstable();
+        idx.dedup();
+        let mut out = Shapes::default();
+        let mut left = max_points;
+        for i in idx {
+            let k = &c.chunks[i];
+            for st in k.shapes.strokes.iter().filter(|s| selection.contains(&s.owner)) {
+                if left < st.points.len() {
+                    return out;
+                }
+                left -= st.points.len();
+                out.strokes.push(st.clone());
+            }
+            out.dots.extend(k.shapes.dots.iter().filter(|d| selection.contains(&d.owner)).cloned());
         }
-        &self.shapes[&key]
+        out
+    }
+
+    /// The entities of a sheet a window selects (`pick::window` over the chunks it touches).
+    pub fn pick_window(&mut self, block: &str, lo: DVec2, hi: DVec2, crossing: bool) -> BTreeSet<Handle> {
+        let c = self.chunks(block);
+        c.chunks.iter().filter(|k| k.touches(lo, hi)).flat_map(|k| crate::pick::window(&k.shapes, lo, hi, crossing)).collect()
     }
 
     /// Whether an entity of the shown sheet can be selected: not on a locked layer.
@@ -135,18 +173,26 @@ impl Doc {
 
     /// The drawing changed in a way that alters what is drawn (a layer, a style): draw everything again.
     pub fn redraw_all(&mut self) {
+        self.chunked.clear();
         self.shapes.clear();
-        self.snaps.clear();
         self.revision += 1;
     }
 
-    /// Box around what a block draws.
+    /// Box around what a sheet draws.
     pub fn bounds(&mut self, block: &str) -> Option<(DVec2, DVec2)> {
-        let s = self.shapes(block);
-        let mut all = s.strokes.clone();
-        all.extend(s.fills.iter().map(|f| geometry::Stroke { points: f.triangles.iter().flatten().copied().collect(), rgb: f.rgb, owner: f.owner, width: 0.0, pen: 0.0 }));
-        all.extend(s.dots.iter().map(|d| geometry::Stroke { points: vec![d.at], rgb: d.rgb, owner: d.owner, width: 0.0, pen: 0.0 }));
-        geometry::bounds(&all)
+        self.chunks(block).bounds()
+    }
+
+    /// Some entities of a sheet changed (and nothing else did): only their chunks are built again.
+    pub fn entities_changed(&mut self, block: &str, handles: &[Handle]) {
+        for (key, c) in self.chunked.iter_mut() {
+            if key.split('\u{0}').next() == Some(block) {
+                c.update(&self.drawing, handles);
+            }
+        }
+        // a block's preview could show it (a sheet's own block, seldom): built again when asked
+        self.shapes.remove(block);
+        self.revision += 1;
     }
 
     /// Applies a command and keeps it for undo.
@@ -156,9 +202,10 @@ impl Doc {
         }
         add_blocks(&mut self.drawing, &cmd.blocks);
         apply(&mut self.drawing, &cmd.changes, false);
+        let touched = self.touched(&cmd);
         self.undo.push(cmd);
         self.redo.clear();
-        self.changed();
+        self.changed(touched);
     }
 
     pub fn undo(&mut self) -> Option<String> {
@@ -168,8 +215,9 @@ impl Doc {
             self.drawing.blocks.shift_remove(&b.name);
         }
         let name = cmd.name.clone();
+        let touched = self.touched(&cmd);
         self.redo.push(cmd);
-        self.changed();
+        self.changed(touched);
         Some(name)
     }
 
@@ -178,8 +226,9 @@ impl Doc {
         add_blocks(&mut self.drawing, &cmd.blocks);
         apply(&mut self.drawing, &cmd.changes, false);
         let name = cmd.name.clone();
+        let touched = self.touched(&cmd);
         self.undo.push(cmd);
-        self.changed();
+        self.changed(touched);
         Some(name)
     }
 
@@ -191,11 +240,43 @@ impl Doc {
         !self.redo.is_empty()
     }
 
-    fn changed(&mut self) {
+    /// The entities a command changes, by sheet; None if it changes more than sheets' entities (blocks: what
+    /// INSERTs show, dimensions' own blocks), which needs everything drawn again.
+    fn touched(&self, cmd: &Command) -> Option<Vec<(String, Vec<Handle>)>> {
+        if !cmd.blocks.is_empty() {
+            return None;
+        }
+        let mut out: Vec<(String, Vec<Handle>)> = Vec::new();
+        for c in &cmd.changes {
+            if !self.drawing.sheets.iter().any(|s| s.block == c.block) {
+                return None;
+            }
+            let hs = [c.before.as_ref().map(|e| e.handle), c.after.as_ref().map(|e| e.handle)];
+            let i = match out.iter().position(|(b, _)| *b == c.block) {
+                Some(i) => i,
+                None => {
+                    out.push((c.block.clone(), Vec::new()));
+                    out.len() - 1
+                }
+            };
+            out[i].1.extend(hs.into_iter().flatten());
+        }
+        Some(out)
+    }
+
+    /// After a command: what it touched drawn again (only its chunks if it changed only sheets' entities)
+    fn changed(&mut self, touched: Option<Vec<(String, Vec<Handle>)>>) {
         self.saved = false;
         let block = self.sheet_block();
         self.selection.retain(|h| self.drawing.blocks.get(&block).is_some_and(|b| b.entities.contains_key(h)));
-        self.redraw_all();
+        match touched {
+            Some(t) => {
+                for (block, handles) in t {
+                    self.entities_changed(&block, &handles);
+                }
+            }
+            None => self.redraw_all(),
+        }
     }
 
     /// Deletes the selected entities (one command).
@@ -414,7 +495,7 @@ impl Doc {
         let block = self.sheet_block();
         if let Some(e) = self.drawing.blocks.get_mut(&block).and_then(|b| b.entities.get_mut(&h)) {
             e.visible = !hidden;
-            self.redraw_all();
+            self.entities_changed(&block, &[h]);
         }
     }
 
@@ -508,6 +589,53 @@ fn apply(drw: &mut Drawing, changes: &[Change], undo: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SUMI_BENCH=file.dxf cargo test --release -p s2d-app bench_big -- --ignored --nocapture`: what a big
+    /// drawing costs to open, draw the first time, edit, undo and pick.
+    #[test]
+    #[ignore]
+    fn bench_big() {
+        use std::time::Instant;
+        let Some(path) = std::env::var_os("SUMI_BENCH") else { return };
+        let t = Instant::now();
+        let d = s2d_dxf::read_dxf(std::path::Path::new(&path)).unwrap().drawing;
+        let read = t.elapsed();
+        let mut doc = Doc::new(d, None);
+        let block = doc.model_block();
+        let n = doc.drawing.blocks[&block].entities.len();
+        let t = Instant::now();
+        let whole = geometry::shapes(&doc.drawing, &block);
+        let whole_t = t.elapsed();
+        let verts = s2d_core::chunks::vertices(&whole);
+        drop(whole);
+        let t = Instant::now();
+        let chunks = doc.chunks(&block).chunks.len();
+        let build = t.elapsed();
+        let (lo, hi) = doc.bounds(&block).unwrap();
+        let mid = (lo + hi) / 2.0;
+        // one entity moved: a command as Move makes it
+        let h = *doc.drawing.blocks[&block].entities.keys().nth(n / 2).unwrap();
+        doc.selection = [h].into();
+        let t = Instant::now();
+        doc.modify_selection("Move", |e| s2d_core::transform::transform(e, &Similarity::translation(DVec2::new(1.0, 1.0))));
+        let edit = t.elapsed();
+        let t = Instant::now();
+        doc.undo();
+        let undo = t.elapsed();
+        let t = Instant::now();
+        let hit = doc.pick_nearest(&block, mid, (hi - lo).length() / 2000.0);
+        let snap = doc.snap(&block, mid, (hi - lo).length() / 2000.0, u32::MAX, None);
+        let pick = t.elapsed();
+        let t = Instant::now();
+        let got = doc.pick_window(&block, mid - (hi - lo) / 20.0, mid + (hi - lo) / 20.0, true);
+        let window = t.elapsed();
+        eprintln!(
+            "{n} entities, {verts} vertices ({} MB on the GPU), {chunks} chunks\nread {read:.2?}; whole shapes {whole_t:.2?}; in chunks {build:.2?}\nedit one entity {edit:.2?}; undo {undo:.2?}\npick + snap at the middle {pick:.2?} ({hit:?}, {:?}); crossing window of 1/10 {window:.2?} ({} entities)",
+            verts * 20 / 1_000_000,
+            snap.map(|s| s.kind),
+            got.len()
+        );
+    }
 
     #[test]
     fn new_entities_take_the_current_colour_type_and_width() {

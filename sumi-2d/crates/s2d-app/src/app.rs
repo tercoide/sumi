@@ -20,7 +20,7 @@ use s2d_core::geometry::{Fill, Shapes};
 use s2d_core::grips;
 use s2d_core::snap::{self, SnapKind};
 use s2d_core::{Drawing, EntityKind};
-use s2d_render::{DrawCall, Renderer, View};
+use s2d_render::{DrawCall, PartIn, Renderer, View};
 
 use crate::blockui::{self, AttribDialog, BlockCreator, BlocksTab, CreatorAction, TabAction};
 use crate::clipboard::Clipboard;
@@ -33,7 +33,6 @@ use crate::pens::PensDialog;
 use crate::sheetui::{SheetAction, SheetDialog};
 use s2d_core::props;
 use crate::printing::{self, PrintAction, PrintDialog, SheetInfo};
-use crate::pick;
 use crate::textedit::TextKey;
 use crate::tools::{self, Input, Job, Tool};
 use crate::i18n::{tf, tr};
@@ -486,6 +485,17 @@ impl eframe::App for App {
 impl App {
     fn frame(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // slow frames in the log (debug): with big drawings, what the screen costs
+        {
+            static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+            let now = std::time::Instant::now();
+            if let Ok(mut last) = LAST.lock() {
+                if let Some(ms) = last.map(|l| now.duration_since(l).as_secs_f64() * 1000.0).filter(|ms| *ms > 250.0 && *ms < 5000.0 && ctx.input(|i| i.pointer.has_pointer())) {
+                    sumi_report::log::debug(&format!("A frame took {ms:.0} ms"), "App::frame");
+                }
+                *last = Some(now);
+            }
+        }
         crate::errors::crash_test(self.doc.as_mut());
         self.conversion_done(&ctx);
         self.recovery_question(&ctx);
@@ -783,6 +793,8 @@ impl App {
             Some(t) => t.bar.clone(),
             None => crate::textedit::TextBar { height: drawing_height, ..self.text_format.clone() },
         };
+        // shown as the field takes it (a drawing may have none): not a change by itself
+        bar.height = bar.height.clamp(0.001, 1e6);
         let before = bar.clone();
         let shown = if bar.font.is_empty() { tr("(style font)") } else { bar.font.clone() };
         egui::ComboBox::from_id_salt("text_font")
@@ -825,7 +837,7 @@ impl App {
         match self.job.text.as_mut() {
             Some(t) => t.set_bar(bar),
             None => {
-                if let Some(d) = self.doc.as_mut().filter(|_| bar.height != drawing_height) {
+                if let Some(d) = self.doc.as_mut().filter(|_| bar.height != before.height) {
                     d.drawing.settings.text_height = bar.height;
                     d.saved = false;
                 }
@@ -1780,7 +1792,7 @@ impl App {
             if let (Some(a), Some(b)) = (self.drag_from.take(), response.interact_pointer_pos()) {
                 let (pa, pb) = (view.to_world(pixel_of(a), size), view.to_world(pixel_of(b), size));
                 let crossing = b.x < a.x || self.job.crossing_only();
-                let mut got = pick::window(doc.shapes(&sheet_block), pa.min(pb), pa.max(pb), crossing);
+                let mut got = doc.pick_window(&sheet_block, pa.min(pb), pa.max(pb), crossing);
                 got.retain(|h| doc.selectable(h));
                 self.job.note_window(pa.min(pb), pa.max(pb));
                 if !shift {
@@ -1793,7 +1805,7 @@ impl App {
         if selecting && !self.job.windows_only() && response.clicked_by(egui::PointerButton::Primary) {
             if let Some(pos) = response.interact_pointer_pos() {
                 let w = view.to_world(pixel_of(pos), size);
-                let hit = pick::nearest(doc.shapes(&sheet_block), w, self.config.pick_pixels as f64 / view.zoom).filter(|h| doc.selectable(h));
+                let hit = doc.pick_nearest(&sheet_block, w, self.config.pick_pixels as f64 / view.zoom).filter(|h| doc.selectable(h));
                 if !shift {
                     doc.selection.clear();
                 }
@@ -1809,7 +1821,7 @@ impl App {
         if self.job.tool == Tool::Select && response.double_clicked_by(egui::PointerButton::Primary) {
             if let Some(pos) = response.interact_pointer_pos() {
                 let w = view.to_world(pixel_of(pos), size);
-                let hit = pick::nearest(doc.shapes(&sheet_block), w, self.config.pick_pixels as f64 / view.zoom).filter(|h| doc.selectable(h));
+                let hit = doc.pick_nearest(&sheet_block, w, self.config.pick_pixels as f64 / view.zoom).filter(|h| doc.selectable(h));
                 let e = hit.and_then(|h| doc.drawing.blocks.get(&sheet_block).and_then(|b| b.entities.get(&h)).cloned());
                 if let Some(job) = e.and_then(|e| Job::edit_text(doc, &e)) {
                     self.job = job;
@@ -1831,40 +1843,38 @@ impl App {
 
         let Some(rs) = frame.wgpu_render_state() else { return };
         let renderer = self.renderer.get_or_insert_with(|| Renderer::new(rs));
-        // upload what changed: the drawing, the sheet shown, the selection
+        // upload what changed: each sheet in chunks (only those whose version changed go up again), the selection
+        let started = std::time::Instant::now();
+        let mut uploaded = 0;
+        let pens: &dyn Fn(&Shapes) -> Shapes = &plotted;
+        // on paper the Model is seen through viewports: with the plot pens' widths (another key)
+        let model = parts(doc.chunks(&model_block), paper as u64);
+        uploaded += renderer.set_parts(rs, MESH_MODEL, &model, None, paper.then_some(pens));
+        if paper {
+            let sheet = parts(doc.chunks(&sheet_block), 1);
+            uploaded += renderer.set_parts(rs, MESH_PAPER, &sheet, None, Some(pens));
+            let (lo, hi) = paper_box(doc);
+            let white = Shapes {
+                fills: vec![Fill { triangles: vec![[lo, DVec2::new(hi.x, lo.y), hi], [lo, hi, DVec2::new(lo.x, hi.y)]], rgb: [255; 3], owner: s2d_core::Handle(0) }],
+                ..Default::default()
+            };
+            let key = [lo.x, lo.y, hi.x, hi.y].iter().fold(17u64, |k, v| k.rotate_left(13) ^ v.to_bits());
+            renderer.set_parts(rs, MESH_PAPER_SHEET, &[PartIn { key, lo, hi, shapes: &white }], None, None);
+            // viewports with layers frozen in them draw a Model of their own
+            for (i, frozen) in frozen_sets(doc).into_iter().enumerate() {
+                let c = parts(doc.chunks_hiding(&model_block, &frozen), 1);
+                uploaded += renderer.set_parts(rs, MESH_VIEWPORTS + i, &c, None, Some(pens));
+            }
+        }
         let selection: Vec<s2d_core::Handle> = doc.selection.iter().copied().collect();
         let fresh = self.uploaded.as_ref().is_some_and(|(rev, sh, sel)| *rev == doc.revision && *sh == doc.sheet && *sel == selection);
         if !fresh {
-            let same_drawing = self.uploaded.as_ref().is_some_and(|(rev, sh, _)| *rev == doc.revision && *sh == doc.sheet);
-            if !same_drawing {
-                // on paper the Model is seen through viewports: with the plot pens' widths
-                let model = if paper { plotted(doc.shapes(&model_block)) } else { doc.shapes(&model_block).clone() };
-                renderer.set_mesh(rs, MESH_MODEL, &model, None);
-                if paper {
-                    let shapes = plotted(doc.shapes(&sheet_block));
-                    renderer.set_mesh(rs, MESH_PAPER, &shapes, None);
-                    let (lo, hi) = paper_box(doc);
-                    let white = Shapes {
-                        fills: vec![Fill { triangles: vec![[lo, DVec2::new(hi.x, lo.y), hi], [lo, hi, DVec2::new(lo.x, hi.y)]], rgb: [255; 3], owner: s2d_core::Handle(0) }],
-                        ..Default::default()
-                    };
-                    renderer.set_mesh(rs, MESH_PAPER_SHEET, &white, None);
-                    // viewports with layers frozen in them draw a Model of their own
-                    for (i, frozen) in frozen_sets(doc).into_iter().enumerate() {
-                        let shapes = plotted(doc.shapes_hiding(&model_block, &frozen));
-                        renderer.set_mesh(rs, MESH_VIEWPORTS + i, &shapes, None);
-                    }
-                }
-            }
-            let selected = doc.selection.clone();
-            let shown = doc.shapes(&sheet_block);
-            let highlight = Shapes {
-                strokes: shown.strokes.iter().filter(|s| selected.contains(&s.owner)).cloned().collect(),
-                dots: shown.dots.iter().filter(|d| selected.contains(&d.owner)).cloned().collect(),
-                ..Default::default()
-            };
+            let highlight = doc.selected_shapes(&sheet_block, usize::MAX);
             renderer.set_mesh(rs, MESH_HIGHLIGHT, &highlight, Some(HIGHLIGHT));
             self.uploaded = Some((doc.revision, doc.sheet, selection));
+        }
+        if uploaded > 0 {
+            sumi_report::log::debug(&format!("{uploaded} chunks built and uploaded in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0), "App::view");
         }
 
         // the frame: the Model, or the paper with each viewport's piece of the Model
@@ -1988,13 +1998,7 @@ impl App {
             }
             if let Some(t) = self.job.preview(Some(m), view.zoom) {
                 let ghost = egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 180, 0).gamma_multiply(0.8));
-                let selected = doc.selection.clone();
-                let mut budget = PREVIEW_SEGMENTS;
-                for s in doc.shapes(&sheet_block).strokes.iter().filter(|s| selected.contains(&s.owner)) {
-                    if budget < s.points.len() {
-                        break;
-                    }
-                    budget -= s.points.len();
+                for s in doc.selected_shapes(&sheet_block, PREVIEW_SEGMENTS).strokes {
                     let pts: Vec<egui::Pos2> = s.points.iter().map(|p| screen(t.point2(*p))).collect();
                     ui.painter().add(egui::Shape::line(pts, ghost));
                 }
@@ -2273,6 +2277,12 @@ fn scale_bar(painter: &egui::Painter, rect: egui::Rect, zoom: f64, unit: &str) {
 }
 
 /// Shapes as plotted: a stroke whose colour has a plot pen takes its width (Gambas' `PlotWideBucket`).
+/// A sheet's chunks as the renderer's parts; `salt` tells apart the same chunks uploaded another way (with the
+/// plot pens' widths)
+fn parts(c: &s2d_core::chunks::Chunked, salt: u64) -> Vec<PartIn<'_>> {
+    c.chunks.iter().map(|k| PartIn { key: k.version * 2 + salt, lo: k.lo, hi: k.hi, shapes: &k.shapes }).collect()
+}
+
 fn plotted(s: &Shapes) -> Shapes {
     let mut out = s.clone();
     for st in &mut out.strokes {

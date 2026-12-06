@@ -731,3 +731,21 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
   the palette's commands open dialogs, the help for each tool's first step, the icons' fonts); checked in the
   app under Xvfb in English and Spanish (a tool's prompt and typing at the cursor, the commands' list, zoom
   window, the Layer and Blocks tabs, a paper sheet).
+- **2026-12-05, big drawings in chunks** (Gambas' `glx` VBOs per entity / `PickBuffer`; `s2d-core/src/chunks.rs`,
+  `s2d-render`, `doc.rs`). Opening `gigante.dwg` (102 261 entities, 20 M vertices) closed sumi-2d: the Model was
+  one vertex buffer of 281 MB, over the device's 256 MB. Each sheet is now kept in chunks of entities, in the
+  block's order (at most 4096 vertices or 64 entities a chunk), each with its shapes, snap points and box:
+  - an edit (a command, undo, redo, an entity hidden while edited) builds again only the chunks of the
+    entities it changed; what changes more than a sheet's entities (blocks, layers, styles) is drawn whole again;
+  - the renderer keeps each chunk in its own small buffers (split again at the device's largest buffer) and
+    uploads only the chunks whose version changed; chunks off the view are not drawn;
+  - picking, snapping and selection windows look only at the chunks near the mouse or the window
+    (intersections between chunks are found as before).
+  Measured on this machine's Intel HD 4000 (headless, `gpubench.rs`): the first upload 0.5-0.8 s; a frame of
+  the whole drawing 140 ms, of 1/100 of it 10 ms; moving one entity 1.7 ms to build and upload its chunk
+  (before: 2.25 s to build the whole geometry again, and a full upload). In the app: a crossing selection deleted
+  and undone, 9 chunks in about 1 ms each time. Slow frames and uploads go to the log at the debug level.
+  Also: the text bar no longer marked a drawing without a text height changed on opening it.
+  Unit tests (chunks against the whole drawing, an edit rebuilding only its chunk, a deleted entity coming back
+  to its chunk, pieces under the buffer limit); `SUMI_BENCH=file.dxf` runs the ignored `bench_big` (CPU) and
+  `bench_gpu`.

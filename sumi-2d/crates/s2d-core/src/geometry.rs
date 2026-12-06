@@ -93,6 +93,12 @@ pub fn strokes(drw: &Drawing, block: &str) -> Vec<Stroke> {
     shapes(drw, block).strokes
 }
 
+/// What one entity of a sheet draws, leaving out the layers in `hidden` (as `shapes_hiding`, for one entity).
+pub fn entity_shapes_hiding(drw: &Drawing, e: &Entity, hidden: &[String], out: &mut Shapes) {
+    let ctx = Ctx { transform: DAffine2::IDENTITY, color: 7, layer: "0", line_type: "CONTINUOUS", width: lineweights::DEFAULT, owner: e.handle, hidden };
+    entity(drw, e, &ctx, 0, out);
+}
+
 /// What one entity draws (an entity being edited, shown before it is put in the drawing).
 pub fn entity_shapes(drw: &Drawing, e: &Entity) -> Shapes {
     let mut out = Shapes::default();

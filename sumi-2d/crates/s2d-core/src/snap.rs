@@ -119,8 +119,16 @@ pub fn points(drw: &Drawing, block: &str) -> Vec<SnapPoint> {
     let mut out = Vec::new();
     let Some(b) = drw.blocks.get(block) else { return out };
     for e in b.entities.values() {
+        entity_points(drw, e, &mut out);
+    }
+    out
+}
+
+/// The fixed snap points of one entity of a sheet, added to `out` (none if it isn't shown)
+pub fn entity_points(drw: &Drawing, e: &crate::Entity, out: &mut Vec<SnapPoint>) {
+    {
         if !e.visible || drw.layers.get(&e.layer).is_some_and(|l| !l.visible || l.frozen) {
-            continue;
+            return;
         }
         let mut e = e.clone();
         e.to_world();
@@ -134,8 +142,8 @@ pub fn points(drw: &Drawing, block: &str) -> Vec<SnapPoint> {
             }
             EntityKind::Ray(r) => push(p(r.base), SnapKind::End),
             EntityKind::Point(pt) => push(p(pt.at), SnapKind::Node),
-            EntityKind::Circle(c) => arc_points(&mut out, p(c.center), c.radius, 0.0, TAU, false),
-            EntityKind::Arc(a) => arc_points(&mut out, p(a.center), a.radius, a.start_angle, a.end_angle, true),
+            EntityKind::Circle(c) => arc_points(out, p(c.center), c.radius, 0.0, TAU, false),
+            EntityKind::Arc(a) => arc_points(out, p(a.center), a.radius, a.start_angle, a.end_angle, true),
             EntityKind::Ellipse(el) => {
                 let (c, m) = (p(el.center), p(el.major_axis));
                 let minor = DVec2::new(-m.y, m.x) * el.ratio;
@@ -144,10 +152,10 @@ pub fn points(drw: &Drawing, block: &str) -> Vec<SnapPoint> {
                     push(c + q, SnapKind::Quadrant);
                 }
             }
-            EntityKind::LwPolyline(l) => polyline_points(&mut out, &l.vertices, l.closed),
+            EntityKind::LwPolyline(l) => polyline_points(out, &l.vertices, l.closed),
             EntityKind::Polyline(l) => {
                 let vs: Vec<LwVertex> = l.vertices.iter().map(|v| LwVertex { at: p(v.at), bulge: v.bulge, ..Default::default() }).collect();
-                polyline_points(&mut out, &vs, l.closed());
+                polyline_points(out, &vs, l.closed());
             }
             EntityKind::Spline(s) => {
                 let pts = if s.fit_points.is_empty() { &s.control_points } else { &s.fit_points };
@@ -172,7 +180,6 @@ pub fn points(drw: &Drawing, block: &str) -> Vec<SnapPoint> {
             _ => {}
         }
     }
-    out
 }
 
 fn foot(p: DVec2, a: DVec2, b: DVec2) -> (DVec2, f64) {
@@ -195,6 +202,12 @@ fn cross(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> Option<DVec2> {
 /// The snap point for the mouse at `p`: the closest of the modes that are on within `tolerance` (drawing units).
 /// `from` is the tool's last point, for the perpendicular foot.
 pub fn find(fixed: &[SnapPoint], shapes: &Shapes, p: DVec2, tolerance: f64, modes: u32, from: Option<DVec2>) -> Option<SnapPoint> {
+    find_parts(&[(fixed, shapes)], p, tolerance, modes, from)
+}
+
+/// `find` over a drawing kept in parts (each its fixed points and shapes; the caller leaves out those far from
+/// the mouse): what crosses between parts is found as within one.
+pub fn find_parts(parts: &[(&[SnapPoint], &Shapes)], p: DVec2, tolerance: f64, modes: u32, from: Option<DVec2>) -> Option<SnapPoint> {
     let on = |k: SnapKind| modes & k.bit() != 0;
     let mut best: Option<(f64, SnapPoint)> = None;
     let offer = |sp: SnapPoint, best: &mut Option<(f64, SnapPoint)>| {
@@ -203,7 +216,7 @@ pub fn find(fixed: &[SnapPoint], shapes: &Shapes, p: DVec2, tolerance: f64, mode
             *best = Some((d, sp));
         }
     };
-    for sp in fixed {
+    for sp in parts.iter().flat_map(|(fixed, _)| fixed.iter()) {
         if on(sp.kind) {
             offer(*sp, &mut best);
         }
@@ -211,11 +224,12 @@ pub fn find(fixed: &[SnapPoint], shapes: &Shapes, p: DVec2, tolerance: f64, mode
     // the segments in reach of the mouse
     let wants = on(SnapKind::Intersection) || on(SnapKind::Perpendicular) || on(SnapKind::Nearest);
     if wants {
-        let near: Vec<(DVec2, DVec2, usize)> = shapes
-            .strokes
+        // each segment with its stroke (part, index): pieces of one stroke don't cross
+        let near: Vec<(DVec2, DVec2, (usize, usize))> = parts
             .iter()
             .enumerate()
-            .flat_map(|(i, s)| s.points.windows(2).map(move |w| (w[0], w[1], i)))
+            .flat_map(|(k, (_, shapes))| shapes.strokes.iter().enumerate().map(move |(i, s)| (k, i, s)))
+            .flat_map(|(k, i, s)| s.points.windows(2).map(move |w| (w[0], w[1], (k, i))))
             .filter(|(a, b, _)| foot_distance(p, *a, *b) <= tolerance)
             .take(2000)
             .collect();

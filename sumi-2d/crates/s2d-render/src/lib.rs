@@ -123,15 +123,54 @@ struct PictureVertex {
 /// The biggest side a picture is uploaded with (larger ones are made smaller).
 const PICTURE_MAX: u32 = 4096;
 
+/// A mesh: its parts, each with its own buffers, so that a change uploads only the parts it touched
 #[derive(Default)]
 struct Mesh {
+    parts: Vec<Part>,
+}
+
+/// What one part of a mesh is, as `set_parts` gets it
+pub struct PartIn<'a> {
+    /// Changes when its shapes do (the chunk's version): an unchanged key keeps what was uploaded
+    pub key: u64,
+    /// The box around its points; nothing of it is drawn, nor uploaded again, while off the view
+    pub lo: DVec2,
+    pub hi: DVec2,
+    pub shapes: &'a Shapes,
+}
+
+#[derive(Default)]
+struct Part {
+    key: u64,
+    lo: DVec2,
+    hi: DVec2,
+    /// The widest of its wide lines, mm (for the box's margin)
+    widest: f32,
     /// IMAGEs: each picture's file and its two triangles
     pictures: Vec<(String, wgpu::Buffer)>,
-    lines: Option<(wgpu::Buffer, u32)>,
-    tris: Option<(wgpu::Buffer, u32)>,
-    dots: Option<(wgpu::Buffer, u32)>,
+    /// Each in pieces, none larger than the device takes in one buffer (a big drawing's lines can pass it)
+    lines: Vec<(wgpu::Buffer, u32)>,
+    tris: Vec<(wgpu::Buffer, u32)>,
+    dots: Vec<(wgpu::Buffer, u32)>,
     /// Segments of lines wider than thin, one instance each
-    wide: Option<(wgpu::Buffer, u32)>,
+    wide: Vec<(wgpu::Buffer, u32)>,
+}
+
+/// How many items go in each buffer: as many as fit in `max_bytes`, a multiple of 6 (whole lines and triangles)
+fn chunk_len(item_bytes: usize, max_bytes: u64) -> usize {
+    let n = (max_bytes as usize / item_bytes.max(1)) / 6 * 6;
+    n.max(6)
+}
+
+/// Uploads `v` as vertex buffers, each under the device's largest buffer
+fn upload<T: bytemuck::Pod>(device: &wgpu::Device, label: &str, v: &[T]) -> Vec<(wgpu::Buffer, u32)> {
+    let n = chunk_len(std::mem::size_of::<T>(), device.limits().max_buffer_size);
+    v.chunks(n)
+        .map(|c| {
+            let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(c), usage: wgpu::BufferUsages::VERTEX });
+            (buf, c.len() as u32)
+        })
+        .collect()
 }
 
 struct Target {
@@ -325,11 +364,54 @@ impl Renderer {
         (uniform, bind_group)
     }
 
-    /// Uploads mesh `slot` (replacing what it had). `color` overrides every shape's colour (a highlight).
+    /// Uploads mesh `slot` (replacing what it had), one part, always drawn. `color` overrides every shape's
+    /// colour (a highlight).
     pub fn set_mesh(&mut self, rs: &egui_wgpu::RenderState, slot: usize, shapes: &Shapes, color: Option<[u8; 3]>) {
         if self.meshes.len() <= slot {
             self.meshes.resize_with(slot + 1, Mesh::default);
         }
+        // the old one goes first: the new one may need its memory
+        self.meshes[slot] = Mesh::default();
+        let part = self.build_part(rs, shapes, color, 0, DVec2::NEG_INFINITY, DVec2::INFINITY);
+        self.meshes[slot].parts = vec![part];
+        self.generation += 1;
+    }
+
+    /// Mesh `slot` in parts (a drawing's chunks): only parts whose key changed are uploaded, those beyond the
+    /// list removed. `prepare` makes the shapes uploaded from a part's (paper: the plot pens' widths). The number
+    /// of parts uploaded.
+    pub fn set_parts(&mut self, rs: &egui_wgpu::RenderState, slot: usize, parts: &[PartIn], color: Option<[u8; 3]>, prepare: Option<&dyn Fn(&Shapes) -> Shapes>) -> usize {
+        if self.meshes.len() <= slot {
+            self.meshes.resize_with(slot + 1, Mesh::default);
+        }
+        let mut uploaded = 0;
+        for (i, p) in parts.iter().enumerate() {
+            if self.meshes[slot].parts.get(i).is_some_and(|old| old.key == p.key) {
+                continue;
+            }
+            let prepared = prepare.map(|f| f(p.shapes));
+            let part = self.build_part(rs, prepared.as_ref().unwrap_or(p.shapes), color, p.key, p.lo, p.hi);
+            let mesh = &mut self.meshes[slot];
+            if i < mesh.parts.len() {
+                mesh.parts[i] = part;
+            } else {
+                mesh.parts.push(part);
+            }
+            uploaded += 1;
+        }
+        let mesh = &mut self.meshes[slot];
+        if mesh.parts.len() > parts.len() {
+            mesh.parts.truncate(parts.len());
+            uploaded += 1;
+        }
+        if uploaded > 0 {
+            self.generation += 1;
+        }
+        uploaded
+    }
+
+    /// The buffers of one part
+    fn build_part(&mut self, rs: &egui_wgpu::RenderState, shapes: &Shapes, color: Option<[u8; 3]>, key: u64, lo: DVec2, hi: DVec2) -> Part {
         let rgba = |rgb: [u8; 3]| {
             let c = color.unwrap_or(rgb);
             [c[0], c[1], c[2], 255]
@@ -358,24 +440,8 @@ impl Renderer {
                 wide.push(Segment { a: vertex2(w[0]), b: vertex2(w[1]), color: c, width: s.width as f32 });
             }
         }
-        let buffer = |v: &[Vertex]| {
-            (!v.is_empty()).then(|| {
-                let buf = rs.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("mesh"),
-                    contents: bytemuck::cast_slice(v),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
-                (buf, v.len() as u32)
-            })
-        };
-        let wide = (!wide.is_empty()).then(|| {
-            let buf = rs.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("wide"),
-                contents: bytemuck::cast_slice(&wide),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-            (buf, wide.len() as u32)
-        });
+        let widest = wide.iter().map(|w| w.width).fold(0.0f32, f32::max);
+        let wide = upload(&rs.device, "wide", &wide);
         let mut pictures = Vec::new();
         for p in &shapes.pictures {
             if !self.picture(rs, &p.path) {
@@ -391,8 +457,7 @@ impl Renderer {
             let buf = rs.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("picture"), contents: bytemuck::cast_slice(&v), usage: wgpu::BufferUsages::VERTEX });
             pictures.push((p.path.clone(), buf));
         }
-        self.meshes[slot] = Mesh { pictures, lines: buffer(&lines), tris: buffer(&tris), dots: buffer(&dots), wide };
-        self.generation += 1;
+        Part { key, lo, hi, widest, pictures, lines: upload(&rs.device, "lines", &lines), tris: upload(&rs.device, "tris", &tris), dots: upload(&rs.device, "dots", &dots), wide }
     }
 
     /// Reads a picture the first time it is asked for; whether it can be drawn.
@@ -492,6 +557,15 @@ impl Renderer {
                 }
                 pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
                 pass.set_bind_group(0, &self.bind_group, &[(i as u64 * UNIFORM_STRIDE) as u32]);
+                // what the clip shows, in the drawing
+                let full = DVec2::new(size[0] as f64, size[1] as f64);
+                let a = c.view.to_world(DVec2::new(x0 as f64, y1 as f64), full);
+                let b = c.view.to_world(DVec2::new(x1 as f64, y0 as f64), full);
+                for mesh in mesh.parts.iter().filter(|p| {
+                    // a margin for wide lines and dots
+                    let m = (4.0 + p.widest as f64 * c.px_per_mm.max(0.0)) / c.view.zoom;
+                    p.lo.x <= b.x + m && p.hi.x >= a.x - m && p.lo.y <= b.y + m && p.hi.y >= a.y - m
+                }) {
                 // pictures first, under the rest
                 for (path, buf) in &mesh.pictures {
                     let Some(Some(group)) = self.textures.get(path) else { continue };
@@ -500,25 +574,26 @@ impl Renderer {
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.draw(0..6, 0..1);
                 }
-                if let Some((buf, n)) = &mesh.tris {
+                for (buf, n) in &mesh.tris {
                     pass.set_pipeline(&self.tris);
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.draw(0..*n, 0..1);
                 }
-                if let Some((buf, n)) = &mesh.lines {
+                for (buf, n) in &mesh.lines {
                     pass.set_pipeline(&self.lines);
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.draw(0..*n, 0..1);
                 }
-                if let (Some((buf, n)), true) = (&mesh.wide, c.px_per_mm > 0.0) {
+                for (buf, n) in mesh.wide.iter().filter(|_| c.px_per_mm > 0.0) {
                     pass.set_pipeline(&self.wide);
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.draw(0..6, 0..*n);
                 }
-                if let Some((buf, n)) = &mesh.dots {
+                for (buf, n) in &mesh.dots {
                     pass.set_pipeline(&self.dots);
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.draw(0..*n, 0..1);
+                }
                 }
             }
         }
@@ -552,5 +627,20 @@ impl Renderer {
             None => self.texture = Some(r.register_native_texture(&rs.device, &out, wgpu::FilterMode::Linear)),
         }
         self.target = Some(Target { size, msaa, out });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pieces_hold_whole_lines_and_triangles_under_the_limit() {
+        // 256 MiB of 20-byte vertices
+        let n = chunk_len(20, 268_435_456);
+        assert!(n * 20 <= 268_435_456 && n % 6 == 0 && (n + 6) * 20 > 268_435_456);
+        assert_eq!(chunk_len(20, 10), 6);
+        // the drawing that failed: 281 529 880 bytes of lines in two pieces
+        assert_eq!((281_529_880 / 20usize).div_ceil(n), 2);
     }
 }

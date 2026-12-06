@@ -14,6 +14,8 @@ mod blockui;
 mod clipboard;
 mod completion;
 mod dialogs;
+#[cfg(test)]
+mod gpubench;
 mod help;
 mod i18n;
 mod icons;

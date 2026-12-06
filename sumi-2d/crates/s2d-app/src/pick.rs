@@ -21,9 +21,15 @@ fn in_triangle(p: DVec2, t: &[DVec2; 3]) -> bool {
 }
 
 /// The entity nearest to `p` within `tolerance` (drawing units): strokes first, then fills under the point.
+#[cfg(test)]
 pub fn nearest(shapes: &Shapes, p: DVec2, tolerance: f64) -> Option<Handle> {
+    nearest_in(&[shapes], p, tolerance)
+}
+
+/// `nearest` over a drawing in parts (chunks, in drawing order)
+pub fn nearest_in(parts: &[&Shapes], p: DVec2, tolerance: f64) -> Option<Handle> {
     let mut best: Option<(f64, Handle)> = None;
-    for s in &shapes.strokes {
+    for s in parts.iter().flat_map(|sh| sh.strokes.iter()) {
         for w in s.points.windows(2) {
             let d = segment_distance(p, w[0], w[1]);
             if d <= tolerance && best.is_none_or(|(bd, _)| d < bd) {
@@ -31,7 +37,7 @@ pub fn nearest(shapes: &Shapes, p: DVec2, tolerance: f64) -> Option<Handle> {
             }
         }
     }
-    for d in &shapes.dots {
+    for d in parts.iter().flat_map(|sh| sh.dots.iter()) {
         let dist = d.at.distance(p);
         if dist <= tolerance && best.is_none_or(|(bd, _)| dist < bd) {
             best = Some((dist, d.owner));
@@ -41,7 +47,7 @@ pub fn nearest(shapes: &Shapes, p: DVec2, tolerance: f64) -> Option<Handle> {
         return Some(h);
     }
     // the last fill drawn is on top
-    shapes.fills.iter().rev().find(|f| f.triangles.iter().any(|t| in_triangle(p, t))).map(|f| f.owner)
+    parts.iter().rev().flat_map(|sh| sh.fills.iter().rev()).find(|f| f.triangles.iter().any(|t| in_triangle(p, t))).map(|f| f.owner)
 }
 
 /// The entities a window selects: `crossing` takes any that touch it, else only those wholly inside.
