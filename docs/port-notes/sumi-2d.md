@@ -821,3 +821,6 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
 - **2026-12-06, the title fixed; Caddy on the top bar.** A title set each frame since the first window (the file
   name alone) overwrote the one with the path: it is gone. Caddy's tab on the right panel became a button by
   Preferences. Checked under X: the window's name has the path.
+- **2026-12-06, a title bar on Wayland.** GNOME draws no title bar for Wayland windows and winit, built without
+  `wayland-csd-adwaita`, drew one with no text: the title never showed. s2d-app now asks winit for it (sctk-adwaita,
+  the title in GNOME's style, its font from fc-match).
