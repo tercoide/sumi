@@ -174,6 +174,15 @@ impl Doc {
         c.chunks.iter().filter(|k| k.touches(lo, hi)).flat_map(|k| crate::pick::window(&k.shapes, lo, hi, crossing)).collect()
     }
 
+    /// What a polygon selects (Select with polyline)
+    pub fn pick_polygon(&mut self, block: &str, poly: &[DVec2], crossing: bool) -> BTreeSet<Handle> {
+        let Some((lo, hi)) = poly.iter().fold(None, |b: Option<(DVec2, DVec2)>, p| Some(b.map_or((*p, *p), |(a, c)| (a.min(*p), c.max(*p))))) else {
+            return BTreeSet::new();
+        };
+        let c = self.chunks(block);
+        c.chunks.iter().filter(|k| k.touches(lo, hi)).flat_map(|k| crate::pick::polygon(&k.shapes, poly, crossing)).collect()
+    }
+
     /// Whether an entity of the shown sheet can be selected: not on a locked layer.
     pub fn selectable(&self, h: &Handle) -> bool {
         let block = self.sheet_block();

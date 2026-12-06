@@ -70,3 +70,32 @@ fn bench_gpu() {
     wait(&rs);
     eprintln!("first: {} chunks in {chunked:.2?}, uploaded ({n}) in {upload:.2?}; one entity moved: {m} chunk built and uploaded in {:.2?}", p.len(), t.elapsed());
 }
+
+/// A RAY (drawn 1e6 units long) on the real GPU: is it drawn where it is, and nothing elsewhere?
+#[test]
+#[ignore]
+fn ray_on_the_gpu() {
+    use s2d_core::geometry::{Shapes, Stroke};
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let rs = pollster::block_on(egui_wgpu::RenderState::create(&egui_wgpu::WgpuConfiguration::default(), &instance, None, egui_wgpu::RendererOptions::default())).unwrap();
+    eprintln!("adapter: {:?}", rs.adapter.get_info().name);
+    let mut r = Renderer::new(&rs);
+    let d = DVec2::new(2.0, -1.0).normalize();
+    let shapes = Shapes { strokes: vec![Stroke { points: vec![DVec2::ZERO, d * 1e6], rgb: [255; 3], owner: s2d_core::Handle(1), width: 0.25, pen: 0.0 }], ..Default::default() };
+    r.set_parts(&rs, 0, &[PartIn { key: 1, lo: DVec2::new(0.0, -5e5), hi: DVec2::new(9e5, 0.0), shapes: &shapes }], None);
+    for zoom in [3.3, 0.01, 1000.0] {
+        let view = View { center: d * 50.0, zoom };
+        r.draw(&rs, &[DrawCall { mesh: 0, view, clip: None, paper: false, px_per_mm: 4.0 }], [400, 300], [0, 0, 0]);
+        let (_, px) = r.pixels(&rs).unwrap();
+        let lit: Vec<(i32, i32)> = (0..300).flat_map(|y| (0..400).map(move |x| (x, y))).filter(|(x, y)| px[((y * 400 + x) * 4) as usize] > 100).collect();
+        // where the ray should be: within 2 px of its line
+        let on = |(x, y): (i32, i32)| {
+            let w = view.center + DVec2::new(x as f64 - 200.0, 150.0 - y as f64) / zoom;
+            let t = w.dot(d);
+            t > -2.0 / zoom && (w - d * t.max(0.0)).length() * zoom < 2.0
+        };
+        let off = lit.iter().filter(|p| !on(**p)).count();
+        eprintln!("zoom {zoom}: {} pixels lit, {off} off the ray", lit.len());
+        assert!(lit.len() > 100 && off == 0);
+    }
+}

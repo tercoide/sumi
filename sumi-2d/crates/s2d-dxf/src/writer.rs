@@ -1167,49 +1167,10 @@ fn hatch(out: &mut Out, e: &Entity, h: &Hatch, owner: u64, paper: bool) {
 
 /// An MLINE read from a .gcd has only its vertices: each one's direction, miter and element parameters come
 /// from the vertices and its style (top, zero or bottom justified), as Gambas writes them.
-fn mline_geometry(m: &MLine, drw: &Drawing) -> Vec<MLineVertex> {
-    let offsets: Vec<f64> = match drw.mline_styles.get(&m.style) {
-        Some(st) if !st.elements.is_empty() => st.elements.iter().map(|e| e.offset).collect(),
-        _ => vec![0.5, -0.5],
-    };
-    let top = offsets.iter().cloned().fold(f64::MIN, f64::max);
-    let bottom = offsets.iter().cloned().fold(f64::MAX, f64::min);
-    let shift = match m.justification {
-        0 => top,
-        2 => bottom,
-        _ => 0.0,
-    };
-    let pts: Vec<DVec2> = m.vertices.iter().map(|v| v.at.truncate()).collect();
-    let closed = m.flags & 2 != 0;
-    let n = pts.len();
-    let seg = |i: usize| (pts[(i + 1) % n] - pts[i]).normalize_or(DVec2::X);
-    (0..n)
-        .map(|i| {
-            let dir = if i + 1 < n || closed { seg(i) } else { seg(i - 1) };
-            let normal = |d: DVec2| DVec2::new(-d.y, d.x);
-            let prev = if i > 0 { Some(seg(i - 1)) } else if closed { Some(seg(n - 1)) } else { None };
-            let miter = match prev {
-                Some(p) if i + 1 < n || closed => (normal(p) + normal(dir)).normalize_or(normal(dir)),
-                Some(p) => normal(p),
-                None => normal(dir),
-            };
-            let lean = miter.dot(normal(dir)).abs().max(1e-9);
-            let params = offsets.iter().map(|o| vec![(o - shift) * m.scale / lean]).collect();
-            MLineVertex {
-                at: m.vertices[i].at,
-                direction: dir.extend(0.0),
-                miter: miter.extend(0.0),
-                element_params: params,
-                fill_params: vec![vec![]; offsets.len()],
-            }
-        })
-        .collect()
-}
-
 fn mline(out: &mut Out, e: &Entity, m: &MLine, owner: u64, paper: bool, ctx: &Ctx, drw: &Drawing) {
     let computed;
     let vertices = if m.vertices.iter().all(|v| v.direction == DVec3::ZERO) && m.vertices.len() > 1 {
-        computed = mline_geometry(m, drw);
+        computed = s2d_core::geometry::mline_vertices(m, drw);
         &computed
     } else {
         &m.vertices

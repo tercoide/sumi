@@ -12,7 +12,8 @@ pub fn draws(tool: Tool) -> bool {
     use Tool::*;
     matches!(
         tool,
-        Line | Polyline | Circle | Arc | Arc3 | Rectangle | Polygon | Ellipse | Point | DimLinear | DimAligned | DimAngular | DimDiameter | DimRadius | DimOrdinate | DimArc | DimHorizontal | DimVertical | DimBaseline | DimContinue
+        Line | Polyline | Circle | Arc | Arc3 | Rectangle | Polygon | Ellipse | Point | DimLinear | DimAligned | DimAngular | DimDiameter | DimRadius | DimOrdinate | DimArc | DimHorizontal | DimVertical | DimBaseline | DimContinue | Ray | Spline | Solid
+            | Face3d | MLine | Leader | MultiLeader | Attdef | Text3d | Viewport
     )
 }
 
@@ -89,6 +90,34 @@ pub fn step_text(job: &Job) -> &'static str {
         (Polygon, "center") => "Click the center, or type it as x,y and press Enter.",
         (Polygon, _) => "Move the mouse and click, or type the radius of the circle through its corners and press Enter.",
         (Point, _) => "Click where the point goes, or type it as x,y and press Enter.",
+        (Ray, "first") => "Click where the ray starts, or type it as x,y and press Enter.",
+        (Ray, _) => "Click a point the ray goes through: it goes on without end that way. More rays start from the same point; Enter or right click: finish.",
+        (Spline, "first") => "Click the first control point, or type it as x,y and press Enter.",
+        (Spline, _) => "Click the next control point: the curve is drawn near them, through the first and the last. C closes it, U undoes the last point, Enter or right click ends it.",
+        (Solid, "first") => "Click the first corner of the solid.",
+        (Solid, "second") => "Click the second corner: the first side of the solid.",
+        (Solid, "third") => "Click the third corner, the one across from the first (the corners go in zigzag, as AutoCAD's SOLID).",
+        (Solid, _) => "Click the fourth corner, across from the second. Enter or right click: a triangle.",
+        (Face3d, "fourth") => "Click the fourth corner. Enter or right click: a triangle. I makes the edge from the next corner invisible.",
+        (Face3d, _) => "Click the next corner, going around the face. I makes the edge from the next corner invisible.",
+        (MLine, _) => "Click each vertex, or type it as x,y or @dx,dy and press Enter. J changes the justification, S and a number the scale (S20). C closes it, U undoes the last point, Enter or right click ends it.",
+        (Leader | MultiLeader, "first") => "Click where the arrow points.",
+        (Leader | MultiLeader, "text") => "Type the text and press Enter. Enter alone: no text.",
+        (Leader | MultiLeader, _) => "Click the next vertex. S makes it curved or straight, U undoes the last point, Enter or right click ends the points; then its text.",
+        (Attdef, "insert") => "Click the insertion point of the attribute, or type it as x,y and press Enter.",
+        (Attdef | Text3d, "angle") => "Type the angle in degrees and press Enter, or click a point in that direction. Enter or right click: 0.",
+        (Attdef, "tag") => "Type the tag, the attribute's name (in capitals, without spaces), and press Enter.",
+        (Attdef, "prompt") => "Type what is asked for the value when the block is inserted, and press Enter. Enter alone: the tag.",
+        (Attdef, _) => "Type the default value and press Enter (it may be empty).",
+        (Text3d, "start") => "Click where the text starts, or type it as x,y and press Enter.",
+        (Text3d, "height") => "Type the height of the letters and press Enter, or click a point at that distance. Enter or right click: the value in brackets.",
+        (Text3d, _) => "Type the text and press Enter.",
+        (Viewport, "paper1") => "On a paper sheet, click a corner of the viewport.",
+        (Viewport, "paper2") => "Click the opposite corner of the viewport.",
+        (Viewport, "model1") => "In the Model, click a corner of the window the viewport shows. Enter or right click: all the drawing.",
+        (Viewport, _) => "Click the opposite corner of the window: it fits in the viewport, which goes on the paper.",
+        (SelectPoly, "first") => "Click the first corner of the polygon.",
+        (SelectPoly, _) => "Click the next corner. Enter or right click selects; C chooses between what is wholly inside and what it touches too; U undoes the last point.",
         _ => match (dim, job.step) {
             (Some(DimensionKind::Linear | DimensionKind::Aligned), "point1") => "Click the first point to measure (the snaps help).",
             (Some(DimensionKind::Linear | DimensionKind::Aligned), "point2") => "Click the second point to measure.",

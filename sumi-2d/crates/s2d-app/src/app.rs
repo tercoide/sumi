@@ -2049,6 +2049,12 @@ impl App {
                     ui.painter().add(egui::Shape::line(st.points.iter().map(|p| screen(*p)).collect(), band));
                 }
             }
+            // an entity being built (`builders`)
+            for part in self.job.build_preview(doc, m) {
+                for st in s2d_core::geometry::entity_shapes(&doc.drawing, &part).strokes {
+                    ui.painter().add(egui::Shape::line(st.points.iter().map(|p| screen(*p)).collect(), band));
+                }
+            }
             // a block being placed
             if let (Tool::Insert, "point", Some(e)) = (self.job.tool, self.job.step, self.job.insert_at(doc, m)) {
                 for st in s2d_core::geometry::entity_shapes(&doc.drawing, &e).strokes {
@@ -2200,7 +2206,9 @@ fn sheet_viewport(b: &s2d_core::drawing::Block) -> Option<s2d_core::Handle> {
     let vps: Vec<(s2d_core::Handle, &s2d_core::entity::Viewport)> =
         b.entities.values().filter_map(|e| if let EntityKind::Viewport(v) = &e.kind { Some((e.handle, v)) } else { None }).collect();
     let area = |v: &s2d_core::entity::Viewport| (v.max - v.min).x * (v.max - v.min).y;
-    vps.iter().find(|(_, v)| v.id == 1).or_else(|| vps.iter().max_by(|a, b| area(a.1).total_cmp(&area(b.1)))).map(|(h, _)| *h)
+    // (sheets made here have none: their viewports are all windows on the Model)
+    let no_ids = vps.iter().all(|(_, v)| v.id == 0);
+    vps.iter().find(|(_, v)| v.id == 1).or_else(|| vps.iter().filter(|_| no_ids).max_by(|a, b| area(a.1).total_cmp(&area(b.1)))).map(|(h, _)| *h)
 }
 
 /// AutoCAD's marker of each snap: a square at an end, a triangle at a middle, a circle at a center...

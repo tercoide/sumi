@@ -771,3 +771,24 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
   drawings don't share memory or a crash. The window title is the file's name, with * when unsaved.
   Unit test (the list's order and length); checked in the app (the arrow's list, another window opening a
   recent file).
+- **2026-12-06, the palette's last tools** (`cadRay`, `cadSPLine`, `cadSolid`, `cad3DFACE`, `cadMLine`,
+  `cadLeader`, `cadMULTILEADER`, `cadAttdef`, `cadText`, `cadViewport`, `cadSelection` with `SelectTypePoly`).
+  Each `NewParameter` by sumi-2d's step names in `builders.rs`, previewed as the mouse moves, one undo step:
+  ray (more from the same start until Enter); spline (control points, clamped uniform knots as `UniformKnots`;
+  C closes, U undoes); solid (zigzag corners, refused without area); 3D face (I hides the next edge, Enter at
+  the fourth a triangle); multiline (J justification, S20 scale, C, U; the drawing's current style, scale and
+  justification); leader (S curved, U; then its text: an MTEXT after a hook, of the current dimension style,
+  that the leader names); multileader (text past a dogleg on the side the last segment goes); attribute
+  definition (point, angle, tag in capitals, prompt, default value); 3D text (point, angle, height remembered,
+  text); viewport (two corners on a paper sheet, the Model shown to mark its window, Enter for all of it, then
+  back to the paper; Esc there goes back too); select with polyline (Enter: wholly inside, C: touching too).
+  Differences: a spline with fewer than four points is of the degree they allow (Gambas draws the polygon until
+  the fourth); Enter at a solid's fourth corner makes a triangle; 3D text is the flat TEXT sumi-2d reads
+  GambasCAD's as (no thickness); angles may also be given with a click. Selection polygons don't snap (their
+  corners landed on what they should take). A paper sheet without the paper's own viewport (made here) no
+  longer takes its largest viewport for it. The DXF writer's multiline miters moved to s2d-core
+  (`geometry::mline_vertices`) so new multilines draw exactly as saved.
+  Rays are drawn 1e6 long (Gambas 1e7): right on the Intel HD 4000 at any zoom (the ignored `ray_on_the_gpu`
+  reads the pixels back, `Renderer::pixels`); Xvfb's software renderer loses them, only there.
+  Unit tests for each tool, a save and read back of all of them, the polygon pick; checked in the app (spline,
+  leader, multiline, solid, 3D text, attribute definition, multileader, select with polyline).

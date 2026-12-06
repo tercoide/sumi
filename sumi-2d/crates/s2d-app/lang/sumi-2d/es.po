@@ -711,3 +711,201 @@ msgstr "No se pudo abrir otra ventana: {0}"
 
 msgid "<new>"
 msgstr "<nuevo>"
+
+msgid "3D face: first corner (I: the next edge invisible)"
+msgstr "Cara 3D: primera esquina (I: el próximo lado invisible)"
+
+msgid "3D face: fourth corner, Enter for a triangle (I: the next edge invisible)"
+msgstr "Cara 3D: cuarta esquina, Enter para un triángulo (I: el próximo lado invisible)"
+
+msgid "3D face: next corner (I: the next edge invisible)"
+msgstr "Cara 3D: próxima esquina (I: el próximo lado invisible)"
+
+msgid "3D face: next corner (the edge from it invisible)"
+msgstr "Cara 3D: próxima esquina (el lado que sale de ella, invisible)"
+
+msgid "3D text: height [{0}]"
+msgstr "Texto 3D: altura [{0}]"
+
+msgid "3D text: start point"
+msgstr "Texto 3D: punto de inicio"
+
+msgid "3D text: the text"
+msgstr "Texto 3D: el texto"
+
+msgid "A polygon needs at least three points"
+msgstr "Un polígono necesita al menos tres puntos"
+
+msgid "At least two points are needed"
+msgstr "Hacen falta al menos dos puntos"
+
+msgid "Attribute definition: default value"
+msgstr "Definición de atributo: valor por defecto"
+
+msgid "Attribute definition: insertion point"
+msgstr "Definición de atributo: punto de inserción"
+
+msgid "Attribute definition: prompt [{0}]"
+msgstr "Definición de atributo: pregunta [{0}]"
+
+msgid "Attribute definition: tag"
+msgstr "Definición de atributo: etiqueta"
+
+msgid "Bad input: S and the scale, as S20"
+msgstr "Dato incorrecto: S y la escala, como S20"
+
+msgid "Bad input: a number"
+msgstr "Dato incorrecto: un número"
+
+msgid "Click the first control point, or type it as x,y and press Enter."
+msgstr "Haga click en el primer punto de control, o escríbalo como x,y y presione Enter."
+
+msgid "Click the first corner of the polygon."
+msgstr "Haga click en la primera esquina del polígono."
+
+msgid "Click the first corner of the solid."
+msgstr "Haga click en la primera esquina del sólido."
+
+msgid "Click the fourth corner. Enter or right click: a triangle. I makes the edge from the next corner invisible."
+msgstr "Haga click en la cuarta esquina. Enter o click derecho: un triángulo. I hace invisible el lado que sale de la próxima esquina."
+
+msgid "Click the insertion point of the attribute, or type it as x,y and press Enter."
+msgstr "Haga click en el punto de inserción del atributo, o escríbalo como x,y y presione Enter."
+
+msgid "Click the second corner: the first side of the solid."
+msgstr "Haga click en la segunda esquina: el primer lado del sólido."
+
+msgid "Click the third corner, the one across from the first (the corners go in zigzag, as AutoCAD's SOLID)."
+msgstr "Haga click en la tercera esquina, la opuesta a la primera (las esquinas van en zigzag, como el SOLID de AutoCAD)."
+
+msgid "Click where the arrow points."
+msgstr "Haga click donde apunta la flecha."
+
+msgid "Click where the ray starts, or type it as x,y and press Enter."
+msgstr "Haga click donde empieza el rayo, o escríbalo como x,y y presione Enter."
+
+msgid "Click where the text starts, or type it as x,y and press Enter."
+msgstr "Haga click donde empieza el texto, o escríbalo como x,y y presione Enter."
+
+msgid "In the Model, click a corner of the window the viewport shows. Enter or right click: all the drawing."
+msgstr "En el Model, haga click en una esquina de la ventana que muestra el viewport. Enter o click derecho: todo el dibujo."
+
+msgid "Multiline: first point (J justification: {0}, S scale: {1})"
+msgstr "Multilínea: primer punto (J justificación: {0}, S escala: {1})"
+
+msgid "Multiline: next point (Enter ends, C closes, U undo, J justification: {0}, S scale: {1})"
+msgstr "Multilínea: próximo punto (Enter termina, C cierra, U deshace, J justificación: {0}, S escala: {1})"
+
+msgid "On a paper sheet, click a corner of the viewport."
+msgstr "En una hoja de papel, haga click en una esquina del viewport."
+
+msgid "Ray: a point it goes through (Enter ends)"
+msgstr "Rayo: un punto por donde pasa (Enter termina)"
+
+msgid "Ray: start point"
+msgstr "Rayo: punto de inicio"
+
+msgid "Select with polyline: first point"
+msgstr "Seleccionar con polilínea: primer punto"
+
+msgid "Select with polyline: next point (Enter selects what is inside; C: also what it touches; U undo)"
+msgstr "Seleccionar con polilínea: próximo punto (Enter selecciona lo que está adentro; C: también lo que toca; U deshace)"
+
+msgid "Select with polyline: next point (Enter selects what it touches; C: only what is inside; U undo)"
+msgstr "Seleccionar con polilínea: próximo punto (Enter selecciona lo que toca; C: solo lo que está adentro; U deshace)"
+
+msgid "Selected {0} entities"
+msgstr "{0} entidades seleccionadas"
+
+msgid "Solid: first corner"
+msgstr "Sólido: primera esquina"
+
+msgid "Solid: fourth corner (Enter: a triangle)"
+msgstr "Sólido: cuarta esquina (Enter: un triángulo)"
+
+msgid "Solid: second corner"
+msgstr "Sólido: segunda esquina"
+
+msgid "Solid: third corner (under the first)"
+msgstr "Sólido: tercera esquina (opuesta a la primera)"
+
+msgid "Spline: first point"
+msgstr "Spline: primer punto"
+
+msgid "Spline: next point (Enter ends, C closes, U undo)"
+msgstr "Spline: próximo punto (Enter termina, C cierra, U deshace)"
+
+msgid "The height must be more than 0"
+msgstr "La altura debe ser mayor que 0"
+
+msgid "The tag can't be empty"
+msgstr "La etiqueta no puede estar vacía"
+
+msgid "The viewport has no area"
+msgstr "El viewport no tiene área"
+
+msgid "The window has no area"
+msgstr "La ventana no tiene área"
+
+msgid "Type the angle in degrees and press Enter, or click a point in that direction. Enter or right click: 0."
+msgstr "Escriba el ángulo en grados y presione Enter, o haga click en un punto en esa dirección. Enter o click derecho: 0."
+
+msgid "Type the height of the letters and press Enter, or click a point at that distance. Enter or right click: the value in brackets."
+msgstr "Escriba la altura de las letras y presione Enter, o haga click en un punto a esa distancia. Enter o click derecho: el valor entre corchetes."
+
+msgid "Type the tag, the attribute's name (in capitals, without spaces), and press Enter."
+msgstr "Escriba la etiqueta, el nombre del atributo (en mayúsculas, sin espacios), y presione Enter."
+
+msgid "Type the text and press Enter. Enter alone: no text."
+msgstr "Escriba el texto y presione Enter. Solo Enter: sin texto."
+
+msgid "Type what is asked for the value when the block is inserted, and press Enter. Enter alone: the tag."
+msgstr "Escriba lo que se pregunta por el valor al insertar el bloque, y presione Enter. Solo Enter: la etiqueta."
+
+msgid "Viewport: first corner on the paper"
+msgstr "Viewport: primera esquina en el papel"
+
+msgid "Viewport: other corner of the viewport"
+msgstr "Viewport: otra esquina del viewport"
+
+msgid "curved"
+msgstr "curva"
+
+msgid "straight"
+msgstr "recta"
+
+msgid "{0}: angle, or a point [0]"
+msgstr "{0}: ángulo, o un punto [0]"
+
+msgid "{0}: next point (Enter ends, S {1}, U undo)"
+msgstr "{0}: próximo punto (Enter termina, S {1}, U deshace)"
+
+msgid "{0}: the arrow's point"
+msgstr "{0}: el punto de la flecha"
+
+msgid "Click a point the ray goes through: it goes on without end that way. More rays start from the same point; Enter or right click: finish."
+msgstr "Haga click en un punto por donde pasa el rayo: sigue sin fin hacia ese lado. Los rayos siguientes salen del mismo punto; Enter o click derecho: terminar."
+
+msgid "Click the next control point: the curve is drawn near them, through the first and the last. C closes it, U undoes the last point, Enter or right click ends it."
+msgstr "Haga click en el próximo punto de control: la curva pasa cerca de ellos, y por el primero y el último. C la cierra, U deshace el último punto, Enter o click derecho la termina."
+
+msgid "Click the fourth corner, across from the second. Enter or right click: a triangle."
+msgstr "Haga click en la cuarta esquina, opuesta a la segunda. Enter o click derecho: un triángulo."
+
+msgid "Click the next corner, going around the face. I makes the edge from the next corner invisible."
+msgstr "Haga click en la próxima esquina, dando la vuelta a la cara. I hace invisible el lado que sale de la próxima esquina."
+
+msgid "Click each vertex, or type it as x,y or @dx,dy and press Enter. J changes the justification, S and a number the scale (S20). C closes it, U undoes the last point, Enter or right click ends it."
+msgstr "Haga click en cada vértice, o escríbalo como x,y o @dx,dy y presione Enter. J cambia la justificación, S y un número la escala (S20). C la cierra, U deshace el último punto, Enter o click derecho la termina."
+
+msgid "Click the next vertex. S makes it curved or straight, U undoes the last point, Enter or right click ends the points; then its text."
+msgstr "Haga click en el próximo vértice. S la hace curva o recta, U deshace el último punto, Enter o click derecho termina los puntos; después, su texto."
+
+msgid "Type the default value and press Enter (it may be empty)."
+msgstr "Escriba el valor por defecto y presione Enter (puede quedar vacío)."
+
+msgid "Click the opposite corner of the window: it fits in the viewport, which goes on the paper."
+msgstr "Haga click en la esquina opuesta de la ventana: entra en el viewport, que va en el papel."
+
+msgid "Click the next corner. Enter or right click selects; C chooses between what is wholly inside and what it touches too; U undoes the last point."
+msgstr "Haga click en la próxima esquina. Enter o click derecho selecciona; C elige entre lo que está entero adentro y también lo que toca; U deshace el último punto."

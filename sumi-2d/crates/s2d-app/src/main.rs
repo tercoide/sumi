@@ -11,6 +11,7 @@
 mod app;
 mod autosave;
 mod blockui;
+mod builders;
 mod clipboard;
 mod completion;
 mod dialogs;

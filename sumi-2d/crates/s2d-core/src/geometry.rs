@@ -12,7 +12,7 @@ use std::f64::consts::TAU;
 use glam::{DAffine2, DVec2};
 
 use crate::lineweights;
-use crate::entity::{Arc, HatchEdge, LwVertex, MLine, Spline};
+use crate::entity::{Arc, HatchEdge, LwVertex, MLine, MLineVertex, Spline};
 use crate::{color, text_layout, Drawing, Entity, EntityKind, Handle};
 
 /// One stroke: connected points in world coordinates, its colour, and the entity of the shown block it comes
@@ -484,6 +484,48 @@ pub fn hatch_edge(edge: &HatchEdge) -> Vec<DVec2> {
 }
 
 /// Each element of an MLINE: through every vertex, along its miter by the element's first parameter.
+/// An MLINE's directions, miters and the elements' distances along them at each vertex, from its points, its
+/// style's offsets, its justification and scale (Gambas' `cadMLine.MakePolyLine`): for new multilines, and those
+/// read from a .gcd, which only have points.
+pub fn mline_vertices(m: &MLine, drw: &Drawing) -> Vec<MLineVertex> {
+    let offsets: Vec<f64> = match drw.mline_styles.get(&m.style) {
+        Some(st) if !st.elements.is_empty() => st.elements.iter().map(|e| e.offset).collect(),
+        _ => vec![0.5, -0.5],
+    };
+    let top = offsets.iter().cloned().fold(f64::MIN, f64::max);
+    let bottom = offsets.iter().cloned().fold(f64::MAX, f64::min);
+    let shift = match m.justification {
+        0 => top,
+        2 => bottom,
+        _ => 0.0,
+    };
+    let pts: Vec<DVec2> = m.vertices.iter().map(|v| v.at.truncate()).collect();
+    let closed = m.flags & 2 != 0;
+    let n = pts.len();
+    let seg = |i: usize| (pts[(i + 1) % n] - pts[i]).normalize_or(DVec2::X);
+    (0..n)
+        .map(|i| {
+            let dir = if i + 1 < n || closed { seg(i) } else { seg(i - 1) };
+            let normal = |d: DVec2| DVec2::new(-d.y, d.x);
+            let prev = if i > 0 { Some(seg(i - 1)) } else if closed { Some(seg(n - 1)) } else { None };
+            let miter = match prev {
+                Some(p) if i + 1 < n || closed => (normal(p) + normal(dir)).normalize_or(normal(dir)),
+                Some(p) => normal(p),
+                None => normal(dir),
+            };
+            let lean = miter.dot(normal(dir)).abs().max(1e-9);
+            let params = offsets.iter().map(|o| vec![(o - shift) * m.scale / lean]).collect();
+            MLineVertex {
+                at: m.vertices[i].at,
+                direction: dir.extend(0.0),
+                miter: miter.extend(0.0),
+                element_params: params,
+                fill_params: vec![vec![]; offsets.len()],
+            }
+        })
+        .collect()
+}
+
 fn mline_lines(drw: &Drawing, m: &MLine) -> Vec<Vec<DVec2>> {
     let elements = m.vertices.first().map_or(0, |v| v.element_params.len());
     let closed = m.flags & 2 != 0;

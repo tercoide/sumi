@@ -179,6 +179,8 @@ struct Target {
     size: [u32; 2],
     msaa: wgpu::TextureView,
     out: wgpu::TextureView,
+    /// The texture of `out`, to read it back (tests)
+    out_texture: wgpu::Texture,
 }
 
 pub struct Renderer {
@@ -614,9 +616,8 @@ impl Renderer {
         if self.target.as_ref().is_some_and(|t| t.size == size) {
             return;
         }
-        let tex = |samples, usage| {
-            rs.device
-                .create_texture(&wgpu::TextureDescriptor {
+        let texture = |samples, usage| {
+            rs.device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("view"),
                     size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
                     mip_level_count: 1,
@@ -626,16 +627,40 @@ impl Renderer {
                     usage,
                     view_formats: &[],
                 })
-                .create_view(&Default::default())
         };
-        let msaa = tex(SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
-        let out = tex(1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+        let msaa = texture(SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default());
+        let out_texture = texture(1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC);
+        let out = out_texture.create_view(&Default::default());
         let mut r = rs.renderer.write();
         match self.texture {
             Some(id) => r.update_egui_texture_from_wgpu_texture(&rs.device, &out, wgpu::FilterMode::Linear, id),
             None => self.texture = Some(r.register_native_texture(&rs.device, &out, wgpu::FilterMode::Linear)),
         }
-        self.target = Some(Target { size, msaa, out });
+        self.target = Some(Target { size, msaa, out, out_texture });
+    }
+
+    /// The last image drawn, RGBA by rows (for tests: it waits for the GPU)
+    pub fn pixels(&self, rs: &egui_wgpu::RenderState) -> Option<([u32; 2], Vec<u8>)> {
+        let t = self.target.as_ref()?;
+        let [w, h] = t.size;
+        let row = (w * 4).div_ceil(256) * 256;
+        let buf = rs.device.create_buffer(&wgpu::BufferDescriptor { label: Some("read"), size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let mut enc = rs.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("read") });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { texture: &t.out_texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        rs.queue.submit([enc.finish()]);
+        let slice = buf.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
+        let data = slice.get_mapped_range().ok()?;
+        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h as usize {
+            out.extend_from_slice(&data[y * row as usize..y * row as usize + (w * 4) as usize]);
+        }
+        Some((t.size, out))
     }
 }
 

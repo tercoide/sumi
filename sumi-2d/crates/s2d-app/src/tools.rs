@@ -18,6 +18,7 @@ use s2d_core::{curves, lineweights, Entity, EntityKind, Handle};
 use crate::blockui::InsertJob;
 use crate::doc::Doc;
 use crate::dimtool::{self, DimBuild};
+use crate::builders::{self, Build};
 use crate::textedit::{TextEdit, TextKey};
 use crate::i18n::{tf, tr};
 
@@ -75,6 +76,18 @@ pub enum Tool {
     DimVertical,
     DimBaseline,
     DimContinue,
+    // the builders (`builders.rs`)
+    Ray,
+    Spline,
+    Solid,
+    Face3d,
+    MLine,
+    Leader,
+    MultiLeader,
+    Attdef,
+    Text3d,
+    Viewport,
+    SelectPoly,
     /// Placing a block chosen in the Blocks tab (`blockui`)
     Insert,
     /// Points for a dialog (the block creator's insertion point, the print window): the step is the prompt
@@ -84,7 +97,7 @@ pub enum Tool {
 impl Tool {
     /// Every tool (the toolbar's groups must hold each once)
     #[cfg(test)]
-    pub const ALL: [Tool; 41] = [
+    pub const ALL: [Tool; 52] = [
         Tool::Select,
         Tool::Line,
         Tool::Polyline,
@@ -126,6 +139,17 @@ impl Tool {
         Tool::DimVertical,
         Tool::DimBaseline,
         Tool::DimContinue,
+        Tool::Ray,
+        Tool::Spline,
+        Tool::Solid,
+        Tool::Face3d,
+        Tool::MLine,
+        Tool::Leader,
+        Tool::MultiLeader,
+        Tool::Attdef,
+        Tool::Text3d,
+        Tool::Viewport,
+        Tool::SelectPoly,
     ];
 
     pub fn name(self) -> &'static str {
@@ -171,6 +195,17 @@ impl Tool {
             Tool::DimVertical => "Vertical dim",
             Tool::DimBaseline => "Baseline dim",
             Tool::DimContinue => "Continue dim",
+            Tool::Ray => "Ray",
+            Tool::Spline => "Spline",
+            Tool::Solid => "Solid",
+            Tool::Face3d => "3D face",
+            Tool::MLine => "Multiline",
+            Tool::Leader => "Leader",
+            Tool::MultiLeader => "Multileader",
+            Tool::Attdef => "Attribute definition",
+            Tool::Text3d => "3D text",
+            Tool::Viewport => "Viewport",
+            Tool::SelectPoly => "Select with polyline",
             Tool::Insert => "Insert",
             Tool::Pick => "Pick",
         }
@@ -221,6 +256,17 @@ impl Tool {
             "DIMCONTINUE" | "DCO" => Tool::DimContinue,
             "INSERT" | "I" | "DDINSERT" => Tool::Insert,
             "SELECT" => Tool::Select,
+            "RAY" => Tool::Ray,
+            "SPLINE" | "SPL" => Tool::Spline,
+            "SOLID" | "SO" => Tool::Solid,
+            "3DFACE" | "3F" => Tool::Face3d,
+            "MLINE" | "ML" => Tool::MLine,
+            "LEADER" | "LEAD" => Tool::Leader,
+            "MLEADER" | "MLD" => Tool::MultiLeader,
+            "ATTDEF" | "ATT" => Tool::Attdef,
+            "TEXT3D" | "3DTEXT" => Tool::Text3d,
+            "MVIEW" | "MV" | "VIEWPORT" => Tool::Viewport,
+            "SELECTPOLY" | "WPOLYGON" | "WP" => Tool::SelectPoly,
             _ => return None,
         })
     }
@@ -259,6 +305,8 @@ pub struct Job {
     pub dim: Option<DimBuild>,
     /// Insert: the block being placed
     pub insert: Option<InsertJob>,
+    /// The builders: what is being built
+    pub build: Option<Build>,
     /// Pick: the prompt after the first point
     next_prompt: &'static str,
 }
@@ -330,6 +378,9 @@ impl Job {
     pub fn start(tool: Tool, doc: Option<&Doc>) -> Job {
         let step = match tool {
             Tool::Select => "",
+            _ if builders::builds(tool) => {
+                return Job { tool, step: builders::first_step(tool), build: Some(Build::new(tool, doc)), ..Default::default() };
+            }
             Tool::Line | Tool::Polyline => "first",
             Tool::Circle | Tool::Arc | Tool::Ellipse => "center",
             Tool::Arc3 | Tool::Rectangle => "first",
@@ -450,6 +501,7 @@ impl Job {
     fn typed_only(&self) -> bool {
         matches!(self.step, "keep" | "distance" | "radius" | "size" | "options") || (self.tool == Tool::Array && self.step != "center")
             || (self.tool == Tool::Insert && matches!(self.step, "choose" | "attribs"))
+            || self.build_typed_only()
     }
 
     /// A selection step that adds to what is selected until Enter.
@@ -473,9 +525,9 @@ impl Job {
         !self.selecting() && !self.typed_only()
     }
 
-    /// Its points snap to what is drawn (Offset's side doesn't, as Gambas).
+    /// Its points snap to what is drawn (Offset's side and a selection polygon don't, as Gambas).
     pub fn snaps(&self) -> bool {
-        self.wants_points() && !matches!(self.tool, Tool::Offset | Tool::Hatch)
+        self.wants_points() && !matches!(self.tool, Tool::Offset | Tool::Hatch | Tool::SelectPoly)
     }
 
     /// What the status bar asks.
@@ -495,6 +547,7 @@ impl Job {
             },
             (Tool::Hatch, _) => tr("Hatch: choose the pattern and mark the boundary"),
             _ if self.dim.is_some() => self.dim_prompt(),
+            _ if self.build.is_some() => self.build_prompt(),
             (Tool::Insert, "choose") => tr("Insert: choose a block in the Blocks tab"),
             (Tool::Insert, "attribs") => tr("Insert: the attribute values"),
             (Tool::Pick, prompt) => tr(prompt),
@@ -648,6 +701,7 @@ impl Job {
             Tool::Hatch => return self.hatch_input(doc, input),
             Tool::Insert => return self.insert_input(doc, input, mouse),
             Tool::Pick => return self.pick_input(input, mouse),
+            _ if self.build.is_some() => return self.build_input(doc, input, mouse),
             _ if self.dim.is_some() => return self.dim_input(doc, input, mouse),
             _ => {}
         }
@@ -1484,6 +1538,7 @@ impl Job {
 
     /// The tool is left without ending (Esc, another tool): an edited text shows again, unchanged.
     pub fn abandon(&mut self, doc: &mut Doc) {
+        self.build_abandon(doc);
         if let Some(t) = self.text.take() {
             t.cancel(doc);
         }

@@ -17,12 +17,13 @@ pub const DIALOG_COMMANDS: &[&str] = &[
 
 /// What the list offers: the long names (`BuildCommandList`), sorted.
 const COMMANDS: &[&str] = &[
-    "ARC", "ARC3", "AREA", "ARRAY", "BHATCH", "BLOCK", "BMAKE", "BREAK", "CHAMFER", "CIRCLE", "COPY", "COPYBASE", "CUTBASE", "DDIM",
-    "DIMALIGNED", "DIMANGULAR", "DIMARC", "DIMBASELINE", "DIMCONTINUE", "DIMDIAMETER", "DIMHORIZONTAL", "DIMLINEAR", "DIMORDINATE",
-    "DIMRADIUS", "DIMSTYLE", "DIMVERTICAL", "DIST", "DIVIDE", "DRAWINGSETTINGS", "ELLIPSE", "ERASE", "EXPLODE", "FILLET", "HATCH", "INSERT",
-    "LAYER", "LAYOUT", "LINE", "MEASUREANGLE", "MIRROR", "MOVE", "MTEXT", "OFFSET", "OPTIONS", "PLINE", "PLOT", "PLOTPENS", "POINT",
-    "POLYGON", "POLYLINE", "PRINT", "PROTRACTOR", "RECTANG", "RECTANGLE", "ROTATE", "RULER", "SCALE", "SELECT", "SETTINGS", "SHEET",
-    "STRETCH", "TEXT", "TRIM", "UNITS",
+    "3DFACE", "ARC", "ARC3", "AREA", "ARRAY", "ATTDEF", "BHATCH", "BLOCK", "BMAKE", "BREAK", "CHAMFER", "CIRCLE", "COPY",
+    "COPYBASE", "CUTBASE", "DDIM", "DIMALIGNED", "DIMANGULAR", "DIMARC", "DIMBASELINE", "DIMCONTINUE", "DIMDIAMETER",
+    "DIMHORIZONTAL", "DIMLINEAR", "DIMORDINATE", "DIMRADIUS", "DIMSTYLE", "DIMVERTICAL", "DIST", "DIVIDE", "DRAWINGSETTINGS",
+    "ELLIPSE", "ERASE", "EXPLODE", "FILLET", "HATCH", "INSERT", "LAYER", "LAYOUT", "LEADER", "LINE", "MEASUREANGLE", "MIRROR",
+    "MLEADER", "MLINE", "MOVE", "MTEXT", "MVIEW", "OFFSET", "OPTIONS", "PLINE", "PLOT", "PLOTPENS", "POINT", "POLYGON",
+    "POLYLINE", "PRINT", "PROTRACTOR", "RAY", "RECTANG", "RECTANGLE", "ROTATE", "RULER", "SCALE", "SELECT", "SELECTPOLY",
+    "SETTINGS", "SHEET", "SOLID", "SPLINE", "STRETCH", "TEXT", "TEXT3D", "TRIM", "UNITS",
 ];
 
 /// Whether a typed text is a command (a tool's name or short form, or a dialog's)
@@ -144,7 +145,7 @@ mod tests {
         assert_eq!(c.current(), Some("ARC"));
         // a short form is a command: Enter keeps it
         c.update("l", true);
-        assert_eq!(c.items, ["LAYER", "LAYOUT", "LINE"]);
+        assert_eq!(c.items, ["LAYER", "LAYOUT", "LEADER", "LINE"]);
         assert_eq!(c.on_enter("l"), "l");
         // numbers and points, nothing that matches, or a tool at work: none
         for t in ["1,2", "@3<45", "", "QQ"] {

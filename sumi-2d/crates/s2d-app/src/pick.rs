@@ -87,6 +87,58 @@ pub fn window(shapes: &Shapes, lo: DVec2, hi: DVec2, crossing: bool) -> BTreeSet
     out
 }
 
+/// The entities a polygon selects (Gambas' `SelectionPoly`, `SelFullPoly`, `SelPartialPoly`): `crossing` takes
+/// any that touch it, else only those wholly inside (no point outside and no piece crossing its sides).
+pub fn polygon(shapes: &Shapes, poly: &[DVec2], crossing: bool) -> BTreeSet<Handle> {
+    if poly.len() < 3 {
+        return BTreeSet::new();
+    }
+    let inside = |p: &DVec2| inside_polygon(*p, poly);
+    let crosses = |a: DVec2, b: DVec2| (0..poly.len()).any(|i| segments_cross(a, b, poly[i], poly[(i + 1) % poly.len()]));
+    let mut state: HashMap<Handle, (bool, bool)> = HashMap::new();
+    let mut note = |h: Handle, pts: &mut dyn Iterator<Item = &DVec2>| {
+        let e = state.entry(h).or_insert((true, false));
+        for p in pts {
+            let i = inside(p);
+            e.0 &= i;
+            e.1 |= i;
+        }
+    };
+    for s in &shapes.strokes {
+        note(s.owner, &mut s.points.iter());
+    }
+    for f in &shapes.fills {
+        note(f.owner, &mut f.triangles.iter().flatten());
+    }
+    for d in &shapes.dots {
+        note(d.owner, &mut std::iter::once(&d.at));
+    }
+    // a piece crossing a side: the entity touches the polygon, and is not wholly inside a concave one
+    for s in &shapes.strokes {
+        if s.points.windows(2).any(|w| crosses(w[0], w[1])) {
+            if let Some(e) = state.get_mut(&s.owner) {
+                e.0 = false;
+                e.1 = true;
+            }
+        }
+    }
+    state.into_iter().filter(|(_, (all, any))| if crossing { *any } else { *all }).map(|(h, _)| h).collect()
+}
+
+/// Even-odd rule
+fn inside_polygon(p: DVec2, poly: &[DVec2]) -> bool {
+    let mut inside = false;
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[j]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
 fn segment_crosses_box(a: DVec2, b: DVec2, lo: DVec2, hi: DVec2) -> bool {
     let corners = [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)];
     (0..4).any(|i| segments_cross(a, b, corners[i], corners[(i + 1) % 4]))
@@ -113,6 +165,19 @@ mod tests {
             dots: vec![],
             pictures: vec![],
         }
+    }
+
+    #[test]
+    fn a_polygon_selects_inside_or_crossing() {
+        // an L: line 2 inside, line 1 crosses its sides
+        let l = [DVec2::new(1.0, 1.0), DVec2::new(5.0, 1.0), DVec2::new(5.0, 4.0), DVec2::new(1.5, 4.0)];
+        assert_eq!(polygon(&shapes(), &l, false), BTreeSet::from([Handle(2)]));
+        let low = [DVec2::new(1.0, -1.0), DVec2::new(5.0, -1.0), DVec2::new(5.0, 1.0)];
+        assert_eq!(polygon(&shapes(), &low, true), BTreeSet::from([Handle(1)]));
+        // concave: both ends inside, the middle out
+        let u = [DVec2::new(-1.0, -1.0), DVec2::new(11.0, -1.0), DVec2::new(11.0, 1.0), DVec2::new(9.0, 1.0), DVec2::new(5.0, -0.5), DVec2::new(1.0, 1.0), DVec2::new(-1.0, 1.0)];
+        assert!(polygon(&shapes(), &u, false).is_empty());
+        assert!(polygon(&shapes(), &u[..2], true).is_empty());
     }
 
     #[test]
