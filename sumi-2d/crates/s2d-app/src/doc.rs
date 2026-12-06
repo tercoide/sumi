@@ -152,6 +152,22 @@ impl Doc {
         out
     }
 
+    /// What one entity of a sheet draws, from its chunk (up to about `max_points` points)
+    pub fn entity_drawn(&mut self, block: &str, h: Handle, max_points: usize) -> Shapes {
+        let c = self.chunks(block);
+        let mut out = Shapes::default();
+        let Some(k) = c.chunk_of(&h).map(|i| &c.chunks[i]) else { return out };
+        let mut left = max_points;
+        for st in k.shapes.strokes.iter().filter(|s| s.owner == h) {
+            if left < st.points.len() {
+                break;
+            }
+            left -= st.points.len();
+            out.strokes.push(st.clone());
+        }
+        out
+    }
+
     /// The entities of a sheet a window selects (`pick::window` over the chunks it touches).
     pub fn pick_window(&mut self, block: &str, lo: DVec2, hi: DVec2, crossing: bool) -> BTreeSet<Handle> {
         let c = self.chunks(block);

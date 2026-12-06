@@ -32,7 +32,7 @@ fn bench_gpu() {
     let p = parts(doc.chunks(&block));
     let chunked = t.elapsed();
     let t = Instant::now();
-    let n = r.set_parts(&rs, 0, &p, None, None);
+    let n = r.set_parts(&rs, 0, &p, None);
     wait(&rs);
     let upload = t.elapsed();
     let (lo, hi) = doc.bounds(&block).unwrap();
@@ -66,7 +66,7 @@ fn bench_gpu() {
     let t = Instant::now();
     doc.modify_selection("Move", |e| s2d_core::transform::transform(e, &s2d_core::transform::Similarity::translation(DVec2::new(1.0, 1.0))));
     let p = parts(doc.chunks(&block));
-    let m = r.set_parts(&rs, 0, &p, None, None);
+    let m = r.set_parts(&rs, 0, &p, None);
     wait(&rs);
     eprintln!("first: {} chunks in {chunked:.2?}, uploaded ({n}) in {upload:.2?}; one entity moved: {m} chunk built and uploaded in {:.2?}", p.len(), t.elapsed());
 }

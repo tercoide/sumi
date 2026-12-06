@@ -142,6 +142,8 @@ pub struct App {
     pub(crate) converting: Option<Converting>,
     /// Zoom window (the toolbar's button): the next drag is the box to show
     pub(crate) zoom_window: bool,
+    /// The entity under the mouse while selecting (`HoveredEntity`), and where the mouse was when it was looked for
+    pub(crate) hovered: Option<(egui::Pos2, Option<s2d_core::Handle>)>,
     /// The status bar's coordinates, as shown or typed
     pub(crate) coord_x: String,
     pub(crate) coord_y: String,
@@ -1846,24 +1848,24 @@ impl App {
         // upload what changed: each sheet in chunks (only those whose version changed go up again), the selection
         let started = std::time::Instant::now();
         let mut uploaded = 0;
-        let pens: &dyn Fn(&Shapes) -> Shapes = &plotted;
-        // on paper the Model is seen through viewports: with the plot pens' widths (another key)
-        let model = parts(doc.chunks(&model_block), paper as u64);
-        uploaded += renderer.set_parts(rs, MESH_MODEL, &model, None, paper.then_some(pens));
+        // the same buffers serve the Model and paper (where viewports show it with the plot pens' widths): going
+        // from one to the other uploads nothing
+        let model = parts(doc.chunks(&model_block));
+        uploaded += renderer.set_parts(rs, MESH_MODEL, &model, None);
         if paper {
-            let sheet = parts(doc.chunks(&sheet_block), 1);
-            uploaded += renderer.set_parts(rs, MESH_PAPER, &sheet, None, Some(pens));
+            let sheet = parts(doc.chunks(&sheet_block));
+            uploaded += renderer.set_parts(rs, MESH_PAPER, &sheet, None);
             let (lo, hi) = paper_box(doc);
             let white = Shapes {
                 fills: vec![Fill { triangles: vec![[lo, DVec2::new(hi.x, lo.y), hi], [lo, hi, DVec2::new(lo.x, hi.y)]], rgb: [255; 3], owner: s2d_core::Handle(0) }],
                 ..Default::default()
             };
             let key = [lo.x, lo.y, hi.x, hi.y].iter().fold(17u64, |k, v| k.rotate_left(13) ^ v.to_bits());
-            renderer.set_parts(rs, MESH_PAPER_SHEET, &[PartIn { key, lo, hi, shapes: &white }], None, None);
+            renderer.set_parts(rs, MESH_PAPER_SHEET, &[PartIn { key, lo, hi, shapes: &white }], None);
             // viewports with layers frozen in them draw a Model of their own
             for (i, frozen) in frozen_sets(doc).into_iter().enumerate() {
-                let c = parts(doc.chunks_hiding(&model_block, &frozen), 1);
-                uploaded += renderer.set_parts(rs, MESH_VIEWPORTS + i, &c, None, Some(pens));
+                let c = parts(doc.chunks_hiding(&model_block, &frozen));
+                uploaded += renderer.set_parts(rs, MESH_VIEWPORTS + i, &c, None);
             }
         }
         let selection: Vec<s2d_core::Handle> = doc.selection.iter().copied().collect();
@@ -1924,6 +1926,30 @@ impl App {
         if self.config.show_scale_bar {
             let unit = if paper { "mm" } else { crate::clipboard::unit_name(doc.drawing.settings.units) };
             scale_bar(ui.painter(), rect, view.zoom, unit);
+        }
+        // the entity under the mouse while selecting, remarked (`DrawHoveredEntity`, `DrawRemark`): looked for when
+        // the mouse moves
+        let selecting_now = self.job.tool == Tool::Select && self.grip.is_none() && self.drag_from.is_none() && !self.zoom_window;
+        match response.hover_pos().filter(|_| selecting_now) {
+            Some(pos) => {
+                if self.hovered.is_none_or(|(at, _)| at != pos) {
+                    let w = view.to_world(pixel_of(pos), size);
+                    let h = doc.pick_nearest(&sheet_block, w, self.config.pick_pixels as f64 / view.zoom).filter(|h| doc.selectable(h));
+                    self.hovered = Some((pos, h));
+                }
+            }
+            None => self.hovered = None,
+        }
+        if let Some((_, Some(h))) = self.hovered {
+            let screen = |w: DVec2| {
+                let q = view.to_pixel(w, size);
+                egui::pos2(rect.min.x + q.x as f32, rect.min.y + q.y as f32)
+            };
+            let back = if paper { PAPER_BACKGROUND } else { self.config.background };
+            for st in doc.entity_drawn(&sheet_block, h, PREVIEW_SEGMENTS).strokes {
+                let ink = egui::Stroke::new(2.0, remark(st.rgb, back));
+                ui.painter().add(egui::Shape::line(st.points.iter().map(|p| screen(*p)).collect(), ink));
+            }
         }
         // the tool's rubber band from its points to the mouse, the selection where it would go, the snap marker
         if let (Some((m, snapped)), true) = (self.mouse, self.job.wants_points()) {
@@ -2224,6 +2250,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_entity_under_the_mouse_is_remarked_toward_white() {
+        assert_eq!(remark([255, 0, 0], [0; 3]), egui::Color32::from_rgb(255, 127, 127));
+        // white: toward the background
+        assert_eq!(remark([255; 3], [0; 3]), egui::Color32::from_rgb(127, 127, 127));
+    }
+
+    #[test]
     fn dialog_commands_open_their_dialogs() {
         for c in crate::completion::DIALOG_COMMANDS {
             let mut app = App { doc: Some(Doc::new(Drawing::blank(), None)), ..Default::default() };
@@ -2277,18 +2310,15 @@ fn scale_bar(painter: &egui::Painter, rect: egui::Rect, zoom: f64, unit: &str) {
 }
 
 /// Shapes as plotted: a stroke whose colour has a plot pen takes its width (Gambas' `PlotWideBucket`).
-/// A sheet's chunks as the renderer's parts; `salt` tells apart the same chunks uploaded another way (with the
-/// plot pens' widths)
-fn parts(c: &s2d_core::chunks::Chunked, salt: u64) -> Vec<PartIn<'_>> {
-    c.chunks.iter().map(|k| PartIn { key: k.version * 2 + salt, lo: k.lo, hi: k.hi, shapes: &k.shapes }).collect()
+/// The colour an entity under the mouse is drawn in (`gcd.ColorRemark`): halfway to white, or to the background
+/// if it is white already
+fn remark(rgb: [u8; 3], background: [u8; 3]) -> egui::Color32 {
+    let mix = |to: [u8; 3]| [0, 1, 2].map(|i| ((rgb[i] as u16 + to[i] as u16) / 2) as u8);
+    let c = if mix([255; 3]) == rgb { mix(background) } else { mix([255; 3]) };
+    egui::Color32::from_rgb(c[0], c[1], c[2])
 }
 
-fn plotted(s: &Shapes) -> Shapes {
-    let mut out = s.clone();
-    for st in &mut out.strokes {
-        if st.pen > 0.0 {
-            st.width = st.pen;
-        }
-    }
-    out
+/// A sheet's chunks as the renderer's parts
+fn parts(c: &s2d_core::chunks::Chunked) -> Vec<PartIn<'_>> {
+    c.chunks.iter().map(|k| PartIn { key: k.version, lo: k.lo, hi: k.hi, shapes: &k.shapes }).collect()
 }

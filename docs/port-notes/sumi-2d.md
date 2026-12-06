@@ -749,3 +749,14 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
   Unit tests (chunks against the whole drawing, an edit rebuilding only its chunk, a deleted entity coming back
   to its chunk, pieces under the buffer limit); `SUMI_BENCH=file.dxf` runs the ignored `bench_big` (CPU) and
   `bench_gpu`.
+- **2026-12-06, sheets switched without uploading; the entity under the mouse** (`DrawHoveredEntity`,
+  `HoveredEntity`, `clsEntities.DrawRemark`, `gcd.ColorRemark`). Going from the Model to paper and back took
+  seconds each time in `gigante.dwg`: on paper the Model's chunks were uploaded again with the plot pens'
+  widths. Now each chunk keeps its wide lines twice (own widths, and pens' widths when a pen changes some) and a
+  draw on paper takes the second: after the first visit, switching uploads nothing. The first visit to a paper
+  sheet still builds what it shows once (its own entities, and a Model without the layers its viewports
+  freeze: 3.3 s under Xvfb for `gigante.dwg`).
+  While selecting, the entity under the mouse is drawn remarked as Gambas: halfway to white (to the background
+  if it is white), a pixel wider; looked for only when the mouse moves, in the chunks near it, and only
+  entities that can be selected. Unit test (the remark colour); checked in the app (the switching in the log,
+  the remark on a circle).

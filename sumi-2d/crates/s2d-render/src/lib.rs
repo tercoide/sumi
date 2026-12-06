@@ -154,6 +154,8 @@ struct Part {
     dots: Vec<(wgpu::Buffer, u32)>,
     /// Segments of lines wider than thin, one instance each
     wide: Vec<(wgpu::Buffer, u32)>,
+    /// The same with the plot pens' widths, drawn on paper (None: the pens change nothing)
+    wide_pens: Option<Vec<(wgpu::Buffer, u32)>>,
 }
 
 /// How many items go in each buffer: as many as fit in `max_bytes`, a multiple of 6 (whole lines and triangles)
@@ -378,9 +380,8 @@ impl Renderer {
     }
 
     /// Mesh `slot` in parts (a drawing's chunks): only parts whose key changed are uploaded, those beyond the
-    /// list removed. `prepare` makes the shapes uploaded from a part's (paper: the plot pens' widths). The number
-    /// of parts uploaded.
-    pub fn set_parts(&mut self, rs: &egui_wgpu::RenderState, slot: usize, parts: &[PartIn], color: Option<[u8; 3]>, prepare: Option<&dyn Fn(&Shapes) -> Shapes>) -> usize {
+    /// list removed. The number of parts uploaded.
+    pub fn set_parts(&mut self, rs: &egui_wgpu::RenderState, slot: usize, parts: &[PartIn], color: Option<[u8; 3]>) -> usize {
         if self.meshes.len() <= slot {
             self.meshes.resize_with(slot + 1, Mesh::default);
         }
@@ -389,8 +390,7 @@ impl Renderer {
             if self.meshes[slot].parts.get(i).is_some_and(|old| old.key == p.key) {
                 continue;
             }
-            let prepared = prepare.map(|f| f(p.shapes));
-            let part = self.build_part(rs, prepared.as_ref().unwrap_or(p.shapes), color, p.key, p.lo, p.hi);
+            let part = self.build_part(rs, p.shapes, color, p.key, p.lo, p.hi);
             let mesh = &mut self.meshes[slot];
             if i < mesh.parts.len() {
                 mesh.parts[i] = part;
@@ -433,15 +433,23 @@ impl Renderer {
         }
         let dots: Vec<Vertex> = shapes.dots.iter().map(|d| vertex(d.at, rgba(d.rgb))).collect();
         let thin = s2d_core::lineweights::THIN as f64 / 100.0;
-        let mut wide: Vec<Segment> = Vec::new();
-        for s in shapes.strokes.iter().filter(|s| s.width > thin + 1e-9) {
-            let c = rgba(s.rgb);
-            for w in s.points.windows(2) {
-                wide.push(Segment { a: vertex2(w[0]), b: vertex2(w[1]), color: c, width: s.width as f32 });
+        // the lines wider than thin: with their own widths, and on paper with the plot pens' (only when a pen
+        // changes some): both kept, so that going from the Model to paper uploads nothing again
+        let segments = |width: &dyn Fn(&s2d_core::geometry::Stroke) -> f64| {
+            let mut out: Vec<Segment> = Vec::new();
+            for s in shapes.strokes.iter().filter(|s| width(s) > thin + 1e-9) {
+                let c = rgba(s.rgb);
+                for w in s.points.windows(2) {
+                    out.push(Segment { a: vertex2(w[0]), b: vertex2(w[1]), color: c, width: width(s) as f32 });
+                }
             }
-        }
-        let widest = wide.iter().map(|w| w.width).fold(0.0f32, f32::max);
+            out
+        };
+        let wide = segments(&|s| s.width);
+        let pens = shapes.strokes.iter().any(|s| s.pen > 0.0 && s.pen != s.width).then(|| segments(&|s| if s.pen > 0.0 { s.pen } else { s.width }));
+        let widest = wide.iter().chain(pens.iter().flatten()).map(|w| w.width).fold(0.0f32, f32::max);
         let wide = upload(&rs.device, "wide", &wide);
+        let wide_pens = pens.map(|p| upload(&rs.device, "wide pens", &p));
         let mut pictures = Vec::new();
         for p in &shapes.pictures {
             if !self.picture(rs, &p.path) {
@@ -457,7 +465,7 @@ impl Renderer {
             let buf = rs.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("picture"), contents: bytemuck::cast_slice(&v), usage: wgpu::BufferUsages::VERTEX });
             pictures.push((p.path.clone(), buf));
         }
-        Part { key, lo, hi, widest, pictures, lines: upload(&rs.device, "lines", &lines), tris: upload(&rs.device, "tris", &tris), dots: upload(&rs.device, "dots", &dots), wide }
+        Part { key, lo, hi, widest, wide_pens, pictures, lines: upload(&rs.device, "lines", &lines), tris: upload(&rs.device, "tris", &tris), dots: upload(&rs.device, "dots", &dots), wide }
     }
 
     /// Reads a picture the first time it is asked for; whether it can be drawn.
@@ -584,7 +592,8 @@ impl Renderer {
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.draw(0..*n, 0..1);
                 }
-                for (buf, n) in mesh.wide.iter().filter(|_| c.px_per_mm > 0.0) {
+                let wide = if c.paper { mesh.wide_pens.as_ref().unwrap_or(&mesh.wide) } else { &mesh.wide };
+                for (buf, n) in wide.iter().filter(|_| c.px_per_mm > 0.0) {
                     pass.set_pipeline(&self.wide);
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.draw(0..6, 0..*n);
