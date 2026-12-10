@@ -10,7 +10,7 @@ struct U {
     tint: vec4<f32>,
     // xyz the eye, w the light it carries (inside views)
     eye: vec4<f32>,
-    // x the haze's density, y 1 = the sun's shadows
+    // x the haze's density, y 1 = the sun's shadows, z the time in seconds (what moves: water, fire)
     look: vec4<f32>,
     // the sun's view-projection (its shadow map)
     shadow_vp: mat4x4<f32>,
@@ -26,7 +26,8 @@ struct TexParams {
     factor: vec4<f32>,
     // metallic, roughness, the normal map's scale, 1 = it has a normal map
     pbr: vec4<f32>,
-    // x: 1 = on the vertices' UVs (a mesh Asset's own), y: alpha below it is cut away (0: not cut)
+    // x: 1 = on the vertices' UVs (a mesh Asset's own), y: alpha below it is cut away (0: not cut),
+    // z: the effect (1 water, 2 fire)
     uv: vec4<f32>,
 };
 @group(1) @binding(0) var maps: texture_2d_array<f32>;
@@ -152,9 +153,38 @@ fn specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, metal: f3
     return d * g * f / (4.0 * nv * max(nl, 1e-4)) * nl;
 }
 
+// Value noise on a plane, and the slope (dh/dx, dh/dz) of a pool's surface: a few crossing waves over a slow swell, bent by
+// noise so they don't repeat, and finer than a pixel fades out (Gambas' scenepbr.frag)
+fn w_hash(p: vec2<f32>) -> f32 {
+    return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+
+fn w_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    var f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(w_hash(i), w_hash(i + vec2<f32>(1.0, 0.0)), f.x), mix(w_hash(i + vec2<f32>(0.0, 1.0)), w_hash(i + vec2<f32>(1.0, 1.0)), f.x), f.y);
+}
+
+fn water_slope(p0: vec2<f32>, t: f32, px: f32) -> vec2<f32> {
+    let p = p0 + (vec2<f32>(w_noise(p0 * 0.9 + t * 0.07), w_noise(p0 * 0.9 + 7.3 - t * 0.06)) - 0.5) * 0.5;
+    var s = vec2<f32>(0.0);
+    var d = vec2<f32>(0.80, 0.60);
+    s += d * cos(dot(d, p) * 7.0 + t * 2.1) * 0.050 * (1.0 - smoothstep(0.15, 0.45, px));
+    d = vec2<f32>(-0.55, 0.83);
+    s += d * cos(dot(d, p) * 12.5 - t * 2.9) * 0.045 * (1.0 - smoothstep(0.08, 0.25, px));
+    d = vec2<f32>(0.26, -0.97);
+    s += d * cos(dot(d, p) * 23.0 + t * 4.1) * 0.035 * (1.0 - smoothstep(0.045, 0.14, px));
+    d = vec2<f32>(-0.94, -0.34);
+    s += d * cos(dot(d, p) * 41.0 - t * 5.3) * 0.022 * (1.0 - smoothstep(0.025, 0.08, px));
+    return s;
+}
+
 @fragment
 fn fs_tri(i: VO) -> @location(0) vec4<f32> {
     // sampled before any branch (implicit derivatives need uniform control flow)
+    // the size of a pixel on the surface, before any branch (derivatives)
+    let px = length(fwidth(i.w.xz));
     let sampled = triplanar(i.w, i.n, i.t, i.uv);
     let textured = sampled.rgb;
     let geo_n = normalize(i.n + vec3<f32>(0.0, 1e-6, 0.0));
@@ -193,6 +223,16 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
         if (dot(geo_n, v) < 0.0) {
             n = -n;
         }
+        // water: what is level moves, and is smooth
+        var effect = 0.0;
+        if (pbr_on) {
+            effect = tex[i.t - 1u].uv.z;
+        }
+        if (effect > 0.5 && effect < 1.5 && abs(geo_n.y) > 0.7) {
+            let w = water_slope(i.w.xz, u.look.z, px);
+            n = normalize(vec3<f32>(-w.x, select(-1.0, 1.0, n.y > 0.0), -w.y));
+            pbr.y = 0.04;
+        }
         // the sun, fixed in the world (from the north-west, ~50 degrees up)
         var sun = max(dot(n, u.light.xyz), 0.0);
         if (u.look.y > 0.5 && sun > 0.0) {
@@ -218,6 +258,11 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
             let f0 = mix(vec3<f32>(0.04), c, pbr.x);
             let fres = f0 + (max(vec3<f32>(1.0 - pbr.y), f0) - f0) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
             lit = lit + spec + sky * fres * (1.0 - pbr.y * 0.7);
+        }
+        // embers breathe
+        if (effect > 1.5) {
+            let e = w_noise(i.w.xz * 14.0 + u.look.z * 0.6) * 0.6 + w_noise(i.w.xz * 31.0 - u.look.z * 1.1) * 0.4;
+            lit = lit + vec3<f32>(1.0, 0.38, 0.08) * (0.35 + 1.3 * e * e);
         }
         // filmic (ACES fitted): bright faces keep their colour instead of burning white
         lit = clamp((lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
@@ -371,4 +416,90 @@ fn fs_comp(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     }
     let a = select(1.0, sum / w, w > 0.0);
     return vec4<f32>(c.rgb * mix(1.0, a, ao.look.x), c.a);
+}
+
+// The flames of a fire (Gambas' fire.frag): light added along the ray through a volume of noise that rises, narrower and
+// thinner toward the top. The squares that face the camera carry the fire's number in `t`.
+struct Fires {
+    // per fire: (foot x, y, z, radius) and (height, seed, 0, 0)
+    d: array<vec4<f32>, 64>,
+};
+@group(2) @binding(0) var<uniform> fires: Fires;
+
+fn f_hash(p: vec3<f32>) -> f32 {
+    return fract(sin(dot(p, vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453);
+}
+
+fn f_noise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    var f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    let a = mix(mix(f_hash(i), f_hash(i + vec3<f32>(1.0, 0.0, 0.0)), f.x), mix(f_hash(i + vec3<f32>(0.0, 1.0, 0.0)), f_hash(i + vec3<f32>(1.0, 1.0, 0.0)), f.x), f.y);
+    let b = mix(mix(f_hash(i + vec3<f32>(0.0, 0.0, 1.0)), f_hash(i + vec3<f32>(1.0, 0.0, 1.0)), f.x), mix(f_hash(i + vec3<f32>(0.0, 1.0, 1.0)), f_hash(i + vec3<f32>(1.0, 1.0, 1.0)), f.x), f.y);
+    return mix(a, b, f.z);
+}
+
+// how much flame there is at p, 0 to 1
+fn flame(p: vec3<f32>, base: vec3<f32>, size: vec2<f32>, time: f32, seed: f32) -> f32 {
+    let q = (p - base) / vec3<f32>(size.x, size.y, size.x);
+    if (q.y < 0.0 || q.y > 1.0) {
+        return 0.0;
+    }
+    let s = vec3<f32>(q.x * 2.0, q.y * 2.4 - time * 2.0, q.z * 2.0) + seed;
+    let n = f_noise(s) * 0.6 + f_noise(s * 2.3 + 11.0) * 0.4;
+    let sway = f_noise(vec3<f32>(q.y * 1.5 - time * 0.9, seed, time * 0.35));
+    let c = q.xz + (vec2<f32>(n, sway) - 0.5) * 0.6 * q.y;
+    let width = mix(1.0, 0.35, q.y);
+    let d = 1.25 - length(c) / width + (n - 0.5) * 2.2 - q.y * 1.15;
+    return clamp(d * 1.5, 0.0, 1.0) * smoothstep(0.0, 0.05, q.y);
+}
+
+// its light: white yellow at the heart and low, orange, then red where it thins out
+fn flame_color(d: f32, y: f32) -> vec3<f32> {
+    var c = mix(vec3<f32>(1.0, 0.16, 0.02), vec3<f32>(1.0, 0.55, 0.12), smoothstep(0.1, 0.6, d));
+    c = mix(c, vec3<f32>(1.0, 0.85, 0.55), smoothstep(0.6, 1.0, d) * (1.0 - y));
+    return c * d * (1.0 - 0.6 * y);
+}
+
+@fragment
+fn fs_fire(i: VO) -> @location(0) vec4<f32> {
+    let a = fires.d[i.t * 2u];
+    let b = fires.d[i.t * 2u + 1u];
+    let base = a.xyz;
+    let size = vec2<f32>(a.w, b.x);
+    let seed = b.y;
+    let time = u.look.z;
+    let eye = u.eye.xyz;
+    let rd = normalize(i.w - eye);
+    // the ray through the cylinder's sphere: from where it comes in to where it leaves
+    let center = base + vec3<f32>(0.0, size.y * 0.5, 0.0);
+    let reach = length(vec2<f32>(size.x, size.y * 0.5));
+    let oc = eye - center;
+    let bb = dot(oc, rd);
+    var h = bb * bb - dot(oc, oc) + reach * reach;
+    if (h <= 0.0) {
+        discard;
+    }
+    h = sqrt(h);
+    let t0 = max(-bb - h, 0.0);
+    let t1 = -bb + h;
+    if (t1 <= t0) {
+        discard;
+    }
+    let dt = (t1 - t0) / 14.0;
+    let jitter = f_hash(vec3<f32>(i.p.xy, time));
+    var sum = vec3<f32>(0.0);
+    for (var k = 0; k < 14; k++) {
+        let p = eye + rd * (t0 + (f32(k) + jitter) * dt);
+        let d = flame(p, base, size, time, seed);
+        if (d > 0.0) {
+            sum += flame_color(d, (p.y - base.y) / size.y) * dt;
+        }
+    }
+    sum = sum * (8.0 / max(size.x, 0.05));
+    if (max(sum.r, max(sum.g, sum.b)) <= 0.003) {
+        discard;
+    }
+    sum = min(sum, vec3<f32>(1.0));
+    return vec4<f32>(pow(sum, vec3<f32>(1.0 / 2.2)), 1.0);
 }

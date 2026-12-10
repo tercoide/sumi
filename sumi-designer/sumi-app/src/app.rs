@@ -9,7 +9,7 @@ use glam::{DMat4, DVec3};
 use sumi_i18n::{t, tf};
 
 use crate::camera::{self, Orbit, Plan, Walk};
-use crate::nav;
+use sumi_render::nav;
 use sumi_render::view;
 use crate::doc::Doc;
 use crate::parts::Visibility;
@@ -57,7 +57,7 @@ pub struct App {
     /// The wall editor, while open
     wall_edit: Option<wall_edit::WallEdit>,
     /// The Materials tab: what is chosen, the library (read once), the texture thumbnails
-    mat_sel: Option<materials::MatSel>,
+    materials: sumi_ui::materials::MaterialsTab,
     /// The room chosen in the Rooms tab
     room_sel: Option<String>,
     /// The Rooms tab's name field (create, rename)
@@ -69,6 +69,7 @@ pub struct App {
     /// The command line under the help
     command_line: String,
     settings_win: settings_win::SettingsWin,
+    assets_win: assets_win::AssetsWin,
     /// The error report window (after a panic, or "Report a problem")
     report_win: Option<errors::ReportWin>,
     /// Designs a crash saved, offered at start
@@ -79,8 +80,6 @@ pub struct App {
     last_typed: [f64; 3],
     /// The Walls tab's dialog: 1 wall types, 2 openings
     walls_dialog: u8,
-    library: Option<materials::Library>,
-    thumbs: materials::Thumbs,
     /// A selection window being drawn: where its first click was (screen).
     window: Option<egui::Pos2>,
     hover: Option<usize>,
@@ -175,6 +174,8 @@ mod tools_more;
 mod clipboard;
 #[path = "settings_win.rs"]
 mod settings_win;
+#[path = "assets_win.rs"]
+mod assets_win;
 #[path = "typed.rs"]
 pub(crate) mod typed;
 
@@ -256,20 +257,19 @@ impl App {
             place: Place::default(),
             focus: None,
             ai: Default::default(),
-            mat_sel: None,
+            materials: sumi_ui::materials::MaterialsTab::new(materials::library_file()),
             room_sel: None,
             room_name: String::new(),
             tab_click: Default::default(),
             row_edit: Default::default(),
             command_line: String::new(),
             settings_win: Default::default(),
+            assets_win: Default::default(),
             report_win: None,
             recovered: None,
             plane: Default::default(),
             last_typed: [0.0; 3],
             walls_dialog: 0,
-            library: None,
-            thumbs: Default::default(),
             window: None,
             hover: None,
             hover_dirty: true,
@@ -1180,6 +1180,7 @@ impl App {
                     return;
                 }
             }
+            Tool::Asset => return,
             Tool::Move => {
                 if let Some(&a) = self.tool_points.last() {
                     self.tool_points.clear();
@@ -1767,6 +1768,7 @@ impl App {
                 }
             }
         }
+        self.asset_update(pointer);
         if !resp.dragged() {
             let h = pointer.and_then(|p| self.pick(p));
             if h != self.hover {
@@ -1825,6 +1827,8 @@ impl App {
                 }
                 }
                 self.selection_dirty = true;
+            } else if self.tool == Tool::Asset {
+                self.asset_place(pointer);
             } else if let Some(p) = self.cursor.or_else(|| {
                 if plan {
                     None
@@ -1971,6 +1975,11 @@ impl App {
                 painter.rect_filled(r, 0.0, col);
                 painter.rect_stroke(r, 0.0, egui::Stroke::new(1.0, egui::Color32::WHITE), egui::StrokeKind::Inside);
             }
+        }
+        // the Asset tool works in 3D too, where there is no plan cursor
+        if self.tool == Tool::Asset {
+            self.asset_overlay(&painter);
+            return;
         }
         let Some(c) = self.cursor else { return };
         let Some(cs) = self.to_screen(c) else { return };
@@ -2146,6 +2155,7 @@ impl App {
             self.ai_poll(&ctx);
             self.ai_window(&ctx);
             self.settings_window(&ctx);
+            self.assets_window(&ctx);
             self.report_window(&ctx);
             self.recovery_window(&ctx);
             errors::crash_test(self.doc.as_mut());
@@ -2170,6 +2180,7 @@ impl App {
         self.ai_poll(&ctx);
         self.ai_window(&ctx);
         self.settings_window(&ctx);
+        self.assets_window(&ctx);
         self.report_window(&ctx);
         self.recovery_window(&ctx);
         errors::crash_test(self.doc.as_mut());
@@ -2181,6 +2192,7 @@ impl App {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
+        self.asset_keys(ctx);
         let (esc, del, z, y, s, o, f) = ctx.input(|i| {
             let cmd = i.modifiers.command;
             (

@@ -320,6 +320,10 @@ pub struct TextureLook {
     pub roughness: f64,
     /// The normal map's strength
     pub normal_scale: f64,
+    /// In a scene: 1 = WATER (its level surface moves), 2 = FIRE (it burns and lights around), 0 = none
+    pub effect: u8,
+    /// Meters, of a fire; 0 = three times the radius of what burns
+    pub flame_height: f64,
 }
 
 /// A texture's look: `own` is its library folder (none for a design's), looked in first.
@@ -370,6 +374,12 @@ pub fn texture_look(t: &Value, own: Option<&Path>, project_dir: Option<&Path>, p
         metallic: num(pbr.and_then(|p| p.get("metallicFactor")), 1.0),
         roughness: num(pbr.and_then(|p| p.get("roughnessFactor")), 1.0),
         normal_scale: num(t.get("normalTexture").and_then(|n| n.get("scale")), 1.0),
+        effect: match sumi.and_then(|s| s.get("effect")).and_then(Value::as_str) {
+            Some("WATER") => 1,
+            Some("FIRE") => 2,
+            _ => 0,
+        },
+        flame_height: num(sumi.and_then(|s| s.get("flameHeight")), 0.0).max(0.0),
     }
 }
 

@@ -3369,7 +3369,10 @@ dependencies = [
  "sumi-cad",
  "sumi-file",
  "sumi-geom",
+ "sumi-i18n",
  "sumi-render",
+ "sumi-report",
+ "sumi-ui",
 ]
 
 [[package]]
@@ -3672,6 +3675,7 @@ dependencies = [
  "sumi-ifc",
  "sumi-render",
  "sumi-report",
+ "sumi-ui",
  "ureq",
  "zip",
 ]
@@ -3750,6 +3754,17 @@ name = "sumi-report"
 version = "0.1.0"
 dependencies = [
  "chrono",
+]
+
+[[package]]
+name = "sumi-ui"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "image",
+ "serde_json",
+ "sumi-file",
+ "sumi-i18n",
 ]
 
 [[package]]

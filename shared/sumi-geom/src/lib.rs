@@ -17,6 +17,9 @@ pub mod model3d;
 pub mod asset_mesh;
 pub mod asset3d;
 pub mod hosting;
+pub mod meshbool;
+pub mod meshedit;
+pub mod paint;
 pub mod builder;
 pub mod clash;
 pub mod elements;
@@ -25,6 +28,7 @@ pub mod fixtures;
 pub mod holes;
 pub mod stairs;
 pub mod terrain;
+pub mod trimesh;
 pub mod walls;
 
 use std::collections::HashMap;

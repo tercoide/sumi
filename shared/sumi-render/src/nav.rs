@@ -1,4 +1,4 @@
-//! How sumi-designer's Models tab moves its camera (sumi-e has its own, `se-app`'s `nav`, Gambas sumi-e's).
+//! How the suite's Models tabs move the camera (sumi-designer and sumi-e share it).
 //! - Drag: left orbits around the target, Ctrl (Cmd on macOS) + left turns the view where the camera stands,
 //!   any other button pans; walking (a [`Walk`] camera), any drag looks around.
 //! - Wheel: the camera moves toward the cursor or away (what is under the cursor stays under it), 0.2 m a notch,
@@ -95,14 +95,20 @@ pub fn wheel(eye: Eye, ui: &egui::Ui, resp: &egui::Response, rect: egui::Rect, v
 /// The keys that move the camera while they are held; call it every frame the view is shown. True if it moved
 /// (ask for another frame: the movement goes on while the key is down).
 pub fn keys(eye: Eye, ctx: &egui::Context, rect: egui::Rect, vp: DMat4) -> bool {
+    keys_with(eye, ctx, rect, vp, true)
+}
+
+/// As [`keys`]; `letters` false leaves W A S D (and the walk's) alone, for a program that types commands.
+pub fn keys_with(eye: Eye, ctx: &egui::Context, rect: egui::Rect, vp: DMat4, letters: bool) -> bool {
+    let l = if letters { 1.0 } else { 0.0 };
     let k = |i: &egui::InputState, a: egui::Key, b: egui::Key| (i.key_down(a) as i32 - i.key_down(b) as i32) as f64;
     match eye {
         Eye::Walk(w) => {
             let (dt, fwd, side, turn) = ctx.input(|i| {
                 let dt = i.stable_dt.min(0.1) as f64 * if i.modifiers.shift { 3.0 } else { 1.0 };
-                let fwd = ((i.key_down(egui::Key::ArrowUp) || i.key_down(egui::Key::W)) as i32
-                    - (i.key_down(egui::Key::ArrowDown) || i.key_down(egui::Key::S)) as i32) as f64;
-                (dt, fwd, k(i, egui::Key::D, egui::Key::A), k(i, egui::Key::ArrowRight, egui::Key::ArrowLeft))
+                let fwd = (((i.key_down(egui::Key::ArrowUp) || (letters && i.key_down(egui::Key::W))) as i32)
+                    - ((i.key_down(egui::Key::ArrowDown) || (letters && i.key_down(egui::Key::S))) as i32)) as f64;
+                (dt, fwd, l * k(i, egui::Key::D, egui::Key::A), k(i, egui::Key::ArrowRight, egui::Key::ArrowLeft))
             });
             if fwd == 0.0 && side == 0.0 && turn == 0.0 {
                 return false;
@@ -120,8 +126,8 @@ pub fn keys(eye: Eye, ctx: &egui::Context, rect: egui::Rect, vp: DMat4) -> bool 
                     on * k(i, egui::Key::ArrowUp, egui::Key::ArrowDown),
                     on * k(i, egui::Key::ArrowRight, egui::Key::ArrowLeft),
                     on * k(i, egui::Key::PageUp, egui::Key::PageDown),
-                    on * k(i, egui::Key::W, egui::Key::S),
-                    on * k(i, egui::Key::D, egui::Key::A),
+                    on * l * k(i, egui::Key::W, egui::Key::S),
+                    on * l * k(i, egui::Key::D, egui::Key::A),
                     i.pointer.hover_pos().filter(|p| rect.contains(*p)),
                 )
             });

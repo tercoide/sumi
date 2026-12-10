@@ -3,5 +3,6 @@
 //! texture egui shows; `camera` holds the orbit, plan and walk cameras and the picking ray.
 
 pub mod camera;
+pub mod nav;
 pub mod render;
 pub mod view;

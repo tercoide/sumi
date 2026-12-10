@@ -297,5 +297,103 @@ Json 1.5k, Sounds 0.2k.
   Deviations and not yet: Import (`TextureImport`: map folders, zips, glTF, .mtl into the library) is a disabled
   button; no undo for table edits (Gambas has none either); thumbnails are read at 64 px without a cache across
   file changes; the "no texture folder" message names config.json instead of Settings > Files (no Settings yet).
-- **Next:** the Materials tab (real materials: concrete, wood..., with their texture and colour; coats and
-  finishes).
+- **The Materials tab (2026-12-10).** New shared crate `shared/sumi-ui` (egui pieces both programs show; the first is
+  this tab): sumi-designer's Materials tab moved out of `sumi-app/materials.rs` into `sumi_ui::materials` behind a
+  `Host` trait (the design's tables, its textures, who uses what, "changed", messages, and optionally applying to
+  the selection); each program keeps its own users counting (designer: elements, sections' members, types; sumi-e:
+  `Materials.Users` entities with the property, coats, `Coats.CoatUsers`, `FinishUsers`). sumi-e's `se-app/src/
+  materials_tab.rs` is its host and the tab is on. Gambas' extras, now in both: library entries are editable, Save
+  to library (`Materials.SaveLibraryPart`: `sumi_file::library::save_part`, the other parts untouched), delete from
+  the library (asks), Apply to selection / Clear (materials: `se_core::material`: `CanHave`, `CanAssign` with
+  `IsClosed`, `Assigned` dropping the textures, one Undo step). Thumbnails are decoded in the tab (no image loaders
+  needed). sumi-e sets the language to English (the shared pieces translate; Spanish is the suite's default).
+  Tests: `a_closed_mesh_takes_a_material_and_loses_its_textures`, `users_delete_and_library`, `a_saved_part_comes_back`.
+  Not yet: applying a finish to the selection's faces (`PaintSelection`: PAINT is in sumi-designer's `cmd_more.rs`,
+  to move to shared), the "save the changed library entry?" question when leaving the tab, a library entry's
+  unsaved edits are kept in memory only, `Materials.Find` bringing a library material in on SET, the mass property
+  sumi-designer's Gambas sheet has, "Rename" of a material (entities follow).
+- **Finishes on faces (2026-12-10).** The core of PAINT moved to `sumi_geom::paint` (`can_paint`, `painted`; the
+  designer's command uses it too); `Design::paint_on` paints every face of the selected meshes, one Undo step; the
+  Materials tab's Finishes group has Apply / Clear. Picking single faces waits for the Paint tool.
+- **Booleans (2026-12-10).** `sumi_geom::meshbool` ports `MeshBool` (BSP per solid as csg.js, `Rebuild` of the
+  pieces of each face, `Mend`): `combine(a, b, Op)`; `se_core::boolean::Design::boolean` does `DoBoolean` (on copies
+  first, tools deleted unless keep, one Undo step) and the "Solids" menu runs it on the selection (first = body).
+  Differences: face order, and no hidden diagonals (`wireframe` isn't in the file). Tests: volumes of union/
+  subtract/intersect of boxes, closed results, a hole through a wall with the tool's texture, refusals.
+  Not yet: the typed commands UNION/SUBTRACT/INTERSECT with ids/tools/keep, a tool to pick the tools.
+- **Rest of phase 3 (2026-12-10).**
+  - `sumi_geom::meshedit` ports `MeshEdit` (Join, Weld with the 0.01 mm grid and the pairs of coincident faces
+    dropped, LoopCut with `bDry` preview and `NearestEdge`, Catmull-Clark Subdivide into triangles by the shorter
+    diagonal); `se_core::meshedit` runs them on the Design (copies first, one Undo step). App: Mesh menu (Weld,
+    Subdivide) and the key L (loop cut at the edge nearest the cursor of the first selected mesh).
+  - `sumi_geom::trimesh::clean` ports `TriMesh.Clean` (weld, T-junction split, orient, closed); `se_core::stl`
+    ports `StlExport` (mm, Z up, scale as 1:20, flip, overlap, bed placement, report of open / thin / skipped
+    pieces; binary STL) and `ParseScale`; File > Export STL... window.
+  - CAPSULE and TUBE were already in (`sumi_geom::solids`). `se_core::own` is OWN (rotate, scale, mirror with keep,
+    move on the asset's own axes, M' = M·L); Asset menu with turn 90° and mirror; the typed OWN command and
+    ROTATE/SCALE/MIRROR/MOVE `own=` aren't wired (there is no command line in sumi-e's Rust yet beyond the tools).
+  - `se_core::isolation` is `Isolation` (hidden ids, Undo floor, Keep merges the steps, Discard undoes them);
+    Isolate menu; the app drops the hidden entities' items in `build()` so drawing, picking, bounds and STL skip
+    them. Not yet: a tab in the Models row, its own camera (the same camera is kept), saving's "isolated" notice.
+  - Deviations: the hidden diagonals (`wireframe`) aren't kept (not in the file); the Weld distance is fixed at
+    1 mm in the menu (the command takes `distance`).
+- **Phase 4, first part: the Scenes tab (2026-12-10).** `se-app/src/app/scenes_tab.rs`: scene picker and New scene
+  (`add_scene`), name, environment, shadows, grid, ground height; placements (visible, position, rotation degrees,
+  scale, add a Model, remove: `Placement::matrix` = T·Rz·Ry·Rx·S); lights (sun with its study: latitude, day, hour,
+  north, sunset hour; omni; colour, intensity, shadow); saved views (save the current orbit, go to one, delete);
+  the environment's background, ground and its colour, fog, ambient. The view draws each visible placement's Model
+  (`build_model` of that Model, moved by its matrix), a ground square in the environment's colour, the first
+  shining sun's direction and shadows (`Frame::uniforms_lit`, new in `sumi-render`), the fog as extra haze and the
+  background colour. Edits mark the design changed (the file writes them with the rest). Tests: the placement
+  matrix, the scene's sun. Seen on screen with the user's lote project.
+  Not yet: sky / 360 photo / clouds, rain and snow, grass and wind, water and fire effects, omni lights' lighting
+  and lamps at night, reflections, the section cut, camera paths, walking, billboards and sounds in the view,
+  Gambas' undo for none of it (it has none either), a ground fade, the environment's own list (new / delete).
+- **Phase 5 (2026-12-10).** `se_core::texture_import` is `TextureImport` (map folders and zips by file name, glTF /
+  glb materials with the images inside the file, .mtl, a single image's folder; DirectX normals flipped, opacity
+  into the colour's alpha, roughness / metal / occlusion packed; names made unique; saved to the first library);
+  Textures tab > Import... (a file or a folder). `se_core::procedural` is `ProceduralTextures` (the 14 patterns
+  with seamless noise and their normal maps; Glass, paints, Water, Fire without maps), made in the first library
+  at startup in a thread, only for the names that lack a folder. The starter project (`base/base.sumi-proj`) is
+  opened at start when it exists, as a template (Save asks for a name). Not yet: making the starter project when
+  it is missing (it needs the ADD / SET / PAINT commands, which sumi-e's Rust doesn't have as commands yet).
+- **Scenes (more):** the section cut (`SectionOn/Axis/At/Flip`) clips the placed triangles on the CPU in `build_scene` (`clip_item`, tested; no cap drawn). Rain, snow and wind sliders in the environment editor; the view overlays rain streaks and snow flakes (`weather`, a look, not a simulation). Not yet: grass and wind on the plants, water/fire, lamps at night, camera paths, walking, billboards/sounds in the view.
+- **Camera paths (4/7):** `se-app/src/path.rs` (`CameraPath`: `through` = Catmull-Rom through the saved cameras with ease at both ends, `turntable`; tested). The Renders tab has Render all cameras, Render path (120 frames) and Turntable (72 frames): each asks for a folder and writes `camera 0001.png`, `path 0001.png`, `turntable 0001.png` (48 samples each, in a thread, with a count). Not run end to end (needs the folder dialog). Not yet: walking in a full screen window, animation record through ffmpeg.
+- **Lamps and marks:** the tracer lights with the scene's omni lights that are on (`Lamp`: 1/d² falloff, shadow ray if the light and the scene cast shadows; tested), so a night scene is lit by its lamps in Renders. The Scenes view draws marks with names for lamps (ring), billboards (a pole and square) and sounds (a dot and ring); the lamps don't light the live view yet (it has one light). Marks not seen on screen (the test project has none).
+- **Error control (parity):** `errors.rs`, as sumi-designer's: log in `<config>/logs`, a panic in a frame is caught (`App::frame` under `report::guard`), the design is saved to `<config>/recovery` if changed, the report to `<config>/reports` and shown (copy, save, open an issue at `IssuesUrl`); closing it closes the program; the recovered design is offered at the next start; File > Report a problem. `SUMI_CRASH_TEST=1` tries it (checked: panic caught, recovery copy and report written; the window itself not seen on screen).
+- **Next:** the rest of phase 4, then 6 (Assets), 7 (Renders), 8 (Sounds, Sprites).
+
+## Phase 4 (more), 6 and 7 (first parts)
+
+- **Sky backdrop and hosts:** `Environment::backdrop(sun)` colours the Scenes view's background by sun height; `Design::sync_hosts` (Hosting.SyncAll) runs in `App::build()`.
+- **Assets tab (6):** `se_core::asset_lib` scans the asset folders (glb/gltf/obj/stl, skipping `.sumi`), reads and writes the sidecar `<folder>/.sumi/<file>.json` (keys we don't read are kept), measures size/triangles, and `Design::place_asset` adds the Asset and a placed 3DAsset in the Model (one Undo step). The tab lists by category with search, edits unit/up/placement/licence/author/tags/description, Measure, Save, Add to the Model (at the origin). Checked on the user's library (361 assets). Not yet: thumbnails, Poly Haven, anchors editor, .dwg/.dxf, drop at the cursor.
+- **Renders tab (7):** `tracer.rs` is a CPU progressive path tracer (BVH, sun disc shadows, sky light, emissive, metal mirror) run by threads; the tab picks the scene's camera or the Scenes view and a size, Render/Stop/Save image. `--render` starts one for `--shot`. Not yet: texture maps, glass, normal maps, fog, animation, render all cameras, full screen walk.
+- **Sounds and Sprites (8):** `app/sounds_tab.rs`. Sounds: list (add/remove/up/down), name, file, group, loop, volume, fades, the mix strips and master; Play uses `aplay` (WAV only). Sprites: add/rename/delete list only (the Gambas tab has no more). Edits set `dirty`, not Undo, as in Gambas. Not yet: OGG/MP3/FLAC playback, sounds heard in the Scenes view.
+- **Next:** the rest of phase 4 (weather, grass, water/fire, lamps at night, section cut, camera paths, walking), then parity.
+
+## Packaging
+
+`sumi-e` joins the release builds: `release.yml` builds `-p se-app` with the others (Windows zip, Inno installer with Start menu and optional desktop entries, a signed-ad-hoc `sumi-e.app` in the macOS dmg), and the release notes name it. No file type is registered for it: `.sumi-proj` is already the designer's association, so sumi-e opens projects from File > Open. Not run here (the workflow runs on a tag); the binary builds in release on Linux. Deciding to publish it before it reaches the Gambas program's features is the author's call: remove the three lines to hold it back.
+
+## The window as the Gambas program has it (2026-12-10)
+
+The first Rust UI had a menu bar and a Scenes-only environment editor, which the Gambas program doesn't have. Now:
+- **No menu bar.** A row of buttons (New, Open, Save, Save as, Export STL, Zoom all, Undo, Redo, Report a problem), as `pnlToolbarTop`. New opens the starter project as a template. The Solids / Isolate / Asset / Mesh / view commands I had made as menus are frames in the Models tab's left panel (`side_tools`); the Gambas program has them as typed commands, which are still not wired.
+- **Tabs in its order:** Models, Scenes, Renders, Textures, Materials, Assets, Environment, Sounds, Sprites.
+- **Environment tab** (`environment_tab.rs`): the preview around a chosen scene, the environments as buttons (+, Delete when no scene uses it), every field of `fEnvironment` at the right (kind, photo, rotation, width, horizon, ambient, sky light, exposure, ground, fade, clouds, rain, snow, fog, wind, direction, gusts, grass). Scenes has only "Edit the environment…". Not yet: the ground texture combo, grass in the view.
+- **Renders tab** as `fRenders`: the live view in the middle, at the right Scene, Camera, Mode (Still image), Detail (Wireframe, Color, Material, Texture, Ray traced; real time first), Samples, Denoise, Resolution (Fit the window or a size), Camera path with Seconds and fps; bottom: progress, Render (ray traced detail only), Stop, Save image, Render all cameras. The live detail maps onto the view modes we have (Color = hidden lines, Material = shaded, Texture = with shadows), which is an approximation. Denoise is an edge-keeping 5x5 filter. Not yet: animation (timeline, record), full screen surface.
+- **Assets tab** as `fAssets`: Import files / folder, search, List toggle, categories tree, capabilities and licence filters, a grid of the Gambas thumbnails (`.sumi/<file>.png`), at the right a preview ray traced from a three-quarter view (a few seconds) and the details. Not yet: Export pack, New from selection, Source (Poly Haven), the anchors' editor.
+- `--window` makes a Models `--shot` the whole window; `SE_ASSET=name` selects an asset for a check.
+
+## Camera speed, water, fire, and VR's first step (2026-12-10)
+
+- **Camera speed:** measured on software Vulkan, the Scenes view cost is all in the GPU draw (the egui frame is 0.5 ms); the scene is the same 20k triangles as in Models, but fills the screen, so a slow GPU is fill bound. While the camera moves (Scenes and Models) the view is now drawn at half size and without ambient occlusion; one full draw follows when it stops. Not measured on a real GPU.
+- **Water:** `shader.wgsl` moves the level surfaces of a texture with the Water effect (`waterSlope` of Gambas' `scenepbr.frag`: crossing waves, bent by noise, finer than a pixel fades; smooth, `roughness` 0.04). Time is `look.z` of the uniforms. `TextureLook` now has `effect` and `flame_height`, `TexParams.uv.z` carries the effect. Not yet: the mirror of what is around bent by the waves, rain rings.
+- **Fire:** textures with the Fire effect have embers that breathe, and flames: `Renderer::set_fires` draws a square facing the camera for each fire (`fs_fire` is `fire.frag` ported: 14 steps through a rising noise volume, light added, hidden by what is in front). A fire stands on the top of the box of what has the texture, radius a quarter of its two sides, height `flameHeight` or three radii (as `SceneLook.EmissiveLights`). Checked on the user's lot project (the fire pit). Not yet: the fire lighting around it (omni light), the glow pass.
+- Both animate only in the Scenes-based views (Scenes, Renders live, Environment), repainting every 33 ms while something moves.
+- **VR, first step:** `vr.rs` has the maths a headset asks for: eyes of a head (IPD), OpenXR's asymmetric field of view as a projection (wgpu depth range), view-projection of each eye; tested. The session is not written: the Gambas program stopped at its step 1 (`~/sumi-e/.hidden/vr`, an OpenXR + OpenGL test for WiVRn and the Quest 3S, no answer recorded). For Rust the path is OpenXR with wgpu's Vulkan device (`openxr` crate, swapchain images wrapped as wgpu textures), the scene drawn once per eye with `vr::stereo`, a "VR headset" entry in the Renders Surface list. It needs the runtime and the headset to try.
+- The two tests that compare the user's `lote 60-brutalista-con luces.sumi-proj` with Gambas' output (`the_users_projects_as_gambas_saves_them`, `scenes_as_gambas_writes_them`) fail since that file was saved from sumi-e on 2026-12-10 (its environment is now a sky, HandSeed differs): the tests read a live file.
+
+- **Camera = sumi-designer's (2026-12-10):** `nav` moved from sumi-designer to `sumi_render::nav` and sumi-e uses it: left drag orbits, Ctrl + left turns the view in place, right or middle drag pans, the wheel moves toward the cursor, arrows / PageUp / PageDown / W A S D fly while held (W A S D only when no command is being typed and no tool waits). The click is what differs: a press that moves under 4 px is the tool's (left: point or selection, right: Enter / last tool again); any drag, with any tool, moves the view. Gambas' orbit mode (F5), its zoom-by-10 % wheel and the left+right dolly are gone. The Scenes-based views use the same.
+
+- **VR, second step: side by side (2026-12-10).** Scenes panel "VR view (side by side)" (`--vr` starts with it): the camera is the head, each eye is half the picture, drawn by one `Renderer::draw` with `stereo: Some(right-eye uniforms)` (two viewports of the same pass, own uniform buffers; no ambient occlusion in it; `vr::Head`/`Fov` give the eyes, IPD 63 mm, parallel axes). It is what a headset shows minus the lenses and the head tracking: it works on any screen, for a cardboard viewer or cross-eyed. The OpenXR session (WiVRn, Quest 3S) is the next step, to be written against a real runtime: Vulkan device from `xrGetVulkanGraphicsRequirements2KHR`, a swapchain per eye or one wide, the same `draw` with `stereo` and the poses from `xrLocateViews` (`vr::Fov` takes the four angles as given). Untested here: no runtime, no headset.

@@ -1128,17 +1128,8 @@ impl App {
         let mut modified = Vec::new();
         for i in touched {
             let e = &d.entities()[i];
-            let n = faces_of(e).len();
-            let mut names: Vec<String> = (0..n).map(|k| e.extra.get("face_finishes").and_then(|a| a.get(k)).and_then(Value::as_str).unwrap_or("").to_string()).collect();
-            for &(_, k) in want.iter().filter(|w| w.0 == i) {
-                names[k] = finish.clone();
-            }
-            let mut x = e.clone();
-            if names.iter().any(|s| !s.is_empty()) {
-                x.extra.insert("face_finishes".into(), json!(names));
-            } else {
-                x.extra.remove("face_finishes");
-            }
+            let which: Vec<usize> = want.iter().filter(|w| w.0 == i).map(|w| w.1).collect();
+            let Some(x) = sumi_geom::paint::painted(e, &which, &finish) else { continue };
             modified.push(e.id.clone());
             step.push(crate::tools::Change::Set { at: i, old: Box::new(e.clone()), new: Box::new(x) });
         }

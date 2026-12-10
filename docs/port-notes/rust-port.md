@@ -181,5 +181,24 @@ go beyond the Gambas one, which stays in `~/sumi-designer` (and on GitHub) as a 
   and ADD takes both. Attached ones follow their host (`sumi_geom::hosting`, `Hosting.Sync`). Differences: a guest
   moved together with its host moves once (Gambas: twice); on opening, a frame from a host's triangle is only taken,
   not followed (the triangles' order may not be Gambas').
-  Not yet: the placing tool (`cadAssets`: library, anchors, preview, `Hosting.Target` / `PlaceMatrix`), INSERT's
-  attributes, and sumi-e doesn't sync hosts yet.
+  Not yet: INSERT's attributes, and sumi-e doesn't sync hosts yet.
+
+## 2026-12-10: the placing tool (cadAssets) and IFC openings
+- Placing: `sumi_geom::hosting` has `Anchor` (`AssetAnchor`: the box's five by default, or the Asset's own `"anchors"`),
+  `place_matrix`, `reference`, `role_fits`, `hit`, `target` (`Hosting.Target`: a node for a `node` anchor, else the face
+  under the ray if its role fits) and `link_props`; the tests are Gambas' smoke test's numbers. In the app
+  (`assets_win.rs`): an Assets window (button in the tools panel: Asset, anchor, scale, turn, mirrored, keep placing),
+  `Tool::Asset` with a preview (the box and anchor outline where it goes, green on a host, blue free) in plan and 3D;
+  a click runs ADD with the matrix and the link props, so Undo and the follow-the-host sync work. A block (no mesh) is
+  inserted flat at the point. Test `placed_on_a_wall_follows_it` (ADD then MOVE of the wall).
+  The window has "Add from a file..." (glTF, OBJ, STL: the file is referenced, as Gambas' `Asset.FromFile`; STL is Z up).
+  Seen on screen (Xvfb) on the shed: preview green on a host, blue free, placed flush on the wall by `back`.
+  The default anchor is `base` (a floor one), so on a wall pick `back` or the Asset goes free.
+  While placing: `[` `]` turn 15 degrees (Shift 5), `+` `-` scale 10% (Shift 1%).
+  The default anchor is the design Asset's `DefaultAnchor`, else `base`: `AssetInfo.Placement` belongs to the libraries (sumi-e).
+  Not done: typing an anchor or an angle on the command line, the preview as the
+  real mesh (it is the box), choosing from the asset folders' libraries (only a file dialog), the default anchor
+- IFC: a wall that stays a mesh had no opening cut where its door or window is (IfcRelVoidsElement was only used for
+  walls made as sumi walls). `sumi_ifc::geom::subtract_convex` cuts a convex void (a box) out of the mesh's faces
+  (`cut_voids` in `product_as`); the reveals are not drawn. Seen on `~/Descargas/shed.2x3.ifc` (SketchUp's walls come
+  as one brep each, thin and not recognised as walls). Unit test `a_box_leaves_a_hole`; a void that is not convex is skipped.

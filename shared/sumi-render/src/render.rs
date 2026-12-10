@@ -222,6 +222,12 @@ pub struct Renderer {
     tri: wgpu::RenderPipeline,
     xray: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
+    /// The flames: squares facing the camera, light added through them (`fs_fire`)
+    fire_pipeline: wgpu::RenderPipeline,
+    fire_uniform: wgpu::Buffer,
+    fire_group: wgpu::BindGroup,
+    fire_verts: Option<wgpu::Buffer>,
+    fire_n: u32,
     shadow_map: wgpu::TextureView,
     shadow_sampler: wgpu::Sampler,
     shadow_pipeline: wgpu::RenderPipeline,
@@ -237,6 +243,11 @@ pub struct Renderer {
     last: Vec<u8>,
     uniforms: [wgpu::Buffer; 4],
     groups: [wgpu::BindGroup; 4],
+    /// The right eye's: uniforms and their groups (VR side by side)
+    uniforms_r: [wgpu::Buffer; 4],
+    groups_r: [wgpu::BindGroup; 4],
+    /// Side by side: the uniforms of the right eye; the image is two views, the left one with `u` of `draw`
+    pub stereo: Option<[Uniforms; 4]>,
     tex_layout: wgpu::BindGroupLayout,
     tex_group: wgpu::BindGroup,
     sampler: wgpu::Sampler,
@@ -269,7 +280,52 @@ fn gl_source(wgsl: &str) -> String {
         .replace("return textureLoad(ao_depth, q, 0); }", "return textureLoad(ao_depth, q, 0).x; }")
 }
 
+/// The most fires a view draws.
+pub const MAX_FIRES: usize = 32;
+
+/// A fire: where its foot is, the foot's radius, how high the flames go, and a number so two fires don't dance together.
+#[derive(Clone, Copy, Debug)]
+pub struct Fire {
+    pub base: [f32; 3],
+    pub radius: f32,
+    pub height: f32,
+    pub seed: f32,
+}
+
 impl Renderer {
+    /// The fires of the next draws: a square for each, facing the camera (`right`, `up`: its axes in the world). The view
+    /// is drawn again, as flames move; call it with none to clear them.
+    pub fn set_fires(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, fires: &[Fire], right: [f32; 3], up: [f32; 3]) {
+        let fires = &fires[..fires.len().min(MAX_FIRES)];
+        self.fire_n = (fires.len() * 6) as u32;
+        if fires.is_empty() {
+            return;
+        }
+        let mut data = vec![[0.0f32; 4]; MAX_FIRES * 2];
+        let mut verts = Vec::with_capacity(fires.len() * 6);
+        for (k, f) in fires.iter().enumerate() {
+            data[k * 2] = [f.base[0], f.base[1], f.base[2], f.radius];
+            data[k * 2 + 1] = [f.height, f.seed, 0.0, 0.0];
+            let c = [f.base[0], f.base[1] + f.height / 2.0, f.base[2]];
+            let reach = (f.radius * f.radius + f.height * f.height / 4.0).sqrt() * 1.05;
+            let corner = |x: f32, y: f32| GpuVertex {
+                pos: [c[0] + (right[0] * x + up[0] * y) * reach, c[1] + (right[1] * x + up[1] * y) * reach, c[2] + (right[2] * x + up[2] * y) * reach],
+                n: [0, 0, 0, 0],
+                c: [255; 4],
+                t: k as u32,
+                uv: [0.0; 2],
+            };
+            let (a, b, c2, d) = (corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0));
+            verts.extend([a, b, c2, a, c2, d]);
+        }
+        queue.write_buffer(&self.fire_uniform, 0, bytemuck::cast_slice(&data));
+        self.fire_verts = Some(wgpu::util::DeviceExt::create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor { label: Some("fire quads"), contents: bytemuck::cast_slice(&verts), usage: wgpu::BufferUsages::VERTEX },
+        ));
+        self.fresh = true;
+    }
+
     pub fn new(device: &wgpu::Device) -> Self {
         let gl = device.adapter_info().backend == wgpu::Backend::Gl;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -408,6 +464,58 @@ impl Renderer {
         let xray = pipeline(wgpu::PrimitiveTopology::TriangleList, "fs_tri", 2, false);
         let line = pipeline(wgpu::PrimitiveTopology::LineList, "fs_line", 0, true);
         let point = pipeline(wgpu::PrimitiveTopology::PointList, "fs_line", 0, true);
+        let fire_layout_bg = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fires"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            }],
+        });
+        let fire_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sumi fire"),
+            bind_group_layouts: &[Some(&bgl), Some(&tex_layout), Some(&fire_layout_bg)],
+            immediate_size: 0,
+        });
+        let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+        let fire_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("fire"),
+            layout: Some(&fire_layout),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: std::slice::from_ref(&vbl) },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_fire"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR,
+                    blend: Some(wgpu::BlendState { color: add, alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add } }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let fire_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("fires"),
+            size: (MAX_FIRES * 32) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fire_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fires"),
+            layout: &fire_layout_bg,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: fire_uniform.as_entire_binding() }],
+        });
         let prepass = gl.then(|| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("ao depth"),
@@ -462,6 +570,8 @@ impl Renderer {
             group(&uniforms[2]),
             group(&uniforms[3]),
         ];
+        let uniforms_r = [mk(), mk(), mk(), mk()];
+        let groups_r = [group(&uniforms_r[0]), group(&uniforms_r[1]), group(&uniforms_r[2]), group(&uniforms_r[3])];
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("textures"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -660,8 +770,16 @@ impl Renderer {
             tri,
             xray,
             line,
+            fire_pipeline,
+            fire_uniform,
+            fire_group,
+            fire_verts: None,
+            fire_n: 0,
             uniforms,
             groups,
+            uniforms_r,
+            groups_r,
+            stereo: None,
             tex_layout,
             tex_group,
             sampler,
@@ -907,6 +1025,9 @@ impl Renderer {
         key.push(mode as u8);
         key.push(show_helpers as u8);
         key.extend_from_slice(bytemuck::bytes_of(&self.ao));
+        if let Some(r) = &self.stereo {
+            key.extend_from_slice(bytemuck::cast_slice(r));
+        }
         if !self.fresh && self.target.is_some() && key == self.last {
             return;
         }
@@ -916,6 +1037,12 @@ impl Renderer {
         let Some(t) = &self.target else { return };
         for (b, u) in self.uniforms.iter().zip(u.iter()) {
             rs.queue.write_buffer(b, 0, bytemuck::bytes_of(u));
+        }
+        let stereo = self.stereo.is_some();
+        if let Some(r) = &self.stereo {
+            for (b, u) in self.uniforms_r.iter().zip(r.iter()) {
+                rs.queue.write_buffer(b, 0, bytemuck::bytes_of(u));
+            }
         }
         let mut enc = rs
             .device
@@ -949,7 +1076,7 @@ impl Renderer {
             self.shadow_dirty = false;
         }
         // without occlusion (plans, line modes) the scene is resolved straight into what is shown
-        let occluded = self.ao.look[0] > 0.0;
+        let occluded = self.ao.look[0] > 0.0 && !stereo;
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("view"),
@@ -979,70 +1106,87 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_bind_group(1, &self.tex_group, &[]);
-            // the grid's dots (in the helpers' triangle buffer, drawn as points) and the axes, under the model
-            if show_helpers {
-                pass.set_bind_group(0, &self.groups[0], &[]);
-                if let Some(b) = &self.helpers.tris {
-                    pass.set_pipeline(&self.point);
-                    pass.set_vertex_buffer(0, b.slice(..));
-                    pass.draw(0..self.helpers.n_tris, 0..1);
+            let eyes = if stereo { 2 } else { 1 };
+            for eye in 0..eyes {
+                let groups = if eye == 1 { &self.groups_r } else { &self.groups };
+                if stereo {
+                    let half = (size[0] / 2) as f32;
+                    pass.set_viewport(eye as f32 * half, 0.0, half, size[1] as f32, 0.0, 1.0);
                 }
-                if let Some(b) = &self.helpers.lines {
-                    pass.set_pipeline(&self.line);
-                    pass.set_vertex_buffer(0, b.slice(..));
-                    pass.draw(0..self.helpers.n_lines, 0..1);
+                pass.set_bind_group(1, &self.tex_group, &[]);
+                // the grid's dots (in the helpers' triangle buffer, drawn as points) and the axes, under the model
+                if show_helpers {
+                    pass.set_bind_group(0, &groups[0], &[]);
+                    if let Some(b) = &self.helpers.tris {
+                        pass.set_pipeline(&self.point);
+                        pass.set_vertex_buffer(0, b.slice(..));
+                        pass.draw(0..self.helpers.n_tris, 0..1);
+                    }
+                    if let Some(b) = &self.helpers.lines {
+                        pass.set_pipeline(&self.line);
+                        pass.set_vertex_buffer(0, b.slice(..));
+                        pass.draw(0..self.helpers.n_lines, 0..1);
+                    }
                 }
-            }
-            for (k, m) in [&self.scene, &self.ghost, &self.glass, &self.selected, &self.hovered]
-                .into_iter()
-                .enumerate()
-            {
-                // uniform sets: 0 scene, 3 ghost, 0 glass, 1 selection, 2 hover
-                let g = [0, 3, 0, 1, 2][k];
-                pass.set_bind_group(0, &self.groups[g], &[]);
-                if k == 2 {
-                    // glass: see-through, hiding nothing (wireframe draws none)
-                    if let (Some(b), true) = (&m.tris, mode != Mode::Wireframe) {
-                        pass.set_pipeline(&self.xray);
+                for (k, m) in [&self.scene, &self.ghost, &self.glass, &self.selected, &self.hovered]
+                    .into_iter()
+                    .enumerate()
+                {
+                    // uniform sets: 0 scene, 3 ghost, 0 glass, 1 selection, 2 hover
+                    let g = [0, 3, 0, 1, 2][k];
+                    pass.set_bind_group(0, &groups[g], &[]);
+                    if k == 2 {
+                        // glass: see-through, hiding nothing (wireframe draws none)
+                        if let (Some(b), true) = (&m.tris, mode != Mode::Wireframe) {
+                            pass.set_pipeline(&self.xray);
+                            pass.set_vertex_buffer(0, b.slice(..));
+                            pass.draw(0..m.n_tris, 0..1);
+                        }
+                        continue;
+                    }
+                    if k == 1 {
+                        // the rest, see-through: faces that hide nothing, faint edges
+                        if let Some(b) = &m.tris {
+                            pass.set_pipeline(&self.xray);
+                            pass.set_vertex_buffer(0, b.slice(..));
+                            pass.draw(0..m.n_tris, 0..1);
+                        }
+                        if let Some(b) = &m.lines {
+                            pass.set_pipeline(&self.line);
+                            pass.set_vertex_buffer(0, b.slice(..));
+                            pass.draw(0..m.n_lines, 0..1);
+                        }
+                        continue;
+                    }
+                    // the scene's faces as the mode says; the selection and hover always solid
+                    let faces = if k == 0 || matches!(mode, Mode::Textured | Mode::Rendered | Mode::Shadows) { mode } else { Mode::Shaded };
+                    if let (Some(b), true) = (&m.tris, faces != Mode::Wireframe) {
+                        pass.set_pipeline(if faces == Mode::XRay {
+                            &self.xray
+                        } else {
+                            &self.tri
+                        });
                         pass.set_vertex_buffer(0, b.slice(..));
                         pass.draw(0..m.n_tris, 0..1);
                     }
-                    continue;
-                }
-                if k == 1 {
-                    // the rest, see-through: faces that hide nothing, faint edges
-                    if let Some(b) = &m.tris {
-                        pass.set_pipeline(&self.xray);
-                        pass.set_vertex_buffer(0, b.slice(..));
-                        pass.draw(0..m.n_tris, 0..1);
+                    // without edges, the scene's (what is selected or under the cursor keeps them)
+                    if k == 0 && mode == Mode::Rendered {
+                        continue;
                     }
                     if let Some(b) = &m.lines {
                         pass.set_pipeline(&self.line);
                         pass.set_vertex_buffer(0, b.slice(..));
                         pass.draw(0..m.n_lines, 0..1);
                     }
-                    continue;
                 }
-                // the scene's faces as the mode says; the selection and hover always solid
-                let faces = if k == 0 || matches!(mode, Mode::Textured | Mode::Rendered | Mode::Shadows) { mode } else { Mode::Shaded };
-                if let (Some(b), true) = (&m.tris, faces != Mode::Wireframe) {
-                    pass.set_pipeline(if faces == Mode::XRay {
-                        &self.xray
-                    } else {
-                        &self.tri
-                    });
+                // the flames, over everything (light added, hidden by what is in front)
+                if let (Some(b), true) = (&self.fire_verts, self.fire_n > 0 && !matches!(mode, Mode::Wireframe | Mode::Hidden)) {
+                    pass.set_pipeline(&self.fire_pipeline);
+                    pass.set_bind_group(0, &groups[0], &[]);
+                    pass.set_bind_group(1, &self.tex_group, &[]);
+                    pass.set_bind_group(2, &self.fire_group, &[]);
                     pass.set_vertex_buffer(0, b.slice(..));
-                    pass.draw(0..m.n_tris, 0..1);
-                }
-                // without edges, the scene's (what is selected or under the cursor keeps them)
-                if k == 0 && mode == Mode::Rendered {
-                    continue;
-                }
-                if let Some(b) = &m.lines {
-                    pass.set_pipeline(&self.line);
-                    pass.set_vertex_buffer(0, b.slice(..));
-                    pass.draw(0..m.n_lines, 0..1);
+                    pass.draw(0..self.fire_n, 0..1);
                 }
             }
         }

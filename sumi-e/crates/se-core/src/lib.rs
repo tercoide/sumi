@@ -2,13 +2,22 @@
 //! version line by `sumi_file::sumie`). The Gambas reference is `~/sumi-e` (frozen); the port's plan is
 //! `docs/port-notes/sumi-e.md`.
 
+pub mod asset_lib;
+pub mod boolean;
 pub mod design;
 pub mod draw;
 pub mod edit;
+pub mod isolation;
 pub mod json;
+pub mod material;
+pub mod own;
+pub mod meshedit;
+pub mod procedural;
 pub mod project;
 pub mod scene;
+pub mod stl;
 pub mod texture;
+pub mod texture_import;
 
 pub use design::SceneData;
 pub use project::Design;

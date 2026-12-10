@@ -56,6 +56,8 @@ enum Act {
     Tab(&'static str),
     /// The wall editor of the one selected wall (its openings)
     EditWall,
+    /// The Assets window
+    Assets,
     None,
 }
 
@@ -164,6 +166,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, &'static str, Act)>)> {
             ],
         ),
         ("Asset", vec![("cad/set-sheet-add.svg", "New Model", None)]),
+        ("Assets", vec![("block.svg", "Place an Asset: by its anchor against the face under the mouse; it stays linked to what receives it", Assets)]),
         (
             "Tools",
             vec![
@@ -409,6 +412,7 @@ impl App {
                                 Act::Place(tool, disc) => (has && plan, self.tool == tool && self.place.is(disc, tool)),
                                 Act::Tab(_) => (has, false),
                                 Act::EditWall => (self.selected_wall().is_some(), false),
+                                Act::Assets => (has, self.assets_win.open),
                                 Act::None => (false, false),
                             };
                             if icon_button(ui, path, TOOL_ICON, tip, enabled, on).clicked() {
@@ -446,6 +450,7 @@ impl App {
                                             self.edit_wall(i);
                                         }
                                     }
+                                    Act::Assets => self.assets_win.open = !self.assets_win.open,
                                     Act::None => {}
                                 }
                             }

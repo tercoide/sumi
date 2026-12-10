@@ -1184,3 +1184,122 @@ fn tube(path: &[DVec3], r: f64) -> Mesh {
     m.colours = vec![None; m.faces.len()];
     m
 }
+
+/// `m` less the solid `cutter` when that is convex (a box, a prism): every face is cut by the cutter's face planes and
+/// what lies inside is dropped. A cutter that is not convex, or open, leaves `m` as it was.
+pub fn subtract_convex(m: Mesh, cutter: &Mesh) -> Mesh {
+    // the cutter's planes, outward normals (from the centre of its points)
+    let pts: Vec<DVec3> = cutter.points().collect();
+    if pts.len() < 4 {
+        return m;
+    }
+    let centre = pts.iter().copied().sum::<DVec3>() / pts.len() as f64;
+    let size = pts.iter().map(|p| (*p - centre).length()).fold(0.0, f64::max);
+    let eps = size * 1e-6;
+    let mut planes: Vec<(DVec3, f64)> = Vec::new();
+    for f in &cutter.faces {
+        if f.len() < 3 {
+            continue;
+        }
+        let n = (f[1] - f[0]).cross(f[2] - f[0]);
+        let Some(mut n) = n.try_normalize() else { continue };
+        let mut d = n.dot(f[0]);
+        if n.dot(centre) > d {
+            n = -n;
+            d = -d;
+        }
+        if !planes.iter().any(|(pn, pd)| pn.dot(n) > 1.0 - 1e-9 && (pd - d).abs() < eps) {
+            planes.push((n, d));
+        }
+    }
+    // convex: every point of the cutter is behind every plane
+    if planes.len() < 4 || planes.iter().any(|(n, d)| pts.iter().any(|p| n.dot(*p) > d + eps)) {
+        return m;
+    }
+    let mut out = Mesh::default();
+    for (i, f) in m.faces.into_iter().enumerate() {
+        let colour = m.colours.get(i).copied().flatten();
+        let mut rest = f.clone();
+        let mut pieces: Vec<Face> = Vec::new();
+        for (n, d) in &planes {
+            if rest.len() < 3 {
+                break;
+            }
+            let (outside, inside) = split_polygon(&rest, *n, *d);
+            if outside.len() >= 3 {
+                pieces.push(outside);
+            }
+            rest = inside;
+        }
+        // nothing cut it: it stays whole
+        let cut = rest.len() >= 3;
+        if !cut && pieces.len() == 1 && pieces[0].len() == f.len() {
+            pieces = vec![f];
+        } else if !cut && pieces.is_empty() {
+            pieces = vec![f];
+        }
+        for p in pieces {
+            out.faces.push(p);
+            out.colours.push(colour);
+        }
+    }
+    out
+}
+
+/// A polygon cut by the plane n.p = d: (the part in front of it, the part behind it).
+fn split_polygon(poly: &[DVec3], n: DVec3, d: f64) -> (Vec<DVec3>, Vec<DVec3>) {
+    let (mut front, mut back) = (Vec::new(), Vec::new());
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        let (da, db) = (n.dot(a) - d, n.dot(b) - d);
+        if da >= 0.0 {
+            front.push(a);
+        }
+        if da <= 0.0 {
+            back.push(a);
+        }
+        if (da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0) {
+            let p = a + (b - a) * (da / (da - db));
+            front.push(p);
+            back.push(p);
+        }
+    }
+    (front, back)
+}
+
+#[cfg(test)]
+mod void_tests {
+    use super::*;
+
+    fn quad(a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]) -> Face {
+        [a, b, c, d].iter().map(|p| DVec3::from_array(*p)).collect()
+    }
+
+    fn area(f: &Face) -> f64 {
+        (1..f.len() - 1).map(|i| (f[i] - f[0]).cross(f[i + 1] - f[0]).length() / 2.0).sum()
+    }
+
+    #[test]
+    fn a_box_leaves_a_hole() {
+        // a 4 x 3 wall sheet in the plane y = 0, a 1 x 1 box through it
+        let wall = Mesh { faces: vec![quad([0., 0., 0.], [4., 0., 0.], [4., 0., 3.], [0., 0., 3.])], colours: vec![None] };
+        let (lo, hi) = (DVec3::new(1.0, -0.1, 1.0), DVec3::new(2.0, 0.1, 2.0));
+        let p = |x: bool, y: bool, z: bool| DVec3::new(if x { hi.x } else { lo.x }, if y { hi.y } else { lo.y }, if z { hi.z } else { lo.z });
+        let mut cutter = Mesh::default();
+        for (a, b, c, d) in [
+            (p(false, false, false), p(true, false, false), p(true, false, true), p(false, false, true)),
+            (p(false, true, false), p(true, true, false), p(true, true, true), p(false, true, true)),
+            (p(false, false, false), p(false, true, false), p(false, true, true), p(false, false, true)),
+            (p(true, false, false), p(true, true, false), p(true, true, true), p(true, false, true)),
+            (p(false, false, false), p(true, false, false), p(true, true, false), p(false, true, false)),
+            (p(false, false, true), p(true, false, true), p(true, true, true), p(false, true, true)),
+        ] {
+            cutter.faces.push(vec![a, b, c, d]);
+            cutter.colours.push(None);
+        }
+        let cut = subtract_convex(wall, &cutter);
+        let total: f64 = cut.faces.iter().map(area).sum();
+        assert!((total - 11.0).abs() < 1e-9, "{total}");
+        assert_eq!(cut.faces.len(), cut.colours.len());
+    }
+}

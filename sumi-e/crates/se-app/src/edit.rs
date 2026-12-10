@@ -90,6 +90,8 @@ pub struct Editor {
     /// Entities of the Model, by index, in the order they were picked.
     pub selection: Vec<usize>,
     pub history: History,
+    /// Undo steps that can't be undone now (an isolated view's opening).
+    pub floor: usize,
     pub tool: Option<Tool>,
     /// A shape being drawn (`cadEntityBuilder`).
     pub drawing: Option<Builder>,
@@ -110,6 +112,7 @@ impl Default for Editor {
         Editor {
             selection: Vec::new(),
             history: History::default(),
+            floor: 0,
             tool: None,
             drawing: None,
             last: None,
@@ -514,6 +517,10 @@ impl Editor {
 
     pub fn undo(&mut self, d: &mut Design) -> bool {
         self.reset();
+        // an isolated view can't undo past where it was opened
+        if self.floor >= self.history.len() && self.floor > 0 {
+            return false;
+        }
         self.history.undo(d)
     }
 

@@ -212,7 +212,28 @@ impl TexturesTab {
             if ui.add_enabled(has, egui::Button::new("Delete")).clicked() {
                 self.delete(d, out);
             }
-            ui.add_enabled(false, egui::Button::new("Import…")).on_disabled_hover_text("Not yet: map folders, zips, glTF and .mtl into the library");
+            ui.menu_button("Import…", |ui| {
+                let mut picked = None;
+                if ui.button("A file (zip, glTF, glb, mtl, image)…").clicked() {
+                    picked = rfd::FileDialog::new().add_filter("Materials", &["zip", "gltf", "glb", "mtl", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"]).pick_file();
+                }
+                if ui.button("A folder of maps…").clicked() {
+                    picked = rfd::FileDialog::new().pick_folder();
+                }
+                if let Some(f) = picked {
+                    ui.close();
+                    match places.textures.first() {
+                        None => self.status = "There is no texture folder (config.json: TextureFolders)".into(),
+                        Some(lib) => match se_core::texture_import::import(&f, lib) {
+                            Ok(v) => {
+                                self.library = texture::library(places);
+                                self.status = format!("Imported {} material(s): {}", v.len(), v.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "));
+                            }
+                            Err(e) => self.status = e,
+                        },
+                    }
+                }
+            });
             if ui.add_enabled(has, egui::Button::new("Save to library")).clicked() {
                 self.save_library(d, places, false, out);
             }

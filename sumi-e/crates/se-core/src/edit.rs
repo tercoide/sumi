@@ -35,6 +35,21 @@ impl Target for Design {
     }
 }
 
+impl Design {
+    /// The Assets attached to walls, slabs... follow them (`Hosting.SyncAll`): the indices of those that moved or were
+    /// freed. `opening`: the first time after reading a file.
+    pub fn sync_hosts(&mut self, opening: bool) -> Vec<usize> {
+        let Some(mi) = self.model_index() else { return Vec::new() };
+        let mut ents = std::mem::take(&mut self.project.models[mi].entities);
+        let changed = sumi_geom::hosting::sync(&self.project, &mut ents, opening);
+        self.project.models[mi].entities = ents;
+        if !changed.is_empty() {
+            self.dirty = true;
+        }
+        changed
+    }
+}
+
 /// What a command did: the entities it made (their indices), changed, and the ones it couldn't (their ids).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Outcome {

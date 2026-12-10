@@ -18,6 +18,7 @@ sumi-file = { path = "../../shared/sumi-file" }
 sumi-geom = { path = "../../shared/sumi-geom" }
 sumi-render = { path = "../../shared/sumi-render" }
 sumi-cad = { path = "../../shared/sumi-cad" }
+sumi-ui = { path = "../../shared/sumi-ui" }
 sumi-ifc = { path = "../../shared/sumi-ifc" }
 sumi-i18n = { path = "../../shared/sumi-i18n" }
 sumi-report = { path = "../../shared/sumi-report" }

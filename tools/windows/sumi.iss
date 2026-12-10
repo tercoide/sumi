@@ -1,7 +1,8 @@
 ; The Windows installer (Inno Setup 6), built by .github/workflows/release.yml:
 ;   iscc /DAppVersion=0.1.0 /DBinDir=<folder with the .exe files> /O<output folder> tools\windows\sumi.iss
 ; Per-user install (no administrator needed): the programs in %LOCALAPPDATA%\Programs\sumi, Start menu entries,
-; an uninstaller, and the projects opened by a double click (optional, on by default).
+; an uninstaller, and the projects opened by a double click (optional, on by default). sumi-e has no file type of its
+; own here: its .sumi-proj is already the designer's, so it is opened from sumi-e's File > Open.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -49,12 +50,15 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#BinDir}\sumi-designer.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BinDir}\estru3d.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BinDir}\sumi-e.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\sumi-designer"; Filename: "{app}\sumi-designer.exe"
 Name: "{group}\estru3D"; Filename: "{app}\estru3d.exe"
+Name: "{group}\sumi-e"; Filename: "{app}\sumi-e.exe"
 Name: "{autodesktop}\sumi-designer"; Filename: "{app}\sumi-designer.exe"; Tasks: desktopicon
 Name: "{autodesktop}\estru3D"; Filename: "{app}\estru3d.exe"; Tasks: desktopicon
+Name: "{autodesktop}\sumi-e"; Filename: "{app}\sumi-e.exe"; Tasks: desktopicon
 
 [Registry]
 ; the file types (HKA: the user's or the machine's classes, as the install)

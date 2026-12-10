@@ -27,6 +27,8 @@ pub enum Tool {
     Conduit,
     /// A pipe between two fixtures or ducts
     Pipe,
+    /// A placed Asset, by its anchor (assets_win.rs)
+    Asset,
     /// The other tools, each made of points in a plan and a command (tools_more.rs)
     Do(Kind),
 }
@@ -98,6 +100,7 @@ impl Tool {
             Tool::Fixture => "Fixture",
             Tool::Conduit => "Conduit",
             Tool::Pipe => "Pipe",
+            Tool::Asset => "Asset",
             Tool::Do(k) => match k {
                 Kind::Node => "Node",
                 Kind::Footing => "Footing",
@@ -149,6 +152,7 @@ impl Tool {
             (Tool::Fixture, _) => "Click by a wall, on the side it goes; away from walls it stands free (Esc ends)",
             (Tool::Conduit, 0) => "Click the box or unit it starts from",
             (Tool::Conduit, _) => "Click the box or unit it goes to (Esc ends)",
+            (Tool::Asset, _) => "Click where the Asset goes (Esc ends)",
             (Tool::Pipe, 0) => "Click the fixture or duct the pipe starts from",
             (Tool::Pipe, _) => "Click the fixture or duct where it ends (Esc ends)",
             (Tool::Select, _) => "",

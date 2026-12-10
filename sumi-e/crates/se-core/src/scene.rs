@@ -872,3 +872,98 @@ impl Sprite {
         json!({"id": text(&self.id), "Name": text(&self.name)})
     }
 }
+
+impl Placement {
+    /// Where the Model's points go in the scene: scale, then turns about X, Y and Z (in that order), then the move.
+    pub fn matrix(&self) -> glam::DMat4 {
+        use glam::{DMat4, DVec3};
+        let r = |a: f64| a.to_radians();
+        DMat4::from_translation(DVec3::from_array(self.position))
+            * DMat4::from_rotation_z(r(self.rotation[2]))
+            * DMat4::from_rotation_y(r(self.rotation[1]))
+            * DMat4::from_rotation_x(r(self.rotation[0]))
+            * DMat4::from_scale(DVec3::from_array(self.scale))
+    }
+}
+
+impl Scene {
+    /// The direction of the sun the scene's view is lit by (towards it): the first sun that shines.
+    pub fn sun_direction(&self) -> Option<[f64; 3]> {
+        let l = self.lights.iter().find(|l| l.kind == LightKind::Sun && l.shines())?;
+        let p = glam::DVec3::from_array(l.position);
+        (p.length() > 1e-9).then(|| p.normalize().to_array())
+    }
+}
+
+/// A Gambas colour (`&HRRGGBB`) as 0..1 floats.
+pub fn rgb(c: i64) -> [f32; 3] {
+    [((c >> 16) & 255) as f32 / 255.0, ((c >> 8) & 255) as f32 / 255.0, (c & 255) as f32 / 255.0]
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    #[test]
+    fn a_placement_scales_turns_and_moves() {
+        let p = Placement { position: [10.0, 0.0, 0.0], rotation: [0.0, 90.0, 0.0], scale: [2.0, 1.0, 1.0], ..Placement::default() };
+        let q = p.matrix().transform_point3(glam::DVec3::X);
+        // x doubled to 2, turned 90 degrees about Y to -Z, then moved
+        assert!((q - glam::DVec3::new(10.0, 0.0, -2.0)).length() < 1e-9, "{q:?}");
+    }
+
+    #[test]
+    fn the_scene_is_lit_by_its_first_shining_sun() {
+        let mut s = Scene::default();
+        assert!(s.sun_direction().is_none());
+        s.lights.push(Light { kind: LightKind::Sun, position: [0.0, 2.0, 0.0], enabled: false, ..Light::default() });
+        s.lights.push(Light { kind: LightKind::Sun, position: [0.0, 3.0, 0.0], ..Light::default() });
+        assert_eq!(s.sun_direction(), Some([0.0, 1.0, 0.0]));
+        assert_eq!(rgb(0xFF8000), [1.0, 128.0 / 255.0, 0.0]);
+    }
+}
+
+impl Environment {
+    /// `Environment.Kind`: 0 a plain colour, 1 a procedural sky, 2 a 360 photo.
+    pub const KIND_SKY: i64 = 1;
+
+    /// What is behind the scene: the colour, or for a sky a blue that darkens towards night with the sun below the
+    /// horizon and greys with the clouds, rain and snow (`overcast`); a photo isn't drawn yet (its colour stands).
+    pub fn backdrop(&self, sun: Option<[f64; 3]>) -> [f32; 3] {
+        if self.kind != Self::KIND_SKY {
+            return rgb(self.background);
+        }
+        let height = sun.map_or(0.6, |s| s[1]).clamp(-0.3, 1.0);
+        // from night (sun well below) to day (sun up), smoothly
+        let day = ((height + 0.12) / 0.4).clamp(0.0, 1.0);
+        let day = day * day * (3.0 - 2.0 * day);
+        let clear = [0.42, 0.62, 0.88];
+        let dusk = [0.05, 0.07, 0.16];
+        let grey = [0.62, 0.64, 0.67];
+        let cover = self.overcast().clamp(0.0, 1.0) as f32;
+        let mut c = [0.0f32; 3];
+        for i in 0..3 {
+            let sky = clear[i] + (grey[i] - clear[i]) * cover;
+            c[i] = (dusk[i] + (sky - dusk[i]) * day as f32) * (1.0 + (self.exposure as f32) * 0.1).clamp(0.2, 2.0);
+        }
+        c.map(|x| x.clamp(0.0, 1.0))
+    }
+}
+
+#[cfg(test)]
+mod sky_tests {
+    use super::*;
+
+    #[test]
+    fn a_sky_goes_dark_at_night_and_grey_under_clouds() {
+        let sky = Environment { kind: 1, ..Environment::default() };
+        let day = sky.backdrop(Some([0.0, 1.0, 0.0]));
+        let night = sky.backdrop(Some([0.0, -0.5, 0.0]));
+        assert!(day[2] > 0.8 && night[2] < 0.2);
+        let cloudy = Environment { clouds: 1.0, ..sky.clone() }.backdrop(Some([0.0, 1.0, 0.0]));
+        assert!(cloudy[2] < day[2] && cloudy[0] > day[0]);
+        // a plain colour is its colour
+        let plain = Environment { background: 0xFF0000, ..Environment::default() };
+        assert_eq!(plain.backdrop(None), [1.0, 0.0, 0.0]);
+    }
+}

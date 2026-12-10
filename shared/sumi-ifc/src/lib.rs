@@ -652,8 +652,21 @@ impl<'a> Importer<'a> {
             false
         };
         if !made {
-            self.mesh(id, e, body.mesh);
+            // what the file voids (IfcRelVoidsElement) is cut from the mesh: its windows and doors show
+            let mesh = self.cut_voids(id, body.mesh);
+            self.mesh(id, e, mesh);
         }
+    }
+
+    /// `mesh` less its openings (IfcRelVoidsElement): each opening's body, when it is a convex solid (a box), is cut
+    /// out of the faces. The reveals are not drawn.
+    fn cut_voids(&mut self, id: u32, mut mesh: Mesh) -> Mesh {
+        for o in self.voids.get(&id).cloned().unwrap_or_default() {
+            let Some(oe) = self.f.get(o) else { continue };
+            let om = self.g.body(oe).mesh;
+            mesh = geom::subtract_convex(mesh, &om);
+        }
+        mesh
     }
 
     /// A member that is framing (not a curtain wall's mullion or plate): it can be a beam or a column.

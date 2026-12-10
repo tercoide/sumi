@@ -6,16 +6,26 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod assets_tab;
 mod draw;
+mod errors;
 mod edit;
+mod materials_tab;
 mod nav;
 mod snaps;
+mod path;
+mod tracer;
+mod vr;
 mod textures;
 mod textures_tab;
 
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {
+    // its own texts are English: the shared tabs too
+    sumi_i18n::set(sumi_i18n::Lang::En);
+    errors::start();
+    app::make_starter_textures();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut take = |flag: &str| -> Option<String> {
         let i = args.iter().position(|a| a == flag)?;
@@ -27,6 +37,9 @@ fn main() -> eframe::Result {
     let shot = take("--shot").map(PathBuf::from);
     let select = take("--select");
     let tab = take("--tab");
+    let render = args.iter().position(|a| a == "--render").map(|i| args.remove(i)).is_some();
+    let vr = args.iter().position(|a| a == "--vr").map(|i| args.remove(i)).is_some();
+    let window = args.iter().position(|a| a == "--window").map(|i| args.remove(i)).is_some();
     let file = args.first().map(PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 900.0]).with_title("sumi-e"),
@@ -42,8 +55,14 @@ fn main() -> eframe::Result {
                 app.mode = m;
             }
             app.shot = shot;
+            app.auto_render = render;
+            app.window_mode = window;
+            app.set_vr(vr);
             if let Some(f) = file {
                 app.open(&f);
+            } else if let Some(b) = app::base_project() {
+                app.open(&b);
+                app.set_template();
             }
             if let Some(ids) = select {
                 app.select_ids(&ids);

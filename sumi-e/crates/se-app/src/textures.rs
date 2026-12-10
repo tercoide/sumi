@@ -60,6 +60,11 @@ impl Textures {
         }
     }
 
+    /// The design's textures, with their maps found.
+    pub fn looks(&self) -> &[TextureLook] {
+        &self.looks
+    }
+
     /// The textures whose colour map was named but not found (`Resolve`'s missing ones).
     pub fn missing(&self) -> Vec<String> {
         self.looks.iter().zip(&self.has_map).filter(|(l, named)| **named && l.base_color.is_none()).map(|(l, _)| l.name.clone()).collect()
@@ -118,7 +123,7 @@ impl Textures {
                         place: [(1.0 / l.tile) as f32, l.rotation.to_radians() as f32, l.offset[0] as f32, l.offset[1] as f32],
                         factor: l.factor,
                         pbr: [l.metallic as f32, l.roughness as f32, l.normal_scale as f32, normal.is_some() as u8 as f32],
-                        uv: [0.0; 4],
+                        uv: [0.0, 0.0, l.effect as f32, 0.0],
                     },
                     normal,
                 }

@@ -81,14 +81,18 @@ pub struct Frame {
 impl Frame {
     /// The uniforms of the scene, the selection, the hover and what is seen through.
     pub fn uniforms(&self) -> [Uniforms; 4] {
-        let light = sun();
+        self.uniforms_lit(sun(), 1.0)
+    }
+
+    /// The same with another sun (a unit vector towards it) and the haze times `haze_k` (a scene's fog).
+    pub fn uniforms_lit(&self, light: [f32; 3], haze_k: f32) -> [Uniforms; 4] {
         let (eye, headlight) = match (self.plan, self.walking) {
             (true, _) => (DVec3::new(0.0, 1e4, 0.0), 0.0),
             (false, true) => (self.eye, 0.5f32),
             (false, false) => (self.eye, 0.12),
         };
         let extent = self.bounds.map(|(lo, hi)| (hi - lo).length()).unwrap_or(50.0).max(10.0);
-        let haze = if self.plan { 0.0 } else { (0.6 / (extent * 3.0)) as f32 };
+        let haze = if self.plan { 0.0 } else { (0.6 / (extent * 3.0)) as f32 * haze_k };
         let eye_f = [eye.x as f32, eye.y as f32, eye.z as f32];
         let vp = camera::to_f32(self.vp);
         let c = (self.clip.0 as f32, self.clip.1 as f32);

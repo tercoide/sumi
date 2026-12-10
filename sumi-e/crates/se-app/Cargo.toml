@@ -16,12 +16,13 @@ sumi-cad = { path = "../../../shared/sumi-cad" }
 sumi-file = { path = "../../../shared/sumi-file" }
 sumi-geom = { path = "../../../shared/sumi-geom" }
 sumi-render = { path = "../../../shared/sumi-render" }
+sumi-report = { path = "../../../shared/sumi-report" }
+sumi-ui = { path = "../../../shared/sumi-ui" }
+sumi-i18n = { path = "../../../shared/sumi-i18n" }
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11", "accesskit"] }
 egui-wgpu = "0.37"
 egui = "0.37"
 rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["png"] }
 glam.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true

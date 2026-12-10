@@ -116,3 +116,72 @@ pub fn defaults() -> Library {
     ];
     Library { materials, coats, finishes }
 }
+
+/// `Materials.SaveLibraryPart`: writes one part of the user's file (`"materials"`, `"coats"` or `"finishes"`), leaving
+/// the others as they are; a file that doesn't exist yet is made (with its folder). An old plain list of materials
+/// becomes the `"materials"` part.
+pub fn save_part(file: &Path, key: &str, rows: Vec<Value>) -> Result<(), String> {
+    let old: Option<Value> = std::fs::read_to_string(file).ok().and_then(|s| serde_json::from_str(&s).ok());
+    let mut obj = match old {
+        Some(Value::Object(o)) => o,
+        Some(Value::Array(a)) => {
+            let mut o = serde_json::Map::new();
+            o.insert("materials".into(), Value::Array(a));
+            o
+        }
+        _ => {
+            let mut o = serde_json::Map::new();
+            o.insert("format".into(), "sumi-e materials".into());
+            o
+        }
+    };
+    obj.insert(key.into(), Value::Array(rows));
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string(&Value::Object(obj)).map_err(|e| e.to_string())?;
+    std::fs::write(file, text).map_err(|e| e.to_string())
+}
+
+impl Library {
+    /// One part as the rows `save_part` writes.
+    pub fn rows(&self, g: u8) -> Vec<Value> {
+        match g {
+            0 => self.materials.iter().filter_map(|m| serde_json::to_value(m).ok()).collect(),
+            1 => self.coats.clone(),
+            _ => self.finishes.iter().filter_map(|f| serde_json::to_value(f).ok()).collect(),
+        }
+    }
+
+    /// The key of a part in the file.
+    pub fn key(g: u8) -> &'static str {
+        ["materials", "coats", "finishes"][g.min(2) as usize]
+    }
+}
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+
+    /// A part written leaves the others, and is read back by `load`.
+    #[test]
+    fn a_saved_part_comes_back() {
+        let dir = std::env::temp_dir().join(format!("sumi-lib-{}", std::process::id()));
+        let file = dir.join("sub").join("materials.json");
+        let mut lib = defaults();
+        lib.materials.truncate(2);
+        lib.materials[0].name = "Mine".into();
+        save_part(&file, "materials", lib.rows(0)).unwrap();
+        let coats = lib.coats.clone();
+        save_part(&file, "coats", lib.rows(1)).unwrap();
+        let back = load(Some(&file));
+        assert_eq!(back.materials.len(), 2);
+        assert_eq!(back.materials[0].name, "Mine");
+        assert_eq!(back.coats, coats);
+        // the finishes weren't written: the factory ones
+        assert_eq!(back.finishes.len(), defaults().finishes.len());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\"format\":\"sumi-e materials\""));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
