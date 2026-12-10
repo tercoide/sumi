@@ -540,7 +540,7 @@ mod tests {
     use super::*;
 
     fn base() -> Option<Doc> {
-        let p = crate::app::config_dir()?.join("base/base.designer-proj");
+        let p = crate::app::test_base_project();
         p.exists().then(|| Doc::open(&p, None).unwrap())
     }
 

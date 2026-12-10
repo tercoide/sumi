@@ -16,6 +16,7 @@ pub mod nurbs;
 pub mod model3d;
 pub mod asset_mesh;
 pub mod asset3d;
+pub mod hosting;
 pub mod builder;
 pub mod clash;
 pub mod elements;
@@ -536,11 +537,7 @@ mod tests {
     /// Each slab and beam on the storey Gambas' plans put it in (by its nodes, not its floor layers).
     #[test]
     fn storeys_of_slabs() {
-        let Some(home) = std::env::var_os("HOME") else { return };
-        let path = std::path::Path::new(&home).join(".config/sumi-designer/base/base.designer-proj");
-        if !path.exists() {
-            return;
-        }
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/base.designer-proj");
         let (p, _) = sumi_file::load(&path).unwrap();
         let m = p.model().unwrap();
         let items = build_model(&p, &m.entities);
@@ -576,14 +573,7 @@ mod tests {
 
     #[test]
     fn base_project_builds() {
-        let Some(home) = std::env::var_os("HOME") else {
-            return;
-        };
-        let path =
-            std::path::Path::new(&home).join(".config/sumi-designer/base/base.designer-proj");
-        if !path.exists() {
-            return;
-        }
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/base.designer-proj");
         let (p, _) = sumi_file::load(&path).unwrap();
         let m = p.model().unwrap();
         let items = build_model(&p, &m.entities);

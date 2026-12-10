@@ -35,6 +35,10 @@ pub struct Doc {
     /// texture id k is `looks[k - 1]`.
     pub looks: Vec<sumi_file::pack::TextureLook>,
     pub texture_ids: std::collections::HashMap<String, u32>,
+    /// The placed Assets' meshes read, and their files' materials (texture ids after `looks`)
+    pub assets: sumi_geom::asset3d::Assets,
+    /// The attached Assets were synced once since the file was read
+    pub hosted: bool,
     /// What the structure's last sync saw (`Structure.Sync`)
     pub sync: crate::structure::SyncState,
     /// Goes up at every rebuild: what is computed from the design (the bill) is kept for one revision
@@ -123,6 +127,8 @@ impl Doc {
             work_dir: None,
             looks: Vec::new(),
             texture_ids: Default::default(),
+            assets: Default::default(),
+            hosted: false,
             sync: Default::default(),
             revision: 0,
             pipe_signs: Default::default(),
@@ -167,9 +173,25 @@ impl Doc {
         }
         self.looks.truncate(crate::render::MAX_TEXTURES);
         self.texture_ids.retain(|_, k| (*k as usize) <= crate::render::MAX_TEXTURES);
+        // Config.AssetFolders: the user's libraries, else the one in the config folder
+        let mut folders = places.assets.clone();
+        if folders.is_empty() {
+            folders.extend(crate::app::config_dir().map(|c| c.join("assets")));
+        }
+        self.assets = sumi_geom::asset3d::Assets::new(dir.as_deref(), folders);
+        self.assets.textures = self.texture_ids.clone();
         self.rebuild_all();
     }
 
+
+    /// The Assets attached to walls, slabs... follow them (`Hosting.SyncAll`); which moved or were freed.
+    fn sync_hosted(&mut self) -> Vec<usize> {
+        let mut ents = std::mem::take(&mut self.project.models[self.model].entities);
+        let changed = sumi_geom::hosting::sync(&self.project, &mut ents, !self.hosted);
+        self.project.models[self.model].entities = ents;
+        self.hosted = true;
+        changed
+    }
 
     /// The texture ids its geometry uses.
     pub fn used_textures(&self) -> std::collections::BTreeSet<u32> {
@@ -183,12 +205,13 @@ impl Doc {
         crate::elements_sync::sync(self);
         crate::installs::sync(self);
         crate::pipes::sync(self);
+        self.sync_hosted();
         let ctx = make_ctx(&self.project, self.model, &self.texture_ids, self.path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()));
         let ents = &self.project.models[self.model].entities;
         self.items = ents
             .iter()
             .enumerate()
-            .filter_map(|(i, e)| sumi_geom::build_entity(&ctx, i, e))
+            .filter_map(|(i, e)| build_item(&self.project, &ctx, &mut self.assets, i, e))
             .collect();
         self.by_entity = vec![None; ents.len()];
         for (k, it) in self.items.iter().enumerate() {
@@ -221,7 +244,8 @@ impl Doc {
         let touched = which.iter().chain(&followed).any(|&i| ents.get(i).is_none_or(|e| hosts(&e.entity)));
         let installed = if touched { crate::installs::sync(self) } else { Vec::new() };
         let piped = crate::pipes::sync(self);
-        let which: Vec<usize> = which.iter().copied().chain(followed).chain(installed).chain(piped).collect();
+        let hung = self.sync_hosted();
+        let which: Vec<usize> = which.iter().copied().chain(followed).chain(installed).chain(piped).chain(hung).collect();
         let which = &which[..];
         let ctx = make_ctx(&self.project, self.model, &self.texture_ids, self.path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()));
         let ents = &self.project.models[self.model].entities;
@@ -256,7 +280,7 @@ impl Doc {
         }
         for i in which {
             let Some(e) = ents.get(i) else { continue };
-            let item = sumi_geom::build_entity(&ctx, i, e);
+            let item = build_item(&self.project, &ctx, &mut self.assets, i, e);
             match (self.by_entity[i], item) {
                 (Some(k), Some(it)) => self.items[k] = it,
                 (None, Some(it)) => {
@@ -368,6 +392,14 @@ impl Doc {
     }
 }
 
+/// One entity's geometry: an Asset placed, or the element itself.
+fn build_item(p: &Project, ctx: &Ctx, assets: &mut sumi_geom::asset3d::Assets, i: usize, e: &sumi_file::Entity) -> Option<Item> {
+    if sumi_geom::asset3d::is_placed(&e.entity) {
+        return sumi_geom::asset3d::item(p, i, e, assets);
+    }
+    sumi_geom::build_entity(ctx, i, e)
+}
+
 /// The geometry's context: the Model's tables and elements, and the texture ids.
 fn make_ctx<'a>(p: &'a Project, model: usize, ids: &std::collections::HashMap<String, u32>, dir: Option<std::path::PathBuf>) -> Ctx<'a> {
     let mut c = Ctx::with_entities(p, &p.models[model].entities);
@@ -454,5 +486,41 @@ impl Doc {
     /// After the levels or floors changed: the sorted levels and the plans again.
     pub fn refresh_levels(&mut self) {
         (self.levels, self.plans) = levels_and_plans(&self.project);
+    }
+}
+
+#[cfg(test)]
+mod hosted_tests {
+    use crate::app::App;
+    use serde_json::json;
+
+    /// A mesh Asset attached to a wall goes with the wall, once, and a block placed with INSERT is drawn.
+    #[test]
+    fn placed_assets_are_drawn_and_follow_their_wall() {
+        let (mut p, _) = sumi_file::load(&crate::app::test_base_project()).unwrap();
+        p.assets.push(serde_json::from_value(json!({"name": "Lamp", "Source": "no-such.obj"})).unwrap());
+        p.assets.push(serde_json::from_value(json!({"name": "Mark", "entities": [{"entity": "LINE", "pts": [0, 0, 0, 1, 0, 0]}]})).unwrap());
+        let mut app = App::test_with(super::Doc::from_project(p));
+        let r = app.cmd("ADD", &json!({"entity": {"entity": "WALL", "pts": [50, 0, 0, 54, 0, 0], "props": {"type": "Brick 18"}}}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        let wall = r["created"][0].as_str().unwrap().to_string();
+        let m = glam::DMat4::from_translation(glam::DVec3::new(52.0, 1.0, 0.1)).to_cols_array();
+        let r = app.cmd("ADD", &json!({"entities": [
+            {"entity": "3DAsset", "pts": [52, 1, 0.1], "sparam": ["Lamp"], "fparam": m, "props": {"host": wall, "hostFace": 0}},
+            {"entity": "INSERT", "pts": [60, 0, 0], "Asset": "Mark", "props": {"scaleX": 2, "scaleY": 1, "rotation": 90}}]}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        let (lamp, mark) = (r["created"][0].as_str().unwrap().to_string(), r["created"][1].as_str().unwrap().to_string());
+        let at = |app: &App| app.doc_ref().entities().iter().find(|e| e.id == lamp).unwrap().pts.clone();
+        let drawn = |app: &App, id: &str| app.doc_ref().items.iter().find(|i| i.id == id).map(|i| (i.lo, i.hi));
+        assert!(drawn(&app, &lamp).is_some());
+        // the block's line, twice as long and turned upwards
+        let (lo, hi) = drawn(&app, &mark).unwrap();
+        assert!((hi.y - lo.y - 2.0).abs() < 1e-4 && hi.x - lo.x < 1e-4, "{lo} {hi}");
+        assert_eq!(app.cmd("MOVE", &json!({"ids": [wall], "delta": [0.0, 0.0, 3.0]}))["ok"], json!(true));
+        assert!((at(&app)[2] - 3.1).abs() < 1e-4, "{:?}", at(&app));
+        app.cmd("UNDO", &json!({}));
+        assert!((at(&app)[2] - 0.1).abs() < 1e-4, "{:?}", at(&app));
+        app.cmd("MOVE", &json!({"ids": [wall, lamp], "delta": [0.0, 0.0, 2.0]}));
+        assert!((at(&app)[2] - 2.1).abs() < 1e-4, "{:?}", at(&app));
     }
 }

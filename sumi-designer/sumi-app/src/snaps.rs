@@ -739,7 +739,7 @@ mod tests {
     /// node stay
     #[test]
     fn a_grip_leaves_what_is_locked() {
-        let Some(f) = crate::app::config_dir().map(|c| c.join("base/base.designer-proj")).filter(|p| p.exists()) else { return };
+        let f = crate::app::test_base_project();
         let mut d = Doc::open(&f, None).unwrap();
         d.project.parts.get_or_insert_with(Default::default).locked.push("Structure/Columns".into());
         let mut h = crate::tools::History::default();
@@ -766,7 +766,7 @@ mod tests {
     #[test]
     fn grips_stretch_a_wall_and_keep_a_beam_on_its_node() {
         use crate::tools;
-        let Some(f) = crate::app::config_dir().map(|c| c.join("base/base.designer-proj")).filter(|p| p.exists()) else { return };
+        let f = crate::app::test_base_project();
         let mut d = Doc::open(&f, None).unwrap();
         let mut h = tools::History::default();
         let level = d.levels.iter().position(|l| l.name == "Level 1").unwrap();
@@ -832,7 +832,7 @@ mod tests {
     #[test]
     fn a_wall_is_placed_by_a_face_corner() {
         use crate::tools;
-        let Some(f) = crate::app::config_dir().map(|c| c.join("base/base.designer-proj")).filter(|p| p.exists()) else { return };
+        let f = crate::app::test_base_project();
         let mut d = Doc::open(&f, None).unwrap();
         let mut h = tools::History::default();
         let level = d.levels.iter().position(|l| l.name == "Level 1").unwrap();

@@ -145,6 +145,8 @@ pub struct App {
     tex_cache: HashMap<PathBuf, Option<image::RgbaImage>>,
     /// The texture ids whose maps are on the GPU
     tex_uploaded: std::collections::BTreeSet<u32>,
+    /// The placed Assets' own maps read, by material
+    asset_maps: std::collections::HashMap<String, Option<image::RgbaImage>>,
     /// `--shot <file.png>`: the window saved there once it has drawn, then the program ends (for checks)
     pub shot: Option<(std::path::PathBuf, u32)>,
 }
@@ -299,6 +301,7 @@ impl App {
             zoom_set: false,
             tex_cache: HashMap::new(),
             tex_uploaded: Default::default(),
+            asset_maps: Default::default(),
             shot: None,
         }
     }
@@ -584,7 +587,7 @@ impl App {
             hs.into_iter().filter_map(|h| h.join().ok()).collect()
         });
         self.tex_cache.extend(decoded);
-        let images: Vec<TexImage> = d
+        let mut images: Vec<TexImage> = d
             .looks
             .iter()
             .enumerate()
@@ -610,6 +613,18 @@ impl App {
                 },
             })
             .collect();
+        // the placed Assets' own materials, on their UVs: their ids come after the textures'
+        let n = d.looks.len();
+        let last = used.iter().next_back().map_or(0, |&k| k as usize);
+        for (i, m) in d.assets.own.iter().enumerate().take(last.saturating_sub(n)) {
+            let on = used.contains(&((n + i) as u32 + 1));
+            let rgba = on.then(|| self.asset_maps.entry(m.key()).or_insert_with(|| m.image()).clone()).flatten();
+            images.push(TexImage {
+                rgba,
+                normal: None,
+                params: TexParams { place: [1.0, 0.0, 0.0, 0.0], factor: m.factor, pbr: [m.metallic, m.roughness, 1.0, 0.0], uv: [1.0, m.cutoff, 0.0, 0.0] },
+            });
+        }
         if let Some(r) = &mut self.renderer {
             r.set_textures(&rs.device, &rs.queue, &images);
         }
@@ -2567,11 +2582,11 @@ fn library_places() -> sumi_file::pack::Places {
         .unwrap_or_default()
 }
 
-/// The base project the tests compare with, in the config folder of each system (no HOME on Windows: a missing
-/// folder gives a path that doesn't exist, and the tests that need it skip)
+/// The base project the tests compare with: Gambas' example, built by it in English (`BaseProject.Build`) and kept
+/// in the repository, so the tests don't depend on what is in the user's config folder
 #[cfg(test)]
 pub(crate) fn test_base_project() -> PathBuf {
-    config_dir().unwrap_or_default().join("base").join("base.designer-proj")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shared/testdata/base.designer-proj")
 }
 
 pub fn config_dir() -> Option<PathBuf> {

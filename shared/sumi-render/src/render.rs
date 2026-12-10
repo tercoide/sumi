@@ -194,8 +194,10 @@ struct Target {
     out_tex: wgpu::Texture,
     /// The occlusion before it is blurred
     ao_tex: wgpu::TextureView,
-    /// The occlusion's pass and the composite's; none without it (OpenGL), the scene resolved into `out` directly
-    ao_groups: Option<(wgpu::BindGroup, wgpu::BindGroup)>,
+    ao_group: wgpu::BindGroup,
+    comp_group: wgpu::BindGroup,
+    /// The prepass's depth (OpenGL)
+    single: Option<wgpu::TextureView>,
 }
 
 /// The ambient occlusion's parameters: the projection (its x and y scale, and what turns depth into distance) and
@@ -210,9 +212,11 @@ pub struct AoParams {
 }
 
 pub struct Renderer {
-    /// The occlusion's pipeline and the composite's; none on OpenGL
-    ao_pipelines: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    /// OpenGL's depth-only pass for the occlusion (`gl_source`); none elsewhere, which reads the view's own depth
+    prepass: Option<wgpu::RenderPipeline>,
+    ao_pipeline: wgpu::RenderPipeline,
     ao_layout: wgpu::BindGroupLayout,
+    comp_pipeline: wgpu::RenderPipeline,
     comp_layout: wgpu::BindGroupLayout,
     ao_uniform: wgpu::Buffer,
     tri: wgpu::RenderPipeline,
@@ -258,11 +262,19 @@ fn array_layers(n: usize) -> u32 {
     if n % 6 == 0 { n + 1 } else { n }
 }
 
+/// The shader for OpenGL. wgpu's backend there can't read a multisampled texture (it makes it a plain 2D one) and GLSL
+/// has no `textureLoad` from a depth one: the occlusion reads a depth of its own, one sample, as floats.
+fn gl_source(wgsl: &str) -> String {
+    wgsl.replace("var ao_depth: texture_depth_multisampled_2d;", "var ao_depth: texture_2d<f32>;")
+        .replace("return textureLoad(ao_depth, q, 0); }", "return textureLoad(ao_depth, q, 0).x; }")
+}
+
 impl Renderer {
     pub fn new(device: &wgpu::Device) -> Self {
+        let gl = device.adapter_info().backend == wgpu::Backend::Gl;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sumi"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(if gl { gl_source(include_str!("shader.wgsl")).into() } else { include_str!("shader.wgsl").into() }),
         });
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("u"),
@@ -396,6 +408,35 @@ impl Renderer {
         let xray = pipeline(wgpu::PrimitiveTopology::TriangleList, "fs_tri", 2, false);
         let line = pipeline(wgpu::PrimitiveTopology::LineList, "fs_line", 0, true);
         let point = pipeline(wgpu::PrimitiveTopology::PointList, "fs_line", 0, true);
+        let prepass = gl.then(|| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("ao depth"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: std::slice::from_ref(&vbl),
+                },
+                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_depth"),
+                    compilation_options: Default::default(),
+                    targets: &[],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
         let mk = || {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("u"),
@@ -484,6 +525,7 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        let ao_sample = if gl { wgpu::TextureSampleType::Float { filterable: false } } else { wgpu::TextureSampleType::Depth };
         let ao_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ao"),
             entries: &[
@@ -491,9 +533,9 @@ impl Renderer {
                     binding: 0,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
+                        sample_type: ao_sample,
                         view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: true,
+                        multisampled: !gl,
                     },
                     count: None,
                 },
@@ -520,6 +562,22 @@ impl Renderer {
             bind_group_layouts: &[Some(&ao_layout)],
             immediate_size: 0,
         });
+        let ao_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ao"),
+            layout: Some(&ao_pipeline_layout),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_ao"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -537,9 +595,9 @@ impl Renderer {
                     binding: 0,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
+                        sample_type: ao_sample,
                         view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: true,
+                        multisampled: !gl,
                     },
                     count: None,
                 },
@@ -558,42 +616,21 @@ impl Renderer {
             bind_group_layouts: &[Some(&comp_layout)],
             immediate_size: 0,
         });
-        // Ambient occlusion reads the multisampled depth in a shader, which wgpu's OpenGL backend can't do (it makes
-        // that texture as a plain 2D one, and the view comes out black): OpenGL goes without it.
-        let ao_pipelines = (device.adapter_info().backend != wgpu::Backend::Gl).then(|| {
-            let ao_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("ao"),
-                layout: Some(&ao_pipeline_layout),
-                vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_ao"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            });
-            let comp_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("ao comp"),
-                layout: Some(&comp_pipeline_layout),
-                vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_comp"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            });
-            (ao_pipeline, comp_pipeline)
+        let comp_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ao comp"),
+            layout: Some(&comp_pipeline_layout),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_comp"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
         });
         let ao_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ao"),
@@ -605,8 +642,10 @@ impl Renderer {
         let shadow_group = group(&shadow_uniform);
         let tex_group = Self::texture_group(device, &tex_layout, &sampler, &tex_params, None, &[], &shadow_map, &shadow_sampler);
         Renderer {
-            ao_pipelines,
+            prepass,
+            ao_pipeline,
             ao_layout,
+            comp_pipeline,
             comp_layout,
             ao_uniform,
             ao: AoParams::default(),
@@ -760,35 +799,33 @@ impl Renderer {
         };
         let msaa = tex(COLOR, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
         let resolve = tex(COLOR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
-        // read by the occlusion only: without it, never bound
-        let read = if self.ao_pipelines.is_some() { wgpu::TextureUsages::TEXTURE_BINDING } else { wgpu::TextureUsages::empty() };
-        let depth = tex(DEPTH, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT | read);
+        let read = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        let depth = tex(DEPTH, SAMPLES, if self.prepass.is_some() { wgpu::TextureUsages::RENDER_ATTACHMENT } else { read });
+        let single = self.prepass.is_some().then(|| tex(DEPTH, 1, read));
+        let ao_depth = single.as_ref().unwrap_or(&depth);
         let out_tex = texture(COLOR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC);
         let out = out_tex.create_view(&Default::default());
-        let ao_tex = tex(COLOR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
-        let ao_groups = self.ao_pipelines.is_some().then(|| {
-            let ao_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("ao"),
-                layout: &self.ao_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&depth) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&resolve) },
-                    wgpu::BindGroupEntry { binding: 2, resource: self.ao_uniform.as_entire_binding() },
-                ],
-            });
-            let comp_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("ao comp"),
-                layout: &self.comp_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&depth) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&resolve) },
-                    wgpu::BindGroupEntry { binding: 2, resource: self.ao_uniform.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&ao_tex) },
-                ],
-            });
-            (ao_group, comp_group)
+        let ao_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ao"),
+            layout: &self.ao_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(ao_depth) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&resolve) },
+                wgpu::BindGroupEntry { binding: 2, resource: self.ao_uniform.as_entire_binding() },
+            ],
         });
-        let target = Target { size, msaa, resolve, depth, out, out_tex, ao_tex, ao_groups };
+        let ao_tex = tex(COLOR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+        let comp_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ao comp"),
+            layout: &self.comp_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(ao_depth) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&resolve) },
+                wgpu::BindGroupEntry { binding: 2, resource: self.ao_uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&ao_tex) },
+            ],
+        });
+        let target = Target { size, msaa, resolve, depth, out, out_tex, ao_tex, ao_group, comp_group, single };
         let mut r = rs.renderer.write();
         match self.texture {
             Some(id) => r.update_egui_texture_from_wgpu_texture(
@@ -911,13 +948,15 @@ impl Renderer {
             drop(pass);
             self.shadow_dirty = false;
         }
+        // without occlusion (plans, line modes) the scene is resolved straight into what is shown
+        let occluded = self.ao.look[0] > 0.0;
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("view"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &t.msaa,
                     depth_slice: None,
-                    resolve_target: Some(if self.ao_pipelines.is_some() { &t.resolve } else { &t.out }),
+                    resolve_target: Some(if occluded { &t.resolve } else { &t.out }),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: background[0] as f64,
@@ -1007,11 +1046,34 @@ impl Renderer {
                 }
             }
         }
+        // OpenGL: what writes depth in the view (the scene, the selection, the hover), again, one sample
+        if let (true, Some(pipeline), Some(depth)) = (occluded, &self.prepass, &t.single) {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ao depth"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(1, &self.tex_group, &[]);
+            let solid = mode != Mode::XRay && mode != Mode::Wireframe;
+            for (m, g) in [(&self.scene, 0), (&self.selected, 1), (&self.hovered, 2)] {
+                if let (Some(b), true) = (&m.tris, solid) {
+                    pass.set_bind_group(0, &self.groups[g], &[]);
+                    pass.set_vertex_buffer(0, b.slice(..));
+                    pass.draw(0..m.n_tris, 0..1);
+                }
+            }
+        }
         // the ambient occlusion: computed from the depth, then blurred and laid on the scene into what is shown
         rs.queue.write_buffer(&self.ao_uniform, 0, bytemuck::bytes_of(&self.ao));
-        let passes = self.ao_pipelines.as_ref().zip(t.ao_groups.as_ref());
-        let passes = passes.map(|((ao, comp), (ao_group, comp_group))| [(&t.ao_tex, ao, ao_group), (&t.out, comp, comp_group)]);
-        for (view, pipeline, group) in passes.into_iter().flatten() {
+        for (view, pipeline, group) in [(&t.ao_tex, &self.ao_pipeline, &t.ao_group), (&t.out, &self.comp_pipeline, &t.comp_group)].into_iter().filter(|_| occluded) {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("ao"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1034,12 +1096,19 @@ impl Renderer {
 }
 
 #[cfg(test)]
-mod layer_tests {
+mod gl_tests {
     #[test]
     fn never_a_plain_or_cube_texture() {
         for n in 0..=super::MAX_TEXTURES {
             let l = super::array_layers(n);
             assert!(l >= 2 && l % 6 != 0 && l as usize >= n, "{n} -> {l}");
         }
+    }
+
+    #[test]
+    fn the_gl_shader_reads_one_sample() {
+        let s = super::gl_source(include_str!("shader.wgsl"));
+        assert!(s.contains("var ao_depth: texture_2d<f32>;") && s.contains("textureLoad(ao_depth, q, 0).x; }"));
+        assert!(!s.contains("multisampled_2d"));
     }
 }

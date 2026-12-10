@@ -308,7 +308,7 @@ fn newer_and_foreign_files() {
 /// The user's projects, when they are here.
 #[test]
 fn real_projects() {
-    let mut files: Vec<PathBuf> = Vec::new();
+    let mut files: Vec<PathBuf> = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/base.designer-proj")];
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from);
@@ -320,14 +320,14 @@ fn real_projects() {
         dirs.push(h.join("hotel"));
         files.push(h.join("mesas.sumi-proj"));
         files.push(h.join("test 1.sumi-proj"));
-        files.push(h.join(".config/sumi-designer/base/base.designer-proj"));
     }
     for d in dirs {
         if let Ok(rd) = std::fs::read_dir(&d) {
             files.extend(
                 rd.flatten()
                     .map(|e| e.path())
-                    .filter(|p| io::is_project_file(p)),
+                    // a .gcd is a GambasCAD drawing (sumi-2d's), not a sumi-designer project
+                    .filter(|p| io::is_project_file(p) && !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("gcd"))),
             );
         }
     }

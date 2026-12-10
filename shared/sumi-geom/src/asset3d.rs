@@ -19,6 +19,14 @@ use crate::builder::{Geo, Vertex};
 use crate::{Ctx, Item};
 
 pub const GENDER: &str = "3DAsset";
+/// A block of entities placed flat (`cadInsert`): its `"Asset"` at its point, scaled (`fparam` 0 and 1) and turned
+/// (`fparam` 3, degrees) in the XY plane.
+pub const INSERT: &str = "INSERT";
+
+/// What places an Asset.
+pub fn is_placed(gender: &str) -> bool {
+    gender == GENDER || gender == INSERT
+}
 /// Nested Assets (`cad3DBlock.MaxDepth`).
 pub const MAX_DEPTH: usize = 16;
 /// Texture ids go up to this (the renderer's `MAX_TEXTURES`); past it a material shows its colour.
@@ -94,6 +102,13 @@ impl Assets {
     }
 }
 
+/// An INSERT's placement (`GetPartsFromAsset`: scale, turn about Z, move).
+fn insert_matrix(e: &Entity) -> DMat4 {
+    let scale = |i: usize| e.fparam.as_ref().and_then(|f| f.get(i)).copied().unwrap_or(1.0);
+    let at = e.points().next().map_or(DVec3::ZERO, DVec3::from);
+    DMat4::from_translation(at) * DMat4::from_rotation_z(e.fparam(3).to_radians()) * DMat4::from_scale(DVec3::new(scale(0), scale(1), 1.0))
+}
+
 /// The 3DAsset's matrix (`GetMatrix`); identity where the entity has no numbers.
 pub fn matrix(e: &Entity) -> DMat4 {
     let f = e.fparam.as_deref().unwrap_or(&[]);
@@ -126,8 +141,10 @@ fn add(p: &Project, e: &Entity, assets: &mut Assets, outer: DMat4, depth: usize,
     if depth >= MAX_DEPTH {
         return;
     }
-    let Some(a) = p.assets.iter().find(|a| a.name == asset_name(e)) else { return };
-    let m = outer * matrix(e);
+    let insert = e.entity == INSERT;
+    let name = if insert { e.extra.get("Asset").and_then(Value::as_str).unwrap_or("") } else { asset_name(e) };
+    let Some(a) = p.assets.iter().find(|a| a.name == name) else { return };
+    let m = outer * if insert { insert_matrix(e) } else { matrix(e) };
     let place = |q: [f32; 3]| {
         let v = m.transform_point3(DVec3::new(q[0] as f64, q[1] as f64, q[2] as f64));
         [v.x as f32, v.y as f32, v.z as f32]
@@ -169,7 +186,7 @@ fn add(p: &Project, e: &Entity, assets: &mut Assets, outer: DMat4, depth: usize,
     ctx.texture_ids = assets.textures.clone();
     let normal_m = m.inverse().transpose();
     for et in a.entities.iter().filter(|et| et.visible && et.entity != "ATTDEF") {
-        if et.entity == GENDER {
+        if is_placed(&et.entity) {
             add(p, et, assets, m, depth + 1, g);
             continue;
         }
@@ -189,22 +206,19 @@ fn add(p: &Project, e: &Entity, assets: &mut Assets, outer: DMat4, depth: usize,
 pub fn build_model(p: &Project, entities: &[Entity], assets: &mut Assets, textures: &std::collections::HashMap<String, u32>) -> Vec<Item> {
     let mut items = crate::build_model_textured(p, entities, textures);
     assets.textures = textures.clone();
-    for (i, e) in entities.iter().enumerate().filter(|(_, e)| e.visible && e.entity == GENDER) {
-        let geo = build(p, e, assets);
-        let Some((lo, hi)) = geo.bounds() else { continue };
-        items.push(Item {
-            entity: i,
-            gender: e.entity.clone(),
-            id: e.id.clone(),
-            layer: e.layer.clone(),
-            level: None,
-            is_2d: false,
-            geo,
-            lo,
-            hi,
-        });
-    }
+    items.retain(|it| !is_placed(&it.gender));
+    items.extend(entities.iter().enumerate().filter_map(|(i, e)| item(p, i, e, assets)));
     items
+}
+
+/// The item of entity `i` when it places an Asset and there is something to see.
+pub fn item(p: &Project, i: usize, e: &Entity, assets: &mut Assets) -> Option<Item> {
+    if !e.visible || !is_placed(&e.entity) {
+        return None;
+    }
+    let geo = build(p, e, assets);
+    let (lo, hi) = geo.bounds()?;
+    Some(Item { entity: i, gender: e.entity.clone(), id: e.id.clone(), layer: e.layer.clone(), level: None, is_2d: false, geo, lo, hi })
 }
 
 #[cfg(test)]

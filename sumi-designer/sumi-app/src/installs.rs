@@ -1008,10 +1008,7 @@ mod tests {
     use super::*;
 
     fn files() -> Vec<std::path::PathBuf> {
-        let mut v = vec![];
-        if let Some(h) = std::env::var_os("HOME") {
-            v.push(std::path::PathBuf::from(h).join(".config/sumi-designer/base/base.designer-proj"));
-        }
+        let mut v = vec![crate::app::test_base_project()];
         v.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/hotel016-v48.designer-proj"));
         v.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check/air.designer-proj"));
         v.into_iter().filter(|p| p.exists()).collect()

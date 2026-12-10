@@ -170,3 +170,16 @@ go beyond the Gambas one, which stays in `~/sumi-designer` (and on GitHub) as a 
   are hand-edited now and the `tools/*-from-gambas.py` scripts have nothing to read. The Gambas reference outputs
   stay in `target/gambas-check` (git-ignored), with the base project Gambas built (`base-gambas.designer-proj`; the
   tests read `~/.config/sumi-designer/base/base.designer-proj`, which nothing here rebuilds).
+
+## 2026-12-07: tests' base project, OpenGL, placed Assets
+- The tests read `shared/testdata/base.designer-proj` (Gambas' `BaseProject.Build`, run in English from a copy of
+  `~/sumi-designer` at 2026-11-25, file version 46), not the one in the user's config folder, which was older and made
+  3 tests fail. `real_projects` skips `.gcd` (GambasCAD drawings).
+- The 3D view on OpenGL (Intel HD 4000, whose Vulkan is software only): the ambient occlusion reads a one-sample depth
+  drawn by its own pass (`gl_source`, `fs_depth`); texture arrays never have 1 or 6n layers.
+- Placed Assets are drawn (`3DAsset` with the files' materials; `INSERT`: the block scaled, turned about Z and moved),
+  and ADD takes both. Attached ones follow their host (`sumi_geom::hosting`, `Hosting.Sync`). Differences: a guest
+  moved together with its host moves once (Gambas: twice); on opening, a frame from a host's triangle is only taken,
+  not followed (the triangles' order may not be Gambas').
+  Not yet: the placing tool (`cadAssets`: library, anchors, preview, `Hosting.Target` / `PlaceMatrix`), INSERT's
+  attributes, and sumi-e doesn't sync hosts yet.

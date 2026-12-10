@@ -230,6 +230,20 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
     return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), u.clip.w * i.c.a);
 }
 
+// The depth alone (OpenGL's occlusion): nothing where the scene's faces have nothing
+@fragment
+fn fs_depth(i: VO) {
+    let k = max(i.t, 1u) - 1u;
+    // sampled before any branch, as in fs_tri
+    let a = textureSample(maps, samp, i.uv, k).a;
+    if (i.w.y < u.clip.x || i.w.y > u.clip.y) {
+        discard;
+    }
+    if (u.light.w > 0.5 && i.t > 0u && tex[k].uv.x > 0.5 && tex[k].uv.y > 0.0 && a < tex[k].uv.y) {
+        discard;
+    }
+}
+
 @fragment
 fn fs_line(i: VO) -> @location(0) vec4<f32> {
     if (i.w.y < u.clip.x || i.w.y > u.clip.y) {
@@ -259,6 +273,9 @@ struct AoParams {
 @group(0) @binding(2) var<uniform> ao: AoParams;
 @group(0) @binding(3) var ao_raw: texture_2d<f32>;
 
+// The depth at pixel q (on OpenGL this and ao_depth's declaration are replaced: see `gl_source`)
+fn depth_at(q: vec2<i32>) -> f32 { return textureLoad(ao_depth, q, 0); }
+
 @vertex
 fn vs_full(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
@@ -267,7 +284,7 @@ fn vs_full(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
 
 // The point of the view at pixel q (eye space: x right, y up, looking down -z)
 fn eye_at(q: vec2<i32>, size: vec2<f32>) -> vec3<f32> {
-    let d = textureLoad(ao_depth, q, 0);
+    let d = depth_at(q);
     let lin = ao.proj.w / (d + ao.proj.z);
     let ndc = vec2<f32>((f32(q.x) + 0.5) / size.x * 2.0 - 1.0, 1.0 - (f32(q.y) + 0.5) / size.y * 2.0);
     return vec3<f32>(ndc.x * lin / ao.proj.x, ndc.y * lin / ao.proj.y, -lin);
@@ -276,7 +293,7 @@ fn eye_at(q: vec2<i32>, size: vec2<f32>) -> vec3<f32> {
 @fragment
 fn fs_ao(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let q = vec2<i32>(pos.xy);
-    let d = textureLoad(ao_depth, q, 0);
+    let d = depth_at(q);
     if (ao.look.x <= 0.0 || d >= 1.0) {
         return vec4<f32>(1.0);
     }
@@ -317,7 +334,7 @@ fn fs_ao(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         if (sq.x < 0 || sq.y < 0 || sq.x >= dims.x || sq.y >= dims.y) {
             continue;
         }
-        let sd = textureLoad(ao_depth, sq, 0);
+        let sd = depth_at(sq);
         if (sd >= 1.0) {
             continue;
         }
@@ -334,7 +351,7 @@ fn fs_ao(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 fn fs_comp(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let q = vec2<i32>(pos.xy);
     let c = textureLoad(ao_color, q, 0);
-    let d = textureLoad(ao_depth, q, 0);
+    let d = depth_at(q);
     if (ao.look.x <= 0.0 || d >= 1.0) {
         return c;
     }
@@ -345,7 +362,7 @@ fn fs_comp(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     for (var j = -2; j < 2; j++) {
         for (var i = -2; i < 2; i++) {
             let s = clamp(q + vec2<i32>(i, j), vec2<i32>(0), dims - 1);
-            let sd = textureLoad(ao_depth, s, 0);
+            let sd = depth_at(s);
             let sl = ao.proj.w / (sd + ao.proj.z);
             let k = select(0.0, 1.0, abs(sl - lin) < 0.05 * lin + 0.02);
             sum += textureLoad(ao_raw, s, 0).r * k;

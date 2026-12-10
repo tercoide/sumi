@@ -362,6 +362,23 @@ impl App {
                 }
                 _ => {}
             }
+            // an Asset placed: a mesh one by its matrix (3DAsset), a block flat (INSERT), as Gambas' ADD
+            if g == "3DASSET" || g == "INSERT" {
+                match placed_asset(&d.project, c, &g, &pts, &props) {
+                    Ok(mut j) => {
+                        j["id"] = json!(d.new_id());
+                        if j["layer"].is_null() {
+                            j["layer"] = json!(d.project.current.layer.clone());
+                        }
+                        match serde_json::from_value::<Entity>(j) {
+                            Ok(e) => new.push(e),
+                            Err(e) => return fail(format!("Can't create {g}: {e}")),
+                        }
+                    }
+                    Err(why) => return fail(why),
+                }
+                continue;
+            }
             // any other: its type, points and properties (the defaults for those not given)
             // sumi-e's solids: built from their values, then a plain MESH of faces (nothing else is kept)
             let pts_in: Vec<DVec3> = c["pts"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect::<Vec<_>>()).unwrap_or_default().chunks_exact(3).map(|q| DVec3::new(q[0], q[1], q[2])).collect();
@@ -556,6 +573,11 @@ impl App {
             }
         }
         let which = kept;
+        // an attached Asset moved along with its host isn't moved again by following it
+        if !copy {
+            let together: Vec<String> = moved.iter().map(|e| e.id.clone()).collect();
+            sumi_geom::hosting::moved_together(&mut moved, &together);
+        }
         let mut r = ok();
         if !skipped.is_empty() {
             r["skipped"] = json!(skipped);
@@ -1119,6 +1141,39 @@ impl App {
         }
         self.status = sumi_i18n::tf("Unknown command or tool: {0}", &[&word]);
     }
+}
+
+/// The JSON of a placed Asset for ADD. A 3DAsset takes `sparam: [name]` (or `"Asset"`) and its 16 `fparam` by columns
+/// (without them: at pts, unturned), its props (anchor, host, hostFace) as they come; an INSERT takes `"Asset"` and
+/// props scaleX, scaleY, scaleZ, rotation.
+fn placed_asset(p: &sumi_file::model::Project, c: &Value, g: &str, pts: &[f64], props: &serde_json::Map<String, Value>) -> Result<Value, String> {
+    if pts.len() < 3 {
+        return Err(format!("A {g} needs its point (pts)"));
+    }
+    let name = c["Asset"].as_str().or_else(|| c["sparam"][0].as_str()).unwrap_or("");
+    if !p.assets.iter().any(|a| a.name == name) {
+        return Err(format!("Unknown Asset {name}"));
+    }
+    let mut j = c.clone();
+    if g == "INSERT" {
+        let num = |k: &str, dflt: f64| props.get(k).and_then(Value::as_f64).unwrap_or(dflt);
+        j["entity"] = json!(sumi_geom::asset3d::INSERT);
+        j["Asset"] = json!(name);
+        j["fparam"] = json!([num("scaleX", 1.0), num("scaleY", 1.0), num("scaleZ", 1.0), num("rotation", 0.0)]);
+        if let Some(o) = j.as_object_mut() {
+            o.remove("props");
+        }
+    } else {
+        j["entity"] = json!(sumi_geom::asset3d::GENDER);
+        j["sparam"] = json!([name]);
+        if c["fparam"].as_array().is_none_or(|f| f.len() != 16) {
+            j["fparam"] = json!(glam::DMat4::from_translation(DVec3::new(pts[0], pts[1], pts[2])).to_cols_array());
+        }
+        if let Some(o) = j.as_object_mut() {
+            o.remove("Asset");
+        }
+    }
+    Ok(j)
 }
 
 #[cfg(test)]

@@ -8,10 +8,7 @@ use sumi_file::ElementData;
 use sumi_geom::{walls, Ctx};
 
 fn files() -> Vec<PathBuf> {
-    let mut v = Vec::new();
-    if let Some(h) = std::env::var_os("HOME") {
-        v.push(PathBuf::from(&h).join(".config/sumi-designer/base/base.designer-proj"));
-    }
+    let mut v = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../testdata/base.designer-proj")];
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gambas-check");
     v.push(root.join("hotel016-v48.designer-proj"));
     if let Some(s) = std::env::var_os("SUMI_TEST_FILES") {
