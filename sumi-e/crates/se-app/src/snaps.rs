@@ -15,6 +15,7 @@ pub const NEAREST: u8 = 8;
 pub const DEFAULT: u8 = END | MID | CENTER;
 
 /// The bar's buttons: the snap, its name.
+#[allow(dead_code)]
 pub const ALL: [(u8, &str); 4] = [(END, "End"), (MID, "Mid"), (CENTER, "Center"), (NEAREST, "Nearest")];
 
 /// The name shown by the cursor.

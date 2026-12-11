@@ -52,7 +52,7 @@ impl sumi_ui::materials::Host for MatHost<'_> {
         *self.status = text;
     }
     fn delete_icon(&self) -> Option<egui::ImageSource<'static>> {
-        Some(crate::icons::icon("cad/alter-delete.svg"))
+        Some(sumi_ui::icons::icon("cad/alter-delete.svg"))
     }
 }
 

@@ -31,6 +31,11 @@ pub struct ScenesState {
     /// What burns in the scene, and whether something moves (water, fire): then the view is drawn again as time passes.
     pub fires: Vec<sumi_render::render::Fire>,
     pub animated: bool,
+    /// The scene's grass, and a number that changes with its mask
+    pub grass: Option<sumi_render::render::Grass>,
+    pub grass_id: u32,
+    /// The 360 photos read (in a thread each) by their file
+    pub photos: Photos,
     /// VR side by side: the view is two, one for each eye
     pub vr: bool,
     /// The Renders tab's detail: how the live view is drawn, instead of the scene's own shadows choice.
@@ -118,7 +123,32 @@ impl App {
                 let y = sc.ground_height as f32;
                 let [cr, cg, cb] = rgb(env.ground_color);
                 let v = |x: f64, z: f64| Vertex { pos: [(c.x + x) as f32, y, (c.z + z) as f32], normal: [0.0, 1.0, 0.0], color: [cr, cg, cb, 1.0], tex: 0, uv: [0.0; 2] };
-                let tris = vec![v(-r, -r), v(-r, r), v(r, r), v(-r, -r), v(r, r), v(r, -r)];
+                // over a 360 photo the ground fades out around the Models' box (`groundFade`) so the photo's own shows
+                let fade = if env.kind == 2 && !env.photo.is_empty() { env.ground_fade } else { 0.0 };
+                let tris = if fade > 0.0 {
+                    let xs = [-r, lo.x - c.x - fade, lo.x - c.x, hi.x - c.x, hi.x - c.x + fade, r];
+                    let zs = [-r, lo.z - c.z - fade, lo.z - c.z, hi.z - c.z, hi.z - c.z + fade, r];
+                    // 1 inside the box (the two middle lines), 0 at its fade distance and beyond
+                    let al = |k: usize| -> f32 { if k == 2 || k == 3 { 1.0 } else { 0.0 } };
+                    let mut t = Vec::new();
+                    for i in 0..5 {
+                        for j in 0..5 {
+                            let corner = |ii: usize, jj: usize| {
+                                let mut q = v(xs[ii], zs[jj]);
+                                q.color[3] = al(ii).min(al(jj));
+                                q
+                            };
+                            let q = [corner(i, j), corner(i, j + 1), corner(i + 1, j + 1), corner(i + 1, j)];
+                            if q.iter().all(|k| k.color[3] == 0.0) {
+                                continue;
+                            }
+                            t.extend([q[0], q[1], q[2], q[0], q[2], q[3]]);
+                        }
+                    }
+                    t
+                } else {
+                    vec![v(-r, -r), v(-r, r), v(r, r), v(-r, -r), v(r, r), v(r, -r)]
+                };
                 let geo = Geo { tris, ..Geo::default() };
                 items.push(Item { entity: usize::MAX, gender: "GROUND".into(), id: String::new(), layer: String::new(), level: None, is_2d: false, geo, lo: DVec3::new(c.x - r, y as f64, c.z - r), hi: DVec3::new(c.x + r, y as f64, c.z + r) });
             }
@@ -159,6 +189,28 @@ impl App {
                 self.scenes.fires.push(sumi_render::render::Fire { base: [(lo[0] + hi[0]) / 2.0, hi[1], (lo[2] + hi[2]) / 2.0], radius, height: if flame > 0.0 { flame } else { radius * 3.0 }, seed });
             }
         }
+        // the grass: over the area the scene says, else over the Models' box, and not where something stands on the ground
+        self.scenes.grass = None;
+        if let (Some(env), Some((blo, bhi))) = (env, self.bounds) {
+            if env.grass && env.ground {
+                let g = sc.grass_area.as_ref().filter(|f| f.len() == 4).map_or([blo.x as f32, blo.z as f32, bhi.x as f32, bhi.z as f32], |f| [f[0] as f32, f[1] as f32, f[2] as f32, f[3] as f32]);
+                let lin = |c: i64| rgb(c).map(|x| x.powf(2.2));
+                let mbox = [blo.x as f32 - 1.0, blo.z as f32 - 1.0, bhi.x as f32 + 1.0, bhi.z as f32 + 1.0];
+                let mask = grass_mask(&items, sc.ground_height as f32, mbox);
+                self.scenes.grass_id = self.scenes.grass_id.wrapping_add(1);
+                self.scenes.grass = Some(sumi_render::render::Grass {
+                    area: g,
+                    ground_y: sc.ground_height as f32,
+                    density: env.grass_density as f32,
+                    height: env.grass_height as f32,
+                    edge_fade: if env.kind == 2 && !env.photo.is_empty() { env.ground_fade as f32 / 3.0 } else { 0.0 },
+                    color: lin(env.grass_color),
+                    ground: lin(env.ground_color),
+                    mask: Some((mask, mbox)),
+                    mask_id: self.scenes.grass_id,
+                });
+            }
+        }
         self.items = items;
         self.scene_dirty = true;
         self.items_are_scene = true;
@@ -194,9 +246,11 @@ impl App {
             return;
         }
         self.prepare_scene();
-        egui::Panel::left("scene_panel").default_size(300.0).show(ui, |ui| {
+        egui::Panel::left("scene_tools").exact_size(gui::BUTTON * 2.0 + 28.0).resizable(false).show(ui, |ui| self.scene_left(ui));
+        egui::Panel::right("scene_panel").default_size(300.0).show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| self.scene_panel(ui));
         });
+        egui::Panel::bottom("scenes_row").show(ui, |ui| self.scenes_row(ui));
         self.scene_view(ui, frame.wgpu_render_state());
     }
 
@@ -221,16 +275,18 @@ impl App {
         self.scenes.orbit = Some(orbit);
         let moving = ev.moved || wheel;
         let Some(rs) = rs else { return };
-        let (sc_shadows, sc_grid, sun, env) = {
+        let (sc_shadows, sc_grid, sc_refl, sun, env) = {
             let Some(d) = &self.design else { return };
             let Some(sc) = d.scenes.scenes.get(self.scenes.scene) else { return };
             let env_id = self.scenes.env_override.clone().unwrap_or_else(|| sc.environment.clone());
             let env = d.scenes.environments.iter().find(|e| e.id == env_id).cloned();
-            (sc.shadows, sc.draw_grid, sc.sun_direction(), env)
+            (sc.shadows, sc.draw_grid, sc.reflections, sc.sun_direction(), env)
         };
         let sun_f64 = sun;
         let sun = sun.map(|s| [s[0] as f32, s[1] as f32, s[2] as f32]).unwrap_or_else(view::sun);
-        let grid = sc_grid;
+        // the grid belongs to the Models tab only
+        let grid = false;
+        let _ = sc_grid;
         let mode = self.scenes.mode_override.unwrap_or(if sc_shadows { Mode::Shadows } else { Mode::Textured });
         let fog = env.as_ref().map_or(0.0, |e| e.fog_density());
         let background = env.as_ref().map_or([0.0; 3], |e| e.backdrop(sun_f64));
@@ -266,7 +322,22 @@ impl App {
         let mut u = f.uniforms_lit(sun, 1.0 + (fog * 40.0) as f32);
         let mut right_eye = vr.map(|v| view::Frame { vp: v[1].1, proj: v[1].2, eye: v[1].0, ..f }.uniforms_lit(sun, 1.0 + (fog * 40.0) as f32));
         // water and fire move with the time
-        let animated = self.scenes.animated;
+        // and the wind on what sways
+        let wind = env.as_ref().map_or([0.0; 4], |e| {
+            let a = e.wind_direction.to_radians();
+            [a.cos() as f32, a.sin() as f32, (e.wind / 60.0).clamp(0.0, 1.0) as f32, e.wind_gust as f32]
+        });
+        let blows = (self.has_sway || self.scenes.grass.is_some()) && wind[2] > 0.0;
+        for x in u.iter_mut().chain(right_eye.iter_mut().flatten()) {
+            x.wind = wind;
+        }
+        // a scene shows the materials with the sun's shadows (the Shadows mode is the colours alone)
+        if mode == Mode::Shadows {
+            for x in u.iter_mut().take(3).chain(right_eye.iter_mut().flat_map(|r| r.iter_mut().take(3))) {
+                *x = x.with_textures(true);
+            }
+        }
+        let animated = self.scenes.animated || blows;
         if animated {
             let t = ui.input(|i| i.time) as f32;
             for x in u.iter_mut().chain(right_eye.iter_mut().flatten()) {
@@ -281,6 +352,12 @@ impl App {
         let v = orbit.view();
         let (right, up) = ([v.x_axis.x as f32, v.y_axis.x as f32, v.z_axis.x as f32], [v.x_axis.y as f32, v.y_axis.y as f32, v.z_axis.y as f32]);
         r.set_fires(&rs.device, &rs.queue, &self.scenes.fires, right, up);
+        let backdrop = env.as_ref().and_then(|e| environment_of(e, sun_f64, &self.scenes.photos, ui.ctx()));
+        r.set_environment(&rs.device, &rs.queue, backdrop.as_ref());
+        r.set_grass(&rs.queue, self.scenes.grass.as_ref().filter(|_| !matches!(mode, Mode::Wireframe | Mode::Hidden)));
+        r.no_edges = matches!(mode, Mode::Textured | Mode::Shadows);
+        // shiny surfaces reflect the scene as the camera saw it (`Scene.Reflections`), moved to the box of the Models
+        r.set_reflections(self.bounds.filter(|_| sc_refl).map(|(lo, hi)| sumi_render::render::Reflections { min: [lo.x as f32, lo.y as f32, lo.z as f32], max: [hi.x as f32, hi.y as f32, hi.z as f32] }));
         r.draw(rs, mode, size, background, u, grid);
         if let Some(tex) = r.texture {
             ui.painter().image(tex, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
@@ -296,31 +373,143 @@ impl App {
         self.window_shot(ui.ctx());
     }
 
-    /// The panel: the scene, its placements, lights, saved views and environment.
+    /// Left (`pnlLeft`): the frames of toolbuttons, Camera, Lights, Shaders, Billboards and Sounds.
+    fn scene_left(&mut self, ui: &mut egui::Ui) {
+        sumi_ui::icons::set_dark(ui.visuals().dark_mode);
+        let have = self.design.as_ref().is_some_and(|d| d.scenes.scenes.get(self.scenes.scene).is_some());
+        let mut act: Option<&'static str> = None;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+            gui::frame(ui, "Camera", 2, |b| {
+                for (icon, tip, key) in [
+                    ("actions/view-refresh.svg", "Reset camera", "camreset"),
+                    ("cad/view-top.svg", "Top view", "camtop"),
+                    ("cad/view-front.svg", "Front view", "camfront"),
+                    ("actions/zoom-fit-drawing.svg", "Fit all models", "camfit"),
+                    ("actions/camera-save.svg", "Save this view as a camera for the Renders tab", "camsave"),
+                ] {
+                    if b.add(icon, tip, false, have) {
+                        act = Some(key);
+                    }
+                }
+                b.add("actions/camera-aim.svg", "Move the selected camera to this view (not ported yet)", false, false);
+            });
+            gui::frame(ui, "Lights", 2, |b| {
+                for (icon, tip, key) in [
+                    ("actions/sun.svg", "Add sun light", "lightsun"),
+                    ("actions/light-bulb.svg", "Add point light", "lightomni"),
+                    ("actions/list-remove.svg", "Remove the last light", "lightremove"),
+                ] {
+                    if b.add(icon, tip, false, have) {
+                        act = Some(key);
+                    }
+                }
+            });
+            gui::frame(ui, "Shaders", 2, |b| {
+                for (icon, tip, mode) in [
+                    ("cad/view-wireframe.svg", "Show wireframe", Some(Mode::Wireframe)),
+                    ("actions/shading-color.svg", "Show color", Some(Mode::Hidden)),
+                    ("actions/shading-shaded.svg", "Show material", Some(Mode::Textured)),
+                    ("actions/shading-texture.svg", "Show texture", None),
+                ] {
+                    if b.add(icon, tip, self.scenes.mode_override == mode, have) {
+                        self.scenes.mode_override = mode;
+                    }
+                }
+            });
+            gui::frame(ui, "Billboards", 2, |b| {
+                b.add("actions/insert-image.svg", "Add billboard: a still picture that faces the camera (not ported yet)", false, false);
+            });
+            gui::frame(ui, "Sounds", 2, |b| {
+                b.add("actions/multimedia-volume-control.svg", "Put a sound of the Sounds tab in this scene (not ported yet)", false, false);
+            });
+            ui.add_space(6.0);
+            ui.checkbox(&mut self.scenes.vr, "VR view").on_hover_text("Two views, one for each eye, to see with a headset's lenses or cross-eyed; the camera is the head");
+        });
+        let Some(key) = act else { return };
+        let aspect = self.aspect();
+        let bounds = self.bounds;
+        let si = self.scenes.scene;
+        let Some(d) = self.design.as_mut() else { return };
+        let Some(sc) = d.scenes.scenes.get_mut(si) else { return };
+        match key {
+            "camreset" => {
+                self.scenes.orbit = Some(to_orbit(&sc.camera));
+                if let (Some((lo, hi)), Some(o)) = (bounds, self.scenes.orbit.as_mut()) {
+                    fit_bounds(o, lo, hi, aspect);
+                }
+            }
+            "camtop" | "camfront" => {
+                if let Some(o) = self.scenes.orbit.as_mut() {
+                    o.standard(if key == "camtop" { "top" } else { "front" });
+                }
+            }
+            "camfit" => {
+                if let (Some((lo, hi)), Some(o)) = (bounds, self.scenes.orbit.as_mut()) {
+                    fit_bounds(o, lo, hi, aspect);
+                }
+            }
+            "camsave" => {
+                if let Some(o) = &self.scenes.orbit {
+                    let name = format!("View {}", sc.cameras.len() + 1);
+                    sc.cameras.push(SavedCamera { name, view: from_orbit(o) });
+                    sc.camera = from_orbit(o);
+                    d.dirty = true;
+                }
+            }
+            "lightsun" => {
+                let n = sc.lights.len() + 1;
+                sc.lights.push(Light { name: format!("Sun {n}"), kind: LightKind::Sun, position: [0.4, 1.0, 0.7], intensity: 0.75, ..Light::default() });
+                d.dirty = true;
+                self.scenes.dirty = true;
+            }
+            "lightomni" => {
+                let n = sc.lights.len() + 1;
+                sc.lights.push(Light { name: format!("Lamp {n}"), kind: LightKind::Omni, position: [0.0, 2.5, 0.0], intensity: 0.8, ..Light::default() });
+                d.dirty = true;
+                self.scenes.dirty = true;
+            }
+            "lightremove" => {
+                sc.lights.pop();
+                d.dirty = true;
+                self.scenes.dirty = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// Under the view (`hbScenes`): a button for each scene, "+", right click to rename or delete.
+    fn scenes_row(&mut self, ui: &mut egui::Ui) {
+        let Some(d) = self.design.as_mut() else { return };
+        let names: Vec<String> = d.scenes.scenes.iter().map(|s| s.name.clone()).collect();
+        match gui::tab_row(ui, &names, self.scenes.scene, "Add a scene") {
+            gui::Tabs::Nothing => {}
+            gui::Tabs::Select(i) => self.scenes.scene = i,
+            gui::Tabs::Add => {
+                let mut ids: Vec<String> = (0..4).map(|_| d.new_id()).collect();
+                ids.reverse();
+                let i = d.scenes.add_scene(&mut || ids.pop().unwrap_or_default());
+                self.scenes.scene = i;
+                d.dirty = true;
+            }
+            gui::Tabs::Rename(i) => self.rename = Some(models_ui::Rename { scene: true, index: i, text: names[i].clone() }),
+            gui::Tabs::Delete(i) => {
+                if d.scenes.scenes.len() > 1 {
+                    d.scenes.scenes.remove(i);
+                    self.scenes.scene = self.scenes.scene.min(d.scenes.scenes.len() - 1);
+                    self.scenes.dirty = true;
+                    d.dirty = true;
+                }
+            }
+        }
+    }
+
+    /// The panel: placements, lights, saved views and environment of the scene.
     fn scene_panel(&mut self, ui: &mut egui::Ui) {
         let Some(d) = self.design.as_mut() else { return };
         let mut rebuild = false;
         let mut touched = false;
         let mut go_environment = false;
-        // the scene
-        ui.horizontal(|ui| {
-            let names: Vec<String> = d.scenes.scenes.iter().map(|s| s.name.clone()).collect();
-            let cur = names.get(self.scenes.scene).cloned().unwrap_or_default();
-            egui::ComboBox::from_id_salt("scene_pick").selected_text(cur).show_ui(ui, |ui| {
-                for (i, n) in names.iter().enumerate() {
-                    ui.selectable_value(&mut self.scenes.scene, i, n);
-                }
-            });
-            if ui.button("New scene").clicked() {
-                // the scene data wants a handle source: the design's own, taken ahead
-                let mut ids: Vec<String> = (0..4).map(|_| d.new_id()).collect();
-                ids.reverse();
-                let i = d.scenes.add_scene(&mut || ids.pop().unwrap_or_default());
-                self.scenes.scene = i;
-                touched = true;
-                rebuild = true;
-            }
-        });
         let si = self.scenes.scene;
         let models: Vec<(String, String)> = d.project.models.iter().map(|m| (m.id.clone(), m.name.clone())).collect();
         let envs: Vec<(String, String)> = d.scenes.environments.iter().map(|e| (e.id.clone(), e.name.clone())).collect();
@@ -328,7 +517,6 @@ impl App {
             return;
         }
         let sc = &mut d.scenes.scenes[si];
-        ui.text_edit_singleline(&mut sc.name);
         ui.horizontal(|ui| {
             ui.label("Environment");
             let cur = envs.iter().find(|e| e.0 == sc.environment).map(|e| e.1.clone()).unwrap_or_default();
@@ -344,9 +532,7 @@ impl App {
         });
         ui.horizontal(|ui| {
             touched |= ui.checkbox(&mut sc.shadows, "Shadows").changed();
-            touched |= ui.checkbox(&mut sc.draw_grid, "Grid").changed();
         });
-        ui.checkbox(&mut self.scenes.vr, "VR view (side by side)").on_hover_text("Two views, one for each eye, to see with a headset's lenses or cross-eyed; the camera is the head");
         ui.horizontal(|ui| {
             if ui.checkbox(&mut sc.section_on, "Section").changed() {
                 touched = true;
@@ -687,5 +873,149 @@ fn markers(ui: &egui::Ui, rect: egui::Rect, vp: &glam::DMat4, sc: &se_core::scen
             p.circle_stroke(a, 8.0, egui::Stroke::new(1.0, col));
             p.text(a + egui::vec2(11.0, 0.0), egui::Align2::LEFT_CENTER, &s.name, font.clone(), col);
         }
+    }
+}
+
+/// Where the grass doesn't grow (`SceneLook.GrassMask`): what stands on the ground or close over it, seen from above;
+/// not what is at the ground's own height (the lot is part of it), nor what is high (a treetop, a roof: it grows under).
+fn grass_mask(items: &[Item], ground: f32, b: [f32; 4]) -> Vec<u8> {
+    const N: usize = sumi_render::render::GRASS_MASK as usize;
+    let mut mask = vec![0u8; N * N];
+    let (sx, sz) = (N as f32 / (b[2] - b[0]), N as f32 / (b[3] - b[1]));
+    for it in items.iter().filter(|i| i.gender != "GROUND") {
+        for t in it.geo.tris.chunks_exact(3) {
+            let (lo, hi) = t.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v.pos[1]), h.max(v.pos[1])));
+            if hi <= ground + 0.005 || lo >= ground + 1.0 {
+                continue;
+            }
+            let p: Vec<(f32, f32)> = t.iter().map(|v| ((v.pos[0] - b[0]) * sx, (v.pos[2] - b[1]) * sz)).collect();
+            let area = (p[1].0 - p[0].0) * (p[2].1 - p[0].1) - (p[1].1 - p[0].1) * (p[2].0 - p[0].0);
+            if area.abs() < 1e-9 {
+                continue;
+            }
+            let x0 = p.iter().map(|q| q.0).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
+            let x1 = (p.iter().map(|q| q.0).fold(f32::MIN, f32::max).floor().max(0.0) as usize).min(N - 1);
+            let z0 = p.iter().map(|q| q.1).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
+            let z1 = (p.iter().map(|q| q.1).fold(f32::MIN, f32::max).floor().max(0.0) as usize).min(N - 1);
+            for y in z0..=z1 {
+                for x in x0..=x1 {
+                    let (qx, qy) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let e0 = (p[1].0 - p[0].0) * (qy - p[0].1) - (p[1].1 - p[0].1) * (qx - p[0].0);
+                    let e1 = (p[2].0 - p[1].0) * (qy - p[1].1) - (p[2].1 - p[1].1) * (qx - p[1].0);
+                    let e2 = (p[0].0 - p[2].0) * (qy - p[2].1) - (p[0].1 - p[2].1) * (qx - p[2].0);
+                    if (e0 >= 0.0 && e1 >= 0.0 && e2 >= 0.0) || (e0 <= 0.0 && e1 <= 0.0 && e2 <= 0.0) {
+                        mask[y * N + x] = 255;
+                    }
+                }
+            }
+        }
+    }
+    mask
+}
+
+/// A 360 photo being read, read, or not readable.
+#[derive(Clone)]
+pub enum Photo {
+    Loading,
+    /// RGBA half floats, its size, a number for it, linear colours (an EXR), its width / height before it was made smaller
+    Ready(std::sync::Arc<Vec<u16>>, u32, u32, u64, bool, f32),
+    Failed(String),
+}
+
+pub type Photos = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Photo>>>;
+
+/// A float as the bits of a half float (what the GPU's Rgba16Float takes), rounded to nearest, large values kept finite.
+fn half(x: f32) -> u16 {
+    let b = x.to_bits();
+    let sign = ((b >> 16) & 0x8000) as u16;
+    let e = ((b >> 23) & 0xff) as i32 - 127 + 15;
+    let m = b & 0x7f_ffff;
+    if x.is_nan() {
+        return sign | 0x7e00;
+    }
+    if e >= 31 {
+        return sign | 0x7bff;
+    }
+    if e <= 0 {
+        if e < -10 {
+            return sign;
+        }
+        let m = (m | 0x80_0000) >> (1 - e);
+        return sign | ((m + 0x1000) >> 13) as u16;
+    }
+    let r = (((e as u32) << 10) | (m >> 13)) + ((m >> 12) & 1);
+    sign | (r.min(0x7bff)) as u16
+}
+
+/// Reads the photo in a thread: an EXR in linear light, the rest as sRGB; wider than `PHOTO_SIDE` it is made smaller.
+fn read_photo(path: &str, photos: &Photos, ctx: &egui::Context) {
+    let (path, photos, ctx) = (path.to_string(), photos.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        let r = (|| -> Result<Photo, String> {
+            let mut reader = image::ImageReader::open(&path).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
+            reader.no_limits();
+            let linear = path.to_lowercase().ends_with(".exr");
+            let img = reader.decode().map_err(|e| e.to_string())?;
+            let aspect = img.width() as f32 / img.height().max(1) as f32;
+            let mut f = img.to_rgba32f();
+            let side = sumi_render::render::PHOTO_SIDE;
+            if f.width() > side {
+                f = image::imageops::resize(&f, side, (f.height() as u64 * side as u64 / f.width() as u64).max(1) as u32, image::imageops::FilterType::Triangle);
+            }
+            let (w, h) = f.dimensions();
+            let halves: Vec<u16> = f.as_raw().iter().map(|&x| half(x)).collect();
+            let id = (path.len() as u64) << 32 | (w as u64) << 16 | h as u64 ^ halves.iter().step_by(4097).fold(0u64, |a, &x| a.wrapping_mul(31).wrapping_add(x as u64));
+            Ok(Photo::Ready(std::sync::Arc::new(halves), w, h, id, linear, aspect))
+        })();
+        photos.lock().expect("photos").insert(path, r.unwrap_or_else(Photo::Failed));
+        ctx.request_repaint();
+    });
+}
+
+/// What is behind the scene (`SceneRenderer.EnvUniforms`): its sky, or its photo once it is read; else the colour.
+pub(super) fn environment_of(e: &se_core::scene::Environment, sun: Option<[f64; 3]>, photos: &Photos, ctx: &egui::Context) -> Option<sumi_render::render::Environment> {
+    let s = sun.unwrap_or([0.32, 0.79, 0.53]);
+    let h = s[1];
+    let night = if h > 0.15 { 0.0 } else if h > 0.0 { (0.15 - h) / 0.15 * 0.6 } else { (0.6 + (-h / 0.12) * 0.4).min(1.0) };
+    let mut env = sumi_render::render::Environment {
+        kind: 1,
+        turn: e.rotation.to_radians() as f32,
+        span: e.span_tiled().to_radians() as f32,
+        aspect: 2.0,
+        horizon: e.horizon as f32,
+        clouds: e.overcast().clamp(0.0, 1.0) as f32,
+        exposure: 2f32.powf(e.exposure as f32),
+        linear: false,
+        sun: [s[0] as f32, s[1] as f32, s[2] as f32],
+        night: night as f32,
+        photo: None,
+    };
+    match e.kind {
+        1 => Some(env),
+        2 if !e.photo.is_empty() => {
+            let state = {
+                let mut m = photos.lock().expect("photos");
+                match m.get(&e.photo) {
+                    Some(p) => p.clone(),
+                    None => {
+                        m.insert(e.photo.clone(), Photo::Loading);
+                        drop(m);
+                        read_photo(&e.photo, photos, ctx);
+                        Photo::Loading
+                    }
+                }
+            };
+            match state {
+                Photo::Ready(px, w, h, id, linear, aspect) => {
+                    env.kind = 2;
+                    env.aspect = aspect;
+                    env.linear = linear;
+                    env.photo = Some((px, w, h, id));
+                    Some(env)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }

@@ -12,7 +12,10 @@ use crate::Design;
 impl Design {
     /// The Model being drawn (`Design.Model`): the first that isn't auxiliary.
     pub fn model_index(&self) -> Option<usize> {
-        self.project.models.iter().position(|m| !m.is_auxiliar)
+        match self.project.models.get(self.current) {
+            Some(m) if !m.is_auxiliar => Some(self.current),
+            _ => self.project.models.iter().position(|m| !m.is_auxiliar),
+        }
     }
 
     pub fn entities(&self) -> &[Entity] {

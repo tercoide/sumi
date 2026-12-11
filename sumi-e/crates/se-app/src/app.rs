@@ -56,14 +56,6 @@ const TABS: [(Tab, &str); 9] = [
     (Tab::Sprites, "Sprites"),
 ];
 
-const MODES: [(Mode, &str); 5] = [
-    // Gambas shows the textures unless in wireframe (`fModels`: `VBO.ShowTextures`): its shaded view is textured
-    (Mode::Textured, "Shaded"),
-    (Mode::Shadows, "Shadows"),
-    (Mode::Hidden, "Hidden lines"),
-    (Mode::Wireframe, "Wireframe"),
-    (Mode::XRay, "X-ray"),
-];
 
 /// A view mode by its name on the command line.
 pub fn mode_named(s: &str) -> Option<Mode> {
@@ -86,6 +78,8 @@ struct StlWin {
 }
 
 mod environment_tab;
+mod gui;
+mod models_ui;
 mod renders_tab;
 mod scenes_tab;
 mod sounds_tab;
@@ -136,6 +130,14 @@ pub struct App {
     /// `--render`: the Renders tab starts a render by itself and holds a `--shot` until it has some samples.
     pub auto_render: bool,
     was_moving: bool,
+    /// Something in the Model is marked to sway in the wind
+    has_sway: bool,
+    /// The Undo of each Model that isn't on view, by its id
+    model_history: std::collections::HashMap<String, sumi_cad::history::History>,
+    rename: Option<models_ui::Rename>,
+    close_iso: bool,
+    props_tab: u8,
+    about: bool,
     /// `--window`: a `--shot` of the Models tab is the whole window, not only the view.
     pub window_mode: bool,
     pub(crate) report_win: Option<crate::errors::ReportWin>,
@@ -162,6 +164,7 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext) -> Self {
+        egui_extras::install_image_loaders(&cc.egui_ctx);
         let renderer = cc.wgpu_render_state.as_ref().map(|rs| Renderer::new(&rs.device));
         App {
             tab: Tab::Models,
@@ -192,6 +195,12 @@ impl App {
             sounds: Default::default(),
             auto_render: false,
             was_moving: false,
+            has_sway: false,
+            model_history: Default::default(),
+            rename: None,
+            close_iso: false,
+            props_tab: 0,
+            about: false,
             window_mode: false,
             report_win: None,
             recovered: Some(sumi_report::report::recovered_files(&crate::errors::recovery_dir(), "sumi-proj")),
@@ -275,7 +284,7 @@ impl App {
         self.hosted = true;
         let d = &*d;
         let p = &d.project;
-        let Some(m) = p.model() else { return };
+        let Some(m) = d.model_index().and_then(|i| p.models.get(i)) else { return };
         // Config.AssetFolders: the user's libraries (config.json), else the one in the config folder
         let mut folders = self.textures.places.assets.clone();
         if folders.is_empty() {
@@ -331,12 +340,39 @@ impl App {
         }
         let Some(r) = &mut self.renderer else { return };
         let (mut tris, mut lines, mut glass) = (Vec::new(), Vec::new(), Vec::new());
+        // what is marked to sway (the "sway" property of an Asset): the wind moves it more the higher the vertex
+        let sways: std::collections::HashSet<&str> = self
+            .design
+            .iter()
+            .flat_map(|d| d.project.models.iter().flat_map(|m| m.entities.iter()))
+            .filter(|e| e.props.as_ref().and_then(|p| p.get("sway")).and_then(|v| v.as_bool()) == Some(true))
+            .map(|e| e.id.as_str())
+            .collect();
+        self.has_sway = false;
         for it in self.items.iter().filter(|i| !i.is_2d) {
-            for v in &it.geo.tris {
-                if v.color[3] < 0.999 {
-                    glass.push(GpuVertex::from(v));
-                } else {
-                    tris.push(GpuVertex::from(v));
+            let (low, high) = if sways.contains(it.id.as_str()) {
+                self.has_sway = true;
+                it.geo.tris.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v.pos[1]), h.max(v.pos[1])))
+            } else {
+                (0.0, 0.0)
+            };
+            let swaying = high > low;
+            for t in it.geo.tris.chunks(3) {
+                // a triangle with a see-through corner is glass whole
+                // (a texture with a colour alpha, as Glass and Water have, makes its faces see-through too)
+                let looks = self.textures.looks();
+                let k = |v: &sumi_geom::Vertex| (v.tex > 0).then(|| looks.get(v.tex as usize - 1).map_or(1.0, |l| l.factor[3])).unwrap_or(1.0);
+                let see = t.iter().any(|v| v.color[3] < 0.999 || k(v) < 0.999);
+                for v in t {
+                    // nothing at the foot, the square of the height over the insert's up to its height at the top (`AddSway`)
+                    let sway = if swaying { let k = (v.pos[1] - low) / (high - low); (high - low) * k * k } else { 0.0 };
+                    let mut g = GpuVertex::from(v).with_sway(sway);
+                    if see {
+                        g.set_alpha(v.color[3] * k(v));
+                        glass.push(g);
+                    } else {
+                        tris.push(g);
+                    }
                 }
             }
             lines.extend(it.geo.lines.iter().map(GpuVertex::from));
@@ -694,47 +730,10 @@ impl App {
     }
 
     /// The tools' bar over the view.
-    fn toolbar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let Some(d) = self.design.as_mut() else {
-                ui.label("");
-                return;
-            };
-            for k in Kind::ALL {
-                let on = self.editor.tool.as_ref().is_some_and(|t| t.kind == k);
-                if ui.add(egui::Button::selectable(on, k.name())).clicked() {
-                    self.editor.start(k, d);
-                    self.marks_dirty = true;
-                }
-            }
-            ui.separator();
-            ui.label(format!("{} selected", self.editor.selection.len()));
-        });
-        ui.horizontal(|ui| {
-            let Some(d) = self.design.as_mut() else { return };
-            for s in Shape::ALL {
-                let on = self.editor.drawing.as_ref().is_some_and(|b| b.shape == s);
-                if ui.add(egui::Button::selectable(on, s.name())).clicked() {
-                    self.editor.start_draw(s, d);
-                    self.marks_dirty = true;
-                }
-            }
-            ui.checkbox(&mut self.editor.auto_divide, "Divide faces").on_hover_text(
-                "A curve drawn closed inside a face of a mesh, or across it from edge to edge, divides the face and is used up",
-            );
-            ui.separator();
-            ui.label("Snap:");
-            for (bit, name) in snaps::ALL {
-                let mut on = self.snaps & bit != 0;
-                if ui.toggle_value(&mut on, name).changed() {
-                    self.snaps ^= bit;
-                }
-            }
-        });
-    }
-
     /// The Models tab: the 3D view.
     fn models_tab(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        egui::Panel::top("views").show(ui, |ui| self.views_row(ui));
+        egui::Panel::bottom("models_row").show(ui, |ui| self.models_row(ui));
         if self.items_are_scene {
             self.items_are_scene = false;
             self.build();
@@ -814,6 +813,8 @@ impl App {
         // while the camera moves: half size and no occlusion; the draw when it stops is the full one
         let size = if moved { [(size[0] / 2).max(1), (size[1] / 2).max(1)] } else { size };
         r.ao = if moved { Default::default() } else { f.ao() };
+        // the material and texture views are renderings: no edges
+        r.no_edges = matches!(self.mode, Mode::Textured | Mode::Shadows);
         r.draw(rs, self.mode, size, f.background(), u, true);
         if let Some(tex) = r.texture {
             ui.painter().image(
@@ -938,159 +939,62 @@ impl App {
 
     /// The row of buttons above the tabs (`pnlToolbarTop`): there is no menu bar, as in the Gambas program.
     fn top_bar(&mut self, ui: &mut egui::Ui) {
+        use gui::tool_button as tb;
+        sumi_ui::icons::set_dark(ui.visuals().dark_mode);
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
             let can = self.design.is_some();
-            if ui.button("New").on_hover_text("A new design from the starter project").clicked() {
+            if tb(ui, "actions/document-new.svg", "New: a design from the starter project", false, true).clicked() {
                 if let Some(p) = base_project().filter(|p| p.exists()) {
                     self.open(&p);
                     self.path = None;
                     self.set_template();
                 }
             }
-            if ui.button("Open").on_hover_text("Open a sumi-e project").clicked() {
+            if tb(ui, "actions/document-open.svg", "Open a sumi-e project", false, true).clicked() {
                 if let Some(f) = rfd::FileDialog::new().add_filter("sumi-e", &["sumi-proj"]).pick_file() {
                     self.open(&f);
                 }
             }
-            if ui.add_enabled(can && self.path.is_some() && !self.template, egui::Button::new("Save")).clicked() {
+            if tb(ui, "actions/document-save.svg", "Save", false, can && self.path.is_some() && !self.template).clicked() {
                 if let Some(p) = self.path.clone() {
                     self.save_as(&p);
                 }
             }
-            if ui.add_enabled(can, egui::Button::new("Save as")).clicked() {
+            if tb(ui, "actions/document-save-as.svg", "Save as", false, can).clicked() {
                 if let Some(f) = rfd::FileDialog::new().add_filter("sumi-e", &["sumi-proj"]).save_file() {
                     self.save_as(&f);
                 }
             }
-            if ui.add_enabled(can, egui::Button::new("Export STL")).on_hover_text("Export STL for 3D printing").clicked() {
+            if tb(ui, "actions/document-export.svg", "Export STL for 3D printing", false, can).clicked() {
                 self.stl = Some(StlWin { scale: "1".into(), flip: false, overlap: 0.05, said: String::new() });
             }
             ui.separator();
-            if ui.add_enabled(can, egui::Button::new("Zoom all")).on_hover_text("Zoom to view all the drawing").clicked() {
+            tb(ui, "actions/configure.svg", "Preferences (not ported yet)", false, false);
+            ui.separator();
+            if tb(ui, "actions/zoom-fit-drawing.svg", "Zoom to view all the drawing", false, can).clicked() {
                 self.needs_fit = true;
             }
             ui.separator();
             if let Some(d) = self.design.as_mut() {
-                if ui.add_enabled(self.editor.history.can_undo(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
+                if tb(ui, "actions/edit-undo.svg", "Undo (Ctrl+Z)", false, self.editor.history.can_undo()).clicked() {
                     self.editor.undo(d);
                     self.marks_dirty = true;
                 }
-                if ui.add_enabled(self.editor.history.can_redo(), egui::Button::new("Redo")).on_hover_text("Ctrl+Y").clicked() {
+                if tb(ui, "actions/edit-redo.svg", "Redo (Ctrl+Y)", false, self.editor.history.can_redo()).clicked() {
                     self.editor.redo(d);
                     self.marks_dirty = true;
                 }
             }
             ui.separator();
-            if ui.button("Report a problem").clicked() {
+            tb(ui, "cad/set-levels.svg", "Layer table (not ported yet)", false, false);
+            ui.separator();
+            if tb(ui, "actions/help-about.svg", "About this program", false, true).clicked() {
+                self.about = !self.about;
+            }
+            if tb(ui, "actions/bug-report.svg", "Report a problem", false, true).clicked() {
                 self.manual_report();
             }
-        });
-    }
-
-    /// The Models tab's left panel (`pnlToolbarLeft`): in frames, what the Gambas program does by typed commands.
-    fn side_tools(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::CollapsingHeader::new("Solids").default_open(true).show(ui, |ui| {
-                ui.label("Select the solids: the first one stays");
-                for (op, name) in [(Op::Union, "Union"), (Op::Subtract, "Subtract (the rest from the first)"), (Op::Intersect, "Intersect")] {
-                    let enough = self.editor.selection.len() >= 2;
-                    if ui.add_enabled(self.design.is_some() && enough, egui::Button::new(name)).clicked() {
-                        
-                        self.boolean(op);
-                    }
-                }
-            });
-            egui::CollapsingHeader::new("Isolate").default_open(true).show(ui, |ui| {
-                if let Some(iso) = &self.isolation {
-                    ui.label(format!("Isolated: {} ({} changes)", iso.title, iso.changes(&self.editor.history)));
-                    if ui.button("Close and keep the changes").clicked() {
-                        
-                        self.close_isolation(true);
-                    }
-                    if ui.button("Close and discard the changes").clicked() {
-                        
-                        self.close_isolation(false);
-                    }
-                } else if ui.add_enabled(!self.editor.selection.is_empty() && self.design.is_some(), egui::Button::new("Isolate the selection")).clicked() {
-                    
-                    if let Some(d) = &self.design {
-                        match se_core::isolation::Isolation::open(d, &self.editor.selection, &self.editor.history) {
-                            Ok(iso) => {
-                                self.editor.floor = iso.mark;
-                                self.isolation = Some(iso);
-                                self.build();
-                                self.needs_fit = true;
-                            }
-                            Err(e) => self.editor.message = e,
-                        }
-                    }
-                }
-            });
-            egui::CollapsingHeader::new("Asset").default_open(true).show(ui, |ui| {
-                ui.label("On its own axes (placed assets)");
-                let sel = !self.editor.selection.is_empty() && self.design.is_some();
-                let mut todo = None;
-                for (i, a) in ["x", "y", "z"].iter().enumerate() {
-                    if ui.add_enabled(sel, egui::Button::new(format!("Turn 90° about its {a}"))).clicked() {
-                        todo = Some((se_core::own::Own::Rotate(i, 90.0), false));
-                    }
-                }
-                for (i, a) in ["x", "y", "z"].iter().enumerate() {
-                    if ui.add_enabled(sel, egui::Button::new(format!("Mirror across its {a}"))).clicked() {
-                        todo = Some((se_core::own::Own::Mirror(i), false));
-                    }
-                }
-                if let Some((what, keep)) = todo {
-                    
-                    let which = self.editor.selection.clone();
-                    if let Some(d) = self.design.as_mut() {
-                        self.editor.message = match d.own(&mut self.editor.history, &which, what, keep) {
-                            Ok(o) => format!("{} assets changed", o.modified.len() + o.created.len()),
-                            Err(e) => e,
-                        };
-                    }
-                }
-            });
-            egui::CollapsingHeader::new("Mesh").default_open(true).show(ui, |ui| {
-                let sel = !self.editor.selection.is_empty() && self.design.is_some();
-                if ui.add_enabled(sel, egui::Button::new("Weld (joins several into one)")).clicked() {
-                    
-                    let which = self.editor.selection.clone();
-                    if let Some(d) = self.design.as_mut() {
-                        self.editor.message = match d.weld(&mut self.editor.history, &which, 0.001, true) {
-                            Ok(w) => {
-                                self.editor.selection = w.modified.clone();
-                                format!("{} vertices welded, {} faces removed", w.welded, w.dropped)
-                            }
-                            Err(e) => e,
-                        };
-                    }
-                }
-                if ui.add_enabled(sel, egui::Button::new("Subdivide (Catmull-Clark)")).clicked() {
-                    
-                    let which = self.editor.selection.clone();
-                    if let Some(d) = self.design.as_mut() {
-                        self.editor.message = match d.subdivide(&mut self.editor.history, &which, 1) {
-                            Ok(m) => format!("{} meshes subdivided", m.len()),
-                            Err(e) => e,
-                        };
-                    }
-                }
-                ui.label("Loop cut: select a mesh, point at an edge, press L");
-            });
-            egui::CollapsingHeader::new("Measure and view").default_open(true).show(ui, |ui| {
-                for (m, name) in MODES {
-                    if ui.radio(self.mode == m, name).clicked() {
-                        self.mode = m;
-                        
-                    }
-                }
-                ui.separator();
-                if ui.button("Zoom to all").clicked() {
-                    self.needs_fit = true;
-                    
-                }
-            });
         });
     }
 }
@@ -1128,6 +1032,12 @@ impl App {
             sounds: Default::default(),
             auto_render: false,
             was_moving: false,
+            has_sway: false,
+            model_history: Default::default(),
+            rename: None,
+            close_iso: false,
+            props_tab: 0,
+            about: false,
             window_mode: false,
             report_win: None,
             recovered: Some(sumi_report::report::recovered_files(&crate::errors::recovery_dir(), "sumi-proj")),
@@ -1173,6 +1083,15 @@ impl App {
         self.report_window(&ctx, None);
         self.recovery_window(&ctx);
         crate::errors::crash_test(self.design.as_mut());
+        self.rename_window(&ctx);
+        self.close_iso_window(&ctx);
+        if self.about {
+            egui::Window::new("About sumi-e").open(&mut self.about).collapsible(false).resizable(false).show(&ctx, |ui| {
+                ui.heading("sumi-e");
+                ui.label(format!("Version {} (Rust)", env!("CARGO_PKG_VERSION")));
+                ui.label("Models, scenes and renders: the Rust port of the Gambas program.");
+            });
+        }
         egui::Panel::top("menu").show(ui, |ui| self.top_bar(ui));
         egui::Panel::top("tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -1186,8 +1105,8 @@ impl App {
             });
         });
         if self.tab == Tab::Models {
-            egui::Panel::top("tools").show(ui, |ui| self.toolbar(ui));
-            egui::Panel::left("side_tools").default_size(190.0).show(ui, |ui| self.side_tools(ui));
+            egui::Panel::left("side_tools").exact_size(gui::BUTTON * 4.0 + 28.0).resizable(false).show(ui, |ui| self.models_left(ui));
+            egui::Panel::right("props").default_size(260.0).show(ui, |ui| self.models_right(ui));
         }
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -1252,12 +1171,6 @@ impl App {
                 }
                 if let Some(i) = out.leave {
                     self.tab = TABS[i].0;
-        if self.tab != Tab::Renders {
-            self.scenes.mode_override = None;
-        }
-        if self.tab != Tab::Environment && self.scenes.env_override.take().is_some() {
-            self.scenes.dirty = true;
-        }
                 }
             }
             Tab::Materials => {
@@ -1310,6 +1223,12 @@ impl App {
             return;
         }
         self.tab = TABS[i].0;
+        if !matches!(self.tab, Tab::Renders | Tab::Scenes) {
+            self.scenes.mode_override = None;
+        }
+        if self.tab != Tab::Environment && self.scenes.env_override.take().is_some() {
+            self.scenes.dirty = true;
+        }
         if self.tab == Tab::Textures {
             let places = self.textures.places.clone();
             self.textures_tab.activate(self.design.as_ref(), self.path.as_deref(), &places);

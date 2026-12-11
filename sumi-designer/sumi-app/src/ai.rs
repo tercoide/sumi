@@ -833,7 +833,7 @@ impl App {
                         for (k, a) in self.ai.attach.iter().enumerate() {
                             egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(4.0).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.add(egui::Image::new(crate::icons::icon(CLIP)).fit_to_exact_size(Vec2::splat(14.0)));
+                                    ui.add(egui::Image::new(sumi_ui::icons::icon(CLIP)).fit_to_exact_size(Vec2::splat(14.0)));
                                     ui.label(&a.name).on_hover_text(a.path.display().to_string());
                                     if ui.small_button("✕").on_hover_text(t("Remove")).clicked() {
                                         drop = Some(k);
@@ -880,7 +880,7 @@ impl App {
                         }
                     }
                     if ui
-                        .add_enabled(!busy, egui::Button::image_and_text(egui::Image::new(crate::icons::icon(CLIP)).fit_to_exact_size(Vec2::splat(16.0)), t("Attach…")))
+                        .add_enabled(!busy, egui::Button::image_and_text(egui::Image::new(sumi_ui::icons::icon(CLIP)).fit_to_exact_size(Vec2::splat(16.0)), t("Attach…")))
                         .on_hover_text(t("Attach an image, a PDF or a text file (or drop it on the window): a plan, a sketch, a photo, a list"))
                         .clicked()
                     {

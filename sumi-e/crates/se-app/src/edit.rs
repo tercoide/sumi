@@ -33,6 +33,7 @@ pub enum Kind {
 }
 
 impl Kind {
+    #[allow(dead_code)]
     pub const ALL: [Kind; 6] = [Kind::Move, Kind::Copy, Kind::Rotate, Kind::Scale, Kind::Mirror, Kind::Erase];
 
     pub fn name(self) -> &'static str {

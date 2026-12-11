@@ -96,7 +96,7 @@ impl super::App {
             });
         });
         ui.add_space(8.0);
-        let icon = |p: &str| egui::Image::new(crate::icons::icon(p)).fit_to_exact_size(egui::Vec2::splat(16.0));
+        let icon = |p: &str| egui::Image::new(sumi_ui::icons::icon(p)).fit_to_exact_size(egui::Vec2::splat(16.0));
         ui.horizontal(|ui| {
             if ui.add(egui::Button::image_and_text(icon("actions/list-add.svg"), t("Add floor"))).clicked() {
                 let top = floors.first().map(|f| f.0.clone()).unwrap_or_default();

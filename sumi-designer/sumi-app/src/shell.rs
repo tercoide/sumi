@@ -6,7 +6,7 @@ use egui::{Color32, RichText, Vec2};
 use sumi_i18n::{t, tf};
 
 use super::{example_project, save_dialog, App, Discipline, Pending, View};
-use crate::icons::icon;
+use sumi_ui::icons::icon;
 use crate::render::Mode;
 use crate::tools::Tool;
 
@@ -251,7 +251,7 @@ impl App {
         v.widgets.active.bg_fill = Color32::from_rgb(38, 50, 68);
         v.widgets.active.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(90, 130, 190));
         v.widgets.active.expansion = 0.0;
-        crate::icons::set_dark(v.dark_mode);
+        sumi_ui::icons::set_dark(v.dark_mode);
         ctx.set_visuals(v);
         egui_extras::install_image_loaders(ctx);
     }

@@ -232,10 +232,15 @@ impl App {
             }
         }
         if self.auto_render && r.job.is_none() {
-            self.auto_render = false;
             r.detail = DETAIL_RAY;
             self.start_render(None);
-            self.waiting = true;
+            // not started (a 360 photo still being read): again in a moment
+            if self.renders.job.is_some() {
+                self.auto_render = false;
+                self.waiting = true;
+            } else {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+            }
         }
         let r = &mut self.renders;
         if self.waiting {
@@ -305,7 +310,23 @@ impl App {
         let sun = sc.sun_direction();
         let sun_light = sc.lights.iter().find(|l| l.kind == se_core::scene::LightKind::Sun && l.shines());
         let zenith = Vec3::from(env.backdrop(sun));
+        // a 360 degree photo behind it, once it is read (the live view reads it)
+        let photo = if env.kind == 2 {
+            match super::scenes_tab::environment_of(&env, sun, &self.scenes.photos, &egui::Context::default()) {
+                Some(e) => match e.photo {
+                    Some((px, w, h, _)) => Some(std::sync::Arc::new(tracer::Photo { px, w, h, turn: e.turn, span: e.span, aspect: e.aspect, horizon: e.horizon, exposure: e.exposure, linear: e.linear })),
+                    None => None,
+                },
+                None => {
+                    self.renders.status = "The 360 photo is still being read: try again in a moment".into();
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let l = tracer::Light {
+            photo,
             sun_dir: sun.map(|s| Vec3::new(s[0] as f32, s[1] as f32, s[2] as f32)),
             sun_color: sun_light.map_or(Vec3::ZERO, |l| Vec3::from(rgb(l.color)) * (l.intensity as f32 * 2.6)),
             sky_zenith: zenith,

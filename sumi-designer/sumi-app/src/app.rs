@@ -210,7 +210,7 @@ impl App {
             .map(|rs| Renderer::new(&rs.device));
         let mut app = Self::with_renderer(renderer);
         app.inspector = app.settings.inspector.unwrap_or(true);
-        crate::icons::set_system(app.settings.system_icons.unwrap_or(true));
+        sumi_ui::icons::set_system(app.settings.system_icons.unwrap_or(true));
         app.recovered = Some(sumi_report::report::recovered_files(&errors::recovery_dir(), sumi_file::FILE_EXTENSION));
         app
     }

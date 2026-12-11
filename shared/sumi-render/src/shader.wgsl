@@ -12,11 +12,28 @@ struct U {
     eye: vec4<f32>,
     // x the haze's density, y 1 = the sun's shadows, z the time in seconds (what moves: water, fire)
     look: vec4<f32>,
+    // the wind on what sways: where it blows to (x, z), how strong 0 to 1, the gusts
+    wind: vec4<f32>,
     // the sun's view-projection (its shadow map)
     shadow_vp: mat4x4<f32>,
+    // the inverse of vp, and the view: width and height in pixels of one view, 1 = two views side by side
+    inv_vp: mat4x4<f32>,
+    view: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: U;
+
+// The scene seen from where the camera was (Gambas' envMap): what shiny surfaces reflect
+struct ReflU {
+    // xyz where it was taken, w: 1 = there is one
+    center: vec4<f32>,
+    // the box of the scene (the capture is moved to it), w: the mip levels
+    bmin: vec4<f32>,
+    bmax: vec4<f32>,
+};
+@group(0) @binding(1) var env_cube: texture_cube<f32>;
+@group(0) @binding(2) var env_csamp: sampler;
+@group(0) @binding(3) var<uniform> refl: ReflU;
 
 // Textures (Gambas' triplanar placement): one layer each, with its params
 struct TexParams {
@@ -38,9 +55,29 @@ struct TexParams {
 @group(1) @binding(4) var shadow_samp: sampler_comparison;
 
 // The shadow map's pass: depth only, from the sun
+// The wind on what is marked to sway (scenepbr.vert's `swayed`): `sway` is how far it moves at full wind, 0 at the foot
+fn swayed(p: vec3<f32>, sway: f32) -> vec3<f32> {
+    if (sway <= 0.0 || u.wind.z <= 0.0) {
+        return p;
+    }
+    let dir = u.wind.xy;
+    let wind = u.wind.z;
+    let t = u.look.z;
+    let speed = 0.6 + 2.0 * wind;
+    let phase = dot(p.xz, dir) * 0.08;
+    let front = smoothstep(0.6, 1.0, 0.5 + 0.5 * sin(phase * 1.5 - t * speed * 0.35));
+    let lean = wind * (0.35 + 0.25 * sin(t * speed * 0.9 - phase) + 0.12 * sin(t * speed * 2.3 - phase * 2.0))
+        + wind * u.wind.w * front * 0.5;
+    let across = wind * 0.1 * sin(t * speed * 0.7 + phase * 3.0);
+    var d = (vec3<f32>(dir.x, 0.0, dir.y) * lean + vec3<f32>(-dir.y, 0.0, dir.x) * across) * 0.06 * sway;
+    let a = t * (6.0 + 4.0 * wind) + dot(p, vec3<f32>(3.1, 2.3, 2.7));
+    d += vec3<f32>(sin(a), sin(a * 1.3 + 1.0), cos(a * 0.9)) * wind * 0.02 * min(sqrt(sway), 3.0);
+    return p + d;
+}
+
 @vertex
 fn vs_shadow(v: VI) -> @builtin(position) vec4<f32> {
-    return u.vp * vec4<f32>(v.pos, 1.0);
+    return u.vp * vec4<f32>(swayed(v.pos, v.n.w * 15.875), 1.0);
 }
 
 // How much of the sun reaches w: 1 lit, 0 in shadow (3 x 3 filtered)
@@ -81,10 +118,11 @@ struct VO {
 @vertex
 fn vs(v: VI) -> VO {
     var o: VO;
-    o.p = u.vp * vec4<f32>(v.pos, 1.0);
+    let pos = swayed(v.pos, v.n.w * 15.875);
+    o.p = u.vp * vec4<f32>(pos, 1.0);
     o.n = v.n.xyz;
     o.c = v.c;
-    o.w = v.pos;
+    o.w = pos;
     o.t = v.t;
     o.uv = v.uv;
     return o;
@@ -206,6 +244,8 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
             discard;
         }
     }
+    // what a see-through surface shows of its reflection is as opaque as the reflection (glass still reflects)
+    var shine = vec3<f32>(0.0);
     if (u.clip.z < 0.5) {
         // winding isn't reliable: the normal turned toward the eye (as Gambas' shaders do)
         var n = geo_n;
@@ -254,10 +294,19 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
                 spec = specular(n, v, u.light.xyz, c, pbr.x, pbr.y) * vec3<f32>(1.0, 0.95, 0.86) * (sun / max(dot(n, u.light.xyz), 1e-4));
             }
             let r = reflect(-v, n);
-            let sky = mix(vec3<f32>(0.30, 0.27, 0.24), vec3<f32>(0.58, 0.64, 0.74), r.y * 0.5 + 0.5);
+            var sky = mix(vec3<f32>(0.30, 0.27, 0.24), vec3<f32>(0.58, 0.64, 0.74), r.y * 0.5 + 0.5);
+            if (refl.center.w > 0.5) {
+                // the capture, moved to the box of the scene (`reflected`)
+                let rr = select(r, vec3<f32>(1e-4), abs(r) < vec3<f32>(1e-4));
+                let t = max((refl.bmax.xyz - i.w) / rr, (refl.bmin.xyz - i.w) / rr);
+                let dd = min(min(t.x, t.y), t.z);
+                let dir = i.w + r * max(dd, 0.0) - refl.center.xyz;
+                sky = pow(textureSampleLevel(env_cube, env_csamp, dir, pbr.y * refl.bmin.w).rgb, vec3<f32>(2.2));
+            }
             let f0 = mix(vec3<f32>(0.04), c, pbr.x);
             let fres = f0 + (max(vec3<f32>(1.0 - pbr.y), f0) - f0) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
             lit = lit + spec + sky * fres * (1.0 - pbr.y * 0.7);
+            shine = max(spec, sky * fres * (1.0 - pbr.y * 0.7));
         }
         // embers breathe
         if (effect > 1.5) {
@@ -272,7 +321,11 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
     }
     c = mix(c, pow(u.tint.rgb, vec3<f32>(2.2)), u.tint.a);
     // the face's own transparency (glass) times the view's (X-ray, see-through)
-    return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), u.clip.w * i.c.a);
+    var alpha = i.c.a;
+    if (alpha < 0.999) {
+        alpha = max(alpha, max(shine.r, max(shine.g, shine.b)));
+    }
+    return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), u.clip.w * alpha);
 }
 
 // The depth alone (OpenGL's occlusion): nothing where the scene's faces have nothing
@@ -502,4 +555,251 @@ fn fs_fire(i: VO) -> @location(0) vec4<f32> {
     }
     sum = min(sum, vec3<f32>(1.0));
     return vec4<f32>(pow(sum, vec3<f32>(1.0 / 2.2)), 1.0);
+}
+
+// ---- grass (grass.vert / grass.frag): one even grid of blades over an area, each from its instance number ----
+struct GrassU {
+    // the corner of the area (x, z) and its size
+    area: vec4<f32>,
+    // columns, spacing between blades, the ground's height, the blades' height
+    grid: vec4<f32>,
+    // the meters over which it thins out at the edge, 1 = something stands on places of the mask
+    look: vec4<f32>,
+    // x0, z0, 1 / width, 1 / depth of the mask
+    mask_box: vec4<f32>,
+    // the grass colour and the ground's, linear
+    color: vec4<f32>,
+    ground: vec4<f32>,
+};
+@group(2) @binding(1) var<uniform> grass: GrassU;
+@group(2) @binding(2) var grass_mask: texture_2d<f32>;
+
+struct GO {
+    @builtin(position) p: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) w: vec3<f32>,
+    @location(2) n: vec3<f32>,
+    @location(3) shade: f32,
+};
+
+fn g_hash(p0: vec2<f32>) -> f32 {
+    var p = fract(p0 * vec2<f32>(0.1031, 0.1030));
+    p = p + dot(p, p.yx + 33.33);
+    return fract((p.x + p.y) * p.x);
+}
+
+fn no_blade() -> GO {
+    var o: GO;
+    o.p = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    o.uv = vec2<f32>(0.0);
+    o.w = vec3<f32>(0.0);
+    o.n = vec3<f32>(0.0, 1.0, 0.0);
+    o.shade = 0.0;
+    return o;
+}
+
+@vertex
+fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> GO {
+    var shape = array<vec2<f32>, 7>(
+        vec2<f32>(-0.5, 0.0), vec2<f32>(0.5, 0.0), vec2<f32>(-0.42, 0.34), vec2<f32>(0.42, 0.34),
+        vec2<f32>(-0.24, 0.68), vec2<f32>(0.24, 0.68), vec2<f32>(0.0, 1.0));
+    let blade = shape[vi];
+    let columns = u32(grass.grid.x);
+    let spacing = grass.grid.y;
+    let ground_y = grass.grid.z;
+    let blade_h = grass.grid.w;
+    let cell = vec2<f32>(f32(ii % columns), f32(ii / columns));
+    let h1 = g_hash(cell);
+    let h2 = g_hash(cell + 17.0);
+    let h3 = g_hash(cell + 41.0);
+    var h4 = g_hash(cell + 73.0);
+    let h5 = g_hash(cell + 97.0);
+    let origin = grass.area.xy;
+    let size = grass.area.zw;
+    let root = origin + (cell + vec2<f32>(h1, h2)) * spacing;
+    if (root.x > origin.x + size.x || root.y > origin.y + size.y) {
+        return no_blade();
+    }
+    let dist = length(vec3<f32>(root.x, ground_y, root.y) - u.eye.xyz);
+    let keep = clamp(35.0 / dist, 0.08, 1.0);
+    if (h5 > keep) {
+        return no_blade();
+    }
+    if (grass.look.y > 0.5) {
+        let m = (root - grass.mask_box.xy) * grass.mask_box.zw;
+        if (m.x > 0.0 && m.x < 1.0 && m.y > 0.0 && m.y < 1.0) {
+            let q = vec2<i32>(m * 512.0);
+            if (textureLoad(grass_mask, q, 0).r > 0.5) {
+                return no_blade();
+            }
+        }
+    }
+    var edge = 1.0;
+    if (grass.look.x > 0.0) {
+        let e = min(root - origin, origin + size - root);
+        edge = smoothstep(0.0, grass.look.x, min(e.x, e.y));
+        if (h4 > edge) {
+            return no_blade();
+        }
+    }
+    let height = blade_h * (0.65 + 0.7 * h3) * (0.5 + 0.5 * edge);
+    var width = blade_h * 0.07 * (0.7 + 0.6 * h4) / keep;
+    width = max(width, dist * 0.0012);
+    let yaw = h1 * 6.2832;
+    let across = vec2<f32>(cos(yaw), sin(yaw));
+    let facing = vec2<f32>(-across.y, across.x);
+    // the waves that run across the field, a slow gust over them, and each blade's own flutter
+    let wind_dir = u.wind.xy;
+    let wind = u.wind.z;
+    let time = u.look.z;
+    let along = dot(root, wind_dir);
+    let speed = 0.5 + 3.0 * wind;
+    let wave = 0.5 + 0.25 * sin(along * 0.7 - time * speed) + 0.25 * sin(along * 1.9 + dot(root, facing * 0.3) - time * speed * 1.7);
+    let front = 0.5 + 0.5 * sin(along * 0.13 + root.y * 0.05 - time * speed * 0.35);
+    let gusts = u.wind.w * smoothstep(0.6, 1.0, front);
+    let flutter = 0.06 * sin(time * (4.0 + 5.0 * h2) + h1 * 6.2832) * wind;
+    let lean = min(wind * (0.25 + 0.55 * wave) + wind * gusts * 0.9 + flutter, 1.1);
+    let t = blade.y;
+    let rest = facing * (0.1 + 0.35 * h2) * height;
+    let bend = wind_dir * lean * height + rest;
+    var P = vec3<f32>(root.x, ground_y, root.y);
+    let xz = P.xz + across * blade.x * width + bend * t * t;
+    P = vec3<f32>(xz.x, P.y + height * t * (1.0 - 0.45 * min(lean, 1.0) * t), xz.y);
+    var o: GO;
+    o.uv = vec2<f32>(blade.x + 0.5, 1.0 - t);
+    o.w = P;
+    o.n = normalize(vec3<f32>(facing.x, 0.8, facing.y) + vec3<f32>(wind_dir.x, 0.0, wind_dir.y) * lean * t);
+    o.shade = 0.75 + 0.5 * h4;
+    o.p = u.vp * vec4<f32>(P, 1.0);
+    return o;
+}
+
+@fragment
+fn fs_grass(i: GO) -> @location(0) vec4<f32> {
+    // a little light and dark across each blade, and darker at the root, where it comes out of the ground
+    let across = 0.8 + 0.4 * (1.0 - abs(i.uv.x - 0.5) * 2.0);
+    var base = grass.color.rgb * across * i.shade;
+    let root = smoothstep(0.0, 0.7, 1.0 - i.uv.y);
+    base = mix(grass.ground.rgb * 0.7, base, root);
+    let n = normalize(i.n);
+    var sun = 1.0;
+    if (u.look.y > 0.5) {
+        sun = sunlit(i.w, vec3<f32>(0.0, 1.0, 0.0));
+    }
+    let l = abs(dot(n, u.light.xyz));
+    let hemi = vec3<f32>(0.45, 0.5, 0.58);
+    let c = base * (hemi + vec3<f32>(1.0, 0.96, 0.88) * sun * (0.35 + 0.65 * l));
+    let haze = 1.0 - exp(-length(i.w - u.eye.xyz) * u.look.x);
+    return vec4<f32>(pow(mix(c, vec3<f32>(0.0), haze * 0.6), vec3<f32>(1.0 / 2.2)), 1.0);
+}
+
+// ---- the environment behind the scene (post.frag's `environment`): a sky, or a 360 degree photo ----
+struct EnvU {
+    // kind (1 sky, 2 photo), the turn (radians), the span the photo covers (radians), its width / height
+    a: vec4<f32>,
+    // the horizon's height in the photo (0 = its top), the clouds 0 to 1, the exposure as a factor, 1 = linear colours
+    b: vec4<f32>,
+    // towards the sun, and the night: 0 by day, 0.6 at dusk, 1 at night
+    c: vec4<f32>,
+};
+@group(2) @binding(3) var<uniform> env: EnvU;
+@group(2) @binding(4) var env_photo: texture_2d<f32>;
+@group(2) @binding(5) var env_samp: sampler;
+
+fn e_hash(p: vec2<f32>) -> f32 { return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453); }
+
+fn e_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    var f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(e_hash(i), e_hash(i + vec2<f32>(1.0, 0.0)), f.x), mix(e_hash(i + vec2<f32>(0.0, 1.0)), e_hash(i + vec2<f32>(1.0, 1.0)), f.x), f.y);
+}
+
+fn e_fbm(p0: vec2<f32>) -> f32 {
+    var p = p0;
+    var v = 0.0;
+    var a = 0.5;
+    for (var i = 0; i < 5; i++) {
+        v += a * e_noise(p);
+        p = p * 2.03 + 17.0;
+        a *= 0.5;
+    }
+    return v;
+}
+
+fn aces(x: vec3<f32>) -> vec3<f32> {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn sky_at(d: vec3<f32>) -> vec3<f32> {
+    let clouds = env.b.y;
+    let night = env.c.w;
+    let sun_d = env.c.xyz;
+    let sun = max(dot(d, sun_d), 0.0);
+    var c = mix(vec3<f32>(0.75, 0.84, 0.95), vec3<f32>(0.18, 0.36, 0.68), pow(max(d.y, 0.0), 0.5));
+    c += vec3<f32>(1.0, 0.9, 0.75) * (pow(sun, 8.0) * 0.15 + pow(sun, 900.0) * 4.0 * (1.0 - clouds));
+    c = mix(c, vec3<f32>(0.6, 0.62, 0.66), clouds * clouds);
+    if (d.y > 0.01 && clouds > 0.0) {
+        let n = e_fbm(d.xz / (d.y + 0.15) * 1.2 + 3.0);
+        let m = smoothstep(0.75 - clouds * 0.45, 0.95 - clouds * 0.3, n);
+        c = mix(c, mix(vec3<f32>(1.0), vec3<f32>(0.55, 0.57, 0.6), clouds), m * smoothstep(0.01, 0.15, d.y));
+    }
+    c = mix(c, vec3<f32>(0.22, 0.21, 0.19), smoothstep(0.0, -0.05, d.y));
+    if (night <= 0.0) {
+        return c;
+    }
+    let up = max(d.y, 0.0);
+    if (night < 0.99) {
+        var dusk = mix(vec3<f32>(0.80, 0.40, 0.18), vec3<f32>(0.10, 0.14, 0.32), pow(up, 0.35)) * (1.0 - 0.6 * clouds);
+        dusk = mix(dusk, vec3<f32>(0.06, 0.05, 0.05), smoothstep(0.0, -0.05, d.y));
+        return mix(c, dusk, night / 0.6 * 0.85);
+    }
+    var dark = mix(vec3<f32>(0.010, 0.014, 0.030), vec3<f32>(0.002, 0.003, 0.008), pow(up, 0.5));
+    let clear = (1.0 - clouds) * smoothstep(0.0, 0.2, d.y);
+    let g = d * 200.0;
+    let h = fract(sin(dot(floor(g), vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453);
+    if (h > 0.996) {
+        dark += vec3<f32>(0.9, 0.95, 1.0) * smoothstep(0.5, 0.1, length(fract(g) - 0.5)) * (h - 0.996) * 250.0 * clear;
+    }
+    return mix(dark, vec3<f32>(0.004), smoothstep(0.0, -0.05, d.y));
+}
+
+@fragment
+fn fs_env(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    var x = pos.x;
+    if (u.view.z > 0.5 && x >= u.view.x) {
+        x = x - u.view.x;
+    }
+    let ndc = vec2<f32>(x / u.view.x * 2.0 - 1.0, 1.0 - pos.y / u.view.y * 2.0);
+    let far = u.inv_vp * vec4<f32>(ndc, 1.0, 1.0);
+    let d = normalize(far.xyz / far.w - u.eye.xyz);
+    var c: vec3<f32>;
+    if (env.a.x > 1.5) {
+        // the same degrees per pixel both ways; past its edges it goes on mirrored
+        let span = env.a.z;
+        var uv = vec2<f32>((atan2(d.z, d.x) + env.a.y) / span + 0.5, env.b.x - asin(clamp(d.y, -1.0, 1.0)) * env.a.w / span);
+        if (span < 6.28) {
+            uv.x = 1.0 - abs((uv.x - floor(uv.x / 2.0) * 2.0) - 1.0);
+        }
+        uv.y = 1.0 - abs((uv.y - floor(uv.y / 2.0) * 2.0) - 1.0);
+        let p = textureSampleLevel(env_photo, env_samp, uv, 0.0).rgb;
+        if (env.b.w > 0.5) {
+            c = aces(p * env.b.z);
+        } else {
+            c = pow(clamp(p * env.b.z, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
+        }
+    } else {
+        c = sky_at(d);
+    }
+    return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), 1.0);
+}
+
+// ---- the capture's mip levels: each the half of the one before ----
+@group(0) @binding(4) var bsrc: texture_2d<f32>;
+@group(0) @binding(5) var bsamp: sampler;
+
+@fragment
+fn fs_blit(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+    let uv = p.xy / (vec2<f32>(textureDimensions(bsrc)) * 0.5);
+    return textureSampleLevel(bsrc, bsamp, uv, 0.0);
 }

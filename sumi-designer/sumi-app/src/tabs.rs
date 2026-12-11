@@ -689,7 +689,7 @@ impl App {
                     for v in [ix, iy, j] {
                         ui.monospace(format!("{v:.3e}"));
                     }
-                    let del = egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0));
+                    let del = egui::Image::new(sumi_ui::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0));
                     if ui.add(egui::Button::image(del).frame(true).frame_when_inactive(false)).on_hover_text(t("Delete")).clicked() {
                         delete = Some(k);
                     }
@@ -870,7 +870,7 @@ impl App {
                 ui.label(format!("{:.3}", build[k].0));
                 ui.label(format!("{:.0}", build[k].1));
                 ui.label(type_used[k].to_string());
-                if ui.add(egui::Button::image(egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0))).frame(true).frame_when_inactive(false)).on_hover_text(t("Delete")).clicked() {
+                if ui.add(egui::Button::image(egui::Image::new(sumi_ui::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0))).frame(true).frame_when_inactive(false)).on_hover_text(t("Delete")).clicked() {
                     del_type = Some(k);
                 }
                 ui.end_row();
@@ -900,7 +900,7 @@ impl App {
                     changed = true;
                 }
                 ui.label(dest_used[k].to_string());
-                if ui.add(egui::Button::image(egui::Image::new(crate::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0))).frame(true).frame_when_inactive(false)).on_hover_text(t("Delete")).clicked() {
+                if ui.add(egui::Button::image(egui::Image::new(sumi_ui::icons::icon("cad/alter-delete.svg")).fit_to_exact_size(Vec2::splat(14.0))).frame(true).frame_when_inactive(false)).on_hover_text(t("Delete")).clicked() {
                     del_dest = Some(k);
                 }
                 ui.end_row();

@@ -74,7 +74,7 @@ fn trace_preview(path: &Path, unit: &str, up: &str) -> Option<Vec<u8>> {
     let scene = tracer::Scene::new(tris);
     let eye = c + Vec3::new(1.0, 0.7, 1.4).normalize() * r * 2.6;
     let cam = tracer::Camera { eye, target: c, fov: 0.7 };
-    let light = tracer::Light { sun_dir: Some(Vec3::new(0.5, 0.8, 0.4).normalize()), sun_color: Vec3::splat(1.6), sky_zenith: Vec3::new(0.5, 0.65, 0.9), sky_horizon: Vec3::splat(0.85), sky_power: 0.9 };
+    let light = tracer::Light { photo: None, sun_dir: Some(Vec3::new(0.5, 0.8, 0.4).normalize()), sun_color: Vec3::splat(1.6), sky_zenith: Vec3::new(0.5, 0.65, 0.9), sky_horizon: Vec3::splat(0.85), sky_power: 0.9 };
     let mut sum = vec![0.0f32; PREVIEW * PREVIEW * 3];
     for pass in 1..=PREVIEW_SAMPLES {
         for (x, y) in sum.iter_mut().zip(scene.pass(&cam, &light, PREVIEW, PREVIEW, pass)) {

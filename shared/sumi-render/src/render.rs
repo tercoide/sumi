@@ -42,6 +42,22 @@ pub struct GpuVertex {
     uv: [f32; 2],
 }
 
+impl GpuVertex {
+    /// The face's opacity, 0 to 1.
+    pub fn set_alpha(&mut self, a: f32) {
+        self.c[3] = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
+    }
+
+    /// How far the wind moves this vertex (metres at full wind), 0 to about 16: nothing at the foot, more at the top.
+    pub fn with_sway(mut self, metres: f32) -> Self {
+        self.n[3] = (metres / SWAY_STEP).round().clamp(0.0, 127.0) as i8;
+        self
+    }
+}
+
+/// Metres per step of a vertex's sway (it is stored in the normal's spare byte, as a snorm).
+const SWAY_STEP: f32 = 0.125;
+
 impl From<&Vertex> for GpuVertex {
     fn from(v: &Vertex) -> Self {
         let q = |f: f32| (f.clamp(-1.0, 1.0) * 127.0).round() as i8;
@@ -67,8 +83,13 @@ pub struct Uniforms {
     pub eye: [f32; 4],
     /// x: the haze's density (per meter), y: 1 = the sun's shadows, zw: unused
     pub look: [f32; 4],
+    /// The wind on what sways: x, y where it blows to (on the ground plane), z how strong 0 to 1 (0: nothing moves), w the gusts
+    pub wind: [f32; 4],
     /// The sun's view-projection (its shadow map)
     pub shadow_vp: [[f32; 4]; 4],
+    /// The inverse of `vp`, and the view (x, y its pixels, z 1 = two side by side): filled when it is drawn
+    pub inv_vp: [[f32; 4]; 4],
+    pub view: [f32; 4],
 }
 
 impl Uniforms {
@@ -123,7 +144,10 @@ impl Uniforms {
             tint,
             eye: [0.0, 0.0, 0.0, 0.0],
             look: [0.0; 4],
+            wind: [0.0; 4],
             shadow_vp: Mat4::IDENTITY.to_cols_array_2d(),
+            inv_vp: Mat4::IDENTITY.to_cols_array_2d(),
+            view: [0.0; 4],
         }
     }
 }
@@ -163,6 +187,8 @@ pub struct Mesh {
     lines: Option<wgpu::Buffer>,
     n_tris: u32,
     n_lines: u32,
+    /// Changes with each upload
+    gen: u64,
 }
 
 impl Mesh {
@@ -180,6 +206,7 @@ impl Mesh {
         self.lines = mk(lines, "lines");
         self.n_tris = tris.len() as u32;
         self.n_lines = lines.len() as u32;
+        self.gen += 1;
     }
 }
 
@@ -228,6 +255,26 @@ pub struct Renderer {
     fire_group: wgpu::BindGroup,
     fire_verts: Option<wgpu::Buffer>,
     fire_n: u32,
+    /// The grass: blades from their instance number over an area (`vs_grass`)
+    grass_pipeline: wgpu::RenderPipeline,
+    grass_uniform: wgpu::Buffer,
+    grass_mask: wgpu::Texture,
+    grass_group: wgpu::BindGroup,
+    grass_n: u32,
+    grass_state: Vec<f32>,
+    /// What is behind the scene: a sky or a 360 degree photo (`fs_env`)
+    env_pipeline: wgpu::RenderPipeline,
+    env_uniform: wgpu::Buffer,
+    env_photo: wgpu::Texture,
+    env_group: wgpu::BindGroup,
+    env: Option<Environment>,
+    env_photo_id: u64,
+    env_layout: wgpu::BindGroupLayout,
+    env_sampler: wgpu::Sampler,
+    capture: Capture,
+    refl: Option<Reflections>,
+    refl_gen: u64,
+    tex_gen: u64,
     shadow_map: wgpu::TextureView,
     shadow_sampler: wgpu::Sampler,
     shadow_pipeline: wgpu::RenderPipeline,
@@ -237,6 +284,8 @@ pub struct Renderer {
     pub shadow_dirty: bool,
     /// A mesh or texture changed since the last image: draw again even if the camera didn't move
     pub fresh: bool,
+    /// The scene's faces without their edges, whatever the mode (a rendering)
+    pub no_edges: bool,
     /// The ambient occlusion of the next image (strength 0: none)
     pub ao: AoParams,
     /// What the last image was drawn with (uniforms, size, mode...): the same again reuses it
@@ -280,6 +329,94 @@ fn gl_source(wgsl: &str) -> String {
         .replace("return textureLoad(ao_depth, q, 0); }", "return textureLoad(ao_depth, q, 0).x; }")
 }
 
+/// The scene's box, for the reflections (`SceneRenderer.EnvBox`): shiny surfaces show what was seen from the camera,
+/// moved to this box.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Reflections {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+/// The side of the capture's faces, and its mip levels (the rougher, the blurrier).
+const CAPTURE: u32 = 256;
+const CAPTURE_LODS: u32 = 9;
+
+/// The cube the scene is captured in, its faces, and what draws into it.
+#[allow(dead_code)]
+struct Capture {
+    cube: wgpu::Texture,
+    view: wgpu::TextureView,
+    dummy: wgpu::TextureView,
+    msaa: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    faces: Vec<wgpu::TextureView>,
+    uniforms: Vec<wgpu::Buffer>,
+    groups: Vec<wgpu::BindGroup>,
+    /// The shiny surfaces' view of it: where, the box
+    buffer: wgpu::Buffer,
+    blit: wgpu::RenderPipeline,
+    /// [face][level]: what each level is made from, and where it goes
+    blit_from: Vec<Vec<wgpu::BindGroup>>,
+    blit_to: Vec<Vec<wgpu::TextureView>>,
+    ready: std::cell::Cell<bool>,
+    at: std::cell::Cell<Option<glam::Vec3>>,
+    key: std::cell::RefCell<Vec<u8>>,
+}
+
+/// What is behind a scene (`Environment.EnvKind`): a sky with clouds, or a 360 degree photo.
+#[derive(Clone, Debug)]
+pub struct Environment {
+    /// 1 a sky, 2 a photo
+    pub kind: u32,
+    /// Radians the photo is turned
+    pub turn: f32,
+    /// Radians the photo's width covers (2 pi: all around)
+    pub span: f32,
+    /// The photo's width / height
+    pub aspect: f32,
+    /// The height in the photo at eye level, 0 = its top
+    pub horizon: f32,
+    pub clouds: f32,
+    /// A factor (2 to the stops)
+    pub exposure: f32,
+    /// The photo's colours are linear (an EXR) and may pass 1
+    pub linear: bool,
+    /// Towards the sun
+    pub sun: [f32; 3],
+    /// 0 by day, 0.6 at dusk, 1 at night
+    pub night: f32,
+    /// The photo: RGBA as half floats (`PHOTO_SIDE` wide at most), with a number that changes with the picture
+    pub photo: Option<(std::sync::Arc<Vec<u16>>, u32, u32, u64)>,
+}
+
+/// The photo's texture: this many pixels wide and half of it high, as most.
+pub const PHOTO_SIDE: u32 = 4096;
+
+/// The side of the grass mask (`SceneLook.GRASS_MASK`).
+pub const GRASS_MASK: u32 = 512;
+/// The most blades a view draws (`SceneRenderer.GRASS_MAX`): over a bigger area they stand further apart.
+const GRASS_MAX: f32 = 600_000.0;
+
+/// The grass of a scene: its area, and where nothing grows.
+#[derive(Clone, Debug)]
+pub struct Grass {
+    /// x0, z0, x1, z1
+    pub area: [f32; 4],
+    pub ground_y: f32,
+    /// Blades per square meter near the camera
+    pub density: f32,
+    pub height: f32,
+    /// Meters over which it thins out at the edge of the area (0: it doesn't)
+    pub edge_fade: f32,
+    /// Linear colours
+    pub color: [f32; 3],
+    pub ground: [f32; 3],
+    /// Where it doesn't grow: `GRASS_MASK` squared bytes (non-zero = covered) over [x0, z0, x1, z1]
+    pub mask: Option<(Vec<u8>, [f32; 4])>,
+    /// Another number when the mask is another picture
+    pub mask_id: u32,
+}
+
 /// The most fires a view draws.
 pub const MAX_FIRES: usize = 32;
 
@@ -293,6 +430,201 @@ pub struct Fire {
 }
 
 impl Renderer {
+    /// What is behind the scene, or nothing (the background colour). The view is drawn again only if it changed.
+    pub fn set_environment(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, e: Option<&Environment>) {
+        let same = match (&self.env, e) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.kind == b.kind && a.turn == b.turn && a.span == b.span && a.aspect == b.aspect && a.horizon == b.horizon && a.clouds == b.clouds
+                    && a.exposure == b.exposure && a.linear == b.linear && a.sun == b.sun && a.night == b.night
+                    && a.photo.as_ref().map(|p| p.3) == b.photo.as_ref().map(|p| p.3)
+            }
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        if let Some(p) = e.and_then(|e| e.photo.as_ref()) {
+            if p.3 != self.env_photo_id {
+                let (w, h) = (p.1, p.2);
+                self.env_photo = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("360 photo"),
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo { texture: &self.env_photo, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                    bytemuck::cast_slice(&p.0),
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 8), rows_per_image: Some(h) },
+                    wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                );
+                self.env_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("environment"),
+                    layout: &self.env_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 3, resource: self.env_uniform.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.env_photo.create_view(&Default::default())) },
+                        wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.env_sampler) },
+                    ],
+                });
+                self.env_photo_id = p.3;
+            }
+        }
+        self.env = e.cloned();
+        self.fresh = true;
+    }
+
+    /// The box of the scene, if its shiny surfaces are to reflect what is around (the scene seen from the camera).
+    pub fn set_reflections(&mut self, r: Option<Reflections>) {
+        if r != self.refl {
+            self.refl = r;
+            self.refl_gen += 1;
+            self.fresh = true;
+        }
+    }
+
+    /// The scene in the six faces of the cube, from the camera (`DrawCapture`), and its mips.
+    fn capture(&self, rs: &egui_wgpu::RenderState, enc: &mut wgpu::CommandEncoder, u0: &Uniforms, background: [f32; 3], draw_env: bool) {
+        use glam::Vec3;
+        let Some(r) = self.refl else { return };
+        let c = Vec3::new(u0.eye[0], u0.eye[1], u0.eye[2]);
+        let (lo, hi) = (Vec3::from(r.min), Vec3::from(r.max));
+        let radius = ((hi - lo).length() / 2.0).max(1.0);
+        let mut key: Vec<u8> = Vec::new();
+        key.extend_from_slice(&self.scene.gen.to_le_bytes());
+        key.extend_from_slice(&self.refl_gen.to_le_bytes());
+        key.extend_from_slice(&self.tex_gen.to_le_bytes());
+        key.extend_from_slice(&self.env_photo_id.to_le_bytes());
+        key.push(draw_env as u8);
+        key.extend_from_slice(bytemuck::cast_slice(&u0.light));
+        key.extend_from_slice(bytemuck::cast_slice(&background));
+        if let Some(e) = &self.env {
+            key.extend_from_slice(bytemuck::cast_slice(&[e.turn, e.span, e.horizon, e.clouds, e.exposure, e.night, e.sun[0], e.sun[1], e.sun[2]]));
+        }
+        let far_enough = self.capture.at.get().is_none_or(|p| p.distance(c) > radius / 2.0);
+        if !far_enough && key == *self.capture.key.borrow() {
+            return;
+        }
+        let Some(tris) = &self.scene.tris else { return };
+        let far = radius * 20.0 + 100.0;
+        let proj = Mat4::perspective_rh(std::f32::consts::FRAC_PI_2, 1.0, 0.05, far);
+        // each face: where it looks, to its right and up, as a cube map is read
+        let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
+        let faces = [(x, -z, y), (-x, z, y), (y, x, -z), (-y, x, z), (z, x, y), (-z, -x, y)];
+        for (f, (fwd, right, up)) in faces.into_iter().enumerate() {
+            let view = Mat4::from_cols(
+                glam::Vec4::new(right.x, up.x, -fwd.x, 0.0),
+                glam::Vec4::new(right.y, up.y, -fwd.y, 0.0),
+                glam::Vec4::new(right.z, up.z, -fwd.z, 0.0),
+                glam::Vec4::new(-right.dot(c), -up.dot(c), fwd.dot(c), 1.0),
+            );
+            let vp = proj * view;
+            let mut fu = *u0;
+            fu.vp = vp.to_cols_array_2d();
+            fu.inv_vp = vp.inverse().to_cols_array_2d();
+            fu.view = [CAPTURE as f32, CAPTURE as f32, 0.0, 0.0];
+            fu.tint = [0.0; 4];
+            rs.queue.write_buffer(&self.capture.uniforms[f], 0, bytemuck::bytes_of(&fu));
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("capture"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.capture.msaa,
+                    depth_slice: None,
+                    resolve_target: Some(&self.capture.faces[f]),
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: background[0] as f64, g: background[1] as f64, b: background[2] as f64, a: 1.0 }), store: wgpu::StoreOp::Discard },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.capture.depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.capture.groups[f], &[]);
+            pass.set_bind_group(1, &self.tex_group, &[]);
+            if draw_env {
+                pass.set_pipeline(&self.env_pipeline);
+                pass.set_bind_group(2, &self.env_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            pass.set_pipeline(&self.tri);
+            pass.set_vertex_buffer(0, tris.slice(..));
+            pass.draw(0..self.scene.n_tris, 0..1);
+        }
+        // the levels of each face, each the half of the one before
+        for f in 0..6 {
+            for l in 0..(CAPTURE_LODS - 1) as usize {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("capture mips"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &self.capture.blit_to[f][l], depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.capture.blit);
+                pass.set_bind_group(0, &self.capture.blit_from[f][l], &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        self.capture.ready.set(true);
+        self.capture.at.set(Some(c));
+        *self.capture.key.borrow_mut() = key;
+    }
+
+    /// The grass of the next draws, or none. The view is drawn again only if it changed.
+    pub fn set_grass(&mut self, queue: &wgpu::Queue, g: Option<&Grass>) {
+        let Some(g) = g else {
+            if self.grass_n != 0 {
+                self.grass_n = 0;
+                self.grass_state.clear();
+                self.fresh = true;
+            }
+            return;
+        };
+        let (w, d) = (g.area[2] - g.area[0], g.area[3] - g.area[1]);
+        let mut spacing = 1.0 / g.density.max(1.0).sqrt();
+        if w * d / (spacing * spacing) > GRASS_MAX {
+            spacing = (w * d / GRASS_MAX).sqrt();
+        }
+        let columns = (w / spacing).ceil().max(1.0);
+        let rows = (d / spacing).ceil().max(1.0);
+        let mb = g.mask.as_ref().map_or([0.0; 4], |m| [m.1[0], m.1[1], 1.0 / (m.1[2] - m.1[0]), 1.0 / (m.1[3] - m.1[1])]);
+        let data: Vec<f32> = vec![
+            g.area[0], g.area[1], w, d,
+            columns, spacing, g.ground_y, g.height,
+            g.edge_fade, g.mask.is_some() as u8 as f32, g.mask_id as f32, 0.0,
+            mb[0], mb[1], mb[2], mb[3],
+            g.color[0], g.color[1], g.color[2], 0.0,
+            g.ground[0], g.ground[1], g.ground[2], 0.0,
+        ];
+        let n = (columns * rows) as u32;
+        if n == self.grass_n && data == self.grass_state {
+            return;
+        }
+        queue.write_buffer(&self.grass_uniform, 0, bytemuck::cast_slice(&data));
+        if let Some((px, _)) = &g.mask {
+            if px.len() == (GRASS_MASK * GRASS_MASK) as usize {
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo { texture: &self.grass_mask, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                    px,
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(GRASS_MASK), rows_per_image: Some(GRASS_MASK) },
+                    wgpu::Extent3d { width: GRASS_MASK, height: GRASS_MASK, depth_or_array_layers: 1 },
+                );
+            }
+        }
+        self.grass_n = n;
+        self.grass_state = data;
+        self.fresh = true;
+    }
+
     /// The fires of the next draws: a square for each, facing the camera (`right`, `up`: its axes in the world). The view
     /// is drawn again, as flames move; call it with none to clear them.
     pub fn set_fires(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, fires: &[Fire], right: [f32; 3], up: [f32; 3]) {
@@ -342,6 +674,24 @@ impl Renderer {
                     has_dynamic_offset: false,
                     min_binding_size: None,
                 },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::Cube, multisampled: false },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                 count: None,
             }],
         });
@@ -516,6 +866,157 @@ impl Renderer {
             layout: &fire_layout_bg,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: fire_uniform.as_entire_binding() }],
         });
+        let grass_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("grass"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+            ],
+        });
+        let grass_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sumi grass"),
+            bind_group_layouts: &[Some(&bgl), Some(&tex_layout), Some(&grass_bgl)],
+            immediate_size: 0,
+        });
+        let grass_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("grass"),
+            layout: Some(&grass_layout),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_grass"), compilation_options: Default::default(), buffers: &[] },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_grass"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let grass_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("grass"),
+            size: 6 * 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let grass_mask = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("grass mask"),
+            size: wgpu::Extent3d { width: GRASS_MASK, height: GRASS_MASK, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let grass_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("grass"),
+            layout: &grass_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 1, resource: grass_uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&grass_mask.create_view(&Default::default())) },
+            ],
+        });
+        let env_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("environment"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let env_layout_p = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sumi environment"),
+            bind_group_layouts: &[Some(&bgl), Some(&tex_layout), Some(&env_bgl)],
+            immediate_size: 0,
+        });
+        let env_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("environment"),
+            layout: Some(&env_layout_p),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_env"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let env_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("environment"),
+            size: 2 * 64 + 4 * 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let env_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("360 photo"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        let env_photo = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("360 photo"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let env_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("environment"),
+            layout: &env_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 3, resource: env_uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&env_photo.create_view(&Default::default())) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&env_sampler) },
+            ],
+        });
         let prepass = gl.then(|| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("ao depth"),
@@ -545,6 +1046,42 @@ impl Renderer {
                 cache: None,
             })
         });
+        // the capture of the scene, that the shiny surfaces reflect
+        let cube = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("reflections"),
+            size: wgpu::Extent3d { width: CAPTURE, height: CAPTURE, depth_or_array_layers: 6 },
+            mip_level_count: CAPTURE_LODS,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: COLOR,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let cube_view = cube.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::Cube), ..Default::default() });
+        let dummy = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("no reflections"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 6 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: COLOR,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::Cube), ..Default::default() });
+        let refl_buffer = device.create_buffer(&wgpu::BufferDescriptor { label: Some("reflections"), size: 48, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let refl_off = device.create_buffer(&wgpu::BufferDescriptor { label: Some("no reflections"), size: 48, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let cube_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("reflections"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         let mk = || {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("u"),
@@ -554,16 +1091,19 @@ impl Renderer {
             })
         };
         let uniforms = [mk(), mk(), mk(), mk()];
-        let group = |b: &wgpu::Buffer| {
+        let group_with = |b: &wgpu::Buffer, cube: &wgpu::TextureView, refl: &wgpu::Buffer| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("u"),
                 layout: &bgl,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: b.as_entire_binding(),
-                }],
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(cube) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&cube_sampler) },
+                    wgpu::BindGroupEntry { binding: 3, resource: refl.as_entire_binding() },
+                ],
             })
         };
+        let group = |b: &wgpu::Buffer| group_with(b, &cube_view, &refl_buffer);
         let groups = [
             group(&uniforms[0]),
             group(&uniforms[1]),
@@ -751,7 +1291,93 @@ impl Renderer {
         let shadow_uniform = mk();
         let shadow_group = group(&shadow_uniform);
         let tex_group = Self::texture_group(device, &tex_layout, &sampler, &tex_params, None, &[], &shadow_map, &shadow_sampler);
+        let face_view = |layer: u32, mip: u32| cube.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_mip_level: mip, mip_level_count: Some(1), base_array_layer: layer, array_layer_count: Some(1), ..Default::default() });
+        let capture_uniforms: Vec<wgpu::Buffer> = (0..6).map(|_| mk()).collect();
+        let capture_groups: Vec<wgpu::BindGroup> = capture_uniforms.iter().map(|b| group_with(b, &dummy, &refl_off)).collect();
+        let blit_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("blit"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry { binding: 5, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+            ],
+        });
+        let blit_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("blit"), bind_group_layouts: &[Some(&blit_bgl)], immediate_size: 0 });
+        let blit = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("blit"),
+            layout: Some(&blit_layout),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_blit"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let mut blit_from = Vec::new();
+        let mut blit_to = Vec::new();
+        for f in 0..6 {
+            let (mut from, mut to) = (Vec::new(), Vec::new());
+            for l in 1..CAPTURE_LODS {
+                let src = face_view(f, l - 1);
+                from.push(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("blit"),
+                    layout: &blit_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&src) },
+                        wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&cube_sampler) },
+                    ],
+                }));
+                to.push(face_view(f, l));
+            }
+            blit_from.push(from);
+            blit_to.push(to);
+        }
+        let cap_tex = |format: wgpu::TextureFormat| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("capture"),
+                    size: wgpu::Extent3d { width: CAPTURE, height: CAPTURE, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: SAMPLES,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let capture = Capture {
+            faces: (0..6).map(|f| face_view(f, 0)).collect(),
+            msaa: cap_tex(COLOR),
+            depth: cap_tex(DEPTH),
+            cube,
+            view: cube_view,
+            dummy,
+            uniforms: capture_uniforms,
+            groups: capture_groups,
+            buffer: refl_buffer,
+            blit,
+            blit_from,
+            blit_to,
+            ready: Default::default(),
+            at: Default::default(),
+            key: Default::default(),
+        };
         Renderer {
+            capture,
+            refl: None,
+            refl_gen: 0,
+            tex_gen: 0,
             prepass,
             ao_pipeline,
             ao_layout,
@@ -766,6 +1392,7 @@ impl Renderer {
             shadow_group,
             shadow_dirty: true,
             fresh: true,
+            no_edges: false,
             last: Vec::new(),
             tri,
             xray,
@@ -775,6 +1402,20 @@ impl Renderer {
             fire_group,
             fire_verts: None,
             fire_n: 0,
+            grass_pipeline,
+            grass_uniform,
+            grass_mask,
+            grass_group,
+            grass_n: 0,
+            grass_state: Vec::new(),
+            env_pipeline,
+            env_uniform,
+            env_photo,
+            env_group,
+            env: None,
+            env_photo_id: 0,
+            env_layout: env_bgl,
+            env_sampler,
             uniforms,
             groups,
             uniforms_r,
@@ -799,6 +1440,7 @@ impl Renderer {
     /// Uploads the textures: texture id k (1..) is `images[k - 1]`.
     pub fn set_textures(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, images: &[TexImage]) {
         self.fresh = true;
+        self.tex_gen += 1;
         let images = &images[..images.len().min(MAX_TEXTURES)];
         let mut params = vec![TexParams::default(); MAX_TEXTURES];
         for (p, i) in params.iter_mut().zip(images) {
@@ -1024,6 +1666,7 @@ impl Renderer {
         key.extend_from_slice(bytemuck::cast_slice(&background));
         key.push(mode as u8);
         key.push(show_helpers as u8);
+        key.push(self.no_edges as u8);
         key.extend_from_slice(bytemuck::bytes_of(&self.ao));
         if let Some(r) = &self.stereo {
             key.extend_from_slice(bytemuck::cast_slice(r));
@@ -1035,13 +1678,28 @@ impl Renderer {
         self.last = key;
         self.ensure_target(rs, size);
         let Some(t) = &self.target else { return };
-        for (b, u) in self.uniforms.iter().zip(u.iter()) {
-            rs.queue.write_buffer(b, 0, bytemuck::bytes_of(u));
-        }
         let stereo = self.stereo.is_some();
+        // each view's inverse and size, for what is drawn from the pixels (the background)
+        let view_px = [if stereo { size[0] / 2 } else { size[0] } as f32, size[1] as f32, stereo as u8 as f32, 0.0];
+        let fill = |mut u: Uniforms| {
+            u.inv_vp = Mat4::from_cols_array_2d(&u.vp).inverse().to_cols_array_2d();
+            u.view = view_px;
+            u
+        };
+        for (b, u) in self.uniforms.iter().zip(u.iter()) {
+            rs.queue.write_buffer(b, 0, bytemuck::bytes_of(&fill(*u)));
+        }
+        let draw_env = self.env.as_ref().is_some_and(|_| !matches!(mode, Mode::Wireframe | Mode::Hidden));
+        if let (Some(e), true) = (&self.env, draw_env) {
+            let mut data: Vec<f32> = Vec::with_capacity(12);
+            data.extend([e.kind as f32, e.turn, e.span, e.aspect]);
+            data.extend([e.horizon, e.clouds, e.exposure, e.linear as u8 as f32]);
+            data.extend([e.sun[0], e.sun[1], e.sun[2], e.night]);
+            rs.queue.write_buffer(&self.env_uniform, 0, bytemuck::cast_slice(&data));
+        }
         if let Some(r) = &self.stereo {
             for (b, u) in self.uniforms_r.iter().zip(r.iter()) {
-                rs.queue.write_buffer(b, 0, bytemuck::bytes_of(u));
+                rs.queue.write_buffer(b, 0, bytemuck::bytes_of(&fill(*u)));
             }
         }
         let mut enc = rs
@@ -1074,6 +1732,18 @@ impl Renderer {
             }
             drop(pass);
             self.shadow_dirty = false;
+        }
+        // what shiny surfaces reflect: the scene seen from the camera, again when it changed or the camera went far
+        let shiny = self.refl.is_some() && !matches!(mode, Mode::Wireframe | Mode::Hidden | Mode::XRay) && self.scene.tris.is_some();
+        if shiny {
+            self.capture(rs, &mut enc, &fill(u[0]), background, draw_env);
+        }
+        {
+            let on = shiny && self.capture.ready.get();
+            let r = self.refl.unwrap_or(Reflections { min: [0.0; 3], max: [0.0; 3] });
+            let c = self.capture.at.get().unwrap_or_default();
+            let data = [c.x, c.y, c.z, on as u8 as f32, r.min[0], r.min[1], r.min[2], (CAPTURE_LODS - 1) as f32, r.max[0], r.max[1], r.max[2], 0.0];
+            rs.queue.write_buffer(&self.capture.buffer, 0, bytemuck::cast_slice(&data));
         }
         // without occlusion (plans, line modes) the scene is resolved straight into what is shown
         let occluded = self.ao.look[0] > 0.0 && !stereo;
@@ -1112,6 +1782,14 @@ impl Renderer {
                 if stereo {
                     let half = (size[0] / 2) as f32;
                     pass.set_viewport(eye as f32 * half, 0.0, half, size[1] as f32, 0.0, 1.0);
+                }
+                // what is behind, first
+                if draw_env {
+                    pass.set_pipeline(&self.env_pipeline);
+                    pass.set_bind_group(0, &groups[0], &[]);
+                    pass.set_bind_group(1, &self.tex_group, &[]);
+                    pass.set_bind_group(2, &self.env_group, &[]);
+                    pass.draw(0..3, 0..1);
                 }
                 pass.set_bind_group(1, &self.tex_group, &[]);
                 // the grid's dots (in the helpers' triangle buffer, drawn as points) and the axes, under the model
@@ -1170,7 +1848,7 @@ impl Renderer {
                         pass.draw(0..m.n_tris, 0..1);
                     }
                     // without edges, the scene's (what is selected or under the cursor keeps them)
-                    if k == 0 && mode == Mode::Rendered {
+                    if k == 0 && (mode == Mode::Rendered || self.no_edges) {
                         continue;
                     }
                     if let Some(b) = &m.lines {
@@ -1179,7 +1857,15 @@ impl Renderer {
                         pass.draw(0..m.n_lines, 0..1);
                     }
                 }
-                // the flames, over everything (light added, hidden by what is in front)
+                // the grass, in the scene's ground (not in the line modes)
+            if self.grass_n > 0 && !matches!(mode, Mode::Wireframe | Mode::Hidden | Mode::XRay) {
+                pass.set_pipeline(&self.grass_pipeline);
+                pass.set_bind_group(0, &groups[0], &[]);
+                pass.set_bind_group(1, &self.tex_group, &[]);
+                pass.set_bind_group(2, &self.grass_group, &[]);
+                pass.draw(0..7, 0..self.grass_n);
+            }
+            // the flames, over everything (light added, hidden by what is in front)
                 if let (Some(b), true) = (&self.fire_verts, self.fire_n > 0 && !matches!(mode, Mode::Wireframe | Mode::Hidden)) {
                     pass.set_pipeline(&self.fire_pipeline);
                     pass.set_bind_group(0, &groups[0], &[]);

@@ -44,9 +44,55 @@ pub struct Scene {
     nodes: Vec<Node>,
 }
 
+/// A 360 degree photo behind the scene (the Environment's), as the GPU view has it: RGBA half floats.
+pub struct Photo {
+    pub px: std::sync::Arc<Vec<u16>>,
+    pub w: u32,
+    pub h: u32,
+    /// Radians it is turned, the width covers, and its width / height; the height of eye level in it (0 = its top)
+    pub turn: f32,
+    pub span: f32,
+    pub aspect: f32,
+    pub horizon: f32,
+    /// A factor on what it shows; linear colours (an EXR) or sRGB
+    pub exposure: f32,
+    pub linear: bool,
+}
+
+fn from_half(h: u16) -> f32 {
+    let (s, e, m) = ((h >> 15) & 1, ((h >> 10) & 0x1f) as i32, (h & 0x3ff) as f32);
+    let v = if e == 0 { m * 2f32.powi(-24) } else if e == 31 { 65504.0 } else { (1.0 + m / 1024.0) * 2f32.powi(e - 15) };
+    if s == 1 { -v } else { v }
+}
+
+impl Photo {
+    /// What the photo shows towards `d` (the same mapping as the view's `fs_env`: mirrored past its edges).
+    fn at(&self, d: Vec3) -> Vec3 {
+        let mirror = |x: f32| 1.0 - ((x - (x / 2.0).floor() * 2.0) - 1.0).abs();
+        let mut u = (d.z.atan2(d.x) + self.turn) / self.span + 0.5;
+        if self.span < 6.28 {
+            u = mirror(u);
+        }
+        let v = mirror(self.horizon - d.y.clamp(-1.0, 1.0).asin() * self.aspect / self.span);
+        let (x, y) = ((u.clamp(0.0, 1.0) * (self.w - 1) as f32), (v.clamp(0.0, 1.0) * (self.h - 1) as f32));
+        let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+        let (x1, y1) = ((x0 + 1).min(self.w as usize - 1), (y0 + 1).min(self.h as usize - 1));
+        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+        let px = |x: usize, y: usize| {
+            let i = (y * self.w as usize + x) * 4;
+            Vec3::new(from_half(self.px[i]), from_half(self.px[i + 1]), from_half(self.px[i + 2]))
+        };
+        let c = px(x0, y0).lerp(px(x1, y0), fx).lerp(px(x0, y1).lerp(px(x1, y1), fx), fy);
+        let c = if self.linear { c } else { Vec3::new(c.x.max(0.0).powf(2.2), c.y.max(0.0).powf(2.2), c.z.max(0.0).powf(2.2)) };
+        (c * self.exposure).min(Vec3::splat(8.0))
+    }
+}
+
 /// What lights it and what is behind.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Light {
+    /// A 360 degree photo: seen behind, and the light the sky gives
+    pub photo: Option<std::sync::Arc<Photo>>,
     /// Towards the sun, unit.
     pub sun_dir: Option<Vec3>,
     pub sun_color: Vec3,
@@ -218,6 +264,9 @@ fn cosine(n: Vec3, rng: &mut Rng) -> Vec3 {
 }
 
 fn sky(l: &Light, d: Vec3) -> Vec3 {
+    if let Some(p) = &l.photo {
+        return p.at(d);
+    }
     let h = d.y.clamp(0.0, 1.0).sqrt();
     let mut c = l.sky_horizon.lerp(l.sky_zenith, h);
     if d.y < 0.0 {
@@ -405,7 +454,7 @@ mod tests {
     }
 
     fn light() -> Light {
-        Light { sun_dir: Some(Vec3::new(0.0, 1.0, 0.0)), sun_color: Vec3::splat(2.0), sky_zenith: Vec3::new(0.4, 0.6, 0.9), sky_horizon: Vec3::splat(0.8), sky_power: 0.5 }
+        Light { photo: None, sun_dir: Some(Vec3::new(0.0, 1.0, 0.0)), sun_color: Vec3::splat(2.0), sky_zenith: Vec3::new(0.4, 0.6, 0.9), sky_horizon: Vec3::splat(0.8), sky_power: 0.5 }
     }
 
     #[test]
@@ -435,7 +484,7 @@ mod tests {
     fn a_lamp_lights_the_floor_under_it_and_a_roof_shades_it() {
         let floor = quad(Vec3::new(-5.0, 0.0, -5.0), Vec3::new(-5.0, 0.0, 5.0), Vec3::new(5.0, 0.0, 5.0), Vec3::new(5.0, 0.0, -5.0), Vec3::splat(0.5), Vec3::ZERO);
         let lamp = Lamp { pos: Vec3::new(0.0, 2.0, 0.0), color: Vec3::splat(4.0), shadow: true };
-        let l = Light { sun_dir: None, sky_zenith: Vec3::ZERO, sky_horizon: Vec3::ZERO, ..light() };
+        let l = Light { photo: None, sun_dir: None, sky_zenith: Vec3::ZERO, sky_horizon: Vec3::ZERO, ..light() };
         let mut s = Scene::new(floor.clone());
         s.lamps.push(lamp);
         let mut rng = Rng::new(3);

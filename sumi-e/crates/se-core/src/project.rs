@@ -43,6 +43,8 @@ pub struct Design {
     pub dirty: bool,
     /// The Model's entities changed: what is drawn of them is built again.
     pub rebuild: bool,
+    /// The Model on the Models tab (`Design.Model`): an index of `project.models`; the first that isn't auxiliary if it is not one.
+    pub current: usize,
 }
 
 impl Design {
@@ -67,7 +69,7 @@ impl Design {
         load_entities(&mut p, &mut ids);
         let scenes = SceneData::load(&p, &mut || ids.new_id());
         ids.store(&mut p);
-        Design { project: p, scenes, info, dirty: false, rebuild: true }
+        Design { project: p, scenes, info, dirty: false, rebuild: true, current: 0 }
     }
 
     /// `sumi.NewId`: the next handle, in hexadecimal.
@@ -132,7 +134,7 @@ fn text(v: Option<&Value>) -> String {
 }
 
 /// A new row of a table: its template with these values.
-fn new_row(kind: &str, values: &[(&str, Value)]) -> Map<String, Value> {
+pub(crate) fn new_row(kind: &str, values: &[(&str, Value)]) -> Map<String, Value> {
     let mut r = sumie::template(kind);
     for (k, v) in values {
         r.insert((*k).into(), v.clone());

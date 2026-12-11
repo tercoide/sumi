@@ -9,6 +9,7 @@ pub mod draw;
 pub mod edit;
 pub mod isolation;
 pub mod json;
+pub mod models;
 pub mod material;
 pub mod own;
 pub mod meshedit;

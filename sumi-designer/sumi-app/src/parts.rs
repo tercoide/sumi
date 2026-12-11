@@ -341,7 +341,7 @@ fn row(ui: &mut egui::Ui, depth: usize, open: Option<bool>, check: Check, icon: 
         // the icon: the part's, or a folder
         match icon {
             Some(path) => {
-                ui.add(egui::Image::new(crate::icons::icon(path)).fit_to_exact_size(egui::vec2(16.0, 16.0)));
+                ui.add(egui::Image::new(sumi_ui::icons::icon(path)).fit_to_exact_size(egui::vec2(16.0, 16.0)));
             }
             None => {
                 let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 18.0), egui::Sense::hover());
@@ -378,10 +378,10 @@ fn padlock(ui: &mut egui::Ui, locked: Check) -> egui::Response {
         Check::Some => ("ui/padlock-closed.svg", crate::app::ORANGE.lerp_to_gamma(v.text_color(), 0.5)),
         Check::Off => ("ui/padlock-open.svg", v.text_color()),
     };
-    let r = ui.add(egui::Image::new(crate::icons::icon_colored(path, col)).fit_to_exact_size(egui::vec2(16.0, 16.0)).sense(egui::Sense::click()));
+    let r = ui.add(egui::Image::new(sumi_ui::icons::icon_colored(path, col)).fit_to_exact_size(egui::vec2(16.0, 16.0)).sense(egui::Sense::click()));
     if r.hovered() && locked == Check::Off {
         let strong = ui.visuals().strong_text_color();
-        egui::Image::new(crate::icons::icon_colored(path, strong)).paint_at(ui, r.rect);
+        egui::Image::new(sumi_ui::icons::icon_colored(path, strong)).paint_at(ui, r.rect);
     }
     r
 }

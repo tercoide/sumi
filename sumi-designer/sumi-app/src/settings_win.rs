@@ -172,7 +172,7 @@ impl App {
         self.inspector = d.inspector;
         self.settings.inspector = Some(d.inspector);
         self.settings.system_icons = Some(d.system_icons);
-        crate::icons::set_system(d.system_icons);
+        sumi_ui::icons::set_system(d.system_icons);
         self.settings.glb_on_save = d.glb_on_save;
         self.settings.snap_px = Some(d.snap_px);
         self.settings.grip_px = Some(d.grip_px);
