@@ -137,6 +137,10 @@ impl Doc {
         if !self.model.plates.is_empty() {
             v.push(tf("{0} plates: a .ce5 does not store plates", &[&self.model.plates.len()]));
         }
+        let n = self.model.n_cases();
+        if n > e3d_core::NUM_STATES {
+            v.push(tf("{0} load cases: a .ce5 keeps the first 10 (loads of the others and their combinations are lost)", &[&n]));
+        }
         let out = self.materials_outside(lib);
         if !out.is_empty() {
             v.push(tf("Materials not in the library, read back as Unitario: {0}", &[&out.join(", ")]));

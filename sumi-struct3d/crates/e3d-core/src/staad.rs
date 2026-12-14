@@ -28,6 +28,7 @@
 use crate::ce5::{Loaded, Warning};
 use crate::materials::{Material, MaterialLibrary};
 use crate::model::*;
+use crate::profiles;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -1123,11 +1124,17 @@ pub fn read_with(text: &str, lib: &mut MaterialLibrary, opts: &ImportOptions) ->
     }
 
     // load cases -> states
-    if cases.len() > NUM_STATES {
-        warn!(0, "{} load cases found, estru3D has {NUM_STATES} states: the last {} are dropped", cases.len(), cases.len() - NUM_STATES);
+    m.set_case_count(cases.len().max(combos.len()));
+    if m.n_cases() < cases.len().max(combos.len()) {
+        warn!(0, "more than {} load cases or combinations: the rest are dropped", m.n_cases());
+        cases.truncate(m.n_cases());
+        combos.truncate(m.n_cases());
+    }
+    if cases.len() > NUM_STATES || combos.len() > NUM_STATES {
+        warn!(0, "{} load cases and {} combinations: more than the 10 of a .ce5 (the project keeps them all, an export for Gambas does not)", cases.len(), combos.len());
     }
     let mut state_of: HashMap<u32, i32> = HashMap::new();
-    for (i, c) in cases.iter().enumerate().take(NUM_STATES) {
+    for (i, c) in cases.iter().enumerate() {
         let state = i as i32 + 1;
         state_of.insert(c.number, state);
         m.state_names[i] = if c.title.is_empty() { format!("Load {}", c.number) } else { c.title.clone() };
@@ -1189,10 +1196,7 @@ pub fn read_with(text: &str, lib: &mut MaterialLibrary, opts: &ImportOptions) ->
     }
 
     // combinations -> rows of the state matrix
-    if combos.len() > NUM_STATES {
-        warn!(0, "{} combinations found, estru3D has {NUM_STATES}: the last {} are dropped", combos.len(), combos.len() - NUM_STATES);
-    }
-    for (row, c) in combos.iter().enumerate().take(NUM_STATES) {
+    for (row, c) in combos.iter().enumerate() {
         for &(n, f) in &c.terms {
             match state_of.get(&n) {
                 Some(&s) => m.combinations[row][s as usize - 1] += f,
@@ -1294,7 +1298,7 @@ fn to_work_units_raw(m: &mut Model, wl: f64, wf: f64) {
 /// Section of a `PRIS` property; `rot` swaps the local axes (BETA 90/270).
 fn build_section(m: &mut Model, p: &Prop, rot: bool, w: &mut Vec<Warning>) -> usize {
     if let Some(name) = &p.table {
-        let (prof, exact) = match find_profile(name) {
+        let (prof, exact) = match profiles::find(name) {
             Some(x) => x,
             None => {
                 w.push(Warning { line: 0, message: format!("section TABLE {name} is unknown and its size cannot be guessed: 'unitaria' used, assign one") });
@@ -1304,26 +1308,8 @@ fn build_section(m: &mut Model, p: &Prop, rot: bool, w: &mut Vec<Warning>) -> us
         if !exact {
             w.push(Warning { line: 0, message: format!("section {name} is not in the tables: replaced by the nearest, {} (A = {} cm², h = {} cm). Check it", prof.name, prof.area, prof.h) });
         }
-        let c = |x: f64, k: i32| x * 10f64.powi(-2 * k); // cm^k -> m^k
-        let (iy, iz) = if rot { (prof.iz, prof.iy) } else { (prof.iy, prof.iz) };
-        let (wy, wz) = if rot { (prof.wz, prof.wy) } else { (prof.wy, prof.wz) };
-        return intern(
-            m,
-            Section {
-                name: prof.name.clone(),
-                kind: "Perfil".into(),
-                area: c(prof.area, 2),
-                ip: c(prof.it, 4),
-                iy: c(iy, 4),
-                iz: c(iz, 4),
-                wp: 0.0,
-                wy: c(wy, 3),
-                wz: c(wz, 3),
-                a: c(prof.b, 1),
-                b: c(prof.h, 1),
-                ..Default::default()
-            },
-        );
+        // the importer builds the model in metres
+        return intern(m, prof.section(100.0, rot));
     }
     let explicit = p.ax.is_some() || p.ix.is_some() || p.iy.is_some() || p.iz.is_some();
     match (p.yd, p.zd, explicit) {
@@ -1384,71 +1370,6 @@ fn build_section(m: &mut Model, p: &Prop, rot: bool, w: &mut Vec<Warning>) -> us
             )
         }
     }
-}
-
-/// A row of the profile tables (`~/estru3d/Librerias`): lengths in cm.
-struct Profile {
-    name: String,
-    h: f64,
-    b: f64,
-    area: f64,
-    it: f64,
-    iy: f64,
-    iz: f64,
-    wy: f64,
-    wz: f64,
-}
-
-fn profiles() -> &'static Vec<Profile> {
-    static P: std::sync::OnceLock<Vec<Profile>> = std::sync::OnceLock::new();
-    P.get_or_init(|| {
-        let files = [
-            include_str!("../../../data/perfiles/ipe.estru3d-lib"),
-            include_str!("../../../data/perfiles/hea.estru3d-lib"),
-            include_str!("../../../data/perfiles/heb.estru3d-lib"),
-            include_str!("../../../data/perfiles/hem.estru3d-lib"),
-            include_str!("../../../data/perfiles/ipn.estru3d-lib"),
-            include_str!("../../../data/perfiles/upn.estru3d-lib"),
-        ];
-        let mut out = Vec::new();
-        for f in files {
-            for line in f.lines().skip(1) {
-                let c: Vec<&str> = line.trim_end().split('\t').collect();
-                if c.len() < 11 || c[0].trim().is_empty() {
-                    continue;
-                }
-                let n = |i: usize| c[i].trim().replace(',', ".").parse::<f64>().unwrap_or(0.0);
-                // Nombre h b e A It Iy Iz Wt Wy Wz
-                out.push(Profile { name: c[0].trim().to_string(), h: n(1), b: n(2), area: n(4), it: n(5), iy: n(6), iz: n(7), wy: n(9), wz: n(10) });
-            }
-        }
-        out
-    })
-}
-
-fn profile_key(s: &str) -> String {
-    s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_uppercase()
-}
-
-/// A profile by name (exact), or the nearest to what the name says when it
-/// is an AISC `W14X30` style name (depth in inches, weight in lb/ft).
-fn find_profile(name: &str) -> Option<(&'static Profile, bool)> {
-    let key = profile_key(name);
-    if let Some(p) = profiles().iter().find(|p| profile_key(&p.name) == key) {
-        return Some((p, true));
-    }
-    // W/S/M/HP <depth>X<weight>
-    let k = key.trim_start_matches(|c: char| c.is_ascii_alphabetic());
-    let (d, wt) = k.split_once('X')?;
-    let (d, wt): (f64, f64) = (d.parse().ok()?, wt.split(|c: char| !c.is_ascii_digit() && c != '.').next()?.parse().ok()?);
-    let (h, a) = (d * 2.54, wt * 1.4882 / 0.785);
-    profiles()
-        .iter()
-        .min_by(|x, y| {
-            let s = |p: &Profile| (p.area / a).ln().abs() + (p.h / h).ln().abs();
-            s(x).total_cmp(&s(y))
-        })
-        .map(|p| (p, false))
 }
 
 /// Adds a section unless an identical one exists.
@@ -1523,7 +1444,7 @@ mod tests {
         let s = l.model.section(l.model.bars[0].section).unwrap();
         assert_eq!(s.name, "IPE 200-1");
         assert!((s.iz - 1940e-8).abs() < 1e-9, "{}", s.iz);
-        let (p, exact) = find_profile("W14X30").unwrap();
+        let (p, exact) = profiles::find("W14X30").unwrap();
         assert!(!exact);
         assert!(p.h > 25.0 && p.h < 50.0, "{}", p.name);
     }

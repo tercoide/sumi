@@ -138,6 +138,29 @@ fn combinations_are_superposition() {
 }
 
 #[test]
+fn more_than_ten_cases_and_their_combinations() {
+    let mut n1 = node("1", 0.0, 0.0, 0.0);
+    n1.support = Some(fixed());
+    let mut n2 = node("2", 2.0, 0.0, 0.0);
+    n2.loads.push(NodeLoad { fy: -1.0, state: 12, ..Default::default() });
+    n2.loads.push(NodeLoad { fx: 3.0, state: 2, ..Default::default() });
+    let mut m = model(3, vec![n1, n2], vec![bar("1", "1", "2")]);
+    m.set_case_count(12);
+    assert_eq!(m.n_cases(), 12);
+    m.combinations[0][11] = 2.0; // combination 13 = 2 * state 12 + 0.5 * state 2
+    m.combinations[0][1] = 0.5;
+    let lib = MaterialLibrary::builtin();
+    let p = prepare(&m, &lib, &unit_opts()).unwrap();
+    assert_eq!(p.loaded_states(), vec![2, 12, 13]);
+    let r2 = solve(&p, 2, &unit_opts()).unwrap();
+    let r12 = solve(&p, 12, &unit_opts()).unwrap();
+    let r13 = solve(&p, 13, &unit_opts()).unwrap();
+    for k in 0..6 {
+        assert!(close(r13.displacements[1][k], 2.0 * r12.displacements[1][k] + 0.5 * r2.displacements[1][k]));
+    }
+}
+
+#[test]
 fn check_rejects_loose_nodes() {
     let m = model(3, vec![node("1", 0.0, 0.0, 0.0), node("2", 1.0, 0.0, 0.0), node("3", 5.0, 0.0, 0.0)], vec![bar("1", "1", "2")]);
     let lib = MaterialLibrary::builtin();

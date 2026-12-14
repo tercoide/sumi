@@ -751,6 +751,7 @@ impl App {
         let no_bars = m.bars.is_empty();
         let levels = scene::floor_levels(m);
         let names = m.state_names.clone();
+        let ncase = names.len() as i32;
         if needs_calc && !no_bars {
             ui.horizontal(|ui| {
                 ui.colored_label(Color32::YELLOW, tr("Results are out of date."));
@@ -766,9 +767,9 @@ impl App {
                 ui.colored_label(Color32::LIGHT_RED, e);
             }
         }
-        let label = |s: i32| if (1..=10).contains(&s) { format!("{s} {}", names[(s - 1) as usize]) } else { format!("{s} {}", tf("combination {0}", &[&(s - 10)])) };
+        let label = |s: i32| if (1..=ncase).contains(&s) { format!("{s} {}", names[(s - 1) as usize]) } else { format!("{s} {}", tf("combination {0}", &[&(s - ncase)])) };
         egui::ComboBox::from_label(tr("Load state")).selected_text(label(self.state)).show_ui(ui, |ui| {
-            for s in 1..=20 {
+            for s in 1..=2 * ncase {
                 let mark = if self.results.contains_key(&s) { "" } else { tr("  (no loads)") };
                 ui.selectable_value(&mut self.state, s, format!("{}{mark}", label(s)));
             }

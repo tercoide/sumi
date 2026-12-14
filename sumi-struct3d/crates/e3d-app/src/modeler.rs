@@ -4,7 +4,7 @@
 use crate::scene::{Hit, Overlay};
 use e3d_i18n::{t as tr, tf};
 use e3d_core::edit::SlabSpec;
-use e3d_core::{BarLoad, MaterialLibrary, Model, NodeLoad, Support, NUM_STATES};
+use e3d_core::{BarLoad, MaterialLibrary, Model, NodeLoad, Support};
 use eframe::egui::{self, RichText};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -347,16 +347,16 @@ impl Modeler {
             }
             Tool::NodeLoad => {
                 let i = hit.node?;
-                if !(1..=NUM_STATES as i32).contains(&state) {
-                    return Some(tr("Choose a load state 1..10 (combinations are generated)").into());
+                if !(1..=m.n_cases() as i32).contains(&state) {
+                    return Some(tr("Choose a load case (combinations are generated)").into());
                 }
                 m.nodes[i].loads.push(NodeLoad { state, ..self.nload });
                 Some(tf("Load added to node {0} (state {1})", &[&m.nodes[i].handle, &state]))
             }
             Tool::BarLoad => {
                 let i = hit.bar?;
-                if !(1..=NUM_STATES as i32).contains(&state) {
-                    return Some(tr("Choose a load state 1..10 (combinations are generated)").into());
+                if !(1..=m.n_cases() as i32).contains(&state) {
+                    return Some(tr("Choose a load case (combinations are generated)").into());
                 }
                 m.bars[i].loads.push(BarLoad { state, ..self.bload });
                 Some(tf("Load added to bar {0} (state {1})", &[&m.bars[i].handle, &state]))

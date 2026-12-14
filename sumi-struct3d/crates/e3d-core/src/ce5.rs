@@ -687,7 +687,8 @@ pub fn write(m: &Model) -> String {
     }
     row!("lnLoads", "Node", "Fx", "Fy", "Fz", "Mx", "My", "Mz", "State");
     for n in &m.nodes {
-        for c in &n.loads {
+        // combinations (state > 10) are regenerated on load
+        for c in n.loads.iter().filter(|c| c.state <= 10) {
             row!("nLoad", n.handle, f(c.fx), f(c.fy), f(c.fz), f(c.mx), f(c.my), f(c.mz), c.state);
         }
     }

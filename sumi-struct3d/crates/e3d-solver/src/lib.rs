@@ -28,7 +28,7 @@ pub mod plates;
 pub mod sparse;
 
 use e3d_core::units::UnitFactors;
-use e3d_core::{MaterialLibrary, Model, NodeLoad, Support, Units, NUM_STATES};
+use e3d_core::{MaterialLibrary, Model, NodeLoad, Support, Units};
 use gpow::*;
 
 pub(crate) type M12 = [[f64; 12]; 12];
@@ -285,6 +285,8 @@ pub struct Prepared {
     pub plates: Vec<PPlate>,
     pub warnings: Vec<String>,
     pub compat: bool,
+    /// Number of load cases of the model (the generated combinations follow them)
+    pub cases: usize,
 }
 
 /// A shell element ready for calculation.
@@ -404,15 +406,16 @@ pub fn prepare(model: &Model, lib: &MaterialLibrary, opts: &Options) -> Result<P
     }
 
     let combos = &model.combinations;
-    let is_combo = |s: i32| (11..=20).contains(&s);
+    let ncase = model.n_cases() as i32;
+    let is_combo = |s: i32| s > ncase && s <= 2 * ncase;
 
     let mut nodes = Vec::with_capacity(model.nodes.len());
     for n in &model.nodes {
         let mut loads: Vec<NodeLoad> = n.loads.iter().copied().filter(|c| !is_combo(c.state)).collect();
         let base = loads.clone();
-        for comb in 11..=20 {
-            for e in 1..=NUM_STATES as i32 {
-                let k = combos[(comb - 11) as usize][(e - 1) as usize];
+        for comb in ncase + 1..=2 * ncase {
+            for e in 1..=ncase {
+                let k = combos[(comb - ncase - 1) as usize][(e - 1) as usize];
                 if k == 0.0 {
                     continue;
                 }
@@ -456,9 +459,9 @@ pub fn prepare(model: &Model, lib: &MaterialLibrary, opts: &Options) -> Result<P
             })
             .collect();
         let base = loads.clone();
-        for comb in 11..=20 {
-            for st in 1..=NUM_STATES as i32 {
-                let k = combos[(comb - 11) as usize][(st - 1) as usize];
+        for comb in ncase + 1..=2 * ncase {
+            for st in 1..=ncase {
+                let k = combos[(comb - ncase - 1) as usize][(st - 1) as usize];
                 if k == 0.0 {
                     continue;
                 }
@@ -518,9 +521,9 @@ pub fn prepare(model: &Model, lib: &MaterialLibrary, opts: &Options) -> Result<P
         }
         let mut loads: Vec<e3d_core::PlateLoad> = q.loads.iter().copied().filter(|c| !is_combo(c.state)).collect();
         let base = loads.clone();
-        for comb in 11..=20 {
-            for st in 1..=NUM_STATES as i32 {
-                let k = combos[(comb - 11) as usize][(st - 1) as usize];
+        for comb in ncase + 1..=2 * ncase {
+            for st in 1..=ncase {
+                let k = combos[(comb - ncase - 1) as usize][(st - 1) as usize];
                 if k != 0.0 {
                     for c in base.iter().filter(|c| c.state == st) {
                         loads.push(e3d_core::PlateLoad { qx: c.qx * k, qy: c.qy * k, qz: c.qz * k, state: comb });
@@ -530,13 +533,13 @@ pub fn prepare(model: &Model, lib: &MaterialLibrary, opts: &Options) -> Result<P
         }
         pplates.push(PPlate { handle: q.handle.clone(), nodes: [idx[0], idx[1], idx[2], idx[3]], props: plates::ShellProps { e, nu, t: q.thickness }, loads });
     }
-    Ok(Prepared { kind, gr, nodes, bars, plates: pplates, warnings, compat: opts.compat })
+    Ok(Prepared { kind, gr, nodes, bars, plates: pplates, warnings, compat: opts.compat, cases: model.n_cases() })
 }
 
 impl Prepared {
     /// Load states (1..=20) that have at least one load.
     pub fn loaded_states(&self) -> Vec<i32> {
-        (1..=20)
+        (1..=self.cases as i32 * 2)
             .filter(|&s| self.nodes.iter().any(|n| n.loads.iter().any(|c| c.state == s)) || self.bars.iter().any(|b| b.loads.iter().any(|c| c.state == s)))
             .collect()
     }

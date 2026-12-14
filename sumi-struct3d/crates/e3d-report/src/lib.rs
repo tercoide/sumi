@@ -2,7 +2,7 @@
 //! as one HTML page (open in a browser, print or save as PDF from there) or
 //! as CSV tables. Replaces the Gambas `FormListados` "Listado Simple".
 
-use e3d_core::{MaterialLibrary, Model, NUM_STATES};
+use e3d_core::{MaterialLibrary, Model};
 use e3d_i18n::{t as tr, tf};
 use e3d_solver::{Prepared, StateResult, StructureType};
 use std::fmt::Write as _;
@@ -108,14 +108,18 @@ fn kind_name(k: StructureType) -> &'static str {
 }
 
 pub fn state_name(m: &Model, s: i32) -> String {
-    if (1..=NUM_STATES as i32).contains(&s) {
+    let n = m.n_cases() as i32;
+    if (1..=n).contains(&s) {
         format!("{s} {}", m.state_names[(s - 1) as usize])
-    } else {
-        let terms: Vec<String> = (0..NUM_STATES)
-            .filter(|&e| m.combinations[(s - 11) as usize][e] != 0.0)
-            .map(|e| format!("{} × {}", m.combinations[(s - 11) as usize][e], m.state_names[e]))
+    } else if m.is_combination_state(s) {
+        let row = (s - n - 1) as usize;
+        let terms: Vec<String> = (0..m.n_cases())
+            .filter(|&e| m.combinations[row][e] != 0.0)
+            .map(|e| format!("{} × {}", m.combinations[row][e], m.state_names[e]))
             .collect();
-        tf("{0} combination {1} = {2}", &[&s, &(s - 10), &terms.join(" + ")])
+        tf("{0} combination {1} = {2}", &[&s, &(s - n), &terms.join(" + ")])
+    } else {
+        s.to_string()
     }
 }
 
@@ -186,7 +190,7 @@ pub fn model_tables(inp: &Input) -> Vec<Table> {
     });
 
     let mut nl = Vec::new();
-    for s in 1..=NUM_STATES as i32 {
+    for s in 1..=m.n_cases() as i32 {
         for n in &m.nodes {
             for c in n.loads.iter().filter(|c| c.state == s) {
                 nl.push(vec![s.to_string(), n.handle.clone(), num(c.fx, 3), num(c.fy, 3), num(c.fz, 3), num(c.mx, 3), num(c.my, 3), num(c.mz, 3)]);
@@ -202,7 +206,7 @@ pub fn model_tables(inp: &Input) -> Vec<Table> {
     });
 
     let mut bl = Vec::new();
-    for s in 1..=NUM_STATES as i32 {
+    for s in 1..=m.n_cases() as i32 {
         for b in &m.bars {
             for c in b.loads.iter().filter(|c| c.state == s) {
                 let kind = match c.kind % 20 {
@@ -227,7 +231,7 @@ pub fn model_tables(inp: &Input) -> Vec<Table> {
         note: Some(tf("Point loads in {0}, distributed loads in {0}/{1}; a, b in {1}.", &[&fu, &lu])),
     });
 
-    let comb: Vec<Vec<String>> = (11..=20).filter(|&s| m.combinations[(s - 11) as usize].iter().any(|f| *f != 0.0)).map(|s| vec![s.to_string(), state_name(m, s)]).collect();
+    let comb: Vec<Vec<String>> = (m.n_cases() as i32 + 1..=2 * m.n_cases() as i32).filter(|&s| m.combinations[(s as usize) - m.n_cases() - 1].iter().any(|f| *f != 0.0)).map(|s| vec![s.to_string(), state_name(m, s)]).collect();
     if !comb.is_empty() {
         out.push(Table { id: "combinations".into(), title: tr("Combinations").into(), headers: vec!["State".into(), "Definition".into()], rows: comb, note: None });
     }

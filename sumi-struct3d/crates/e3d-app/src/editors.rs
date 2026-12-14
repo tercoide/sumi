@@ -84,6 +84,9 @@ pub struct Editors {
     new_bload_bar: String,
     /// "Add from library": the template picked
     new_material: String,
+    /// Sections tab: profile family and the profile picked from its table
+    profile_family: usize,
+    profile_pick: String,
     error: String,
     last_picked: Option<Picked>,
 }
@@ -122,7 +125,7 @@ impl Editors {
             Tab::Plates => self.plates(ui, m, mats, state, &mut out),
             Tab::NodeLoads => self.node_loads(ui, m, state, &mut out),
             Tab::BarLoads => self.bar_loads(ui, m, state, &mut out),
-            Tab::Sections => sections(ui, m, &mut out),
+            Tab::Sections => self.sections(ui, m, &mut out),
             Tab::Materials => self.materials(ui, m, mats, templates, &mut out),
             Tab::Combinations => out.changed = combinations(ui, m),
         }
@@ -157,6 +160,7 @@ impl Editors {
         }
         let mut delete = None;
         let st = state;
+        let n_cases = m.n_cases();
         TableBuilder::new(ui)
             .striped(true)
             .column(Column::auto())
@@ -208,7 +212,7 @@ impl Editors {
                             num(ui, v);
                         });
                     }
-                    if q != before && (1..=NUM_STATES as i32).contains(&st) {
+                    if q != before && (1..=n_cases as i32).contains(&st) {
                         p.loads.retain(|c| c.state != st);
                         if q != [0.0; 3] {
                             p.loads.push(e3d_core::PlateLoad { qx: q[0], qy: q[1], qz: q[2], state: st });
@@ -420,7 +424,7 @@ impl Editors {
     }
 
     fn node_loads(&mut self, ui: &mut egui::Ui, m: &mut Model, state: i32, out: &mut Outcome) {
-        if !(1..=NUM_STATES as i32).contains(&state) {
+        if !(1..=m.n_cases() as i32).contains(&state) {
             ui.label(tr("Combinations are built from the load states: edit their factors in the Combinations tab."));
             return;
         }
@@ -478,7 +482,7 @@ impl Editors {
     }
 
     fn bar_loads(&mut self, ui: &mut egui::Ui, m: &mut Model, state: i32, out: &mut Outcome) {
-        if !(1..=NUM_STATES as i32).contains(&state) {
+        if !(1..=m.n_cases() as i32).contains(&state) {
             ui.label(tr("Combinations are built from the load states: edit their factors in the Combinations tab."));
             return;
         }
@@ -579,8 +583,16 @@ fn project(ui: &mut egui::Ui, m: &mut Model) -> bool {
             });
         });
         ui.end_row();
-        ui.label(tr("Load states"));
+        ui.label(tr("Load cases"));
         ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                let mut n = m.n_cases();
+                if ui.add(egui::DragValue::new(&mut n).range(NUM_STATES..=e3d_core::MAX_CASES)).on_hover_text(tr("Number of load cases (at least 10; a .ce5 keeps only the first 10)")).changed() {
+                    m.set_case_count(n);
+                    changed = true;
+                }
+                ui.label(tr("cases; the combinations follow them"));
+            });
             for (k, name) in m.state_names.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(format!("{:>2}", k + 1));
@@ -727,7 +739,39 @@ impl Editors {
     }
 }
 
-fn sections(ui: &mut egui::Ui, m: &mut Model, out: &mut Outcome) {
+impl Editors {
+fn sections(&mut self, ui: &mut egui::Ui, m: &mut Model, out: &mut Outcome) {
+    let cm = e3d_core::profiles::cm_per_unit(&m.units.length);
+    ui.horizontal(|ui| {
+        ui.label(tr("Profile table"));
+        let fam = e3d_core::profiles::FAMILIES[self.profile_family.min(e3d_core::profiles::FAMILIES.len() - 1)];
+        egui::ComboBox::from_id_salt("proffam").width(70.0).selected_text(fam).show_ui(ui, |ui| {
+            for (i, f) in e3d_core::profiles::FAMILIES.iter().enumerate() {
+                if ui.selectable_value(&mut self.profile_family, i, *f).changed() {
+                    self.profile_pick.clear();
+                }
+            }
+        });
+        if !e3d_core::profiles::family(fam).any(|p| p.name == self.profile_pick) {
+            self.profile_pick = e3d_core::profiles::family(fam).next().map(|p| p.name.clone()).unwrap_or_default();
+        }
+        egui::ComboBox::from_id_salt("profpick").width(110.0).selected_text(&self.profile_pick).show_ui(ui, |ui| {
+            for p in e3d_core::profiles::family(fam) {
+                ui.selectable_value(&mut self.profile_pick, p.name.clone(), format!("{}  (A {} cm²)", p.name, p.area));
+            }
+        });
+        if ui.button(tr("Add profile")).on_hover_text(tr("Adds the section of this profile (tables in cm, converted to the model's length unit)")).clicked() {
+            if let Some(p) = e3d_core::profiles::exact(&self.profile_pick) {
+                if m.sections.iter().any(|s| s.name == p.name) {
+                    self.error = tf("a section named {0} already exists", &[&p.name]);
+                } else {
+                    m.add_section(p.section(cm, false));
+                    out.changed = true;
+                    self.error.clear();
+                }
+            }
+        }
+    });
     ui.horizontal(|ui| {
         if ui.button(tr("Add section")).clicked() {
             let n = m.sections.len();
@@ -746,8 +790,9 @@ fn sections(ui: &mut egui::Ui, m: &mut Model, out: &mut Outcome) {
         .columns(Column::initial(85.0), 8)
         .column(Column::auto())
         .column(Column::auto())
+        .column(Column::auto())
         .header(20.0, |mut h| {
-            for t in [tr("Name"), tr("Type"), tr("Area"), "Ip", "Iy", "Iz", "Wp", "Wy", "Wz", "a / b", tr("Bars"), ""] {
+            for t in [tr("Name"), tr("Type"), tr("Area"), "Ip", "Iy", "Iz", "Wp", "Wy", "Wz", "a / b", tr("Bars"), "", ""] {
                 h.col(|ui| {
                     ui.strong(t);
                 });
@@ -769,6 +814,18 @@ fn sections(ui: &mut egui::Ui, m: &mut Model, out: &mut Outcome) {
                     ui.label(used[k].to_string());
                 });
                 row.col(|ui| {
+                    // nearest table profile by area and depth (b = depth of a profile; others: the bigger side)
+                    let depth = if s.kind == "Perfil" { s.b } else { s.a.max(s.b) };
+                    if s.area > 0.0 && depth > 0.0 && ui.small_button("≈").on_hover_text(tr("Replace by the nearest profile of the tables (area and depth)")).clicked() {
+                        if let Some(p) = e3d_core::profiles::nearest(s.area * cm * cm, depth * cm) {
+                            let keep = s.handle.clone();
+                            *s = p.section(cm, false);
+                            s.handle = keep;
+                            out.changed = true;
+                        }
+                    }
+                });
+                row.col(|ui| {
                     if m.sections.len() > 1 && del_button(ui) {
                         delete = Some(k);
                     }
@@ -780,10 +837,12 @@ fn sections(ui: &mut egui::Ui, m: &mut Model, out: &mut Outcome) {
         out.changed = true;
     }
 }
+}
 
 fn combinations(ui: &mut egui::Ui, m: &mut Model) -> bool {
     let mut changed = false;
-    ui.label(tr("Combination n (state 10 + n) = Σ factor × load state. Rows: combinations; columns: load states."));
+    ui.label(tf("Combination n (state {0} + n) = Σ factor × load state. Rows: combinations; columns: load states.", &[&m.n_cases()]));
+    let ncase = m.n_cases();
     egui::ScrollArea::both().show(ui, |ui| {
         egui::Grid::new("comb").striped(true).show(ui, |ui| {
             ui.label("");
@@ -792,7 +851,7 @@ fn combinations(ui: &mut egui::Ui, m: &mut Model) -> bool {
             }
             ui.end_row();
             for (a, row) in m.combinations.iter_mut().enumerate() {
-                ui.label(tf("{0} (state {1})", &[&(a + 1), &(a + 11)]));
+                ui.label(tf("{0} (state {1})", &[&(a + 1), &(a + ncase + 1)]));
                 for f in row.iter_mut() {
                     changed |= ui.add(egui::DragValue::new(f).speed(0.01).max_decimals(4)).changed();
                 }

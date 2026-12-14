@@ -362,32 +362,33 @@ impl Project {
         root.insert("columns".into(), Value::Array(columns));
 
         // load cases: the ten positional states of the solver, S1..S10
-        let cases: Vec<Value> = (0..NUM_STATES).map(|n| json!({"id": format!("S{}", n + 1), "name": m.state_names[n]})).collect();
+        let cases: Vec<Value> = (0..m.n_cases()).map(|n| json!({"id": format!("S{}", n + 1), "name": m.state_names[n]})).collect();
         root.insert("loadCases".into(), Value::Array(cases));
         let case = |st: i32| format!("S{st}");
         let mut loads: Vec<Value> = Vec::new();
+        let ncase = m.n_cases() as i32;
         for n in &m.nodes {
-            for c in n.loads.iter().filter(|c| c.state <= NUM_STATES as i32) {
+            for c in n.loads.iter().filter(|c| c.state <= ncase) {
                 loads.push(json!({"case": case(c.state), "on": "node", "ref": n.handle, "f": [c.fx, c.fy, c.fz], "m": [c.mx, c.my, c.mz]}));
             }
         }
         for x in &m.bars {
             // states > 10 are combinations, generated on load; state 0 is kept as it came
-            for c in x.loads.iter().filter(|c| c.state <= NUM_STATES as i32) {
+            for c in x.loads.iter().filter(|c| c.state <= ncase) {
                 loads.push(json!({"case": case(c.state), "on": "bar", "ref": x.handle, "kind": c.kind, "q": [c.px, c.py, c.pz], "a": c.a, "b": c.b, "c": c.c}));
             }
         }
         for p in &m.plates {
-            for c in p.loads.iter().filter(|c| c.state <= NUM_STATES as i32) {
+            for c in p.loads.iter().filter(|c| c.state <= ncase) {
                 loads.push(json!({"case": case(c.state), "on": "plate", "ref": p.handle, "q": [c.qx, c.qy, c.qz]}));
             }
         }
         root.insert("loads".into(), Value::Array(loads));
 
-        let combos: Vec<Value> = (0..NUM_STATES)
+        let combos: Vec<Value> = (0..m.n_cases())
             .filter(|&r| m.combinations[r].iter().any(|&v| v != 0.0))
             .map(|r| {
-                let terms: Vec<Value> = (0..NUM_STATES).filter(|&c| m.combinations[r][c] != 0.0).map(|c| json!({"case": format!("S{}", c + 1), "f": m.combinations[r][c]})).collect();
+                let terms: Vec<Value> = (0..m.n_cases()).filter(|&c| m.combinations[r][c] != 0.0).map(|c| json!({"case": format!("S{}", c + 1), "f": m.combinations[r][c]})).collect();
                 json!({"id": format!("C{}", r + 1), "name": "", "terms": terms})
             })
             .collect();
@@ -535,11 +536,17 @@ impl Project {
 
         // load cases -> states: "S<n>" is state n; any other id takes the next free state
         let mut state_of: HashMap<String, i32> = HashMap::new();
-        for (pos, x) in list(root, "loadCases").iter().enumerate() {
+        let number = |id: &str| id.strip_prefix('S').and_then(|n| n.parse::<i32>().ok()).filter(|n| *n >= 1);
+        let lc = list(root, "loadCases");
+        let wanted = lc.iter().enumerate().map(|(pos, x)| number(&s(x, "id")).unwrap_or(pos as i32 + 1) as usize).max().unwrap_or(0).max(list(root, "combinations").len());
+        m.set_case_count(wanted);
+        if wanted > m.n_cases() {
+            warn.push(format!("{wanted} load cases or combinations: only {} are kept", m.n_cases()));
+        }
+        for (pos, x) in lc.iter().enumerate() {
             let id = s(x, "id");
-            let st = id.strip_prefix('S').and_then(|n| n.parse::<i32>().ok()).filter(|n| (1..=NUM_STATES as i32).contains(n)).unwrap_or(pos as i32 + 1);
-            if st as usize > NUM_STATES {
-                warn.push(format!("load case '{id}' dropped: only {NUM_STATES} states"));
+            let st = number(&id).unwrap_or(pos as i32 + 1);
+            if st as usize > m.n_cases() {
                 continue;
             }
             state_of.insert(id, st);
@@ -581,9 +588,9 @@ impl Project {
             }
         }
         for (pos, x) in list(root, "combinations").iter().enumerate() {
-            let row = s(x, "id").strip_prefix('C').and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=NUM_STATES).contains(n)).map_or(pos, |n| n - 1);
-            if row >= NUM_STATES {
-                warn.push(format!("combination '{}' dropped: only {NUM_STATES}", s(x, "id")));
+            let row = s(x, "id").strip_prefix('C').and_then(|n| n.parse::<usize>().ok()).filter(|n| *n >= 1).map_or(pos, |n| n - 1);
+            if row >= m.n_cases() {
+                warn.push(format!("combination '{}' dropped: it is beyond the {} cases", s(x, "id"), m.n_cases()));
                 continue;
             }
             for t in list(x, "terms") {
@@ -747,6 +754,35 @@ mod tests {
         let (q, _) = load_bytes(serde_json::to_string(&v).unwrap().as_bytes()).unwrap();
         assert!((q.materials[0].e - 239_627.0).abs() < 1e-6);
         assert_eq!(q.library().resolve("HORMIGON").name, "HORMIGON");
+    }
+
+    #[test]
+    fn more_than_ten_cases_round_trip() {
+        let mut m = Model::default();
+        let a = m.add_node(0.0, 0.0, 0.0);
+        m.set_case_count(14);
+        m.state_names[12] = "Nieve".into();
+        m.nodes[0].loads.push(NodeLoad { fy: -1.0, state: 13, ..Default::default() });
+        m.combinations[1][12] = 1.5;
+        m.combinations[1][0] = 1.0;
+        let lib = MaterialLibrary::builtin();
+        let back = Project::from_json(&Project::from_model(m.clone(), &lib).to_json()).unwrap().0.model;
+        assert_eq!(back.n_cases(), 14);
+        assert_eq!(back.state_names[12], "Nieve");
+        assert_eq!(back.nodes[0].loads[0].state, 13);
+        assert_eq!(back.combinations[1][12], 1.5);
+        assert_eq!(back.combinations[1][0], 1.0);
+        let _ = a;
+    }
+
+    #[test]
+    fn absurd_case_numbers_do_not_allocate_a_huge_matrix() {
+        let lib = MaterialLibrary::builtin();
+        let mut j = Project::from_model(Model::default(), &lib).to_json();
+        j["loadCases"].as_array_mut().unwrap().push(serde_json::json!({"id": "S999999999", "name": "x"}));
+        let (p, warns) = Project::from_json(&j).unwrap();
+        assert_eq!(p.model.n_cases(), MAX_CASES);
+        assert!(warns.iter().any(|w| w.contains("only 200")), "{warns:?}");
     }
 
     #[test]
