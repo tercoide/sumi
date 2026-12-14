@@ -10,6 +10,7 @@ pub mod curvecut;
 pub mod survey;
 pub mod meshcut;
 pub mod offset;
+pub mod figure;
 pub mod stretch;
 pub mod fillet;
 pub mod nurbs;

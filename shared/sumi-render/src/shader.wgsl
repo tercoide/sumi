@@ -19,6 +19,8 @@ struct U {
     // the inverse of vp, and the view: width and height in pixels of one view, 1 = two views side by side
     inv_vp: mat4x4<f32>,
     view: vec4<f32>,
+    // a plane [n, d]: what is behind it (n . p + d < 0) is cut away (the view in a mirror); zero = none
+    plane: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -34,6 +36,15 @@ struct ReflU {
 @group(0) @binding(1) var env_cube: texture_cube<f32>;
 @group(0) @binding(2) var env_csamp: sampler;
 @group(0) @binding(3) var<uniform> refl: ReflU;
+
+// The flat mirrors: the scene seen in each plane (Gambas' planarMaps)
+struct MirrorU {
+    // x: how many, y: the mip levels
+    info: vec4<f32>,
+    planes: array<vec4<f32>, 3>,
+};
+@group(0) @binding(6) var planar: texture_2d_array<f32>;
+@group(0) @binding(8) var<uniform> mirrors: MirrorU;
 
 // Textures (Gambas' triplanar placement): one layer each, with its params
 struct TexParams {
@@ -230,6 +241,9 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
     if (i.w.y < u.clip.x || i.w.y > u.clip.y) {
         discard;
     }
+    if (any(u.plane.xyz != vec3<f32>(0.0)) && dot(u.plane.xyz, i.w) + u.plane.w < 0.0) {
+        discard;
+    }
     // hidden lines: the faces in the background colour (in the tint)
     if (u.light.w > 1.5 && u.light.w < 2.5) {
         return vec4<f32>(u.tint.rgb, 1.0);
@@ -303,6 +317,18 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
                 let dir = i.w + r * max(dd, 0.0) - refl.center.xyz;
                 sky = pow(textureSampleLevel(env_cube, env_csamp, dir, pbr.y * refl.bmin.w).rgb, vec3<f32>(2.2));
             }
+            // a flat mirror: what is on its plane shows the scene reflected in it (water bends it a little)
+            for (var k = 0; k < 3; k++) {
+                if (f32(k) >= mirrors.info.x) {
+                    break;
+                }
+                let pl = mirrors.planes[k];
+                if (abs(dot(pl.xyz, i.w) + pl.w) < 0.003 && abs(dot(pl.xyz, geo_n)) > 0.995) {
+                    let shift = select(vec2<f32>(0.0), n.xz * 0.05, effect > 0.5 && effect < 1.5);
+                    let uv = i.p.xy / u.view.xy + shift;
+                    sky = pow(textureSampleLevel(planar, env_csamp, uv, k, pbr.y * mirrors.info.y).rgb, vec3<f32>(2.2));
+                }
+            }
             let f0 = mix(vec3<f32>(0.04), c, pbr.x);
             let fres = f0 + (max(vec3<f32>(1.0 - pbr.y), f0) - f0) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
             lit = lit + spec + sky * fres * (1.0 - pbr.y * 0.7);
@@ -318,6 +344,13 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
         // the haze of distance on big projects
         let haze = 1.0 - exp(-dist * u.look.x);
         c = mix(lit, vec3<f32>(0.0, 0.0, 0.0), haze * 0.6);
+    }
+    // fog: what is far fades into what is behind it, the sky or the photo down to the horizon
+    if (u.look.w > 0.0 && u.clip.z < 0.5) {
+        let fd = i.w - u.eye.xyz;
+        var dir = normalize(fd);
+        dir.y = max(dir.y, 0.03);
+        c = mix(env_color(normalize(dir)), c, exp(-u.look.w * length(fd)));
     }
     c = mix(c, pow(u.tint.rgb, vec3<f32>(2.2)), u.tint.a);
     // the face's own transparency (glass) times the view's (X-ray, see-through)
@@ -764,15 +797,8 @@ fn sky_at(d: vec3<f32>) -> vec3<f32> {
     return mix(dark, vec3<f32>(0.004), smoothstep(0.0, -0.05, d.y));
 }
 
-@fragment
-fn fs_env(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    var x = pos.x;
-    if (u.view.z > 0.5 && x >= u.view.x) {
-        x = x - u.view.x;
-    }
-    let ndc = vec2<f32>(x / u.view.x * 2.0 - 1.0, 1.0 - pos.y / u.view.y * 2.0);
-    let far = u.inv_vp * vec4<f32>(ndc, 1.0, 1.0);
-    let d = normalize(far.xyz / far.w - u.eye.xyz);
+// What is seen in direction d (linear): the sky, or the photo
+fn env_color(d: vec3<f32>) -> vec3<f32> {
     var c: vec3<f32>;
     if (env.a.x > 1.5) {
         // the same degrees per pixel both ways; past its edges it goes on mirrored
@@ -791,6 +817,19 @@ fn fs_env(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     } else {
         c = sky_at(d);
     }
+    return c;
+}
+
+@fragment
+fn fs_env(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    var x = pos.x;
+    if (u.view.z > 0.5 && x >= u.view.x) {
+        x = x - u.view.x;
+    }
+    let ndc = vec2<f32>(x / u.view.x * 2.0 - 1.0, 1.0 - pos.y / u.view.y * 2.0);
+    let far = u.inv_vp * vec4<f32>(ndc, 1.0, 1.0);
+    let d = normalize(far.xyz / far.w - u.eye.xyz);
+    let c = env_color(d);
     return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), 1.0);
 }
 

@@ -9,6 +9,16 @@ use sumi_render::render::Mode;
 use super::gui::{self, Tabs};
 use super::*;
 
+/// The Alter properties window: each property has a check to say it is to change.
+#[derive(Debug, Clone, Default)]
+pub struct AlterForm {
+    pub layer: (bool, String),
+    pub linetype: (bool, String),
+    pub color: (bool, i64),
+    pub linewidth: (bool, i64),
+    pub visible: (bool, bool),
+}
+
 /// What a window asks the user to name: a Model or a Scene being renamed.
 #[derive(Debug, Clone)]
 pub struct Rename {
@@ -31,8 +41,12 @@ impl App {
                 if b.add("cad/select.svg", "New selection", self.editor.tool.is_none() && self.editor.drawing.is_none(), have) {
                     todo = Some(Todo::SelectNew);
                 }
-                b.add("cad/select-polyline.svg", "Select with polyline (not ported yet)", false, false);
-                b.add("cad/locks-grid.svg", "Toggle grid (not ported yet)", false, false);
+                if b.add("cad/select-polyline.svg", "Select with polyline: click the corners, Enter or right click closes it (Alt: also what it crosses)", self.lasso.is_some(), have) {
+                    todo = Some(Todo::Lasso);
+                }
+                if b.add("cad/locks-grid.svg", "Toggle grid", !self.toggles.no_grid, true) {
+                    todo = Some(Todo::Grid);
+                }
             });
             gui::frame(ui, "3D", 4, |b| {
                 for (icon, tip, mode) in [
@@ -47,21 +61,25 @@ impl App {
                 }
                 for (icon, tip, shape) in [
                     ("solid.svg", "Parallelepiped", Some(Shape::Parallelepiped)),
-                    ("cad/draw-solid.svg", "3D face (not ported yet)", None),
-                    ("drawing.svg", "NURBS surface (not ported yet)", None),
+                    ("cad/draw-solid.svg", "3D face: a flat face of three or four corners", Some(Shape::Face3d)),
+                    ("drawing.svg", "NURBS surface: a test patch at a base point; drag its control points to shape it", Some(Shape::Nurbs)),
                     ("cad/draw-circle.svg", "Sphere", Some(Shape::Sphere)),
                     ("cad/draw-ellipse.svg", "Torus", Some(Shape::Torus)),
                     ("cad/solid-capsule.svg", "Capsule: a cylinder with round ends", Some(Shape::Capsule)),
                     ("cad/solid-tube.svg", "Tube: a hollow cylinder", Some(Shape::Tube)),
-                    ("cad/draw-solid.svg", "Mesh (not ported yet)", None),
-                    ("cad/alter-rotate.svg", "Revolve (not ported yet)", None),
-                    ("cad/draw-spline.svg", "Sweep (not ported yet)", None),
-                    ("block.svg", "Push/pull (not ported yet)", None),
-                    ("cad/solid-shell.svg", "Shell (not ported yet)", None),
+                    ("cad/draw-solid.svg", "Mesh: a face by its corners, Enter closes it", Some(Shape::Mesh)),
+                    ("cad/alter-rotate.svg", "Revolve: turn the selected profiles about an axis into meshes", None),
+                    ("cad/draw-spline.svg", "Sweep: carry the selected profiles along a path into meshes", None),
+                    ("block.svg", "Push/pull: click a face of a mesh, then the distance (negative: in)", None),
+                    ("cad/solid-shell.svg", "Shell: hollow a mesh with a wall; click the faces to leave open", None),
                 ] {
-                    let on = shape.is_some_and(|s| self.editor.drawing.as_ref().is_some_and(|d| d.shape == s));
-                    if b.add(icon, tip, on, have && shape.is_some()) {
-                        todo = shape.map(Todo::Draw);
+                    let shell = tip.starts_with("Shell:");
+                    let kind3 = ["Push/pull", "Revolve", "Sweep"].iter().position(|w| tip.starts_with(w)).map(|k| [Kind::PushPull, Kind::Revolve, Kind::Sweep][k]);
+                    let push = kind3.is_some();
+                    let on = shape.is_some_and(|s| self.editor.drawing.as_ref().is_some_and(|d| d.shape == s))
+                        || kind3.is_some_and(|k| self.editor.tool.as_ref().is_some_and(|t| t.kind == k));
+                    if b.add(icon, tip, on, have && (shape.is_some() || push || shell)) {
+                        todo = if shell { Some(Todo::Shell) } else if let Some(k) = kind3 { Some(Todo::Tool(k)) } else { shape.map(Todo::Draw) };
                     }
                 }
                 for (icon, tip, op) in [
@@ -80,21 +98,24 @@ impl App {
                 if b.add("cad/mesh-subdivide.svg", "Subdivide: rounds the selected meshes (Catmull-Clark)", false, have && selected > 0) {
                     todo = Some(Todo::Subdivide);
                 }
-                b.add("cad/alter-complex.svg", "NURBS from faces (not ported yet)", false, false);
+                let fit = self.editor.tool.as_ref().is_some_and(|t| t.kind == Kind::NurbsFit);
+                if b.add("cad/alter-complex.svg", "NURBS from faces: pick faces of a mesh, then the density", fit, have) {
+                    todo = Some(Todo::Tool(Kind::NurbsFit));
+                }
             });
             gui::frame(ui, "Entities", 4, |b| {
                 for (icon, tip, shape) in [
                     ("cad/draw-line.svg", "Line", Some(Shape::Line)),
-                    ("cad/draw-ray.svg", "Ray (not ported yet)", None),
+                    ("cad/draw-ray.svg", "Ray: a line from a point through another (drawn between them)", Some(Shape::Ray)),
                     ("cad/draw-circle.svg", "Circle", Some(Shape::Circle)),
                     ("cad/draw-arc.svg", "Arc (3 points)", Some(Shape::Arc)),
                     ("cad/draw-polyline.svg", "Polyline", Some(Shape::Polyline)),
-                    ("cad/draw-ellipse.svg", "Ellipse (not ported yet)", None),
-                    ("cad/draw-text.svg", "3D text (not ported yet)", None),
-                    ("cad/draw-spline.svg", "Spline (not ported yet)", None),
+                    ("cad/draw-ellipse.svg", "Ellipse: centre, end of the major axis, minor radius", Some(Shape::Ellipse)),
+                    ("cad/draw-text.svg", "3D text: insertion point, angle, height, thickness and the text", Some(Shape::Text)),
+                    ("cad/draw-spline.svg", "Spline: a smooth curve through the points", Some(Shape::Spline)),
                     ("cad/draw-rectangle.svg", "Rectangle", Some(Shape::Rectangle)),
-                    ("cad/draw-polygon.svg", "Polygon (not ported yet)", None),
-                    ("cad/draw-point.svg", "Point (not ported yet)", None),
+                    ("cad/draw-polygon.svg", "Polygon: a regular one, by its centre, a corner and the number of sides", Some(Shape::Polygon)),
+                    ("cad/draw-point.svg", "Point", Some(Shape::Point)),
                 ] {
                     let on = shape.is_some_and(|s| self.editor.drawing.as_ref().is_some_and(|d| d.shape == s));
                     if b.add(icon, tip, on, have && shape.is_some()) {
@@ -116,7 +137,26 @@ impl App {
                     ("cad/dim-baseline.svg", "Baseline dimension"),
                     ("cad/dim-continue.svg", "Continue dimension"),
                 ] {
-                    b.add(icon, &format!("{tip} (not ported yet)"), false, false);
+                    let shape = match tip {
+                        "Linear dimension" => Some(Shape::DimLinear),
+                        "Aligned dimension" => Some(Shape::DimAligned),
+                        "Horizontal dimension" => Some(Shape::DimHorizontal),
+                        "Vertical dimension" => Some(Shape::DimVertical),
+                        "Radius dimension" => Some(Shape::DimRadius),
+                        "Diameter dimension" => Some(Shape::DimDiameter),
+                        _ => None,
+                    };
+                    match shape {
+                        Some(sh) => {
+                            let on = self.editor.drawing.as_ref().is_some_and(|d| d.shape == sh);
+                            if b.add(icon, tip, on, have) {
+                                todo = Some(Todo::Draw(sh));
+                            }
+                        }
+                        None => {
+                            b.add(icon, &format!("{tip} (not ported yet)"), false, false);
+                        }
+                    }
                 }
             });
             gui::frame(ui, "Asset", 4, |b| {
@@ -133,17 +173,17 @@ impl App {
                     ("cad/alter-move.svg", "Move", Some(Kind::Move)),
                     ("cad/alter-delete.svg", "Delete", Some(Kind::Erase)),
                     ("cad/alter-rotate.svg", "Rotate", Some(Kind::Rotate)),
-                    ("cad/alter-stretch.svg", "Stretch (not ported yet)", None),
+                    ("cad/alter-stretch.svg", "Stretch: cut the selection by a plane and stretch what is beyond it", Some(Kind::Stretch)),
                     ("cad/alter-scale.svg", "Scale", Some(Kind::Scale)),
-                    ("cad/alter-fillet.svg", "Fillet (not ported yet)", None),
-                    ("cad/alter-chamfer.svg", "Chamfer (not ported yet)", None),
-                    ("cad/alter-explode.svg", "Explode (not ported yet)", None),
-                    ("cad/alter-trim.svg", "Trim (not ported yet)", None),
-                    ("cad/alter-array.svg", "Array (not ported yet)", None),
-                    ("cad/alter-break.svg", "Break (not ported yet)", None),
-                    ("cad/alter-divide.svg", "Divide (not ported yet)", None),
+                    ("cad/alter-fillet.svg", "Fillet: round an edge or a corner of a mesh; click near it, then the radius", Some(Kind::Fillet)),
+                    ("cad/alter-chamfer.svg", "Chamfer: cut an edge or a corner of a mesh flat; click near it, then the distance", Some(Kind::Chamfer)),
+                    ("cad/alter-explode.svg", "Explode: a mesh into its faces, a polyline into its lines", Some(Kind::Explode)),
+                    ("cad/alter-trim.svg", "Trim: cut the selection by a plane (three points), keeping one side or both", Some(Kind::Trim)),
+                    ("cad/alter-array.svg", "Array: copies in a rectangle or round a centre", Some(Kind::Array)),
+                    ("cad/alter-break.svg", "Break: point at a curve, then two points: what is between them goes", Some(Kind::Break)),
+                    ("cad/alter-divide.svg", "Divide: point at a curve, then where to cut it", Some(Kind::Divide)),
                     ("cad/alter-mirror.svg", "Mirror", Some(Kind::Mirror)),
-                    ("cad/alter-offset.svg", "Offset (not ported yet)", None),
+                    ("cad/alter-offset.svg", "Offset: a bigger or smaller copy of a mesh; S makes it a hollow shell", Some(Kind::Offset)),
                     ("cad/finish-paint.svg", "Paint (in the Materials tab)", None),
                 ] {
                     let on = kind.is_some_and(|k| self.editor.tool.as_ref().is_some_and(|t| t.kind == k));
@@ -153,14 +193,33 @@ impl App {
                 }
             });
             gui::frame(ui, "Measure and view", 4, |b| {
-                b.add("cad/measure-ruler.svg", "Distance measure (not ported yet)", false, false);
-                b.add("cad/measure-protractor.svg", "Angle measure (not ported yet)", false, false);
-                b.add("cad/measure-area.svg", "Area measure (not ported yet)", false, false);
-                b.add("cad/select-box.svg", "Select by volume (not ported yet)", false, false);
+                for (icon, tip, kind) in [
+                    ("cad/measure-ruler.svg", "Distance: mark points; Enter gives the last segment and the total", Kind::Ruler),
+                    ("cad/measure-protractor.svg", "Angle: a point, the vertex and another point", Kind::Protractor),
+                ] {
+                    let on = self.editor.tool.as_ref().is_some_and(|t| t.kind == kind);
+                    if b.add(icon, tip, on, have) {
+                        todo = Some(Todo::Tool(kind));
+                    }
+                }
+                let on = self.editor.tool.as_ref().is_some_and(|t| t.kind == Kind::Area);
+                if b.add("cad/measure-area.svg", "Area: click faces of meshes (Ctrl adds), Enter gives the total", on, have) {
+                    todo = Some(Todo::Tool(Kind::Area));
+                }
+                let on = self.editor.tool.as_ref().is_some_and(|t| t.kind == Kind::Paint);
+                if b.add("cad/finish-paint.svg", "Paint: click faces (Ctrl adds), then type the finish's name; - takes it away", on, have) {
+                    todo = Some(Todo::Tool(Kind::Paint));
+                }
+                let on = self.editor.tool.as_ref().is_some_and(|t| t.kind == Kind::SelectBox);
+                if b.add("cad/select-box.svg", "Select by volume: two corners and a height; C also takes what the box cuts (Ctrl adds)", on, have) {
+                    todo = Some(Todo::Tool(Kind::SelectBox));
+                }
                 if b.add("cad/isolate.svg", "Isolate: edit the selection alone, in its own tab", self.isolation.is_some(), have && (selected > 0 || self.isolation.is_some())) {
                     todo = Some(Todo::Isolate);
                 }
-                b.add("cad/alter-properties.svg", "Alter properties (not ported yet)", false, false);
+                if b.add("cad/alter-properties.svg", "Alter properties of the selection: layer, colour, line type, line width, visibility", self.alter.is_some(), have && selected > 0) {
+                    todo = Some(Todo::Alter);
+                }
             });
             // what the asset commands (OWN) do, until they have their buttons
             ui.collapsing("Asset axes", |ui| {
@@ -194,8 +253,59 @@ impl App {
         });
     }
 
+    /// A word of the command box.
+    pub(super) fn run_command(&mut self, text: &str) {
+        use crate::commands::Cmd;
+        let Some(c) = crate::commands::resolve(text) else {
+            self.editor.message = format!("Unknown command: {}", text.trim());
+            return;
+        };
+        match c {
+            Cmd::Draw(s) => self.do_todo(Todo::Draw(s)),
+            Cmd::Tool(k) => self.do_todo(Todo::Tool(k)),
+            Cmd::Boolean(op) => self.do_todo(Todo::Boolean(op)),
+            Cmd::Weld => self.do_todo(Todo::Weld),
+            Cmd::Layers => self.layer_table = true,
+            Cmd::Properties => self.do_todo(Todo::Alter),
+            Cmd::Grid => self.do_todo(Todo::Grid),
+            Cmd::Undo | Cmd::Redo => {
+                if let Some(d) = self.design.as_mut() {
+                    if c == Cmd::Undo {
+                        self.editor.undo(d);
+                    } else {
+                        self.editor.redo(d);
+                    }
+                    self.marks_dirty = true;
+                }
+            }
+            Cmd::SelectAll => {
+                let n = self.design.as_ref().map_or(0, |d| d.entities().len());
+                let all: Vec<usize> = (0..n).collect();
+                self.editor.pick_window(&all, sumi_cad::select::Combine::New);
+                self.marks_dirty = true;
+            }
+        }
+    }
+
     fn do_todo(&mut self, t: Todo) {
         match t {
+            Todo::Alter => {
+                let d = self.design.as_ref();
+                let first = d.and_then(|d| self.editor.selection.first().and_then(|&i| d.entities().get(i)));
+                self.alter = Some(AlterForm {
+                    layer: (false, first.map_or(String::new(), |e| e.layer.clone())),
+                    linetype: (false, first.map_or(String::new(), |e| e.linetype.clone())),
+                    color: (false, first.map_or(0, |e| e.color)),
+                    linewidth: (false, first.map_or(1, |e| e.linewidth)),
+                    visible: (false, true),
+                });
+            }
+            Todo::Lasso => {
+                self.editor.cancel();
+                self.lasso = Some(Vec::new());
+                self.editor.message = "Select with polyline: click the corners, Enter closes it".into();
+            }
+            Todo::Grid => self.toggles.no_grid = !self.toggles.no_grid,
             Todo::SelectNew => {
                 self.editor.cancel();
                 self.marks_dirty = true;
@@ -214,6 +324,11 @@ impl App {
                 }
             }
             Todo::Boolean(op) => self.boolean(op),
+            Todo::Shell => {
+                if let Some(d) = self.design.as_mut() {
+                    self.editor.start(Kind::Shell, d);
+                }
+            }
             Todo::Weld => {
                 let which = self.editor.selection.clone();
                 if let Some(d) = self.design.as_mut() {
@@ -274,7 +389,10 @@ impl App {
         sumi_ui::icons::set_dark(ui.visuals().dark_mode);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
-            gui::tool_button(ui, "cad/set-view-orthographic.svg", "Toggle orthogonal / perspective (not ported yet)", false, false);
+            if gui::tool_button(ui, "cad/set-view-orthographic.svg", "Toggle parallel / perspective projection", self.toggles.parallel, self.design.is_some()).clicked() {
+                self.toggles.parallel = !self.toggles.parallel;
+                self.vp = self.view_proj();
+            }
             for (icon, tip, which) in [
                 ("cad/view-top.svg", "Top view", "top"),
                 ("cad/view-bottom.svg", "Bottom view", "bottom"),
@@ -302,14 +420,16 @@ impl App {
                     self.snaps ^= bit;
                 }
             }
-            for (icon, tip) in [
-                ("cad/snap-intersection.svg", "Snap intersection"),
-                ("cad/snap-perpendicular.svg", "Snap perpendicular"),
-                ("cad/snap-quadrant.svg", "Snap quadrant"),
-                ("cad/snap-tangent.svg", "Snap tangent"),
-                ("cad/snap-node.svg", "Snap node"),
+            for (bit, icon, tip) in [
+                (snaps::INTERSECTION, "cad/snap-intersection.svg", "Snap intersection"),
+                (snaps::PERPENDICULAR, "cad/snap-perpendicular.svg", "Snap perpendicular (to the line, from the last point)"),
+                (snaps::QUADRANT, "cad/snap-quadrant.svg", "Snap quadrant"),
+                (snaps::TANGENT, "cad/snap-tangent.svg", "Snap tangent (to the circle, from the last point)"),
+                (snaps::NODE, "cad/snap-node.svg", "Snap node (a point)"),
             ] {
-                gui::tool_button(ui, icon, &format!("{tip} (not ported yet)"), false, false);
+                if gui::tool_button(ui, icon, tip, self.snaps & bit != 0, true).clicked() {
+                    self.snaps ^= bit;
+                }
             }
         });
     }
@@ -383,6 +503,117 @@ impl App {
         self.marks_dirty = true;
         self.build();
         self.needs_fit = true;
+    }
+
+    /// The layer table: each layer's colour, shown, frozen and locked; a new one at the end.
+    pub(super) fn layer_window(&mut self, ctx: &egui::Context) {
+        if !self.layer_table {
+            return;
+        }
+        let Some(d) = self.design.as_mut() else { return };
+        let mut open = true;
+        let mut changed = false;
+        let mut add = false;
+        egui::Window::new("Layers").open(&mut open).collapsible(false).show(ctx, |ui| {
+            egui::Grid::new("layers").num_columns(5).striped(true).show(ui, |ui| {
+                for h in ["Name", "Colour", "Shown", "Frozen", "Locked"] {
+                    ui.strong(h);
+                }
+                ui.end_row();
+                for l in d.project.layers.iter_mut() {
+                    ui.label(&l.name);
+                    changed |= ui.add(egui::DragValue::new(&mut l.colour).range(0..=256)).changed();
+                    changed |= ui.checkbox(&mut l.visible, "").changed();
+                    changed |= ui.checkbox(&mut l.frozen, "").changed();
+                    changed |= ui.checkbox(&mut l.locked, "").changed();
+                    ui.end_row();
+                }
+            });
+            if ui.button("New layer").clicked() {
+                add = true;
+            }
+        });
+        if add {
+            let n = d.project.layers.len();
+            let mut name = format!("Layer {n}");
+            while d.project.layers.iter().any(|l| l.name == name) {
+                name.push('_');
+            }
+            let mut l = d.project.layers[0].clone();
+            l.id = format!("{:x}", 0x10000 + n);
+            l.name = name;
+            l.visible = true;
+            l.frozen = false;
+            l.locked = false;
+            d.project.layers.push(l);
+            changed = true;
+        }
+        if changed {
+            d.dirty = true;
+            d.rebuild = true;
+        }
+        self.layer_table = open;
+    }
+
+    /// The window of Alter properties.
+    pub(super) fn alter_window(&mut self, ctx: &egui::Context) {
+        let Some(f) = self.alter.as_mut() else { return };
+        let (layers, lines) = self.design.as_ref().map_or((vec![], vec![]), |d| (d.layer_names(), d.linetype_names()));
+        let mut done = None;
+        egui::Window::new("Alter properties").collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.label(format!("{} selected. Tick what is to change.", self.editor.selection.len()));
+            egui::Grid::new("alter").num_columns(2).show(ui, |ui| {
+                ui.checkbox(&mut f.layer.0, "Layer");
+                egui::ComboBox::from_id_salt("alter-layer").selected_text(f.layer.1.clone()).show_ui(ui, |ui| {
+                    for l in &layers {
+                        if ui.selectable_value(&mut f.layer.1, l.clone(), l).clicked() {
+                            f.layer.0 = true;
+                        }
+                    }
+                });
+                ui.end_row();
+                ui.checkbox(&mut f.linetype.0, "Line type");
+                egui::ComboBox::from_id_salt("alter-lt").selected_text(f.linetype.1.clone()).show_ui(ui, |ui| {
+                    for l in &lines {
+                        if ui.selectable_value(&mut f.linetype.1, l.clone(), l).clicked() {
+                            f.linetype.0 = true;
+                        }
+                    }
+                });
+                ui.end_row();
+                ui.checkbox(&mut f.color.0, "Colour (0 = by layer)");
+                f.color.0 |= ui.add(egui::DragValue::new(&mut f.color.1).range(0..=256)).changed();
+                ui.end_row();
+                ui.checkbox(&mut f.linewidth.0, "Line width");
+                f.linewidth.0 |= ui.add(egui::DragValue::new(&mut f.linewidth.1).range(0..=200)).changed();
+                ui.end_row();
+                ui.checkbox(&mut f.visible.0, "Visible");
+                f.visible.0 |= ui.checkbox(&mut f.visible.1, "").changed();
+                ui.end_row();
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Apply").clicked() {
+                    done = Some(true);
+                }
+                if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    done = Some(false);
+                }
+            });
+        });
+        let Some(apply) = done else { return };
+        let f = if apply { self.alter.clone() } else { self.alter.take() };
+        if let (true, Some(f), Some(d)) = (apply, f, self.design.as_mut()) {
+            let a = se_core::material::Alter {
+                layer: f.layer.0.then(|| f.layer.1.clone()),
+                linetype: f.linetype.0.then(|| f.linetype.1.clone()),
+                color: f.color.0.then_some(f.color.1),
+                linewidth: f.linewidth.0.then_some(f.linewidth.1),
+                visible: f.visible.0.then_some(f.visible.1),
+            };
+            let n = d.alter(&mut self.editor.history, &self.editor.selection, &a);
+            self.editor.message = format!("{n} entities altered");
+            self.alter = None;
+        }
     }
 
     /// The window that renames a Model or a Scene.
@@ -533,12 +764,16 @@ impl App {
 }
 
 enum Todo {
+    Alter,
+    Lasso,
+    Grid,
     SelectNew,
     Mode(Mode),
     Draw(Shape),
     Tool(Kind),
     Boolean(Op),
     Weld,
+    Shell,
     Subdivide,
     Own(se_core::own::Own),
     Isolate,

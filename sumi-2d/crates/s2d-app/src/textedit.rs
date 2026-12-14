@@ -24,6 +24,8 @@ pub struct TextEdit {
     pub original: Option<Handle>,
     /// The caret: before this position (`RichText::count`'s positions)
     pub caret: usize,
+    /// The other end of the selection (the caret is one end); None: nothing selected
+    pub anchor: Option<usize>,
     /// It has its insertion point (a new text follows the mouse until then)
     pub placed: bool,
     /// The format the bar shows, for new text and the whole text
@@ -61,6 +63,12 @@ pub enum TextKey {
     Right,
     Home,
     End,
+    /// The same, extending the selection
+    SelectLeft,
+    SelectRight,
+    SelectHome,
+    SelectEnd,
+    SelectAll,
 }
 
 impl TextEdit {
@@ -73,7 +81,7 @@ impl TextEdit {
         let kind = EntityKind::MText(MText { at: DVec3::ZERO, content });
         let entity = doc.new_entity(Handle(0), kind);
         let bar = TextBar { font: String::new(), color: entity.color, height, bold: false, italic: false, underline: false, strike: false };
-        TextEdit { entity, original: None, caret: 0, placed: false, bar }
+        TextEdit { entity, original: None, caret: 0, anchor: None, placed: false, bar }
     }
 
     /// Editing an MTEXT of the drawing: the caret at its end.
@@ -81,7 +89,7 @@ impl TextEdit {
         let EntityKind::MText(m) = &e.kind else { return None };
         let g = m.content.general();
         let bar = TextBar { font: g.font, color: e.color, height: m.content.height, bold: g.bold, italic: g.italic, underline: g.underline, strike: g.strike };
-        Some(TextEdit { entity: e.clone(), original: Some(e.handle), caret: m.content.count(), placed: true, bar })
+        Some(TextEdit { entity: e.clone(), original: Some(e.handle), caret: m.content.count(), anchor: None, placed: true, bar })
     }
 
     pub fn mtext(&self) -> &MText {
@@ -100,6 +108,46 @@ impl TextEdit {
 
     /// A key; Enter and Esc are the app's (they end).
     pub fn key(&mut self, k: TextKey) {
+        // what is selected goes when something is written or erased; moving leaves the selection
+        let sel = self.selection();
+        match (&k, sel) {
+            (TextKey::Type(_) | TextKey::NewLine | TextKey::Backspace | TextKey::Delete, Some((a, b))) => {
+                self.mtext_mut().content.delete_range(a, b);
+                self.caret = a;
+                self.anchor = None;
+                if matches!(k, TextKey::Backspace | TextKey::Delete) {
+                    return;
+                }
+            }
+            (TextKey::Left, Some((a, _))) => {
+                self.caret = a;
+                self.anchor = None;
+                return;
+            }
+            (TextKey::Right, Some((_, b))) => {
+                self.caret = b;
+                self.anchor = None;
+                return;
+            }
+            (TextKey::SelectLeft | TextKey::SelectRight | TextKey::SelectHome | TextKey::SelectEnd | TextKey::SelectAll, _) => {
+                let count = self.mtext().content.count();
+                let anchor = self.anchor.unwrap_or(self.caret);
+                match k {
+                    TextKey::SelectLeft => self.caret = self.caret.saturating_sub(1),
+                    TextKey::SelectRight => self.caret = (self.caret + 1).min(count),
+                    TextKey::SelectHome => self.caret = 0,
+                    TextKey::SelectEnd => self.caret = count,
+                    _ => {
+                        self.anchor = Some(0);
+                        self.caret = count;
+                        return;
+                    }
+                }
+                self.anchor = Some(anchor).filter(|a| *a != self.caret);
+                return;
+            }
+            _ => self.anchor = None,
+        }
         let caret = self.caret;
         let typing = CharFormat { font: self.bar.font.clone(), bold: self.bar.bold, italic: self.bar.italic, underline: self.bar.underline, strike: self.bar.strike, ..Default::default() };
         let t = &mut self.mtext_mut().content;
@@ -124,7 +172,101 @@ impl TextEdit {
             TextKey::Right => (caret + 1).min(count),
             TextKey::Home => 0,
             TextKey::End => count,
+            _ => caret,
         };
+    }
+
+    /// The selected positions, first and last, if any.
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        self.anchor.filter(|a| *a != self.caret).map(|a| (a.min(self.caret), a.max(self.caret)))
+    }
+
+    /// The format the text bar shows: that of the selection (what it has in common), else the whole text's.
+    pub fn shown_bar(&self) -> TextBar {
+        let Some((a, b)) = self.selection() else { return self.bar.clone() };
+        let t = &self.mtext().content;
+        let fs = t.range_formats(a, b);
+        let Some(first) = fs.first() else { return self.bar.clone() };
+        let all = |f: &dyn Fn(&CharFormat) -> bool| fs.iter().all(f);
+        TextBar {
+            font: if all(&|f| f.font == first.font) { first.font.clone() } else { String::new() },
+            color: self.bar.color,
+            height: if all(&|f| f.size == first.size) { t.height * first.size } else { self.bar.height },
+            bold: all(&|f| f.bold),
+            italic: all(&|f| f.italic),
+            underline: all(&|f| f.underline),
+            strike: all(&|f| f.strike),
+        }
+    }
+
+    /// The bar changed from `before` to `bar`: the selection takes the difference, else the whole text takes the bar.
+    pub fn change_bar(&mut self, before: &TextBar, bar: TextBar) {
+        let Some((a, b)) = self.selection() else { return self.set_bar(bar) };
+        let height = self.mtext().content.height;
+        let (bar2, before2) = (bar.clone(), before.clone());
+        self.mtext_mut().content.format_range(a, b, move |f| {
+            if bar2.font != before2.font {
+                f.font = bar2.font.clone();
+            }
+            if bar2.bold != before2.bold {
+                f.bold = bar2.bold;
+            }
+            if bar2.italic != before2.italic {
+                f.italic = bar2.italic;
+            }
+            if bar2.underline != before2.underline {
+                f.underline = bar2.underline;
+            }
+            if bar2.strike != before2.strike {
+                f.strike = bar2.strike;
+            }
+            if bar2.height != before2.height && height > 0.0 {
+                f.size = bar2.height / height;
+            }
+        });
+    }
+
+    /// A colour chosen: the selection takes it (256: the text's own), else the whole text.
+    pub fn change_color(&mut self, color: i32) {
+        match self.selection() {
+            Some((a, b)) => self.mtext_mut().content.format_range(a, b, move |f| f.color = if color == 256 { -1 } else { color }),
+            None => {
+                let mut bar = self.bar.clone();
+                bar.color = color;
+                self.set_bar(bar);
+            }
+        }
+    }
+
+    /// The selected "1/2" becomes a stacked fraction; false if it has no sign for it.
+    pub fn stack_selection(&mut self) -> bool {
+        let Some((a, b)) = self.selection() else { return false };
+        match self.mtext_mut().content.stack_range(a, b) {
+            Some(at) => {
+                self.caret = at;
+                self.anchor = None;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The position nearest to `p` (a click in the text), if `p` is on the text: within a text height and a
+    /// half of one of its caret positions.
+    pub fn index_at(&self, drawing: &s2d_core::Drawing, p: DVec2) -> Option<usize> {
+        let m = self.mtext();
+        let font = s2d_core::geometry::style_font(drawing, &m.content.style);
+        let mut best: Option<(f64, usize)> = None;
+        for i in 0..=m.content.count() {
+            let Some([a, b]) = s2d_core::text_layout::mtext_caret(m, font, i) else { continue };
+            let ab = b - a;
+            let t = if ab.length_squared() > 0.0 { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+            let d = p.distance(a + ab * t);
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, i));
+            }
+        }
+        best.filter(|(d, _)| *d <= m.content.height * 1.5).map(|(_, i)| i)
     }
 
     /// The text to `p`, as it is.
@@ -256,5 +398,40 @@ mod tests {
         // editing it again shows them
         let again = TextEdit::edit(&t.entity).unwrap();
         assert_eq!((again.bar.font.as_str(), again.bar.color), ("romans", 1));
+    }
+
+    #[test]
+    fn a_part_of_the_text_takes_the_format() {
+        let doc = Doc::new(Drawing::blank(), None);
+        let mut t = TextEdit::new(&doc);
+        t.key(TextKey::Type("one two 1/2".into()));
+        // select "two" (positions 4 to 7): Home, 4 right, 3 selected
+        t.key(TextKey::Home);
+        for _ in 0..4 {
+            t.key(TextKey::Right);
+        }
+        for _ in 0..3 {
+            t.key(TextKey::SelectRight);
+        }
+        assert_eq!(t.selection(), Some((4, 7)));
+        let before = t.shown_bar();
+        assert!(!before.bold);
+        t.change_bar(&before, TextBar { bold: true, ..before.clone() });
+        t.change_color(1);
+        let c = &t.mtext().content;
+        let bold: Vec<(String, bool, i32)> = c.paragraphs[0].runs.iter().map(|r| (match &r.content { s2d_core::text::RunContent::Text(x) => x.clone(), _ => String::new() }, r.format.bold, r.format.color)).collect();
+        assert_eq!(bold, [("one ".into(), false, -1), ("two".into(), true, 1), (" 1/2".into(), false, -1)]);
+        assert!(t.shown_bar().bold, "the bar shows the selection's format");
+        // a selected fraction stacks
+        t.key(TextKey::End);
+        for _ in 0..3 {
+            t.key(TextKey::SelectLeft);
+        }
+        assert!(t.stack_selection());
+        assert_eq!(t.mtext().content.count(), 9);
+        // writing over a selection replaces it
+        t.key(TextKey::SelectAll);
+        t.key(TextKey::Type("x".into()));
+        assert_eq!(t.mtext().content.plain(), "x");
     }
 }

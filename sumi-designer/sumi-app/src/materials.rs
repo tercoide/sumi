@@ -63,6 +63,21 @@ impl App {
         let mut host = MatHost { doc, message: &mut self.message, status: &mut self.status, scene_dirty: &mut self.scene_dirty };
         self.materials.show(ui, &mut host);
     }
+
+    /// Saves a design's material, coat or finish (part 0, 1, 2) to the suite's library, or takes one out of it
+    pub(super) fn library_edit(&mut self, part: u8, name: &str, remove: bool) -> Result<(), String> {
+        let Some(doc) = self.doc.as_mut() else { return Err("No design open".into()) };
+        if self.materials.library_file.is_none() {
+            self.materials.library_file = library_file();
+        }
+        let mut host = MatHost { doc, message: &mut self.message, status: &mut self.status, scene_dirty: &mut self.scene_dirty };
+        let done = if remove { self.materials.delete_named(&mut host, part, name) } else { self.materials.save_named(&mut host, part, name) };
+        if done {
+            Ok(())
+        } else {
+            Err(format!("{name} is not in the {}", if remove { "library" } else { "design" }))
+        }
+    }
 }
 
 /// How many elements and tables use it (a material: elements (columns and beams too), coats, wall types; a coat: finishes; a

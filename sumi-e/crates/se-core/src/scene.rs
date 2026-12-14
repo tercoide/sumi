@@ -605,6 +605,7 @@ pub struct Scene {
     pub camera: Orbit,
     pub cameras: Vec<SavedCamera>,
     pub billboards: Vec<Billboard>,
+    pub figures: Vec<PlacedFigure>,
     pub sounds: Vec<PlacedSound>,
     /// Y of the ground plane.
     pub ground_height: f64,
@@ -636,6 +637,7 @@ impl Default for Scene {
             camera: Orbit::default(),
             cameras: Vec::new(),
             billboards: Vec::new(),
+            figures: Vec::new(),
             sounds: Vec::new(),
             ground_height: 0.0,
             shadows: true,
@@ -853,8 +855,8 @@ impl SoundMix {
     }
 }
 
-/// `Sprite`: a moving object for presentations and VR; only its id and name are decided.
-#[derive(Debug, Clone, PartialEq, Default)]
+/// `Sprite`: something that moves, so far only a name.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Sprite {
     pub id: String,
     pub name: String,
@@ -862,14 +864,66 @@ pub struct Sprite {
 
 impl Sprite {
     pub fn from_json(c: &Obj) -> Self {
-        Sprite {
-            id: string(c, "id"),
-            name: string(c, "Name"),
-        }
+        Sprite { id: string(c, "id"), name: string(c, "Name") }
     }
 
     pub fn to_json(&self) -> Value {
         json!({"id": text(&self.id), "Name": text(&self.name)})
+    }
+}
+
+/// A person of the library put in a scene: it stands at `position`, or walks along `path` from the
+/// first point at `speed` meters a second.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedFigure {
+    pub name: String,
+    /// Its `.person` file.
+    pub person: String,
+    /// Where it stands (the feet), when it has no path.
+    pub position: [f64; 3],
+    /// Degrees about the vertical, 0 facing +Z.
+    pub heading: f64,
+    pub path: Vec<[f64; 3]>,
+    pub speed: f64,
+    /// At the end of the path it goes back to the first point and on.
+    pub looping: bool,
+    pub visible: bool,
+}
+
+impl Default for PlacedFigure {
+    fn default() -> Self {
+        PlacedFigure { name: String::new(), person: String::new(), position: [0.0; 3], heading: 0.0, path: Vec::new(), speed: 1.3, looping: true, visible: true }
+    }
+}
+
+impl PlacedFigure {
+    pub fn from_json(c: &Obj) -> Self {
+        let mut f = PlacedFigure { name: string(c, "name"), person: string(c, "person"), ..PlacedFigure::default() };
+        if truthy(c, "position") {
+            f.position = xyz(c.get("position"), f.position);
+        }
+        f64_if(c, "heading", &mut f.heading);
+        f64_if(c, "speed", &mut f.speed);
+        bool_if(c, "loop", &mut f.looping);
+        bool_if(c, "visible", &mut f.visible);
+        if let Some(Value::Array(a)) = c.get("path") {
+            f.path = a.iter().map(|p| xyz(Some(p), [0.0; 3])).collect();
+        }
+        f
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({"name": text(&self.name), "person": text(&self.person), "position": point(self.position),
+               "heading": num(self.heading), "speed": num(self.speed), "loop": self.looping, "visible": self.visible,
+               "path": self.path.iter().map(|p| point(*p)).collect::<Vec<_>>()})
+    }
+
+    /// Where it is and how it faces `t` seconds into the scene's time.
+    pub fn stand(&self, t: f64) -> crate::figure::Stand {
+        if self.path.len() < 2 {
+            return crate::figure::Stand { at: if self.path.len() == 1 { self.path[0] } else { self.position }, heading: self.heading, walked: 0.0, walking: false };
+        }
+        crate::figure::along(&self.path, self.speed, self.looping, t, self.heading)
     }
 }
 

@@ -85,7 +85,7 @@ pub const LIST: &[(&str, &str)] = &[
 /// (LEVEL) still moves what is locked on it: it is the building's, not the element's
 const EDITS: &[&str] = &[
     "DELETE", "MOVE", "ROTATE", "SCALE", "MIRROR", "SET", "STRETCH", "FILLET", "CHAMFER", "BREAK", "DIVIDE", "PAINT", "PUSHPULL", "FIXTUREMODEL",
-    "COPY", "ARRAY", "ARRAYPOLAR", "ARRAYPATH", "OFFSET",
+    "COPY", "ARRAY", "ARRAYPOLAR", "ARRAYPATH", "OFFSET", "CUT", "NURBSFIT",
 ];
 
 fn ok() -> Value {
@@ -148,6 +148,7 @@ impl App {
             "UNDO" | "REDO" => {
                 let d = self.doc.as_mut().unwrap();
                 let done = if name == "UNDO" { self.history.undo(d) } else { self.history.redo(d) };
+                self.selection.clear();
                 self.mark_all();
                 if done { ok() } else { fail(format!("Nothing to {}", name.to_lowercase())) }
             }

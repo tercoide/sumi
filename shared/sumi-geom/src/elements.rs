@@ -1128,6 +1128,14 @@ fn drawing(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3]) {
         [0.75, 0.75, 0.78, 1.0]
     };
     match e.entity.as_str() {
+        "POINT" => {
+            if let Some(&p) = pts.first() {
+                let k = 0.08;
+                for d in [DVec3::X, DVec3::Y, DVec3::Z] {
+                    g.line(p - d * k, p + d * k, colour);
+                }
+            }
+        }
         "LINE" | "RAY" => {
             if pts.len() >= 2 {
                 g.line(pts[0], pts[1], colour)
@@ -1154,6 +1162,18 @@ fn drawing(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3]) {
                     })
                     .collect();
                 g.polyline(&ring, true, colour);
+            }
+        }
+        "DIMENSION_RADIUS" | "DIMENSION_DIAMETER" => {
+            if let Some((a, b, p, _)) = dimension(e, pts) {
+                let ink = [0.95, 0.75, 0.35, 1.0];
+                let from = if e.entity == "DIMENSION_DIAMETER" { a - (b - a) } else { a };
+                g.line(from, b, ink);
+                g.line(b, p, ink);
+                let u = (b - a).normalize_or(DVec3::X);
+                let n = DVec3::new(-u.z, 0.0, u.x);
+                g.line(b, b - u * 0.12 + n * 0.04, ink);
+                g.line(b, b - u * 0.12 - n * 0.04, ink);
             }
         }
         "DIMENSION_LINEAR" | "DIMENSION_ALIGNED" => {
@@ -1252,6 +1272,11 @@ pub fn dim_dir(e: &Entity, a: DVec3, b: DVec3) -> DVec3 {
 
 /// What a dimension measures, m
 pub fn dim_value(e: &Entity, a: DVec3, b: DVec3) -> f64 {
+    match e.entity.as_str() {
+        "DIMENSION_RADIUS" => return (b - a).length(),
+        "DIMENSION_DIAMETER" => return 2.0 * (b - a).length(),
+        _ => {}
+    }
     (b - a).dot(dim_dir(e, a, b)).abs()
 }
 

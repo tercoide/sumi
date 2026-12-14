@@ -30,6 +30,7 @@ use sumi_file::sumie::{self, LoadInfo};
 use sumi_file::{Model, Project};
 
 use crate::design::SceneData;
+use crate::scene::PlacedFigure;
 
 /// `Design.HandSeed` of a new design (128 * 128).
 pub const FIRST_SEED: i64 = 16384;
@@ -51,7 +52,38 @@ impl Design {
     /// Reads a sumi-e project; `library` gives the default materials (H21, F24) to a design that has none.
     pub fn load(path: &Path, library: &Library) -> sumi_file::Result<Design> {
         let (p, info) = sumie::load(path)?;
-        Ok(Design::from_project(p, info, library))
+        let mut d = Design::from_project(p, info, library);
+        d.load_figures(path)?;
+        Ok(d)
+    }
+
+    /// Where the people put in the scenes of the project at `path` are kept: a file of their own next to it.
+    pub fn figures_path(path: &Path) -> std::path::PathBuf {
+        path.with_extension("figures.json")
+    }
+
+    fn load_figures(&mut self, path: &Path) -> sumi_file::Result<()> {
+        let file = Design::figures_path(path);
+        if !file.is_file() {
+            return Ok(());
+        }
+        let c: Value = serde_json::from_str(&std::fs::read_to_string(file)?)?;
+        for sc in &mut self.scenes.scenes {
+            let list = c["scenes"][&sc.id].as_array().into_iter().flatten();
+            sc.figures = list.filter_map(Value::as_object).map(PlacedFigure::from_json).collect();
+        }
+        Ok(())
+    }
+
+    fn save_figures(&self, path: &Path) -> sumi_file::Result<()> {
+        let file = Design::figures_path(path);
+        let scenes: Map<String, Value> = self.scenes.scenes.iter().filter(|s| !s.figures.is_empty()).map(|s| (s.id.clone(), s.figures.iter().map(PlacedFigure::to_json).collect())).collect();
+        if !scenes.is_empty() {
+            std::fs::write(file, serde_json::to_string_pretty(&serde_json::json!({"scenes": scenes}))?)?;
+        } else if file.is_file() {
+            std::fs::remove_file(file)?;
+        }
+        Ok(())
     }
 
     pub fn load_bytes(bytes: &[u8], library: &Library) -> sumi_file::Result<Design> {
@@ -99,7 +131,8 @@ impl Design {
     }
 
     pub fn save(&self, path: &Path) -> sumi_file::Result<()> {
-        sumie::save_as(path, &self.to_project(), self.info.kind)
+        sumie::save_as(path, &self.to_project(), self.info.kind)?;
+        self.save_figures(path)
     }
 }
 
@@ -357,5 +390,34 @@ fn load_entities(p: &mut Project, ids: &mut Ids) {
             }
             seen.insert(e.id.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod figure_tests {
+    use super::*;
+
+    #[test]
+    fn people_in_a_scene_are_kept_in_a_file_next_to_the_project() {
+        let dir = std::env::temp_dir().join(format!("se-figures-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("house.sumi-proj");
+        let empty = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/empty.sumi-proj");
+        let library = sumi_file::library::defaults();
+        let mut d = Design::load(&empty, &library).unwrap();
+        if d.scenes.scenes.is_empty() {
+            let id = d.new_id();
+            d.scenes.scenes.push(crate::scene::Scene { id, ..Default::default() });
+        }
+        let walker = PlacedFigure { name: "Ana 1".into(), person: "/library/People/Ana.person".into(), path: vec![[0.0; 3], [4.0, 0.0, 0.0]], ..Default::default() };
+        d.scenes.scenes[0].figures.push(walker.clone());
+        d.save(&file).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("figures"), "the project has no new keys");
+        let mut back = Design::load(&file, &library).unwrap();
+        assert_eq!(back.scenes.scenes[0].figures, [walker]);
+        back.scenes.scenes[0].figures.clear();
+        back.save(&file).unwrap();
+        assert!(!Design::figures_path(&file).exists());
+        std::fs::remove_dir_all(dir).ok();
     }
 }

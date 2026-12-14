@@ -13,7 +13,7 @@ use glam::Vec3;
 use se_core::asset_lib::{self, Info};
 use sumi_geom::asset_mesh::AssetMesh;
 
-use crate::tracer;
+use crate::{polyhaven, tracer};
 
 const PREVIEW: usize = 256;
 const PREVIEW_SAMPLES: u32 = 24;
@@ -36,7 +36,23 @@ pub struct AssetsTab {
     preview: Option<(PathBuf, egui::TextureHandle)>,
     /// The preview being traced: the asset and its picture when ready.
     tracing: Option<Arc<Mutex<(PathBuf, Option<Vec<u8>>)>>>,
+    haven: Haven,
 }
+
+/// The Poly Haven window: its list, and what is being fetched.
+#[derive(Default)]
+struct Haven {
+    open: bool,
+    index: Option<Vec<polyhaven::Remote>>,
+    /// The list being fetched, or the model being downloaded (the result when it is there).
+    listing: Option<Arc<Mutex<Option<Result<Vec<polyhaven::Remote>, String>>>>>,
+    job: Option<Arc<Mutex<Option<Result<PathBuf, String>>>>>,
+    filter: String,
+    res: usize,
+    status: String,
+}
+
+const HAVEN_RES: [&str; 4] = ["1k", "2k", "4k", "8k"];
 
 const CAPS: [&str; 6] = ["Textured (PBR)", "Closed solid (printable)", "Light source", "Has parts", "Made in sumi-e", "Low poly (under 50k triangles)"];
 
@@ -59,7 +75,7 @@ fn trace_preview(path: &Path, unit: &str, up: &str) -> Option<Vec<u8>> {
         let p = [Vec3::from(t[0]), Vec3::from(t[1]), Vec3::from(t[2])];
         let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
         let c = m.colors.get(i * 3).copied().unwrap_or([0.7; 3]);
-        tris.push(tracer::Tri { p, n: [n; 3], color: Vec3::from(c), emissive: Vec3::ZERO, metal: 0.0, rough: 0.9 });
+        tris.push(tracer::Tri { p, n: [n; 3], color: Vec3::from(c), emissive: Vec3::ZERO, metal: 0.0, rough: 0.9, glass: 0.0, tex: 0, uv: [[0.0; 2]; 3] });
     }
     let (c, r) = ((lo + hi) / 2.0, ((hi - lo).length() / 2.0).max(0.05));
     let c = Vec3::new(c.x as f32, c.y as f32, c.z as f32);
@@ -69,12 +85,12 @@ fn trace_preview(path: &Path, unit: &str, up: &str) -> Option<Vec<u8>> {
     let gc = Vec3::splat(0.55);
     let q = |x: f32, z: f32| Vec3::new(c.x + x, y0 - 1e-3, c.z + z);
     for p in [[q(-g, -g), q(-g, g), q(g, g)], [q(-g, -g), q(g, g), q(g, -g)]] {
-        tris.push(tracer::Tri { p, n: [Vec3::Y; 3], color: gc, emissive: Vec3::ZERO, metal: 0.0, rough: 1.0 });
+        tris.push(tracer::Tri { p, n: [Vec3::Y; 3], color: gc, emissive: Vec3::ZERO, metal: 0.0, rough: 1.0, glass: 0.0, tex: 0, uv: [[0.0; 2]; 3] });
     }
     let scene = tracer::Scene::new(tris);
     let eye = c + Vec3::new(1.0, 0.7, 1.4).normalize() * r * 2.6;
     let cam = tracer::Camera { eye, target: c, fov: 0.7 };
-    let light = tracer::Light { photo: None, sun_dir: Some(Vec3::new(0.5, 0.8, 0.4).normalize()), sun_color: Vec3::splat(1.6), sky_zenith: Vec3::new(0.5, 0.65, 0.9), sky_horizon: Vec3::splat(0.85), sky_power: 0.9 };
+    let light = tracer::Light { photo: None, sun_dir: Some(Vec3::new(0.5, 0.8, 0.4).normalize()), sun_color: Vec3::splat(1.6), sky_zenith: Vec3::new(0.5, 0.65, 0.9), sky_horizon: Vec3::splat(0.85), sky_power: 0.9, fog: 0.0 };
     let mut sum = vec![0.0f32; PREVIEW * PREVIEW * 3];
     for pass in 1..=PREVIEW_SAMPLES {
         for (x, y) in sum.iter_mut().zip(scene.pass(&cam, &light, PREVIEW, PREVIEW, pass)) {
@@ -87,6 +103,123 @@ fn trace_preview(path: &Path, unit: &str, up: &str) -> Option<Vec<u8>> {
 }
 
 impl AssetsTab {
+    /// The window of Poly Haven's models: search, resolution, Download into the library's first folder.
+    fn haven_window(&mut self, ctx: &egui::Context, folders: &[PathBuf]) {
+        if !self.haven.open {
+            return;
+        }
+        // what came back from the threads
+        let listed = self.haven.listing.as_ref().and_then(|l| l.lock().unwrap().take());
+        if let Some(r) = listed {
+            self.haven.listing = None;
+            match r {
+                Ok(v) => {
+                    self.haven.status = format!("{} models from Poly Haven (CC0)", v.len());
+                    self.haven.index = Some(v);
+                }
+                Err(e) => self.haven.status = format!("Poly Haven's list: {e}"),
+            }
+        }
+        let got = self.haven.job.as_ref().and_then(|l| l.lock().unwrap().take());
+        if let Some(r) = got {
+            self.haven.job = None;
+            match r {
+                Ok(p) => {
+                    self.haven.status = format!("Downloaded {}", p.display());
+                    self.rescan(folders);
+                }
+                Err(e) => self.haven.status = format!("Download failed: {e}"),
+            }
+        }
+        if self.haven.index.is_none() && self.haven.listing.is_none() {
+            let cell = Arc::new(Mutex::new(None));
+            let c2 = cell.clone();
+            let dir = crate::app::config_dir().unwrap_or_else(std::env::temp_dir);
+            let ctx2 = ctx.clone();
+            std::thread::spawn(move || {
+                *c2.lock().unwrap() = Some(polyhaven::load_index(&dir));
+                ctx2.request_repaint();
+            });
+            self.haven.listing = Some(cell);
+            self.haven.status = "Asking Poly Haven for its list...".into();
+        }
+        let mut open = true;
+        let mut start: Option<polyhaven::Remote> = None;
+        egui::Window::new("Poly Haven models (CC0)").open(&mut open).default_size([520.0, 480.0]).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.haven.filter).hint_text("search names, tags, categories").desired_width(230.0));
+                egui::ComboBox::from_id_salt("haven_res").selected_text(format!("Textures {}", HAVEN_RES[self.haven.res.min(3)])).show_ui(ui, |ui| {
+                    for (i, r) in HAVEN_RES.iter().enumerate() {
+                        ui.selectable_value(&mut self.haven.res, i, *r);
+                    }
+                });
+            });
+            ui.weak(&self.haven.status);
+            let f = self.haven.filter.to_lowercase();
+            let busy = self.haven.job.is_some();
+            egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+                for m in self.haven.index.iter().flatten().filter(|m| f.is_empty() || format!("{} {} {}", m.name, m.category, m.tags.join(" ")).to_lowercase().contains(&f)).take(300) {
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(!busy && !folders.is_empty(), egui::Button::new("Download")).clicked() {
+                            start = Some(m.clone());
+                        }
+                        ui.label(&m.name);
+                        ui.weak(format!("{}   {}", m.category, asset_lib::count_text(m.triangles)));
+                    });
+                }
+            });
+        });
+        self.haven.open = open;
+        if let (Some(m), Some(lib)) = (start, folders.first()) {
+            let cell = Arc::new(Mutex::new(None));
+            let c2 = cell.clone();
+            let (res, lib, ctx2) = (HAVEN_RES[self.haven.res.min(3)].to_string(), lib.clone(), ctx.clone());
+            self.haven.status = format!("Downloading {}...", m.name);
+            std::thread::spawn(move || {
+                *c2.lock().unwrap() = Some(polyhaven::download(&m, &res, &lib));
+                ctx2.request_repaint();
+            });
+            self.haven.job = Some(cell);
+        }
+    }
+    /// The assets that pass the filters (text, category, licence, capabilities).
+    fn shown(&self) -> Vec<usize> {
+        let f = self.filter.to_lowercase();
+        (0..self.lib.len())
+            .filter(|&i| {
+                let a = &self.lib[i];
+                let hay = format!("{} {} {} {}", a.name, a.category, a.tags.join(" "), a.author).to_lowercase();
+                let c = caps_of(a);
+                (f.is_empty() || hay.contains(&f))
+                    && (self.category.is_empty() || a.category == self.category || a.category.starts_with(&format!("{}/", self.category)))
+                    && (self.license.is_empty() || a.license == self.license)
+                    && self.caps.iter().zip(c).all(|(want, has)| !*want || has)
+            })
+            .collect()
+    }
+
+    /// The library changed elsewhere: read again when shown.
+    pub fn stale(&mut self) {
+        self.loaded = false;
+    }
+
+    /// A Poly Haven model fetched in the background, shown in its window.
+    pub fn download(&mut self, m: polyhaven::Remote, res: String, library: PathBuf, ctx: &egui::Context) -> Result<(), String> {
+        if self.haven.job.is_some() {
+            return Err("A download is running".into());
+        }
+        let cell = Arc::new(Mutex::new(None));
+        let (c2, ctx2) = (cell.clone(), ctx.clone());
+        self.haven.status = format!("Downloading {}...", m.name);
+        self.haven.open = true;
+        std::thread::spawn(move || {
+            *c2.lock().unwrap() = Some(polyhaven::download(&m, &res, &library));
+            ctx2.request_repaint();
+        });
+        self.haven.job = Some(cell);
+        Ok(())
+    }
+
     pub fn rescan(&mut self, folders: &[PathBuf]) {
         self.lib = asset_lib::scan(folders);
         self.loaded = true;
@@ -137,6 +270,8 @@ impl AssetsTab {
                 self.tags_text = self.selected.map(|i| self.lib[i].tags.join(", ")).unwrap_or_default();
             }
         }
+        let ctx = ui.ctx().clone();
+        self.haven_window(&ctx, folders);
         let mut out = None;
         egui::Panel::top("assets_top").show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -150,6 +285,24 @@ impl AssetsTab {
                         let found: Vec<PathBuf> = asset_lib::scan(&[d]).into_iter().map(|i| i.path).collect();
                         self.import(found, folders);
                     }
+                }
+                if ui.button("Export pack…").on_hover_text("A zip with the assets that are shown (or the chosen one), with their files, to bring into another library with Import").clicked() {
+                    let list: Vec<Info> = match self.selected.filter(|i| *i < self.lib.len()) {
+                        Some(i) => vec![self.lib[i].clone()],
+                        None => self.shown().into_iter().map(|i| self.lib[i].clone()).collect(),
+                    };
+                    if !list.is_empty() {
+                        let name = if self.category.is_empty() { "assets".to_string() } else { self.category.replace('/', "_").replace(' ', "_") };
+                        if let Some(p) = rfd::FileDialog::new().set_title(format!("Export {} assets as a pack", list.len())).add_filter("Asset pack (zip)", &["zip"]).set_file_name(format!("{name}.zip")).save_file() {
+                            self.status = match asset_lib::export_pack(&list, &p) {
+                                Ok(n) => format!("{n} assets written to {}", p.display()),
+                                Err(e) => format!("Could not write {}: {e}", p.display()),
+                            };
+                        }
+                    }
+                }
+                if ui.button("Poly Haven…").on_hover_text("Free (CC0) models from polyhaven.com, downloaded into the library").clicked() {
+                    self.haven.open = true;
                 }
                 ui.separator();
                 ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("search names, tags, categories").desired_width(220.0));
@@ -338,18 +491,7 @@ impl AssetsTab {
         });
         // the middle: the assets that pass the filters
         egui::CentralPanel::default().show(ui, |ui| {
-            let f = self.filter.to_lowercase();
-            let shown: Vec<usize> = (0..self.lib.len())
-                .filter(|&i| {
-                    let a = &self.lib[i];
-                    let hay = format!("{} {} {} {}", a.name, a.category, a.tags.join(" "), a.author).to_lowercase();
-                    let c = caps_of(a);
-                    (f.is_empty() || hay.contains(&f))
-                        && (self.category.is_empty() || a.category == self.category || a.category.starts_with(&format!("{}/", self.category)))
-                        && (self.license.is_empty() || a.license == self.license)
-                        && self.caps.iter().zip(c).all(|(want, has)| !*want || has)
-                })
-                .collect();
+            let shown = self.shown();
             ui.weak(format!("{} of {} assets", shown.len(), self.lib.len()));
             let mut pick = None;
             egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {

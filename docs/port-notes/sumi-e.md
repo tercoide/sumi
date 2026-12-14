@@ -403,8 +403,8 @@ Read from `fMain.form`, `fModels.form/.class`, `fScenes.form/.class` (the Gambas
 - **Icons:** `sumi_ui::icons` (moved from sumi-designer with its `icons/` folder and `sys_icons`) has every SVG of Gambas' `.hidden/svg` that the two forms use; both programs share them. The top bar, the left panels and the view rows are SVG toolbuttons (`app/gui.rs`: `tool_button`, `frame`, `tab_row`); no text buttons.
 - **Models:** left, frames of 4 columns (selection, 3D, Entities, Dimensions, Asset, Tools, Measure and view) with all the Gambas buttons; the ones whose tool isn't ported are greyed with "(not ported yet)" in the tip. Above the view `pnlViews` (standard views, wireframe, snaps); under it one button per Model with "+", right click to rename or delete, and the isolated tab with its ×; right, Props (of what is selected, and the tool's help) and Layer.
 - **Several Models:** `Design.current` (the Model on view), `model_tabs`, `add_model`, `rename_model`, `delete_model` (`se-core/models.rs`); each Model keeps its own Undo while another is shown (`App.model_history`).
-- **Scenes:** left Camera, Lights, Shaders (wireframe, color, material, texture), Billboards, Sounds; under the view a button per scene with "+" and right click rename / delete; right the placements, lights, views and the environment button. Billboards, sounds and "move the selected camera" are greyed.
-- Not ported in the forms: Gambas' Layers on screen, dimension styles and AI buttons of the top bar and its status bar toggles (DYN, DXY, ORBIT, ORTHO), the Models and lights grid, the Properties table of the scene.
+- **Scenes:** left Camera, Lights, Shaders (wireframe, color, material, texture), Billboards, Sounds; under the view a button per scene with "+" and right click rename / delete; right the placements, lights, views and the environment button. Billboards, sounds and "move the selected camera" work since 2026-12-11 (below).
+- Not ported in the forms: Gambas' Layers on screen, dimension styles and AI buttons of the top bar and its status bar toggles (DYN, DXY, ORBIT, ORTHO), (the scene's two tables are in since 2026-12-11, below).
 
 - **Wind on what sways, and grass (2026-12-10):** an Asset with the `sway` property moves with the wind (`swayed` in `shader.wgsl`, from `scenepbr.vert`): each vertex carries how far the wind moves it (metres at full wind, the square of its height over the Asset's: nothing at the foot) in the spare byte of its normal (`GpuVertex::with_sway`), and `Uniforms.wind` (direction, strength = wind km/h / 60, gusts) with the time in `look.z` drive it, in the shadow pass too. The grass (`Renderer::set_grass`, `vs_grass`/`fs_grass`, from `grass.vert`/`grass.frag`): instanced blades on one even grid over the scene's `grass_area` or the Models' box, thinning out with distance, with the mask of what stands on the ground (rasterised from the triangles between 5 mm and 1 m over it, `grass_mask`); needs the environment's Ground and Grass on, as in Gambas. Not yet: the blade's picture (`blade_diffuse.jpg`; a gradient stands in), the fog on the blades, grass on a ground texture's fade.
 - **New Model:** the Models tab built from the main Model, not the one on view (`p.model()`): fixed, a new Model is empty.
@@ -418,3 +418,120 @@ Read from `fMain.form`, `fModels.form/.class`, `fScenes.form/.class` (the Gambas
 - **Glass and edges:** a face whose texture has a colour alpha below 1 (Glass, Water) is see-through (`upload` sends whole triangles to the glass mesh with the alpha), and its reflection keeps it as opaque as the reflection is (`shine` in `fs_tri`, Gambas' `alpha = max(base.a, env)`). `Renderer.no_edges` hides the scene's edges in the material and texture views (Models) and in Scenes. Still far from Gambas: reflections are the shader's fixed sky gradient, not the capture of the scene (`envMap`) nor the flat mirrors; no refraction, no SSR/GI.
 
 - **Reflections (scene capture) and materials in Scenes:** `Renderer::set_reflections(box)` captures the scene (background, faces, sun shadows) in a 256 px cube from the camera (`capture`: 6 faces, MSAA, then `fs_blit` mips) when the scene, textures, environment or sun changed or the camera went more than half the scene's radius from where it was taken (`DrawCapture`); `fs_tri` reflects it along R moved to the scene's box (`reflected`), blurrier with roughness. The capture is bound in group 0 (bindings 1 to 3; the capture's own passes get a dummy cube), `Uniforms` gained `inv_vp` and `view` (filled in `draw`; the background uses them). Scenes with the Shadows shader now show the textures too (`with_textures`), as Gambas' scenes always do. Not yet: the flat mirrors (`planarMaps`), the capture of glass and fire/grass, refraction.
+
+- **2026-12-11, flat mirrors and a fuller capture.** `SceneLook.Mirrors` is `scenes_tab::mirrors_of`: for each texture
+  of each chunk with roughness <= 0.3, the planes (normal and distance rounded as Gambas does) holding at least 0.05 m2
+  and 10 % of its triangles' area; the largest first, three at most (`render::MIRRORS`). `Renderer::draw_mirrors` draws
+  the scene from the eye reflected in each plane, cut at the plane (`Uniforms::plane`, discard in `fs_tri`), into a
+  layer of a 1024 px array with mips; `fs_tri` reads it by screen position for pixels on the plane (water bends the
+  lookup). Not drawn in the VR side-by-side. The cube capture and the mirrors now include the glass (and the capture
+  the grass); the flames are not in them (their squares face the main camera). Seen on screen only on the user's
+  test scene, which has no smooth plane to mirror: the reflecting plane itself still needs a look with a mirror texture.
+- **2026-12-11, fog.** `Uniforms::look.w` is the fog density (`Environment::fog_density`, set in `scenes_tab`); `fs_tri`
+  mixes what is far into `env_color(direction)` (the sky, or the photo, with the direction held a little above the
+  horizon), `exp(-density * distance)` as Gambas' alpha. For that the pipelines of the scene's faces now have the
+  environment (uniform + photo) as bind group 2, so every pass that draws them sets `env_group`. The grass doesn't
+  fade yet (its pipeline has the grass in group 2); the haze still thickens with the fog. Seen on the test scene
+  with fog 0.5: the far trees and the sky blend.
+- **2026-12-11, the tracer (Renders): glass, reflections.** `tracer::Tri` has `glass` (1 - the face's alpha; before,
+  faces under 30 % opacity were dropped). Glass reflects or refracts as Fresnel says (index 1.5, Snell, total internal
+  reflection) and tints what goes through; a part of the rays goes straight through, as an alpha. Shadow rays pass
+  glass. Metal and roughness now come from each face's texture (they were constants, so nothing mirrored): metals
+  as before, and any smooth surface mirrors a little at grazing angles (Schlick, scaled by (1 - roughness)^2).
+  Water is smooth, fire glows. **Texture images** are in too (`Textures::trace_maps`, `tracer::TexMap`): the colour maps (cut to 1024 px),
+  seen from the three axes as the view does, or on the UVs for an Asset's own maps, whose leaves are cut out by
+  their alpha. **Still not in the tracer:** normal maps, fog, grass, the flames' light as lamps.
+
+- **The scene's two tables, billboards, sounds, "move the selected camera" (2026-12-11).** The right panel of the Scenes tab is now `fScenes`' three frames (`app/scene_grid.rs`, rules in `se_core::scene_rows`, tested): "Models and lights" (`gvModels`: placements, lights, saved cameras, billboards, sounds in that order; the check shows / hides or switches on / off, a click selects, a camera row sends the view there; Add... lists the Models, Remove takes the selected one; Import... is greyed: a mesh file as a new Model isn't ported), "Properties" (`cmbObject` + `gvProps`: the selected one's values typed in place, Enter or leaving the cell saves, Esc drops it, a refused value keeps the old text; Yes/No, colour and the sound's kind are a checkbox, a colour button and a combo instead of text; a sun's solar time / date / latitude / north start or edit its sun study, "-" goes back to a typed direction, typing a direction does too; a camera is edited by eye and target and lens, `glCamera.Aim`), and "Environment" (which environment, the sun's time and date sliders and Morning / Noon / Dusk / Night, Shadows, Reflections, Emissive, Lines, Section, Ground height). A new lamp is "Point light N" 3 m up, a camera is "Camera N" (Gambas' names). Reflections is now a checkbox here (it was only in the file); Emissive and Lines are stored but the view doesn't draw them yet.
+  - **Billboards** (`SpriteDef` in `scenes_tab.rs`): the Billboards button asks for a PNG / WebP and puts it at the view's target on the ground, 1.75 m tall. A billboard is a quad with its own material (the picture, alpha cut out at 0.5, as an Asset's own maps), the last item of the scene, turned to face the camera: when the yaw changes only its six vertices are written over in the GPU buffer (`Mesh::patch_tris`), the rest isn't sent again, and a render in the Renders tab turns them to the camera it is taken from. They cast a shadow as a whole rectangle (the shadow pass has no cut-out) and ignore their "casts shadows" flag; the VR view turns them to the head, not to each eye.
+  - **Sounds**: the button lists the Sounds tab's clips and puts one at the view's target; they appear in the table and as marks in the view, and save with the project. They are not played in the scene: no audio engine (the Sounds tab plays WAV with `aplay`), so the distance / zone / cone rules (`reach`, `cone`, `cone_gain`) have nothing to drive yet.
+
+- **Walking people and moving things (2026-12-11, asked by Martin).** Gambas' Sprites tab is only a list and its "skeleton" is a wireframe buffer (`xyzSkeleton`), so this is new, kept inside the same file objects so Gambas ignores it. `se_core::figure`: a skeleton of 15 boxes (hips, torso, head, arms and legs of three bones), `Pose::walk(phase)` (legs and arms swing against each other, knees bend, body bobs and sways), `mesh()` (always 540 vertices, flat normals, four parts: skin, shirt, trousers, shoes) and `along()` (a walk along a polyline at a speed, looping or stopping at the end, heading from the leg it is on); the stride is `cycle_length(height)` so feet don't slide. Data: a `Sprite` may carry `Preset: "walker"`, `Height` and the four colours (`Skin`, `Shirt`, `Trousers`, `Shoes`); a scene has `figures` (`PlacedFigure`: sprite id, stand position, heading, `path`, `speed`, `loop`, `visible`). Sprites tab (`app/sprites_tab.rs`): "Add a walking person", height and colours, a preview of it walking on the spot. Scenes tab: Add… lists the walker sprites under "People and moving things" and puts the figure walking across the view (5 m each side of the target); its row ("Figure") has Properties (stands at, faces, speed, goes round again, path typed as `x z; x z`); a "Time" frame (Play / Pause / Start and a 0-120 s slider) runs the scene's clock; the figures' vertices are written over in the view's buffer each frame (`Mesh::patch_tris`, as the billboards), and Renders photographs the moment the clock shows. Limits: one skeleton (the person; no way yet to load another or draw bones), no face, no animation other than the walk (a figure off its path stands), shadows are redrawn every frame while it plays, the VR view and the tracer's shadows treat figures as ordinary triangles. Measure tools: Distance (ruler) and Angle (protractor, three points) in the Models tab (`se_core::measure`); Area, select by volume and the rest of the greyed tools are still to do.
+
+- **Array and Offset (2026-12-11).** Models tab, Tools frame. Array (`app/array_tool.rs`, matrices in `se_core::edit::{rectangular, polar}`, one Undo step through `edit::array`): the ladder of `cadArray`'s steps for the rectangular kind (counts typed, spacing typed or two points) and the polar kind (centre, axis, number, angle, turning or not); the array along a path says "not ported yet"; the copies aren't drawn while you answer (Gambas draws up to 500). Offset (`Design::offset_mesh`, `sumi_geom::offset`): the distance typed (negative = smaller), `S` toggles the hollow shell; only meshes, curves (the side click) are still to do.
+
+- **Explode (2026-12-11).** Tools frame: a mesh with several faces becomes one mesh per face (each keeps its finish and texture), a polyline one LINE per leg (a closed one includes the closing leg); other entities stay and the message says if nothing could be exploded. `Design::explode`, one Undo step. Gambas also explodes inserts, dimensions and hatches: sumi-e has none of those yet. Divide (the curve drawn on a face imprints it; a loose curve is cut at a point) is still to do in the tool, though `sumi_geom::curvecut` has the cut.
+
+- **Status bar toggles (2026-12-11).** Models tab, bottom: DYN (distance and angle from the last point, written at the middle of the leg), DXY (dx, dy, dz), ORBIT (a left press only turns the view, it doesn't select or give points) and ORTHO (F8 too; Ctrl while drawing or in a tool gives it for as long as it is held): the point follows the nearest world axis from the last one. Gambas draws DYN/DXY as boxes and an arc, and orthogonal follows a face's own axes; here it is text and the world's axes. The Layers on screen, dimension styles and AI buttons are still not ported.
+
+- **The rest of the Tools and 3D frames (2026-12-11).** Done: Polygon (a closed POLYLINE, centre / corner / sides), Ray (drawn between its two points), 3D face (3DFACE of three or four corners), Fillet and Chamfer (click near an edge, or near a corner of three faces, then the size; `Design::fillet`, `sumi_geom::fillet`), Divide and Break of a loose line / polyline / circle / arc (`Design::cut_curve`; a curve drawn on a face is imprinted by the drawing itself, as before), Push/pull (`Design::push_pull`; the distance is typed, Gambas also follows the mouse along the normal), Revolve, Sweep and Stretch (`app/solid_tools.rs`, `Design::{revolve, sweep, stretch}`), Shell (a closed hollow with a wall, it starts the Offset tool in its shell mode; Gambas' open faces need an engine that isn't in `sumi_geom`). The pointing tools (Fillet, Chamfer, Divide, Break, Push/pull, Sweep) hear the entity under the mouse while they wait for it (`Editor::hover`; before, hover only followed the mouse when selecting). Still greyed: Area measure, Select by volume, Select with polyline, Alter properties, Trim, Ellipse, 3D text, Spline, Point, Mesh, NURBS surface and from faces, the dimensions, Layers on screen, dimension styles and the AI buttons.
+
+- **More tools (2026-12-11).** Trim (a plane by three points, or two and Enter for square to the drawing plane, then the side to keep or `B` / Enter for both; `Design::trim`, meshes capped, lines and polylines by runs), Select by volume (two corners and a height, Enter for all of it, `C` also takes what the box cuts, Ctrl adds; it takes whole entities by their boxes), Area measure (click faces, Ctrl adds, Enter gives the total in m²; Gambas also gives the surface of what was selected first) and the four dimensions Linear / Horizontal / Vertical / Aligned (three clicks: the two points and where the line goes; they are drawn as the renderer draws them, lines and ticks, with the measure written over the view by the window). Still greyed, because each needs an entity the view doesn't draw yet or a form: Select with polyline, Toggle grid, Alter properties, Ellipse, 3D text, Spline, Point, Mesh, NURBS surface and from faces, the angle / diameter / radius / ordinate / arc / baseline / continue dimensions, Layers on screen, dimension styles, the AI buttons.
+
+- **Scenes leftovers (2026-12-11).** "Lines and edges" now draws the Models' edges in the scene view (`Scene.ShowLines`; the faces-only look stays the default). The tracer has the fog (what is far fades into the sky behind it, as the view's shader does, from `Environment.fog_density`) and the flames' light (a warm lamp half way up each fire). The first Model put in an empty scene fits the view. Still not done: the tracer's normal maps and grass; Emissive glow (stored); Import... of a mesh as a Model; billboard shadows cut out by their picture and by their own flag; sounds heard in the view (no audio engine; the Sounds tab plays WAV with `aplay`); the VR view turning billboards to each eye.
+
+- **Everything else of the list that could be done without a headset or a sound card (2026-12-12).**
+  - *Models tools:* Toggle grid (hides the dots, the axes stay), Ellipse (centre, end of the major axis, minor radius; stored as a closed polyline), Spline (Catmull-Rom through the points, stored sampled), Point (a small cross), Select with polyline (click corners; Enter or right click closes; Alt also takes what it crosses; the same screen test as the window), Alter properties (layer, line type, colour, width, visible on the selection, one Undo step), Layer table (shown / frozen / locked, a new layer; a layer off or frozen is not drawn), Paint (click faces, Ctrl adds, type the finish's name, `-` takes it away; the faces are shaded in the view), Offset of lines, polylines, rectangles, circles and arcs (a copy `d` to the left in plan, negative to the right; corners mitered), Array along a path (click the curve, number, distance or Enter to spread, turn with the path), Radius and Diameter dimensions, the snaps Intersection, Perpendicular, Quadrant, Tangent and Node (the last two perpendicular/tangent work from the last point), a parallel / perspective switch, Preferences (snap distance, asset and texture folders, issues page, log level, kept in `config.json` with everything else that is in it), and a command box in the status bar (`L`, `CC`, `M`, `FF`, `UNDO`, `UNION`, `ALL`, `LAYERS`... start the tool as the Gambas command line does; the long forms of `Cmd` with JSON arguments belong to the assistant bridge and are not here).
+  - *Scenes:* Import... a mesh file (glb, gltf, obj, stl) becomes a new Model holding it as an Asset, unit guessed by size, and is put in the scene.
+  - *Renders:* a path or a turntable also becomes `<name>.mp4` with ffmpeg when it is installed (as `MakeVideo`). Gambas has the timeline and live recording switched off (`STILL_ONLY`), so those stay off here too.
+  - *Assets:* Export pack... (a zip of the shown assets, or the chosen one, with the files each uses, its sidecar and thumbnail, by category) and Poly Haven... (the list kept a week in the config folder, search, resolution, Download into the library's first folder with a sidecar: CC0, author, source; only the model's id goes to the site). Not tried against the site from the window (it needs the display); the list, the plan of files and the zip are tested, and the site's list and a file list were fetched by hand to check their shape.
+  - *Tests:* `tests/data/lote60.sumi-proj` is a fixed copy of the user's "lote 60" project; `the_lote_60_copy_reads_saves_and_reads_again` (se-core) and `the_lote_60_copy_builds_its_shapes` (se-app) read it instead of the live file.
+  - *Not done, and why:* the VR headset session (needs the OpenXR runtime and a headset to try anything; `vr.rs` has the maths), sounds heard in the scene (no audio engine in the workspace, and nothing here to listen with), the Emissive glow of the live view and billboard shadows by their picture (shader work I can't judge by eye without the display), the tracer's normal maps and grass, the angle / ordinate / arc / baseline / continue dimensions, dimension styles, the AI buttons (they need the user's own API key and a decision about it), 3D text, Mesh and NURBS tools (each needs an entity the view doesn't draw yet), Shell with open faces.
+
+## The answers, and the rest of the Models tools (2026-12-13)
+
+Martin's answers are in `answered-questions-for-martin.md`: walking people stored as assets, with a real mesh moved by
+the skeleton; all the missing entities (3D text and NURBS are the ones used); Shell with open faces; the AI buttons
+(Claude API, key in `config.json`); sounds with rodio or cpal; VR on WiVRn + Quest 3S; Poly Haven as it is.
+
+Done:
+- **3D text** (`se_core::text3d`): `cadText.BuildGeometry` with ttf-parser (font lookup copied from
+  `s2d_core::ttf`), added to the items after `sumi_geom`'s in Models and Scenes; steps point, angle, height, thickness,
+  text. New texts default to 0.25 m high and 0.05 m thick (Gambas: 10 and 2). No way yet to edit a text once made.
+- **NURBS surface** (test patch, in the plane under the mouse), **NURBS from faces** and **control point grips**
+  (`se_core::nurbs`): grips show when one surface is selected; click one, then click or type where it goes.
+- **Mesh** (one face by its corners) and **Shell** with faces left open (`Design::shell_mesh`).
+- **Crash fixed:** `Mesh::upload`'s vertex buffers lacked `COPY_DST`, so `patch_tris` (billboards turning, people
+  walking) closed the program (report of 2026-12-11 18:31). Tested headless in `sumi-render`.
+
+Then the sounds, the people and the assistant (below).
+
+### Sounds in the scene (2026-12-13)
+
+- `se_core::sound`: the rules of `SceneSound` and `SoundVoice` (reach, distance, view cone, fades, a sound that
+  doesn't loop waits for the camera to leave and come back).
+- `se-app/src/audio.rs`: rodio (WAV, OGG, MP3, FLAC). Point sources are panned between the ears by hand (the Gambas
+  program used OpenAL). No device: nothing sounds, nothing fails.
+- There is no full-screen view here, so the scene is heard when the play button of the Scenes tab's Sounds frame is
+  down. The Sounds tab's Play uses the same engine instead of `aplay`.
+- Linux builds need `libasound2-dev` and `pkg-config` (added to `ci.yml`).
+- Checked on the real device with a silent file only; nobody has listened to it yet.
+
+### People as assets (2026-12-13; replaces the box figure of 2026-12-11)
+
+- A person is a `<name>.person` file (JSON: height and the colours of skin, shirt, trousers, shoes) in
+  `<first asset folder>/People`. It is a mesh Asset (`sumi_geom::asset_mesh` reads it standing), so the Assets tab
+  lists it and the Models can hold it.
+- `sumi_geom::figure` (was `se_core::figure`): a smooth skin (tubes round the limbs, a head with hair, eyes and nose)
+  made in code, every corner following one bone of the 15-bone skeleton or two near a joint. The walk poses the bones.
+  Loading somebody else's rigged glTF is not done.
+- Where each one is put and walks is in `<project>.figures.json` next to the project (by scene id), so the project
+  file has no new keys. A project written by the version of 2026-12-11 keeps its old `figures` and `Preset` keys
+  untouched and unread.
+
+### The assistant (2026-12-13)
+
+- The "AI" button of the status bar, or Ctrl+Enter in the command box. `se-app/src/ai.rs` is sumi-2d's window and
+  loop (six rounds, one undo step, asks before deleting or changing more than 50) with sumi-e's tools in
+  `ai_tools.rs`, and Gambas' `ai-api.md` as the system prompt (`res/`).
+- Settings are Gambas' keys in `config.json`: `AIApiKey` (else `ANTHROPIC_API_KEY`), `AIModel`, `AIEffort`,
+  `AIOffline`. Nothing is sent until Send is pressed; with no key it writes the request to `<config>/ai`.
+- Tools: the Models' ones (see `TOOLS` in `ai_tools.rs`). Not there: scenes, lights, cameras, environments, textures,
+  coats and finishes (only `paint_faces` with an existing finish), assets, `transform_asset`, loop cut, array along a
+  path, NURBS fit, angle/area measures, STL export, render, save, import, and `view_drawing`.
+- Tested with scripts and offline; never against the real API.
+
+### The assistant does what the window does (2026-12-13)
+
+Martin asked for the assistant to do whatever a user can. The list is the Rust window's, not Gambas' (which it has
+passed). Three sets of tools: `ai_tools.rs` (the Models), `ai_design.rs` (scenes and their items, environments,
+people, sprites, sounds, materials, coats, finishes, textures, assets) and `app/ai_app.rs` (tabs and views, Models,
+isolation, open / save, import, STL, render, the clock and sounds, Poly Haven, preferences).
+
+- Deleting, writing over a file, opening over unsaved changes, downloading and changing a preference ask first.
+- Only the Models' entities have Undo (one step per request and Model), as in the window.
+- Not given to it: its own key and settings, and "Report a problem".
+- `render_scene` traces in a thread (the Renders tab's set-up, `traced`); it shows its count there.
+- Tested with scripts (two new tests); never against the real API.
+
+Left: the VR session (needs the Quest 3S on WiVRn).

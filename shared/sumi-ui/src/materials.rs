@@ -106,6 +106,37 @@ impl MaterialsTab {
         self.library.get_or_insert_with(|| sumi_file::library::load(file.as_deref()))
     }
 
+    /// A design's material (0), coat (1) or finish (2) into the user's library, as the tab's button does (for a
+    /// program's assistant): whether the design has it
+    pub fn save_named(&mut self, host: &mut dyn Host, g: u8, name: &str) -> bool {
+        let p = host.project();
+        let have = match g {
+            0 => p.materials.iter().any(|m| m.name == name),
+            1 => p.coats.iter().any(|c| s(c, "Name") == name),
+            _ => p.finishes.iter().any(|x| x.name == name),
+        };
+        if have {
+            let was = self.sel.replace((g, false, name.to_string()));
+            self.save_to_library(host);
+            self.sel = was;
+        }
+        have
+    }
+
+    /// Takes one out of the user's library: whether it was there
+    pub fn delete_named(&mut self, host: &mut dyn Host, g: u8, name: &str) -> bool {
+        let lib = self.lib();
+        let have = match g {
+            0 => lib.materials.iter().any(|m| m.name == name),
+            1 => lib.coats.iter().any(|c| s(c, "Name") == name),
+            _ => lib.finishes.iter().any(|x| x.name == name),
+        };
+        if have {
+            self.delete_from_library(host, g, name);
+        }
+        have
+    }
+
     /// The Materials tab.
     pub fn show(&mut self, ui: &mut egui::Ui, host: &mut dyn Host) {
         let lib = self.lib();

@@ -72,6 +72,48 @@ impl Textures {
 
     /// Reads the maps of the textures `used` (ids) and sends them to the GPU, when they changed. `own`: the mesh
     /// Assets' materials, ids after the design's textures.
+    /// The maps for the ray tracer, one per texture id (id 1 is the first): the colour map (cut down to `max_side`
+    /// pixels), how it is placed, its factor, and for a mesh Asset's own whether it goes by the vertices' UVs and
+    /// the alpha under which it is cut out. A texture of colour alone has no map. Those not read are None.
+    pub fn trace_maps(&self, own: &[MeshMaterial], max_side: u32) -> Vec<Option<crate::tracer::TexMap>> {
+        let fit = |img: &image::RgbaImage| {
+            if img.width().max(img.height()) > max_side {
+                let k = max_side as f32 / img.width().max(img.height()) as f32;
+                image::imageops::resize(img, ((img.width() as f32 * k) as u32).max(1), ((img.height() as f32 * k) as u32).max(1), image::imageops::FilterType::Triangle)
+            } else {
+                img.clone()
+            }
+        };
+        let mut out: Vec<Option<crate::tracer::TexMap>> = self
+            .looks
+            .iter()
+            .map(|l| {
+                let img = l.base_color.as_ref().and_then(|p| self.cache.get(p)).and_then(|i| i.as_ref()).map(&fit)?;
+                Some(crate::tracer::TexMap {
+                    w: img.width() as usize,
+                    h: img.height() as usize,
+                    px: img.into_raw(),
+                    place: [(1.0 / l.tile) as f32, l.rotation.to_radians() as f32, l.offset[0] as f32, l.offset[1] as f32],
+                    factor: l.factor,
+                    by_uv: false,
+                    cutoff: 0.0,
+                })
+            })
+            .collect();
+        for m in own {
+            out.push(self.own_cache.get(&m.key()).and_then(|i| i.as_ref()).map(&fit).map(|img| crate::tracer::TexMap {
+                w: img.width() as usize,
+                h: img.height() as usize,
+                px: img.into_raw(),
+                place: [1.0, 0.0, 0.0, 0.0],
+                factor: m.factor,
+                by_uv: true,
+                cutoff: m.cutoff,
+            }));
+        }
+        out
+    }
+
     pub fn upload(&mut self, r: &mut Renderer, rs: &egui_wgpu::RenderState, used: BTreeSet<u32>, own: &[MeshMaterial]) {
         let n = self.looks.len();
         let what: Vec<(u32, String)> = used

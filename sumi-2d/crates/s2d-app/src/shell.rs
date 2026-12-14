@@ -269,7 +269,7 @@ impl App {
                 }
             });
             if icons::button(ui, "edit-paste", &tr("Paste (Ctrl+V): entities, images or tables from a spreadsheet"), true, false, ICON).clicked() {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                self.paste_clipboard();
             }
             sep(ui);
             if icons::button(ui, "zoom-fit-selection", &tr("Zoom to a defined window"), has, self.zoom_window, ICON).clicked() {

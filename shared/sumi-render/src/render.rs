@@ -90,6 +90,8 @@ pub struct Uniforms {
     /// The inverse of `vp`, and the view (x, y its pixels, z 1 = two side by side): filled when it is drawn
     pub inv_vp: [[f32; 4]; 4],
     pub view: [f32; 4],
+    /// A plane [n, d]: what is behind it is cut away (the view in a mirror); zero: none
+    pub plane: [f32; 4],
 }
 
 impl Uniforms {
@@ -148,6 +150,7 @@ impl Uniforms {
             shadow_vp: Mat4::IDENTITY.to_cols_array_2d(),
             inv_vp: Mat4::IDENTITY.to_cols_array_2d(),
             view: [0.0; 4],
+            plane: [0.0; 4],
         }
     }
 }
@@ -198,7 +201,8 @@ impl Mesh {
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some(label),
                     contents: bytemuck::cast_slice(data),
-                    usage: wgpu::BufferUsages::VERTEX,
+                    // (`patch_tris` writes over parts of the triangles)
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 })
             })
         };
@@ -206,6 +210,18 @@ impl Mesh {
         self.lines = mk(lines, "lines");
         self.n_tris = tris.len() as u32;
         self.n_lines = lines.len() as u32;
+        self.gen += 1;
+    }
+
+    /// Writes new vertices over the triangles from vertex `start` on (the same number as before, e.g. billboards
+    /// turned to face the camera), without sending the rest again.
+    pub fn patch_tris(&mut self, queue: &wgpu::Queue, start: usize, data: &[GpuVertex]) {
+        let Some(b) = &self.tris else { return };
+        if start + data.len() > self.n_tris as usize {
+            return;
+        }
+        let size = std::mem::size_of::<GpuVertex>() as u64;
+        queue.write_buffer(b, start as u64 * size, bytemuck::cast_slice(data));
         self.gen += 1;
     }
 }
@@ -273,6 +289,8 @@ pub struct Renderer {
     env_sampler: wgpu::Sampler,
     capture: Capture,
     refl: Option<Reflections>,
+    /// The flat mirrors: planes [n, d] with n . p + d = 0
+    mirror_planes: Vec<[f32; 4]>,
     refl_gen: u64,
     tex_gen: u64,
     shadow_map: wgpu::TextureView,
@@ -337,6 +355,11 @@ pub struct Reflections {
     pub max: [f32; 3],
 }
 
+/// The flat mirrors at most, the side of their maps and their mip levels (`MAX_MIRRORS`, `PLANAR_LODS`)
+pub const MIRRORS: usize = 3;
+const PLANAR: u32 = 1024;
+const PLANAR_LODS: u32 = 6;
+
 /// The side of the capture's faces, and its mip levels (the rougher, the blurrier).
 const CAPTURE: u32 = 256;
 const CAPTURE_LODS: u32 = 9;
@@ -358,6 +381,18 @@ struct Capture {
     /// [face][level]: what each level is made from, and where it goes
     blit_from: Vec<Vec<wgpu::BindGroup>>,
     blit_to: Vec<Vec<wgpu::TextureView>>,
+    /// The mirrors' maps: the scene seen in each plane (a layer each, with mips)
+    planar_view: wgpu::TextureView,
+    planar_dummy: wgpu::TextureView,
+    planar_msaa: wgpu::TextureView,
+    planar_depth: wgpu::TextureView,
+    planar_faces: Vec<wgpu::TextureView>,
+    planar_uniforms: Vec<wgpu::Buffer>,
+    planar_groups: Vec<wgpu::BindGroup>,
+    planar_buffer: wgpu::Buffer,
+    planar_off: wgpu::Buffer,
+    planar_blit_from: Vec<Vec<wgpu::BindGroup>>,
+    planar_blit_to: Vec<Vec<wgpu::TextureView>>,
     ready: std::cell::Cell<bool>,
     at: std::cell::Cell<Option<glam::Vec3>>,
     key: std::cell::RefCell<Vec<u8>>,
@@ -488,6 +523,95 @@ impl Renderer {
         }
     }
 
+    /// The flat mirrors of the scene: planes [nx, ny, nz, d] with n . p + d = 0, the largest first; at most `MIRRORS`.
+    pub fn set_mirrors(&mut self, planes: &[[f32; 4]]) {
+        let planes = &planes[..planes.len().min(MIRRORS)];
+        if planes != self.mirror_planes.as_slice() {
+            self.mirror_planes = planes.to_vec();
+            self.refl_gen += 1;
+            self.fresh = true;
+        }
+    }
+
+    /// The scene seen in each mirror: from the eye reflected in its plane, cut at it (`DrawMirrors`), with mips.
+    fn draw_mirrors(&self, rs: &egui_wgpu::RenderState, enc: &mut wgpu::CommandEncoder, u0: &Uniforms, background: [f32; 3], draw_env: bool) {
+        use glam::{Vec3, Vec4};
+        let Some(tris) = &self.scene.tris else { return };
+        let eye = Vec3::new(u0.eye[0], u0.eye[1], u0.eye[2]);
+        for (i, pl) in self.mirror_planes.iter().enumerate() {
+            let (n, d) = (Vec3::new(pl[0], pl[1], pl[2]), pl[3]);
+            let side = n.dot(eye) + d;
+            if side.abs() < 1e-4 {
+                continue;
+            }
+            // the reflection in the plane
+            let r = Mat4::from_cols(
+                Vec4::new(1.0 - 2.0 * n.x * n.x, -2.0 * n.x * n.y, -2.0 * n.x * n.z, 0.0),
+                Vec4::new(-2.0 * n.x * n.y, 1.0 - 2.0 * n.y * n.y, -2.0 * n.y * n.z, 0.0),
+                Vec4::new(-2.0 * n.x * n.z, -2.0 * n.y * n.z, 1.0 - 2.0 * n.z * n.z, 0.0),
+                Vec4::new(-2.0 * d * n.x, -2.0 * d * n.y, -2.0 * d * n.z, 1.0),
+            );
+            let vp = Mat4::from_cols_array_2d(&u0.vp) * r;
+            let e = r.transform_point3(eye);
+            let mut fu = *u0;
+            fu.vp = vp.to_cols_array_2d();
+            fu.inv_vp = vp.inverse().to_cols_array_2d();
+            fu.eye = [e.x, e.y, e.z, u0.eye[3]];
+            fu.view = [PLANAR as f32, PLANAR as f32, 0.0, 0.0];
+            fu.tint = [0.0; 4];
+            let s = side.signum();
+            fu.plane = [n.x * s, n.y * s, n.z * s, d * s - 0.002];
+            rs.queue.write_buffer(&self.capture.planar_uniforms[i], 0, bytemuck::bytes_of(&fu));
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mirror"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.capture.planar_msaa,
+                    depth_slice: None,
+                    resolve_target: Some(&self.capture.planar_faces[i]),
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: background[0] as f64, g: background[1] as f64, b: background[2] as f64, a: 1.0 }), store: wgpu::StoreOp::Discard },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.capture.planar_depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.capture.planar_groups[i], &[]);
+            pass.set_bind_group(1, &self.tex_group, &[]);
+            pass.set_bind_group(2, &self.env_group, &[]);
+            if draw_env {
+                pass.set_pipeline(&self.env_pipeline);
+                pass.set_bind_group(2, &self.env_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            pass.set_pipeline(&self.tri);
+            pass.set_vertex_buffer(0, tris.slice(..));
+            pass.draw(0..self.scene.n_tris, 0..1);
+            if let Some(b) = &self.glass.tris {
+                pass.set_pipeline(&self.xray);
+                pass.set_vertex_buffer(0, b.slice(..));
+                pass.draw(0..self.glass.n_tris, 0..1);
+            }
+            drop(pass);
+            for l in 0..(PLANAR_LODS - 1) as usize {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("mirror mips"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &self.capture.planar_blit_to[i][l], depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.capture.blit);
+                pass.set_bind_group(0, &self.capture.planar_blit_from[i][l], &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+    }
+
     /// The scene in the six faces of the cube, from the camera (`DrawCapture`), and its mips.
     fn capture(&self, rs: &egui_wgpu::RenderState, enc: &mut wgpu::CommandEncoder, u0: &Uniforms, background: [f32; 3], draw_env: bool) {
         use glam::Vec3;
@@ -497,6 +621,8 @@ impl Renderer {
         let radius = ((hi - lo).length() / 2.0).max(1.0);
         let mut key: Vec<u8> = Vec::new();
         key.extend_from_slice(&self.scene.gen.to_le_bytes());
+        key.extend_from_slice(&self.glass.gen.to_le_bytes());
+        key.extend_from_slice(&self.grass_n.to_le_bytes());
         key.extend_from_slice(&self.refl_gen.to_le_bytes());
         key.extend_from_slice(&self.tex_gen.to_le_bytes());
         key.extend_from_slice(&self.env_photo_id.to_le_bytes());
@@ -549,6 +675,7 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.capture.groups[f], &[]);
             pass.set_bind_group(1, &self.tex_group, &[]);
+            pass.set_bind_group(2, &self.env_group, &[]);
             if draw_env {
                 pass.set_pipeline(&self.env_pipeline);
                 pass.set_bind_group(2, &self.env_group, &[]);
@@ -557,6 +684,17 @@ impl Renderer {
             pass.set_pipeline(&self.tri);
             pass.set_vertex_buffer(0, tris.slice(..));
             pass.draw(0..self.scene.n_tris, 0..1);
+            // the glass, see-through, and the grass (the flames face the camera: not in a capture)
+            if let Some(b) = &self.glass.tris {
+                pass.set_pipeline(&self.xray);
+                pass.set_vertex_buffer(0, b.slice(..));
+                pass.draw(0..self.glass.n_tris, 0..1);
+            }
+            if self.grass_n > 0 {
+                pass.set_pipeline(&self.grass_pipeline);
+                pass.set_bind_group(2, &self.grass_group, &[]);
+                pass.draw(0..7, 0..self.grass_n);
+            }
         }
         // the levels of each face, each the half of the one before
         for f in 0..6 {
@@ -693,6 +831,18 @@ impl Renderer {
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                 count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 6,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 8,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
             }],
         });
         let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -752,9 +902,32 @@ impl Renderer {
                 },
             ],
         });
+        let env_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("environment"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sumi"),
-            bind_group_layouts: &[Some(&bgl), Some(&tex_layout)],
+            bind_group_layouts: &[Some(&bgl), Some(&tex_layout), Some(&env_bgl)],
             immediate_size: 0,
         });
         let attrs =
@@ -934,29 +1107,6 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&grass_mask.create_view(&Default::default())) },
             ],
         });
-        let env_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("environment"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
         let env_layout_p = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sumi environment"),
             bind_group_layouts: &[Some(&bgl), Some(&tex_layout), Some(&env_bgl)],
@@ -1082,6 +1232,32 @@ impl Renderer {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
+        // the flat mirrors' maps
+        let planar = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mirrors"),
+            size: wgpu::Extent3d { width: PLANAR, height: PLANAR, depth_or_array_layers: MIRRORS as u32 },
+            mip_level_count: PLANAR_LODS,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: COLOR,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let planar_view = planar.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let planar_dummy = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("no mirrors"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: MIRRORS as u32 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: COLOR,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let planar_buffer = device.create_buffer(&wgpu::BufferDescriptor { label: Some("mirrors"), size: 64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let planar_off = device.create_buffer(&wgpu::BufferDescriptor { label: Some("no mirrors"), size: 64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let mk = || {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("u"),
@@ -1091,7 +1267,7 @@ impl Renderer {
             })
         };
         let uniforms = [mk(), mk(), mk(), mk()];
-        let group_with = |b: &wgpu::Buffer, cube: &wgpu::TextureView, refl: &wgpu::Buffer| {
+        let group_with = |b: &wgpu::Buffer, cube: &wgpu::TextureView, refl: &wgpu::Buffer, pl: &wgpu::TextureView, mir: &wgpu::Buffer| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("u"),
                 layout: &bgl,
@@ -1100,10 +1276,12 @@ impl Renderer {
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(cube) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&cube_sampler) },
                     wgpu::BindGroupEntry { binding: 3, resource: refl.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(pl) },
+                    wgpu::BindGroupEntry { binding: 8, resource: mir.as_entire_binding() },
                 ],
             })
         };
-        let group = |b: &wgpu::Buffer| group_with(b, &cube_view, &refl_buffer);
+        let group = |b: &wgpu::Buffer| group_with(b, &cube_view, &refl_buffer, &planar_view, &planar_buffer);
         let groups = [
             group(&uniforms[0]),
             group(&uniforms[1]),
@@ -1293,7 +1471,9 @@ impl Renderer {
         let tex_group = Self::texture_group(device, &tex_layout, &sampler, &tex_params, None, &[], &shadow_map, &shadow_sampler);
         let face_view = |layer: u32, mip: u32| cube.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_mip_level: mip, mip_level_count: Some(1), base_array_layer: layer, array_layer_count: Some(1), ..Default::default() });
         let capture_uniforms: Vec<wgpu::Buffer> = (0..6).map(|_| mk()).collect();
-        let capture_groups: Vec<wgpu::BindGroup> = capture_uniforms.iter().map(|b| group_with(b, &dummy, &refl_off)).collect();
+        let capture_groups: Vec<wgpu::BindGroup> = capture_uniforms.iter().map(|b| group_with(b, &dummy, &refl_off, &planar_dummy, &planar_off)).collect();
+        let planar_uniforms: Vec<wgpu::Buffer> = (0..MIRRORS).map(|_| mk()).collect();
+        let planar_groups: Vec<wgpu::BindGroup> = planar_uniforms.iter().map(|b| group_with(b, &dummy, &refl_off, &planar_dummy, &planar_off)).collect();
         let blit_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("blit"),
             entries: &[
@@ -1356,7 +1536,51 @@ impl Renderer {
                 })
                 .create_view(&Default::default())
         };
+        let planar_face = |layer: u32, mip: u32| planar.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_mip_level: mip, mip_level_count: Some(1), base_array_layer: layer, array_layer_count: Some(1), ..Default::default() });
+        let (mut planar_blit_from, mut planar_blit_to) = (Vec::new(), Vec::new());
+        for f in 0..MIRRORS as u32 {
+            let (mut from, mut to) = (Vec::new(), Vec::new());
+            for l in 1..PLANAR_LODS {
+                let src = planar_face(f, l - 1);
+                from.push(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("blit"),
+                    layout: &blit_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&src) },
+                        wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&cube_sampler) },
+                    ],
+                }));
+                to.push(planar_face(f, l));
+            }
+            planar_blit_from.push(from);
+            planar_blit_to.push(to);
+        }
+        let planar_tex = |format: wgpu::TextureFormat| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("mirror pass"),
+                    size: wgpu::Extent3d { width: PLANAR, height: PLANAR, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: SAMPLES,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
         let capture = Capture {
+            planar_faces: (0..MIRRORS as u32).map(|f| planar_face(f, 0)).collect(),
+            planar_msaa: planar_tex(COLOR),
+            planar_depth: planar_tex(DEPTH),
+            planar_view,
+            planar_dummy,
+            planar_uniforms,
+            planar_groups,
+            planar_buffer,
+            planar_off,
+            planar_blit_from,
+            planar_blit_to,
             faces: (0..6).map(|f| face_view(f, 0)).collect(),
             msaa: cap_tex(COLOR),
             depth: cap_tex(DEPTH),
@@ -1376,6 +1600,7 @@ impl Renderer {
         Renderer {
             capture,
             refl: None,
+            mirror_planes: Vec::new(),
             refl_gen: 0,
             tex_gen: 0,
             prepass,
@@ -1738,6 +1963,20 @@ impl Renderer {
         if shiny {
             self.capture(rs, &mut enc, &fill(u[0]), background, draw_env);
         }
+        // the flat mirrors (not in two views side by side)
+        let mirrored = shiny && !stereo && !self.mirror_planes.is_empty();
+        if mirrored {
+            self.draw_mirrors(rs, &mut enc, &fill(u[0]), background, draw_env);
+        }
+        {
+            let mut data = [0.0f32; 16];
+            data[0] = if mirrored { self.mirror_planes.len() as f32 } else { 0.0 };
+            data[1] = (PLANAR_LODS - 1) as f32;
+            for (k, p) in self.mirror_planes.iter().enumerate() {
+                data[4 + 4 * k..8 + 4 * k].copy_from_slice(p);
+            }
+            rs.queue.write_buffer(&self.capture.planar_buffer, 0, bytemuck::cast_slice(&data));
+        }
         {
             let on = shiny && self.capture.ready.get();
             let r = self.refl.unwrap_or(Reflections { min: [0.0; 3], max: [0.0; 3] });
@@ -1792,6 +2031,7 @@ impl Renderer {
                     pass.draw(0..3, 0..1);
                 }
                 pass.set_bind_group(1, &self.tex_group, &[]);
+                pass.set_bind_group(2, &self.env_group, &[]);
                 // the grid's dots (in the helpers' triangle buffer, drawn as points) and the axes, under the model
                 if show_helpers {
                     pass.set_bind_group(0, &groups[0], &[]);
@@ -1892,6 +2132,7 @@ impl Renderer {
             });
             pass.set_pipeline(pipeline);
             pass.set_bind_group(1, &self.tex_group, &[]);
+            pass.set_bind_group(2, &self.env_group, &[]);
             let solid = mode != Mode::XRay && mode != Mode::Wireframe;
             for (m, g) in [(&self.scene, 0), (&self.selected, 1), (&self.hovered, 2)] {
                 if let (Some(b), true) = (&m.tris, solid) {
@@ -1940,5 +2181,27 @@ mod gl_tests {
         let s = super::gl_source(include_str!("shader.wgsl"));
         assert!(s.contains("var ao_depth: texture_2d<f32>;") && s.contains("textureLoad(ao_depth, q, 0).x; }"));
         assert!(!s.contains("multisampled_2d"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_wgpu::wgpu;
+
+    #[test]
+    fn triangles_already_sent_can_be_written_over() {
+        let instance = wgpu::Instance::default();
+        // a machine without any adapter has nothing to test
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else { return };
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())) else { return };
+        let v = GpuVertex::from(&Vertex::default());
+        let mut mesh = Mesh::default();
+        mesh.upload(&device, &[v; 6], &[]);
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        mesh.patch_tris(&queue, 3, &[v; 3]);
+        queue.submit([]);
+        let error = pollster::block_on(scope.pop());
+        assert!(error.is_none(), "{error:?}");
     }
 }

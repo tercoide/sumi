@@ -178,9 +178,11 @@ mod settings_win;
 mod assets_win;
 #[path = "typed.rs"]
 pub(crate) mod typed;
+#[path = "ai_window.rs"]
+pub(crate) mod ai_window;
 
 #[path = "issues.rs"]
-mod issues;
+pub(crate) mod issues;
 
 #[path = "profiles.rs"]
 mod profiles;
@@ -488,12 +490,17 @@ impl App {
         }
         let Some(path) = dlg.save_file() else { return };
         let path = if path.extension().is_none() { path.with_extension("ifc") } else { path };
+        self.export_ifc_to(&path, schema);
+    }
+
+    pub(super) fn export_ifc_to(&mut self, path: &Path, schema: sumi_ifc::export::Schema) {
+        let Some(d) = &self.doc else { return };
         let t0 = std::time::Instant::now();
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let (text, x) = sumi_ifc::export::export(&d.project, &name, schema);
         // written beside and renamed: a reader never gets half a file
         let part = path.with_extension("ifc.part");
-        match std::fs::write(&part, text).and_then(|_| std::fs::rename(&part, &path)) {
+        match std::fs::write(&part, text).and_then(|_| std::fs::rename(&part, path)) {
             Ok(()) => {
                 self.status = tf(
                     "IFC written to {0}: {1} walls, {2} slabs, {3} columns and beams, {4} rooms, {5} others ({6} s)",
@@ -2578,6 +2585,10 @@ impl Settings {
     }
 
     fn add_recent(&mut self, path: &Path) {
+        // a test's temporary file is not one of the user's recent ones
+        if cfg!(test) {
+            return;
+        }
         let p = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         self.recent.retain(|r| r != &p);
         self.recent.insert(0, p);

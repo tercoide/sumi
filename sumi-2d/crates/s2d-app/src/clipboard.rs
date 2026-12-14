@@ -450,6 +450,34 @@ fn is_number(s: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_clipboard_is_recognized() {
+        assert_eq!(classify("  \n"), Content::Empty);
+        assert_eq!(classify("hello"), Content::Text);
+        assert_eq!(classify("a\tb\n1\t2\n"), Content::Table { rows: 2, cols: 2 });
+        assert_eq!(classify("one\ntwo\nthree"), Content::Table { rows: 3, cols: 1 });
+        assert_eq!(classify("{\"entities\": []}"), Content::Entities);
+        assert!(matches!(classify("/no/such/file.png"), Content::Text));
+        let h = "<table><tr><td>A</td><td><b>1</b>&nbsp;x</td></tr><tr><td>B</td><td>2</td></tr></table>";
+        assert_eq!(html_table(h).unwrap(), "A\t1 x\nB\t2");
+    }
+
+    #[test]
+    fn pictures_become_images_side_by_side() {
+        let dir = std::env::temp_dir().join(format!("s2d-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("p.png");
+        image::RgbaImage::new(40, 20).save(&f).unwrap();
+        let mut doc = Doc::new(Drawing::blank(), None);
+        let p = paste_pictures(&mut doc, &[f.clone(), f.clone(), dir.join("missing.png")], DVec2::new(5.0, 5.0), 10.0).unwrap();
+        assert_eq!(p.handles.len(), 2);
+        let b = &doc.drawing.blocks[&doc.sheet_block()];
+        let EntityKind::Image(i) = &b.entities[&p.handles[1]].kind else { panic!() };
+        assert!((i.at.x - 15.5).abs() < 1e-9 && (i.u.x - 0.25).abs() < 1e-9 && i.height_px == 20);
+        assert!(paste_pictures(&mut doc, &[dir.join("missing.png")], DVec2::ZERO, 10.0).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn sheet(doc: &Doc) -> Vec<Entity> {
         doc.drawing.blocks[&doc.sheet_block()].entities.values().cloned().collect()
     }
@@ -529,4 +557,155 @@ mod tests {
         assert_eq!((lines, texts), (7, 6));
         assert!(is_number("3,5") && is_number("-1e3") && !is_number("Qty"));
     }
+}
+
+/// What the clipboard's text is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Content {
+    Empty,
+    /// Entities copied from sumi-2d or sumi-e (JSON)
+    Entities,
+    /// Image files named one per line
+    Files(Vec<std::path::PathBuf>),
+    /// Cells: rows and columns
+    Table { rows: usize, cols: usize },
+    /// One line of text
+    Text,
+}
+
+/// Recognizes the text: entities, image files, cells (tabs, or several lines) or plain text.
+pub fn classify(text: &str) -> Content {
+    let t = text.trim();
+    if t.is_empty() {
+        return Content::Empty;
+    }
+    if t.starts_with('{') && serde_json::from_str::<Value>(t).ok().is_some_and(|v| v.get("entities").is_some()) {
+        return Content::Entities;
+    }
+    let files = image_files_in(text);
+    if !files.is_empty() {
+        return Content::Files(files);
+    }
+    let rows: Vec<&str> = text.lines().filter(|r| !r.trim().is_empty()).collect();
+    if rows.len() > 1 || t.contains('\t') {
+        let cols = rows.iter().map(|r| r.split('\t').count()).max().unwrap_or(1);
+        return Content::Table { rows: rows.len(), cols };
+    }
+    Content::Text
+}
+
+/// The cells of an HTML table (what a spreadsheet offers besides its text) as tab separated rows, if it has any.
+pub fn html_table(html: &str) -> Option<String> {
+    let lower = html.to_lowercase();
+    let mut rows = Vec::new();
+    let mut at = 0;
+    while let Some(i) = lower[at..].find("<tr") {
+        let start = at + i;
+        let end = lower[start..].find("</tr").map_or(lower.len(), |e| start + e);
+        let mut cells = Vec::new();
+        let mut c = start;
+        while let Some(i) = lower[c..end].find("<td").or_else(|| lower[c..end].find("<th")) {
+            let open = c + i;
+            let Some(gt) = lower[open..end].find('>') else { break };
+            let body_start = open + gt + 1;
+            let body_end = lower[body_start..end].find("</t").map_or(end, |e| body_start + e);
+            let mut text = String::new();
+            let mut in_tag = false;
+            for ch in html[body_start..body_end].chars() {
+                match ch {
+                    '<' => in_tag = true,
+                    '>' => in_tag = false,
+                    _ if !in_tag => text.push(ch),
+                    _ => {}
+                }
+            }
+            let text = text.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace('\n', " ");
+            cells.push(text.trim().to_string());
+            c = body_end;
+        }
+        if !cells.is_empty() {
+            rows.push(cells.join("\t"));
+        }
+        at = end;
+    }
+    (!rows.is_empty()).then(|| rows.join("\n"))
+}
+
+/// The text on the system's clipboard, read by arboard (egui-winit's read can fail where this one works).
+pub fn clipboard_text() -> Option<String> {
+    let mut cb = arboard::Clipboard::new().ok()?;
+    if let Some(t) = cb.get_text().ok().filter(|t| !t.trim().is_empty()) {
+        return Some(t.replace("\r\n", "\n"));
+    }
+    // a spreadsheet's cells may come as HTML only
+    cb.get().html().ok().and_then(|h| html_table(&h))
+}
+
+/// Image files named by the text (one path or file:// address per line, all existing images): what a file
+/// manager copies (`ImageFilesIn`).
+pub fn image_files_in(text: &str) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let path = line.strip_prefix("file://").unwrap_or(line).replace("%20", " ");
+        let p = std::path::PathBuf::from(path);
+        let image = p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff"].contains(&e.to_lowercase().as_str()));
+        if !image || !p.is_file() {
+            return vec![];
+        }
+        out.push(p);
+    }
+    out
+}
+
+/// Pictures on the clipboard as files: image files copied in a file manager, or a picture saved in `dir`.
+pub fn clipboard_pictures(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(mut cb) = arboard::Clipboard::new() else { return vec![] };
+    if let Ok(files) = cb.get().file_list() {
+        let files = image_files_in(&files.iter().map(|f| f.to_string_lossy().to_string()).collect::<Vec<_>>().join("\n"));
+        if !files.is_empty() {
+            return files;
+        }
+    }
+    let Ok(img) = cb.get_image() else { return vec![] };
+    save_picture(dir, img.width, img.height, img.bytes.into_owned().into_iter()).into_iter().collect()
+}
+
+/// Saves RGBA pixels as a new PNG in `dir`.
+pub fn save_picture(dir: &std::path::Path, w: usize, h: usize, rgba: impl Iterator<Item = u8>) -> Option<std::path::PathBuf> {
+    let buf = image::RgbaImage::from_raw(w as u32, h as u32, rgba.collect())?;
+    std::fs::create_dir_all(dir).ok()?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let path = dir.join(format!("pasted-{stamp}.png"));
+    buf.save(&path).ok()?;
+    Some(path)
+}
+
+/// IMAGEs for picture files, side by side from `at`, each `width` wide (drawing units): the pasted ones, which
+/// then follow the mouse as any paste.
+pub fn paste_pictures(doc: &mut Doc, files: &[std::path::PathBuf], at: DVec2, width: f64) -> Result<Pasted, String> {
+    let mut entities = Vec::new();
+    let mut x = at.x;
+    for f in files {
+        let Ok((w, h)) = image::image_dimensions(f) else { continue };
+        let step = width / w as f64;
+        let kind = EntityKind::Image(s2d_core::entity::Image {
+            at: DVec3::new(x, at.y, 0.0),
+            u: DVec3::new(step, 0.0, 0.0),
+            v: DVec3::new(0.0, step, 0.0),
+            width_px: w as i32,
+            height_px: h as i32,
+            path: f.to_string_lossy().to_string(),
+            flags: 1,
+        });
+        let mut e = doc.new_entity(Handle(0), kind);
+        e.handle = doc.drawing.new_handle();
+        x += width * 1.05;
+        entities.push(e);
+    }
+    if entities.is_empty() {
+        return Err(tr("The clipboard has no picture that could be read"));
+    }
+    let handles: Vec<Handle> = entities.iter().map(|e| e.handle).collect();
+    doc.edit("Paste picture", vec![], vec![], entities);
+    Ok(Pasted { handles, base: at })
 }

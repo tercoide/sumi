@@ -82,7 +82,7 @@ impl Assets {
     }
 
     /// The id of the texture a mesh Asset's material is drawn with (0: past the limit).
-    fn own_id(&mut self, m: &MeshMaterial) -> u32 {
+    pub fn own_id(&mut self, m: &MeshMaterial) -> u32 {
         let key = m.key();
         if let Some(&k) = self.own_ids.get(&key) {
             return k;

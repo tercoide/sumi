@@ -12,5 +12,7 @@ sumi-file = { path = "../../../shared/sumi-file" }
 sumi-cad = { path = "../../../shared/sumi-cad" }
 sumi-geom = { path = "../../../shared/sumi-geom" }
 glam.workspace = true
+ttf-parser = "0.25"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 

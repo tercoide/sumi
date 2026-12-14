@@ -276,6 +276,71 @@ impl App {
 
     /// `fWallEdit.Apply`: the type (in place, or a new one for this wall only), the finishes, then the wall's
     /// openings and outside in one undo step.
+    /// The wall editor's changes to wall i given as data (the assistant's): core, kind, material, thickness, the
+    /// coats of each side (`layers_a`, `layers_b`), the exterior side and the openings; `all_of_type` changes the
+    /// other walls of its type too, else this wall gets a type of its own
+    pub(super) fn edit_wall_data(&mut self, i: usize, input: &Value) -> Result<(), String> {
+        let d = self.doc.as_ref().ok_or("No design open")?;
+        let ents = d.entities();
+        let e = ents.get(i).ok_or("No such wall")?;
+        let ctx = sumi_geom::Ctx::with_entities(&d.project, ents);
+        let mut w = edit_of(&d.project, &ctx, i, e).ok_or("Not a wall with a known type")?;
+        let p = &d.project;
+        let text = |k: &str| input[k].as_str().map(String::from);
+        if let Some(c) = text("core") {
+            if !c.is_empty() && !p.core_types.iter().any(|x| s(x, "Name") == c) {
+                return Err(format!("Unknown core type {c}"));
+            }
+            w.core = c;
+        }
+        if let Some(k) = text("kind") {
+            w.kind = k;
+        }
+        if let Some(m) = text("material") {
+            if !p.materials.iter().any(|x| x.name == m) {
+                return Err(format!("Unknown material {m}: add it to the design first (set_material)"));
+            }
+            w.material = m;
+        }
+        if let Some(t) = input["thickness"].as_f64() {
+            if !(0.01..=1.0).contains(&t) {
+                return Err("thickness: 0.01 to 1 m".into());
+            }
+            w.thickness = t;
+        }
+        for (key, side) in [("layers_a", &mut w.a), ("layers_b", &mut w.b)] {
+            if let Some(list) = input[key].as_array() {
+                let mut coats = Vec::new();
+                for n in list {
+                    let n = n.as_str().unwrap_or_default();
+                    if !p.coats.iter().any(|c| s(c, "Name") == n) {
+                        return Err(format!("Unknown coat {n}: add it to the design first (set_coat)"));
+                    }
+                    coats.push(n.to_string());
+                }
+                *side = coats;
+            }
+        }
+        if let Some(x) = text("exterior") {
+            if !["A", "B", "interior"].contains(&x.as_str()) {
+                return Err("exterior: A, B or interior".into());
+            }
+            w.exterior = x;
+        }
+        if let Some(list) = input["openings"].as_array() {
+            let mut open = Vec::new();
+            for o in list {
+                let ty = o["type"].as_str().unwrap_or_default();
+                let Some(t) = p.opening_types.iter().find(|t| s(t, "Name") == ty) else { return Err(format!("Unknown opening type {ty}")) };
+                let at = o["at"].as_f64().ok_or("Each opening needs at (metres from the wall's start)")?;
+                open.push((ty.to_string(), at, o["sill"].as_f64().unwrap_or(f(t, "Sill"))));
+            }
+            w.open = open;
+        }
+        let all = input["all_of_type"].as_bool().unwrap_or(false);
+        self.apply_wall_edit(&w, all)
+    }
+
     fn apply_wall_edit(&mut self, w: &WallEdit, all: bool) -> Result<(), String> {
         let Some(d) = &mut self.doc else { return Ok(()) };
         if let Some(e) = (0..w.open.len()).map(|k| opening_problem(&d.project, w, k)).find(|e| !e.is_empty()) {

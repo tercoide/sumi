@@ -3,8 +3,9 @@
 //! for another round (at most six a request). Online it calls the API with the key of the settings (`AIApiKey`, else
 //! `ANTHROPIC_API_KEY`); offline (`AIOffline`) the request is written to `<settings>/ai` (`request.json`,
 //! `prompt.txt`) and the answer read from `reply.json`, as Gambas does, with `say.txt` for news meanwhile.
-//! What it can do here, for now: special views (as Gambas' VIEW), the room view, a point of view anywhere, plans,
-//! standard views and view modes. It changes nothing in the design.
+//! It can do what the user can in the window: the design's commands (`ai_tools.rs`), the viewing tools below and
+//! the window's own (`ai_window.rs`). A step that throws away or overwrites something waits for the user's answer.
+//! All the steps of a request are one undo step.
 //! Images, PDFs and text files can be attached to a request (Attach…, or dropped on the window): they go before
 //! the text, with each round of that request; offline they are copied to `<settings>/ai/attachments`.
 
@@ -82,6 +83,10 @@ pub struct Assistant {
     shot_next: bool,
     shot_rx: Option<Receiver<std::sync::Arc<egui::ColorImage>>>,
     view: Option<Attachment>,
+    /// A script waiting for the user's answer to its questions
+    pending: Option<(Value, Vec<String>)>,
+    /// Text for the clipboard (copy_to_clipboard), put there at the next frame
+    pub(super) copy: Option<String>,
 }
 
 /// A file attached to a request: an image or a PDF the model sees, or a text file it reads.
@@ -138,64 +143,8 @@ impl Attachment {
     }
 }
 
-/// What the model is told (the Rust side's counterpart of `ai-api.md`).
-/// The Gambas assistant's API (copied by tools/ai-from-gambas.py)
-const GAMBAS_API: &str = include_str!("../ai-api.md");
-
-const API: &str = r#"# sumi-designer (Rust): viewing tools
-
-- fixture_model: puts a real product model (glTF or OBJ, mid-poly) in place of a fixture kind's standard shape (all
-  toilets, all splits...) or of some fixtures. The fixture stays the same element (its kind, wall, pipes, consumption,
-  power); it takes the model's real size, so plans, clashes and fits use the product. The file is copied into the
-  project's assets folder, so the team gets it. Without arguments it lists the models in use.
-
-You help the user look at a building design in sumi-designer: a BIM modeler (structure, walls, floors, plumbing,
-electrical, low currents, HVAC). Meters, Y up, plans seen from above with +X to the right and -Z up. This version of the
-program shows things with the viewing tools below, and changes the design with the tools of the Gambas sumi-designer
-that are already in this version (the API above; "In this version" lists them).
-
-Answer ONLY with one JSON object, no other text:
-{"message": "what you tell the user, short", "steps": [{"tool": "...", "input": {...}}], "continue": false}
-Steps run in order. With "continue": true their results come back to you for another round (at most 6 a request);
-use it when you need what a step returns. Without steps, just answer.
-
-The design context (levels, rooms, parts, how many of each type, the view) comes with every request.
-
-## Tools
-
-- special_view: show a special view of anything the user asks to see, in its own View tab: the entities of ids plus
-  every entity fitting all the filters given. types (WALL, COLUMN, BEAM, SLAB, CONDUIT, PIPE, ELECBOX, PLUMBFIX,
-  DUCT, AIRDUCT...), levels (level names), rooms (room names), parts (part layers like Electrical/Conduits or a whole
-  discipline like Electrical), where ({"kind": "light"}, {"system": ["cold", "hot"]}: the elements' data, by the
-  names the context gives). ghost: true also draws everything else on the same levels see-through (the usual way to
-  show an installation inside the building); ghost_opacity (0.005 to 0.3, 0.055 by default, kept for the next views)
-  makes that rest fainter or stronger: "more transparent" is a lower one, such as 0.02. mode: wireframe, hidden, xray, colours, shadows (colours and the sun's
-  shadows), textures, rendered (textures without edges). title: the tab's name,
-  short. close: true closes it. It returns how many it shows.
-- room_view: {"room": name}: the room seen from inside, the eye 1.6 m over its floor in its middle, looking at its
-  farthest wall. The user walks with the wheel and the arrows and looks around by dragging.
-- look_from: {"eye": [x, y, z], "at": [x, y, z]}: a point of view anywhere (y is the height: a level's elevation
-  + 1.6 to stand on it), looking toward at.
-- show: {"view": "3D" | a level name (its plan) | "top" | "front" | "back" | "left" | "right" | "iso", "mode": as above}.
-- find: {"types", "levels", "rooms", "parts", "where"} as in special_view: returns the ids (up to 200) and how many,
-  without showing them.
-- screenshot: {}: a picture of the program's window as the user sees it now (the view, the panels, what is
-  selected), after the other steps of this round have run (so a show or special_view before it is in the picture).
-  It comes with your next round: use continue: true. Use it when the user says "look", "this", "what I'm seeing", or
-  to check what a change looks like.
-- issues: {"action": "check" | "list" | "open", "index": n, "status": "open" | "closed" | "all", "level": name}.
-  Missing voids: installations (pipes, HVAC lines, air ducts, shafts) crossing concrete with no void in the model,
-  kept as BCF issues. check runs the check again and says how many; list returns them (index, status, priority,
-  title, storey, void in mm); open shows one where it is (its elements selected, the rest see-through, the eye on
-  it). Use it for "where are the missing holes", "show me the next issue on Level 2".
-- connect_pipe: {"from": id, "to": id, "system": "cold" | "hot" | "drain", "diameter": mm}: one pipe between two
-  fixtures (PLUMBFIX) or ducts (DUCT). The program finds its path: inside the walls from a fixture to a duct of its
-  storey (hanging under the slab if there is no way through the walls), by the distribution at the top from the roof
-  tank, straight for the rest. Leave diameter out for the usual one. Returns the pipe, the way it went and its length.
-- connect_plumbing: {}: every pipe the plumbing still needs for the system chosen (drains and water of every fixture,
-  the tank, cistern and pump, heaters, the drains on the ground to the chambers and the outlet). Returns what it laid
-  and what it skipped, with the reasons.
-"#;
+/// What the model is told, before the named properties and the tool schemas
+const API: &str = include_str!("../ai-api.md");
 
 fn tool_schemas() -> Value {
     let list = |d: &str| json!({"type": "array", "items": {"type": "string"}, "description": d});
@@ -213,7 +162,7 @@ fn tool_schemas() -> Value {
     sv["mode"] = json!({"type": "string", "enum": ["wireframe", "hidden", "xray", "colours", "shadows", "textures", "rendered"]});
     sv["title"] = json!({"type": "string"});
     sv["close"] = json!({"type": "boolean"});
-    json!([
+    let mut all = json!([
         {"name": "special_view", "input_schema": {"type": "object", "properties": sv}},
         {"name": "room_view", "input_schema": {"type": "object", "properties": {"room": {"type": "string"}}, "required": ["room"]}},
         {"name": "look_from", "input_schema": {"type": "object", "properties": {"eye": {"type": "array", "items": {"type": "number"}}, "at": {"type": "array", "items": {"type": "number"}}}, "required": ["eye"]}},
@@ -238,17 +187,29 @@ fn tool_schemas() -> Value {
             "status": {"type": "string", "enum": ["open", "closed", "all"]},
             "level": {"type": "string"}
         }, "required": ["action"]}}
-    ])
+    ]);
+    let list = all.as_array_mut().expect("a list");
+    for (name, _, inputs, required) in crate::ai_tools::PARAMS {
+        let description = crate::ai_tools::TOOLS.iter().find(|t| t.0 == *name).map(|t| t.2).unwrap_or("");
+        list.push(json!({"name": name, "description": description, "input_schema": crate::ai_tools::input_schema(inputs, required)}));
+    }
+    for (name, description, inputs, required) in super::ai_window::TOOLS {
+        list.push(json!({"name": name, "description": description, "input_schema": crate::ai_tools::input_schema(inputs, required)}));
+    }
+    // the viewing tools that are also commands
+    for t in list.iter_mut() {
+        if t["description"].is_null() {
+            if let Some(d) = crate::ai_tools::TOOLS.iter().find(|x| t["name"] == x.0) {
+                t["description"] = json!(d.2);
+            }
+        }
+    }
+    all
 }
 
 impl App {
     fn system_prompt(&self) -> String {
-        // the Gambas assistant's API (the design tools), then this version's viewing tools and which design tools it has
-        let mut s = GAMBAS_API.to_string();
-        s.push_str("\n\n");
-        s.push_str(API);
-        let have: Vec<&str> = crate::ai_tools::TOOLS.iter().filter(|t| super::cmd::LIST.iter().any(|c| c.0 == t.1)).map(|t| t.0).collect();
-        let not: Vec<&str> = crate::ai_tools::TOOLS.iter().filter(|t| !super::cmd::LIST.iter().any(|c| c.0 == t.1) && !matches!(t.0, "special_view" | "trace_network")).map(|t| t.0).collect();
+        let mut s = API.to_string();
         // each element type's named properties (what add_entities' props and set_properties take: Gambas' PropsHelp)
         s.push_str("\n\n## Named properties of each element type (props)\n");
         let mut last = "";
@@ -259,11 +220,6 @@ impl App {
             }
             s.push_str(&format!("- {}{} ({}{}): {}\n", r.1, if r.6 { " [read only]" } else { "" }, r.2, if r.4.is_empty() { String::new() } else { format!(", default {}", r.4) }, r.5));
         }
-        s.push_str(&format!(
-            "\n\n## In this version\n\nDesign tools that work here: {}. Not yet in this version (say so if the user needs them): {}.\n",
-            have.join(", "),
-            not.join(", ")
-        ));
         if sumi_i18n::get() == sumi_i18n::Lang::Es {
             s.push_str("\n\n## Language\n\nThe user works in Spanish, as spoken in Argentina: write your `message` in Argentine Spanish. Tool names, entity types and data names stay as this document gives them.");
         }
@@ -287,8 +243,31 @@ impl App {
             (View::Model, Some((w, room))) => json!({"inside": room, "eye": [w.eye.x, w.eye.y, w.eye.z]}),
             (View::Model, None) => json!("3D"),
         };
-        json!({
+        let selected: Vec<&sumi_file::Entity> = self.selection.iter().filter_map(|&i| d.entities().get(i)).collect();
+        let hidden = |set: &std::collections::HashMap<crate::parts::Scope, std::collections::HashSet<String>>| -> Value {
+            let mut out: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+            for (s, parts) in set.iter().filter(|x| !x.1.is_empty()) {
+                let level = s.and_then(|i| d.levels.get(i)).map(|l| l.name.clone()).unwrap_or_else(|| "none".into());
+                let mut parts: Vec<String> = parts.iter().cloned().collect();
+                parts.sort();
+                out.insert(level, parts);
+            }
+            json!(out)
+        };
+        let mut c = json!({
             "file": d.path.as_ref().map(|p| p.display().to_string()),
+            "unsaved_changes": d.dirty,
+            "models": d.project.models.iter().filter(|m| !m.is_auxiliar).map(|m| &m.name).collect::<Vec<_>>(),
+            "current_model": d.project.models.get(d.model).map(|m| &m.name),
+            "tab": super::shell::MAIN_TABS.get(self.main_tab),
+            "current": {"level": d.project.current.level, "layer": d.project.current.layer, "wall_type": d.project.current.wall_type},
+            "layers": d.project.layers.iter().map(|l| &l.name).collect::<Vec<_>>(),
+            "wall_types": d.project.wall_types.iter().map(|t| &t.name).collect::<Vec<_>>(),
+            "sections": d.project.sections.iter().map(|s| &s.name).collect::<Vec<_>>(),
+            "assets": d.project.assets.iter().map(|a| &a.name).collect::<Vec<_>>(),
+            "drawing_plane_normal": [self.plane.normal().x, self.plane.normal().y, self.plane.normal().z],
+            "hidden_parts": hidden(&self.vis.off),
+            "locked_parts": hidden(&self.vis.locked),
             "levels": d.levels.iter().map(|l| json!({"name": l.name, "elevation": l.elevation})).collect::<Vec<_>>(),
             "rooms": d.project.rooms.iter().map(|r| json!({"name": r.name, "use": r.usage, "apartment": r.area})).collect::<Vec<_>>(),
             "types": types,
@@ -296,9 +275,17 @@ impl App {
             "bounds": {"min": [lo.x, lo.y, lo.z], "max": [hi.x, hi.y, hi.z]},
             "view": view,
             "special_view": self.focus.as_ref().map(|f| f.title.clone()),
-            "selection": self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect::<Vec<_>>(),
+            "selection": selected.iter().take(500).map(|e| e.id.clone()).collect::<Vec<_>>(),
             "data_names": "ELECBOX: kind (outlet, switch, light, junction, secondary, main, meter, storey...), system (power, alarm, fire, cctv, data, intercom, tv, audio, access, automation, low), area, label; CONDUIT: system, tube, diameter, from_id, to_id; PIPE: system (cold, hot, drain), diameter; PLUMBFIX: kind (toilet, basin, shower, sink, heater, tank..., or HVAC units split, condenser...); WALL: type_name, exterior; SLAB: floor_type, destination; COLUMN/BEAM: section"
-        })
+        });
+        if !selected.is_empty() {
+            c["entities"] = json!(selected.iter().take(30).map(|e| super::cmd::entity_json(e)).collect::<Vec<_>>());
+            c["entities_from"] = json!("selection");
+            if selected.len() > 30 {
+                c["entities_omitted"] = json!(selected.len() - 30);
+            }
+        }
+        c
     }
 
     fn user_content(&self) -> String {
@@ -402,6 +389,9 @@ impl App {
 
     /// Checks for the answer (called every frame while waiting).
     pub(super) fn ai_poll(&mut self, ctx: &egui::Context) {
+        if let Some(text) = self.ai.copy.take() {
+            ctx.copy_text(text);
+        }
         // the picture of the window asked for: when it comes, the round goes with it
         if let Some(rx) = &self.ai.shot_rx {
             ctx.request_repaint_after(Duration::from_millis(50));
@@ -456,56 +446,84 @@ impl App {
                 self.ai.log.push((false, format!("{}: {e}", t("Error"))));
             }
             Ok(script) => {
-                let message = script["message"].as_str().unwrap_or("").to_string();
-                let steps: Vec<Value> = script["steps"].as_array().cloned().unwrap_or_default();
-                if self.ai.rounds.is_empty() || self.ai.undo_mark.is_none() {
-                    self.ai.undo_mark = Some(self.history.len());
-                }
-                let mut results = Vec::new();
-                for s in &steps {
-                    let tool = s["tool"].as_str().unwrap_or("");
-                    let r = self.ai_run(tool, &s["input"]);
-                    results.push(format!("{tool}: {r}"));
-                }
-                if !message.is_empty() {
-                    self.ai.log.push((false, message.clone()));
-                }
-                let more = script["continue"].as_bool().unwrap_or(false) && self.ai.rounds.len() + 1 < MAX_ROUNDS;
-                if more {
-                    self.ai.rounds.push(format!("Round {}: {message}\n  {}", self.ai.rounds.len() + 1, results.join("\n  ")));
-                    if std::mem::take(&mut self.ai.shot_next) {
-                        self.ai_shoot(ctx);
-                    } else {
-                        self.ai_send();
-                    }
+                let questions = self.ai_questions(&script);
+                if questions.is_empty() {
+                    self.ai_run_script(ctx, &script, false);
                 } else {
-                    self.ai.shot_next = false;
-                    self.ai.view = None;
-                    let files: Vec<&str> = self.ai.attached.iter().map(|a| a.name.as_str()).collect();
-                    let with = if files.is_empty() { String::new() } else { format!(" [attached: {}]", files.join(", ")) };
-                    let mut turn = format!("User: {}{with}\nAssistant: {message}", self.ai.prompt);
-                    if !results.is_empty() {
-                        turn.push_str("\n  ");
-                        turn.push_str(&results.join("\n  "));
-                    }
-                    self.ai.chat.push(turn);
-                    // all the rounds of a request together are a single undo step
-                    if let Some(k) = self.ai.undo_mark.take() {
-                        self.history.merge_from(k);
-                    }
-                    if self.ai.chat.len() > MAX_CHAT {
-                        self.ai.chat.remove(0);
-                    }
-                    self.ai.rounds.clear();
+                    // the window shows them: the steps wait for the answer
+                    self.ai.pending = Some((script, questions));
+                    self.ai.open = true;
                 }
             }
         }
     }
 
+    /// Runs a script's steps, then sends the next round or ends the request. `allowed`: the user said yes to what
+    /// it asks about; else those steps are not run
+    pub(super) fn ai_run_script(&mut self, ctx: &egui::Context, script: &Value, allowed: bool) {
+        let message = script["message"].as_str().unwrap_or("").to_string();
+        let steps: Vec<Value> = script["steps"].as_array().cloned().unwrap_or_default();
+        if self.ai.rounds.is_empty() || self.ai.undo_mark.is_none() {
+            self.ai.undo_mark = Some(self.history.len());
+        }
+        let mut results = Vec::new();
+        for s in &steps {
+            let tool = s["tool"].as_str().unwrap_or("");
+            let r = if !allowed && self.ai_question(tool, &s["input"]).is_some() {
+                "not run: it needs the user's permission, which was not given".to_string()
+            } else {
+                self.ai_run(tool, &s["input"])
+            };
+            results.push(format!("{tool}: {r}"));
+        }
+        if !message.is_empty() {
+            self.ai.log.push((false, message.clone()));
+        }
+        let more = script["continue"].as_bool().unwrap_or(false) && self.ai.rounds.len() + 1 < MAX_ROUNDS;
+        if more {
+            self.ai.rounds.push(format!("Round {}: {message}\n  {}", self.ai.rounds.len() + 1, results.join("\n  ")));
+            if std::mem::take(&mut self.ai.shot_next) {
+                self.ai_shoot(ctx);
+            } else {
+                self.ai_send();
+            }
+        } else {
+            self.ai.shot_next = false;
+            self.ai.view = None;
+            let files: Vec<&str> = self.ai.attached.iter().map(|a| a.name.as_str()).collect();
+            let with = if files.is_empty() { String::new() } else { format!(" [attached: {}]", files.join(", ")) };
+            let mut turn = format!("User: {}{with}\nAssistant: {message}", self.ai.prompt);
+            if !results.is_empty() {
+                turn.push_str("\n  ");
+                turn.push_str(&results.join("\n  "));
+            }
+            self.ai.chat.push(turn);
+            // all the rounds of a request together are a single undo step
+            if let Some(k) = self.ai.undo_mark.take() {
+                self.history.merge_from(k);
+            }
+            if self.ai.chat.len() > MAX_CHAT {
+                self.ai.chat.remove(0);
+            }
+            self.ai.rounds.clear();
+        }
+    }
+
     /// One step; what it returns to the model.
     pub(super) fn ai_run(&mut self, tool: &str, input: &Value) -> String {
-        let mode = input["mode"].as_str().map(String::from);
+        // the view mode asked with a viewing tool (select_entities and terrain have their own `mode`)
+        let mode = input["mode"].as_str().filter(|_| matches!(tool, "special_view" | "room_view" | "look_from" | "show")).map(String::from);
+        let model = |a: &App| a.doc.as_ref().map(|d| (d.path.clone(), d.model, d.entities().as_ptr() as usize));
+        let before = matches!(tool, "new_design" | "open_design" | "set_model").then(|| model(self));
         let out = match tool {
+            t if super::ai_window::is_window_tool(t) => {
+                let r = match self.ai_window_tool(t, input) {
+                    Ok(v) => v.to_string(),
+                    Err(e) => json!({"ok": false, "error": e}).to_string(),
+                };
+                self.ai_refresh();
+                r
+            }
             "special_view" => {
                 if input["close"].as_bool() == Some(true) {
                     self.focus = None;
@@ -570,7 +588,7 @@ impl App {
             }
             "find" => {
                 let ids = self.ai_find(input);
-                let d = self.doc.as_ref().unwrap();
+                let Some(d) = self.doc.as_ref() else { return "no design open".into() };
                 let names: Vec<&str> = ids.iter().take(200).filter_map(|&i| d.entities().get(i).map(|e| e.id.as_str())).collect();
                 json!({"count": ids.len(), "ids": names}).to_string()
             }
@@ -656,7 +674,7 @@ impl App {
                             } else {
                                 self.selection.iter().filter_map(|&i| d.entities().get(i).map(|e| e.id.clone())).collect()
                             };
-                            if !ids.is_empty() && matches!(t.1, "DELETE" | "MOVE" | "COPY" | "ROTATE" | "SCALE" | "MIRROR" | "SET") {
+                            if !ids.is_empty() && matches!(t.1, "DELETE" | "MOVE" | "COPY" | "ROTATE" | "SCALE" | "MIRROR" | "SET" | "ARRAY" | "ARRAYPOLAR" | "ARRAYPATH" | "STRETCH" | "CUT" | "OFFSET") {
                                 args["ids"] = json!(ids);
                             }
                         }
@@ -666,6 +684,7 @@ impl App {
                         args["limit"] = json!(lim);
                     }
                     let mut r = self.cmd(t.1, &args);
+                    self.ai_refresh();
                     // the entities' JSON is long: the model gets what it needs
                     if let Some(a) = r.get_mut("entities").and_then(|v| v.as_array_mut()) {
                         a.truncate(200);
@@ -680,6 +699,11 @@ impl App {
             self.set_mode(&m);
             self.scene_dirty = true;
         }
+        // another design or Model starts the Undo again; an undo takes it back under the request's mark
+        if before.is_some_and(|b| b != model(self)) {
+            self.ai.undo_mark = self.ai.undo_mark.map(|_| self.history.len());
+        }
+        self.ai.undo_mark = self.ai.undo_mark.map(|m| m.min(self.history.len()));
         out
     }
 
@@ -702,7 +726,7 @@ impl App {
         n
     }
 
-    fn ai_find(&self, input: &Value) -> Vec<usize> {
+    pub(super) fn ai_find(&self, input: &Value) -> Vec<usize> {
         let Some(d) = &self.doc else { return vec![] };
         let strs = |k: &str| -> Option<Vec<String>> { input[k].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()) };
         let ids = strs("ids").unwrap_or_default();
@@ -819,7 +843,24 @@ impl App {
                     }
                 });
                 ui.separator();
-                let busy = self.ai.waiting.is_some() || self.ai.shot_rx.is_some();
+                let mut answer = None;
+                if let Some((_, questions)) = &self.ai.pending {
+                    for q in questions {
+                        ui.label(RichText::new(q).color(Color32::from_rgb(240, 200, 100)));
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button(t("Allow")).clicked() {
+                            answer = Some(true);
+                        }
+                        if ui.button(t("Don't allow")).clicked() {
+                            answer = Some(false);
+                        }
+                    });
+                }
+                if let (Some(yes), Some((script, _))) = (answer, answer.and_then(|_| self.ai.pending.take())) {
+                    self.ai_run_script(ctx, &script, yes);
+                }
+                let busy = self.ai.waiting.is_some() || self.ai.shot_rx.is_some() || self.ai.pending.is_some();
                 // files dropped on the program while the window is open are attached
                 let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
                 if !busy {
@@ -854,7 +895,7 @@ impl App {
                     egui::TextEdit::multiline(&mut self.ai.input)
                         .desired_rows(3)
                         .desired_width(f32::INFINITY)
-                        .hint_text(t("What would you like to see? (Ctrl+Enter sends)")),
+                        .hint_text(t("What would you like to do? (Ctrl+Enter sends)")),
                 );
                 let send_keys = r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.command);
                 ui.horizontal(|ui| {
@@ -897,6 +938,7 @@ impl App {
                     if busy && ui.button(t("Cancel")).clicked() {
                         self.ai.shot_rx = None;
                         self.ai.waiting = None;
+                        self.ai.pending = None;
                         self.ai.rounds.clear();
                     }
                     if ui.button(t("New chat")).clicked() {
@@ -998,4 +1040,138 @@ mod tests {
         let back = image::load_from_memory(&a.bytes).unwrap();
         assert_eq!((back.width(), back.height()), (1568, 500));
     }
+
+    fn app() -> App {
+        App::test_with(crate::doc::Doc::new_empty())
+    }
+
+    fn run(a: &mut App, tool: &str, input: Value) -> Value {
+        let out = a.ai_run(tool, &input);
+        serde_json::from_str(&out).unwrap_or(Value::String(out))
+    }
+
+    /// Every command has a tool, every tool a schema once, and the model is told all of them.
+    #[test]
+    fn every_command_is_a_tool_with_a_schema() {
+        for (command, _) in crate::app::cmd::LIST {
+            // LIST is the list of these; FIXTUREMODEL is among the viewing tools
+            assert!(*command == "LIST" || *command == "FIXTUREMODEL" || crate::ai_tools::TOOLS.iter().any(|t| t.1 == *command), "no tool for {command}");
+        }
+        let schemas = tool_schemas();
+        let names: Vec<&str> = schemas.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        for t in crate::ai_tools::TOOLS {
+            assert!(crate::app::cmd::LIST.iter().any(|c| c.0 == t.1), "{} has no command", t.0);
+            assert_eq!(names.iter().filter(|n| **n == t.0).count(), 1, "schema of {}", t.0);
+        }
+        for t in crate::app::ai_window::TOOLS {
+            assert_eq!(names.iter().filter(|n| **n == t.0).count(), 1, "schema of {}", t.0);
+        }
+        assert_eq!(names.len(), names.iter().collect::<std::collections::HashSet<_>>().len(), "names twice");
+        let prompt = app().system_prompt();
+        assert!(prompt.contains("edit_wall") && prompt.contains("fillet_edge") && !prompt.contains("In this version"));
+    }
+
+    /// The window's tools on a small design: drawing, selecting, parts, Models, the Undo and the files.
+    #[test]
+    fn an_assistant_works_the_window() {
+        let dir = std::env::temp_dir().join(format!("sumi-window-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut a = app();
+        let added = run(&mut a, "add_entities", json!({"entities": [{"entity": "LINE", "pts": [0, 0, 0, 4, 0, 0]}, {"entity": "LINE", "pts": [0, 0, 1, 4, 0, 1]}]}));
+        assert_eq!(added["ok"], true, "{added}");
+        let first = added["created"][0].clone();
+
+        // selecting, and a command without ids works on the selection
+        let sel = run(&mut a, "select_entities", json!({"ids": [first]}));
+        assert_eq!(sel["selected"], 1, "{sel}");
+        let r = run(&mut a, "array_entities", json!({"nx": 1, "nz": 3, "dz": 2}));
+        assert_eq!(r["created"].as_array().map(Vec::len), Some(2), "{r}");
+        assert_eq!(a.doc_ref().entities().len(), 4);
+        assert_eq!(run(&mut a, "undo", json!({}))["ok"], true);
+        assert_eq!(a.doc_ref().entities().len(), 2);
+
+        let d = run(&mut a, "measure_distance", json!({"points": [[0, 0, 0], [3, 0, 4]]}));
+        assert_eq!(d["total"], 5.0, "{d}");
+
+        // the parts: hidden and locked ones leave the selection
+        run(&mut a, "select_entities", json!({"ids": [first]}));
+        let parts = run(&mut a, "list_parts", json!({}));
+        let part = parts["storeys"][0]["parts"][0]["part"].as_str().expect("a part").to_string();
+        let r = run(&mut a, "set_parts", json!({"parts": [part], "locked": true}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert!(a.selection.is_empty());
+        assert_eq!(run(&mut a, "set_parts", json!({"show_all": true}))["ok"], true);
+        assert_eq!(run(&mut a, "set_parts", json!({"parts": ["nothing"], "visible": false}))["ok"], false);
+
+        // Models
+        let m = run(&mut a, "set_model", json!({"action": "new"}));
+        assert_eq!(m["current"], "Model2", "{m}");
+        let back = m["models"][0].clone();
+        run(&mut a, "set_model", json!({"action": "switch", "name": back}));
+        assert_eq!(a.doc_ref().entities().len(), 2);
+
+        // files: saving, writing over it asks, the IFC
+        let file = dir.join("casa");
+        let s = run(&mut a, "save_design", json!({"path": file.display().to_string()}));
+        assert_eq!(s["ok"], true, "{s}");
+        let saved = dir.join("casa.designer-proj");
+        assert!(saved.is_file());
+        let ifc = dir.join("casa.ifc");
+        let e = run(&mut a, "export_file", json!({"format": "ifc4", "path": ifc.display().to_string()}));
+        assert_eq!(e["ok"], true, "{e}");
+        assert!(ifc.is_file());
+        assert!(a.ai_question("export_file", &json!({"format": "ifc4", "path": ifc.display().to_string()})).is_some());
+        assert!(a.ai_question("delete_entities", &json!({"all": true})).is_some());
+        assert!(a.ai_question("set_room", &json!({"name": "Kitchen", "delete": true})).is_some());
+        assert!(a.ai_question("add_entities", &json!({})).is_none());
+        // what the script selects or changes first is asked about too
+        let q = a.ai_questions(&json!({"steps": [{"tool": "select_entities", "input": {}}, {"tool": "delete_entities", "input": {}}, {"tool": "new_design", "input": {}}]}));
+        assert_eq!(q.len(), 2, "{q:?}");
+
+        // a mesh as an Asset, placed
+        let obj = dir.join("box.obj");
+        std::fs::write(&obj, "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nv 1 0 1\nv 1 1 1\nv 0 1 1\nf 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\n").unwrap();
+        let i = run(&mut a, "import_asset", json!({"path": obj.display().to_string()}));
+        assert_eq!(i["asset"], "box", "{i}");
+        let p = run(&mut a, "place_asset", json!({"asset": "box", "at": [2, 0, 3]}));
+        assert_eq!(p["ok"], true, "{p}");
+        assert_eq!(run(&mut a, "list_assets", json!({}))["assets"][0]["placed"], 1);
+
+        // a standard profile
+        let r = run(&mut a, "add_profile_section", json!({"profile": "IPN 200"}));
+        assert_eq!(r["ok"], true, "{r}");
+
+        // opening it again starts the Undo over
+        let o = run(&mut a, "open_design", json!({"path": saved.display().to_string()}));
+        assert_eq!(o["ok"], true, "{o}");
+        assert_eq!(run(&mut a, "open_design", json!({"path": dir.join("none").display().to_string()}))["ok"], false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The wall editor, the issues and placing against a wall, on the base project.
+    #[test]
+    fn an_assistant_edits_a_wall() {
+        let file = crate::app::test_base_project();
+        let Ok((p, _)) = sumi_file::load(&file) else { return };
+        let mut a = App::test_with(crate::doc::Doc::from_project(p));
+        let d = a.doc_ref();
+        let wall = d.entities().iter().find(|e| e.entity == "WALL").map(|e| e.id.clone()).expect("a wall");
+        let types = d.project.wall_types.len();
+        let coats: Vec<String> = d.project.coats.iter().filter_map(|c| c["Name"].as_str().map(String::from)).take(1).collect();
+        let r = run(&mut a, "edit_wall", json!({"id": wall, "thickness": 0.27, "layers_a": coats, "openings": []}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert!(a.doc_ref().project.wall_types.len() >= types);
+        assert!(a.doc_ref().project.wall_types.iter().any(|t| (t.thickness - 0.27).abs() < 1e-9));
+        let bad = run(&mut a, "edit_wall", json!({"id": wall, "layers_b": ["no such coat"]}));
+        assert_eq!(bad["ok"], false, "{bad}");
+
+        run(&mut a, "issues", json!({"action": "check"}));
+        if !crate::app::issues::of(&a.doc_ref().project).is_empty() {
+            let r = run(&mut a, "edit_issue", json!({"index": 0, "status": "closed", "comment": "as built"}));
+            assert_eq!(r["ok"], true, "{r}");
+            assert_eq!(crate::app::issues::of(&a.doc_ref().project)[0].status, "Closed");
+        }
+    }
+
 }

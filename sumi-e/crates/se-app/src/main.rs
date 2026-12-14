@@ -6,13 +6,22 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod ai;
+mod ai_design;
+mod ai_tools;
+mod array_tool;
+mod audio;
 mod assets_tab;
 mod draw;
 mod errors;
 mod edit;
 mod materials_tab;
 mod nav;
+mod commands;
+mod polyhaven;
+mod prefs;
 mod snaps;
+mod solid_tools;
 mod path;
 mod tracer;
 mod vr;

@@ -14,7 +14,7 @@ use sumi_geom::asset_mesh;
 
 use crate::Design;
 
-pub const EXTENSIONS: [&str; 4] = ["glb", "gltf", "obj", "stl"];
+pub const EXTENSIONS: [&str; 5] = ["glb", "gltf", "obj", "stl", "person"];
 pub const PLACEMENTS: [&str; 4] = ["floor", "wall", "ceiling", "free"];
 pub const LICENSES: [&str; 5] = ["CC0", "CC-BY", "CC-BY-SA", "own", "other"];
 
@@ -222,6 +222,95 @@ fn trim(x: f64) -> String {
 }
 
 /// "12.3k" triangles.
+/// `ExportPack`: a zip with the assets, each with the files beside it that it uses, its sidecar and its thumbnail, in
+/// its category, to bring into another library with Import. How many assets went in.
+pub fn export_pack(assets: &[Info], zip_path: &Path) -> Result<usize, String> {
+    use std::io::Write;
+    let file = std::fs::File::create(zip_path).map_err(|e| format!("{}: {e}", zip_path.display()))?;
+    let mut z = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut done: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut count = 0;
+    let mut add = |z: &mut zip::ZipWriter<std::fs::File>, name: String, from: &Path| -> Result<(), String> {
+        if done.contains(&name) || !from.is_file() {
+            return Ok(());
+        }
+        let bytes = std::fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
+        z.start_file(name.clone(), opts).map_err(|e| e.to_string())?;
+        z.write_all(&bytes).map_err(|e| e.to_string())?;
+        done.insert(name);
+        Ok(())
+    };
+    for a in assets {
+        if !a.path.is_file() {
+            continue;
+        }
+        let dir = a.category.trim_matches('/');
+        let at = |n: &str| if dir.is_empty() { n.to_string() } else { format!("{dir}/{n}") };
+        let folder = a.path.parent().unwrap_or(Path::new("."));
+        let name = a.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        add(&mut z, at(&name), &a.path)?;
+        // what the file uses, beside it: the sidecar's list, an OBJ's materials and textures, a glTF's buffers and images
+        let mut used: Vec<String> = a.rest.get("files").and_then(Value::as_array).map(|f| f.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        used.extend(uses(&a.path));
+        for u in used {
+            if u.contains("..") || u.starts_with('/') || u.contains(':') {
+                continue;
+            }
+            add(&mut z, at(&u), &folder.join(&u))?;
+        }
+        add(&mut z, at(&format!(".sumi/{name}.json")), &sidecar_path(&a.path))?;
+        add(&mut z, at(&format!(".sumi/{name}.png")), &thumb_path(&a.path))?;
+        count += 1;
+    }
+    z.finish().map_err(|e| e.to_string())?;
+    if count == 0 {
+        let _ = std::fs::remove_file(zip_path);
+        return Err("Nothing to write: the files are not there".into());
+    }
+    Ok(count)
+}
+
+/// The files an OBJ (its .mtl and what that points at) or a glTF (buffers and images) names, relative to its folder.
+fn uses(path: &Path) -> Vec<String> {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let folder = path.parent().unwrap_or(Path::new("."));
+    let mut out = Vec::new();
+    match ext.as_str() {
+        "obj" => {
+            let Ok(text) = std::fs::read_to_string(path) else { return out };
+            for l in text.lines() {
+                if let Some(m) = l.strip_prefix("mtllib ") {
+                    let m = m.trim().to_string();
+                    if let Ok(t) = std::fs::read_to_string(folder.join(&m)) {
+                        for l in t.lines() {
+                            let l = l.trim();
+                            if l.starts_with("map_") || l.starts_with("bump") || l.starts_with("norm") {
+                                if let Some(f) = l.split_whitespace().last() {
+                                    out.push(f.to_string());
+                                }
+                            }
+                        }
+                    }
+                    out.push(m);
+                }
+            }
+        }
+        "gltf" => {
+            let Some(j) = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return out };
+            for k in ["buffers", "images"] {
+                for x in j.get(k).and_then(Value::as_array).into_iter().flatten() {
+                    if let Some(u) = x.get("uri").and_then(Value::as_str).filter(|u| !u.starts_with("data:")) {
+                        out.push(u.replace("%20", " "));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
 pub fn count_text(n: usize) -> String {
     if n >= 1_000_000 {
         format!("{}M", trim(n as f64 / 1e6))
@@ -283,6 +372,36 @@ impl Design {
         name
     }
 
+    /// `fScenes.ImportFile`: a mesh file becomes a new Model holding it as an Asset at the origin (the unit by its
+    /// size, as the library guesses); the Model that was current stays current. The new Model's index and id.
+    pub fn import_model(&mut self, path: &Path) -> Result<(usize, String), String> {
+        let mut info = Info::for_file(path);
+        info.measure()?;
+        // a unit by size: what is 1000 m across is millimetres, 100 across centimetres
+        if info.unit == "m" {
+            let big = info.size.map_or(0.0, |s| s[0].max(s[1]).max(s[2]));
+            if big > 1000.0 {
+                info.unit = "mm".into();
+            } else if big > 100.0 {
+                info.unit = "cm".into();
+            }
+            if info.unit != "m" {
+                info.measure()?;
+            }
+        }
+        let before = self.current;
+        let i = self.add_model();
+        self.rename_model(i, &info.name.clone());
+        // not an Undo step of the Model it is made in: the new Model is a thing of its own, as in Gambas
+        let placed = self.place_asset(&mut History::default(), &info, [0.0; 3]);
+        self.select_model(before);
+        if let Err(e) = placed {
+            self.project.models.remove(i);
+            return Err(e);
+        }
+        Ok((i, self.project.models[i].id.clone()))
+    }
+
     /// Puts the file's Asset in the Model at `at`, standing on its base (`Hosting` links aren't made here): one Undo
     /// step. The new entity's index.
     pub fn place_asset(&mut self, hist: &mut History, info: &Info, at: [f64; 3]) -> Result<usize, String> {
@@ -309,7 +428,8 @@ mod tests {
     use super::*;
 
     fn base() -> PathBuf {
-        let b = std::env::temp_dir().join(format!("se-assets-test-{}", std::process::id()));
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let b = std::env::temp_dir().join(format!("se-assets-test-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&b);
         std::fs::create_dir_all(b.join("Furniture")).unwrap();
         b
@@ -349,6 +469,44 @@ mod tests {
         assert_eq!(d.entities()[k].pts, vec![1.0, 0.0, 2.0]);
         assert!(h.undo(&mut d) && h.undo(&mut d));
         assert!(d.entities().is_empty());
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    #[test]
+    fn a_pack_holds_the_asset_what_it_uses_and_its_sidecar() {
+        let b = base();
+        std::fs::write(b.join("Furniture").join("chair.obj"), format!("mtllib chair.mtl\n{TRI}")).unwrap();
+        std::fs::write(b.join("Furniture").join("chair.mtl"), "newmtl a\nmap_Kd wood.png\n").unwrap();
+        std::fs::write(b.join("Furniture").join("wood.png"), [1u8, 2, 3]).unwrap();
+        let mut i = scan(&[b.clone()]).remove(0);
+        i.measure().unwrap();
+        i.save().unwrap();
+        let zip_path = b.join("pack.zip");
+        assert_eq!(export_pack(&[i.clone()], &zip_path).unwrap(), 1);
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..z.len()).map(|k| z.by_index(k).unwrap().name().to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["Furniture/.sumi/chair.obj.json", "Furniture/chair.mtl", "Furniture/chair.obj", "Furniture/wood.png"]);
+        assert!(export_pack(&[], &b.join("none.zip")).is_err());
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    #[test]
+    fn a_mesh_file_imported_is_a_new_model_with_its_asset() {
+        let b = base();
+        let file = b.join("chair.obj");
+        std::fs::write(&file, TRI).unwrap();
+        let text = json!({"format": "sumi-e", "version": 30, "Models": [{"name": "Model", "entities": []}]});
+        let mut d = Design::load_bytes(text.to_string().as_bytes(), &sumi_file::library::defaults()).unwrap();
+        let (n, current) = (d.project.models.len(), d.current);
+        let (i, id) = d.import_model(&file).unwrap();
+        assert_eq!(d.project.models.len(), n + 1);
+        assert_eq!(d.project.models[i].name, "chair");
+        assert_eq!(d.project.models[i].id, id);
+        assert_eq!(d.project.models[i].entities.len(), 1);
+        assert_eq!(d.current, current, "the Model being drawn stays");
+        assert!(d.import_model(&b.join("missing.obj")).is_err());
+        assert_eq!(d.project.models.len(), n + 1);
         let _ = std::fs::remove_dir_all(&b);
     }
 }

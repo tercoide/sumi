@@ -31,6 +31,8 @@ pub enum Want {
     Number,
     /// `dx,dy,dz` typed (`vec3`).
     Offset,
+    /// What a 3D text says, typed.
+    Text,
 }
 
 struct Step {
@@ -49,9 +51,28 @@ macro_rules! st {
 fn steps(shape: Shape) -> &'static [Step] {
     match shape {
         Shape::Line => &[st!("Start point", Point, None), st!("End point", Point, None)],
+        Shape::DimLinear | Shape::DimHorizontal | Shape::DimVertical | Shape::DimAligned => {
+            &[st!("First point to measure", Point, None), st!("Second point", Point, None), st!("Where the dimension line goes", Point, None)]
+        }
+        Shape::DimRadius | Shape::DimDiameter => &[st!("Center of the circle", Point, None), st!("A point on the circle", Point, None), st!("Where the text goes", Point, None)],
+        Shape::Ray => &[st!("Start point", Point, None), st!("A point on the ray", Point, None)],
+        Shape::Face3d => &[st!("First corner", Point, None), st!("Next corner [Enter: end after 3 or 4]", Point, None)],
         Shape::Rectangle => &[st!("First corner", Point, None), st!("Diagonal point", Point, None)],
         Shape::Polyline => &[st!("First point", Point, None), st!("Next point [Enter: end, C: close, U: undo]", Point, None)],
+        Shape::Polygon => &[st!("Center", Point, None), st!("Radius to a corner", Length, None), st!("Number of sides", Number, Some(6.0))],
         Shape::Circle => &[st!("Center", Point, None), st!("Radius", Length, None)],
+        Shape::Ellipse => &[st!("Center", Point, None), st!("End of the major axis", Point, None), st!("Minor radius", Length, None)],
+        Shape::Spline => &[st!("First point", Point, None), st!("Next point [Enter: end, C: close, U: undo]", Point, None)],
+        Shape::Point => &[st!("Point", Point, None)],
+        Shape::Nurbs => &[st!("Base point (a test patch; drag its control points afterwards)", Point, None)],
+        Shape::Mesh => &[st!("First point", Point, None), st!("Next point [Enter or C: close, U: undo]", Point, None)],
+        Shape::Text => &[
+            st!("Insertion point", Point, None),
+            st!("Angle", Angle, Some(0.0)),
+            st!("Height of the capitals", Length, Some(0.25)),
+            st!("Thickness, 0 = flat", Number, Some(0.05)),
+            st!("Text (\\P: new line)", Text, None),
+        ],
         Shape::Arc => &[st!("Center", Point, None), st!("Radius", Length, Some(1.0)), st!("Start angle", Angle, Some(0.0)), st!("End angle", Angle, Some(90.0))],
         Shape::Parallelepiped => &[
             st!("Offset of the top from the base's center dx,dy,dz", Offset, None),
@@ -123,7 +144,7 @@ impl Builder {
     /// The plane under the mouse (`TakePlane`: the face's normal, else the drawing plane), taken by the shapes
     /// that lie in a plane (circle, arc, rectangle: `UsesPlane`) until their first point is given.
     pub fn take_plane(&mut self, normal: DVec3) {
-        if matches!(self.shape, Shape::Circle | Shape::Arc | Shape::Rectangle) && self.spec.pts.is_empty() {
+        if matches!(self.shape, Shape::Circle | Shape::Arc | Shape::Rectangle | Shape::Polygon | Shape::Ellipse | Shape::Text | Shape::Nurbs) && self.spec.pts.is_empty() {
             self.spec.normal = normal;
         }
     }
@@ -157,6 +178,11 @@ impl Builder {
         self.spec.pts.first().copied()
     }
 
+    /// The last point given, where the dynamic input and the orthogonal mode measure from.
+    pub fn last_point(&self) -> Option<DVec3> {
+        self.spec.pts.last().copied()
+    }
+
     /// The line from the first point to the mouse, while a length or an angle is measured.
     pub fn rubber(&self) -> Option<(DVec3, DVec3)> {
         matches!(self.want(), Want::Length | Want::Angle).then_some((self.base()?, self.cursor?))
@@ -184,7 +210,7 @@ impl Builder {
                 Some(v) => self.value(v),
                 None => Done::Next,
             },
-            Want::Number | Want::Offset => Done::Refused("Type the value".into()),
+            Want::Number | Want::Offset | Want::Text => Done::Refused("Type the value".into()),
         }
     }
 
@@ -193,6 +219,9 @@ impl Builder {
             return Done::Next;
         }
         self.spec.pts.push(p);
+        if self.shape == Shape::Face3d && self.spec.pts.len() == 4 {
+            return self.finish();
+        }
         if self.many() {
             if self.step < steps(self.shape).len() - 1 {
                 self.step += 1;
@@ -204,7 +233,7 @@ impl Builder {
 
     /// Takes points until it is told to end.
     fn many(&self) -> bool {
-        matches!(self.shape, Shape::Polyline | Shape::Parallelepiped) && self.want() == Want::Point
+        matches!(self.shape, Shape::Polyline | Shape::Spline | Shape::Face3d | Shape::Parallelepiped | Shape::Mesh) && self.want() == Want::Point
     }
 
     fn advance(&mut self) -> Done {
@@ -227,9 +256,10 @@ impl Builder {
                 }
                 v
             }
-            Want::Number if self.shape != Shape::Parallelepiped => density(v),
+            Want::Number if !matches!(self.shape, Shape::Parallelepiped | Shape::Text) => density(v),
             Want::Number | Want::Angle => v,
             Want::Point | Want::Offset => return Done::Refused("Expected a point".into()),
+            Want::Text => return self.say(&v.to_string()),
         };
         self.spec.vals.push(v);
         self.advance()
@@ -243,7 +273,7 @@ impl Builder {
                 self.spec.vals.extend(BOX_OFFSET);
                 self.advance()
             }
-            Want::Point if self.shape == Shape::Polyline => self.finish(),
+            Want::Point if matches!(self.shape, Shape::Polyline | Shape::Spline | Shape::Face3d | Shape::Mesh) => self.finish(),
             Want::Point if self.shape == Shape::Parallelepiped => {
                 self.spec.closed = true;
                 self.finish()
@@ -259,6 +289,10 @@ impl Builder {
     /// (`C` closes, `U` takes the last point back).
     pub fn typed(&mut self, text: &str, last: DVec3) -> Done {
         let t = text.trim();
+        // a text takes whatever is typed, commas and numbers too
+        if self.want() == Want::Text && !t.is_empty() {
+            return self.say(t);
+        }
         if t.is_empty() {
             return self.enter();
         }
@@ -289,7 +323,7 @@ impl Builder {
             }
             "u" | "_undo" if self.many() => {
                 self.spec.pts.pop();
-                if self.spec.pts.is_empty() && self.shape == Shape::Polyline {
+                if self.spec.pts.is_empty() && matches!(self.shape, Shape::Polyline | Shape::Spline | Shape::Mesh) {
                     self.step = 0;
                 }
                 Done::Next
@@ -298,11 +332,19 @@ impl Builder {
         }
     }
 
+    fn say(&mut self, text: &str) -> Done {
+        self.spec.text = text.to_string();
+        self.finish()
+    }
+
     fn finish(&mut self) -> Done {
         match draw::make(self.shape, &self.spec, &self.layer, &self.linetype) {
             Some(e) => Done::Entity(e),
             None => Done::Refused(match self.shape {
                 Shape::Polyline => "A polyline needs two points".into(),
+                Shape::Spline => "A spline needs three points".into(),
+                Shape::Face3d => "A face needs three or four corners".into(),
+                Shape::Mesh => "A mesh needs three points".into(),
                 Shape::Parallelepiped => "The base needs three points".into(),
                 _ => "Nothing to draw with these values".into(),
             }),
@@ -316,7 +358,7 @@ impl Builder {
         match step.want {
             Want::Point => {
                 if let Some(c) = self.cursor {
-                    if !s.pts.is_empty() || self.shape == Shape::Line || self.shape == Shape::Rectangle {
+                    if !s.pts.is_empty() || matches!(self.shape, Shape::Line | Shape::Ray | Shape::Rectangle) {
                         s.pts.push(c);
                     }
                 }
@@ -326,6 +368,11 @@ impl Builder {
             }
             Want::Length | Want::Angle => s.vals.push(self.live().or(step.default)?),
             Want::Number | Want::Offset => {}
+            // the values asked before are in: the text shows with a sample until it is typed
+            Want::Text => {}
+        }
+        if self.shape == Shape::Text && s.text.is_empty() {
+            s.text = "Text".into();
         }
         // the values still to come, at their defaults, so the shape shows
         for later in &steps(self.shape)[(s.vals.len() + 1).min(steps(self.shape).len())..] {

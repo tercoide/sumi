@@ -491,6 +491,17 @@ pub fn paint_page(ui: &mut Ui, page: &Page, size: egui::Vec2) {
             Some((a, b)) => p.with_clip_rect(egui::Rect::from_two_pos(to(a), to(b)).intersect(paper)),
             None => p.clone(),
         };
+        // the pictures first, under the rest, on their corners (lower left, lower right, upper right, upper left)
+        for (path, k) in &g.pictures {
+            let Some(tex) = picture_texture(ui.ctx(), path) else { continue };
+            let mut mesh = egui::Mesh::with_texture(tex.id());
+            let uv = [egui::pos2(0.0, 1.0), egui::pos2(1.0, 1.0), egui::pos2(1.0, 0.0), egui::pos2(0.0, 0.0)];
+            for (c, uv) in k.iter().zip(uv) {
+                mesh.vertices.push(egui::epaint::Vertex { pos: to(*c), uv, color: Color32::WHITE });
+            }
+            mesh.indices.extend([0, 1, 2, 0, 2, 3]);
+            clipped.add(egui::Shape::mesh(mesh));
+        }
         for (tris, c) in &g.fills {
             let mut mesh = egui::Mesh::default();
             for t in tris {
@@ -511,6 +522,26 @@ pub fn paint_page(ui: &mut Ui, page: &Page, size: egui::Vec2) {
             clipped.add(egui::Shape::line(s.points.iter().map(|q| to(*q)).collect(), egui::Stroke::new(w, rgb(s.rgb))));
         }
     }
+}
+
+/// A picture of the drawing as a texture, read once (at most 2048 px on its longest side).
+fn picture_texture(ctx: &egui::Context, path: &str) -> Option<egui::TextureHandle> {
+    type Cache = std::collections::HashMap<String, Option<egui::TextureHandle>>;
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Cache>> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(t) = cache.lock().ok().and_then(|c| c.get(path).cloned()) {
+        return t;
+    }
+    let tex = image::open(path).ok().map(|img| {
+        let img = if img.width().max(img.height()) > 2048 { img.thumbnail(2048, 2048) } else { img };
+        let rgba = img.to_rgba8();
+        let ci = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
+        ctx.load_texture(path, ci, egui::TextureOptions::LINEAR)
+    });
+    if let Ok(mut c) = cache.lock() {
+        c.insert(path.to_string(), tex.clone());
+    }
+    tex
 }
 
 /// The printers CUPS knows (`lpstat -e`); none where there is no CUPS.

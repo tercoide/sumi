@@ -15,7 +15,9 @@ s2d-core = { path = "../s2d-core" }
 s2d-dxf = { path = "../s2d-dxf" }
 s2d-render = { path = "../s2d-render" }
 sumi-report = { path = "../../../shared/sumi-report" }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "tiff"] }
+# the clipboard's pictures and file lists (egui gives only text)
+arboard = { version = "3.6", features = ["wayland-data-control"] }
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11", "accesskit"] }
 egui = "0.37"
 egui_extras = { version = "0.37", default-features = false, features = ["svg_text"] }

@@ -6,7 +6,8 @@
 //! paths, billboards and sounds in the view (their data loads and saves).
 
 use glam::{DMat4, DVec3};
-use se_core::scene::{rgb, Light, LightKind, Orbit as SceneOrbit, Placement, SavedCamera, SunStudy};
+use se_core::scene::{rgb, Billboard, Light, LightKind, Orbit as SceneOrbit, SavedCamera};
+use se_core::scene_rows::Row;
 use sumi_geom::{Geo, Item, Vertex};
 use sumi_render::camera::Orbit;
 use sumi_render::render::Mode;
@@ -23,7 +24,28 @@ pub struct ScenesState {
     pub built: Option<String>,
     pub dirty: bool,
     pub orbit: Option<Orbit>,
-    pub camera_name: String,
+    /// The billboards of the built scene (their items are the last of `items`) and the yaw they face now
+    pub sprites: Vec<SpriteDef>,
+    pub sprites_yaw: f64,
+    /// Where their vertices begin in the view's triangles (set when they are sent)
+    pub sprites_start: Option<usize>,
+    /// The first Model was put in an empty scene: the view fits it when the scene is built again
+    pub fit_next: bool,
+    /// The figures of the built scene (their items come just before the billboards'), where their vertices begin in
+    /// the view's triangles, and the scene's clock: seconds, running or stopped
+    pub figures: Vec<FigureDef>,
+    pub figures_start: Option<usize>,
+    pub clock: f64,
+    pub playing: bool,
+    /// The clock the figures' vertices were last written for
+    pub figures_clock: f64,
+    /// The window with the design's sounds to put one in the scene is open
+    pub sound_menu: bool,
+    /// The scene's sounds are heard from the camera
+    pub listening: bool,
+    /// The row selected in the list of Models and lights (`$hSelected`), and the Properties cell being typed
+    pub selected: Option<se_core::scene_rows::Row>,
+    pub prop_edit: Option<(se_core::scene_rows::Row, &'static str, String)>,
     pub mouse: MouseNav,
     /// The Environment tab shows this environment around the scene, whatever the scene uses.
     pub env_override: Option<String>,
@@ -34,12 +56,81 @@ pub struct ScenesState {
     /// The scene's grass, and a number that changes with its mask
     pub grass: Option<sumi_render::render::Grass>,
     pub grass_id: u32,
+    /// The flat mirrors: planes [n, d] of the smooth surfaces, the largest first (`SceneLook.Mirrors`)
+    pub mirrors: Vec<[f32; 4]>,
     /// The 360 photos read (in a thread each) by their file
     pub photos: Photos,
     /// VR side by side: the view is two, one for each eye
     pub vr: bool,
     /// The Renders tab's detail: how the live view is drawn, instead of the scene's own shadows choice.
     pub mode_override: Option<Mode>,
+}
+
+/// A billboard (`SceneSprite`): a picture standing at `at` (the middle of its foot), `h` meters tall, its material
+/// the picture with its transparency cut out.
+#[derive(Debug, Clone, Copy)]
+pub struct SpriteDef {
+    pub at: [f64; 3],
+    pub w: f64,
+    pub h: f64,
+    pub tex: u32,
+}
+
+impl SpriteDef {
+    /// Its two triangles facing a camera at `yaw` (radians, the orbit's).
+    pub fn quad(&self, yaw: f64) -> Vec<Vertex> {
+        let (s, c) = yaw.sin_cos();
+        let (rx, rz) = (c * self.w / 2.0, -s * self.w / 2.0);
+        let p = |sx: f64, y: f64| [(self.at[0] + sx * rx) as f32, (self.at[1] + y) as f32, (self.at[2] + sx * rz) as f32];
+        let v = |sx: f64, top: bool| Vertex { pos: p(sx, if top { self.h } else { 0.0 }), normal: [s as f32, 0.0, c as f32], color: [1.0; 4], tex: self.tex, uv: [(sx as f32 + 1.0) / 2.0, if top { 0.0 } else { 1.0 }] };
+        vec![v(-1.0, false), v(1.0, true), v(1.0, false), v(-1.0, false), v(-1.0, true), v(1.0, true)]
+    }
+
+    pub fn item(&self, yaw: f64) -> Item {
+        let tris = self.quad(yaw);
+        let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
+        for v in &tris {
+            let q = DVec3::new(v.pos[0] as f64, v.pos[1] as f64, v.pos[2] as f64);
+            lo = lo.min(q);
+            hi = hi.max(q);
+        }
+        Item { entity: usize::MAX, gender: "BILLBOARD".into(), id: String::new(), layer: String::new(), level: None, is_2d: false, geo: Geo { tris, ..Geo::default() }, lo, hi }
+    }
+}
+
+/// A figure of the built scene: which one of the scene's, with what it wears and how tall it is.
+#[derive(Debug, Clone)]
+pub struct FigureDef {
+    pub figure: se_core::scene::PlacedFigure,
+    pub colours: [[f32; 3]; 4],
+    pub height: f64,
+}
+
+impl FigureDef {
+    /// Its vertices `t` seconds into the scene (always the same number of them).
+    pub fn vertices(&self, sk: &se_core::figure::Skeleton, t: f64) -> Vec<Vertex> {
+        use se_core::figure as fg;
+        let st = self.figure.stand(t);
+        let pose = if st.walking { fg::Pose::walk(sk, st.walked / fg::cycle_length(self.height)) } else { fg::Pose::rest(sk) };
+        fg::mesh(sk, &pose, st.at, st.heading, self.height)
+            .into_iter()
+            .map(|c| {
+                let k = self.colours[c.part.min(3)];
+                Vertex { pos: c.pos, normal: c.normal, color: [k[0], k[1], k[2], 1.0], tex: 0, uv: [0.0; 2] }
+            })
+            .collect()
+    }
+
+    pub fn item(&self, sk: &se_core::figure::Skeleton, t: f64) -> Item {
+        let tris = self.vertices(sk, t);
+        let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
+        for v in &tris {
+            let q = DVec3::new(v.pos[0] as f64, v.pos[1] as f64, v.pos[2] as f64);
+            lo = lo.min(q);
+            hi = hi.max(q);
+        }
+        Item { entity: usize::MAX, gender: "FIGURE".into(), id: String::new(), layer: String::new(), level: None, is_2d: false, geo: Geo { tris, ..Geo::default() }, lo, hi }
+    }
 }
 
 pub(super) fn to_orbit(o: &SceneOrbit) -> Orbit {
@@ -101,7 +192,8 @@ impl App {
         let mut items: Vec<Item> = Vec::new();
         for pl in sc.placements.iter().filter(|pl| pl.visible) {
             let Some(model) = p.models.iter().find(|m| m.id == pl.model) else { continue };
-            let built = sumi_geom::asset3d::build_model(p, &model.entities, &mut assets, &self.textures.ids);
+            let mut built = sumi_geom::asset3d::build_model(p, &model.entities, &mut assets, &self.textures.ids);
+            built.extend(se_core::text3d::items(&model.entities));
             let m = pl.matrix();
             items.extend(built.iter().filter(|i| !i.is_2d).map(|i| moved(i, &m)));
         }
@@ -110,6 +202,27 @@ impl App {
                 clip_item(it, sc.section_axis.clamp(0, 2) as usize, sc.section_at as f32, sc.section_flip);
             }
         }
+        // the billboards: a picture of the Gambas SceneSprite is a quad with its own material, turned to the camera
+        let mut sprites: Vec<SpriteDef> = Vec::new();
+        for b in sc.billboards.iter().filter(|b| b.visible) {
+            let path = PathBuf::from(&b.image);
+            let Ok((pw, ph)) = image::image_dimensions(&path) else { continue };
+            let mat = sumi_geom::asset_mesh::MeshMaterial { name: b.name.clone(), map: Some(sumi_geom::asset_mesh::MapImage::File(path)), opacity: None, factor: [1.0; 4], metallic: 0.0, roughness: 1.0, cutoff: 0.5 };
+            let tex = assets.own_id(&mat);
+            sprites.push(SpriteDef { at: b.position, w: b.height * pw as f64 / ph.max(1) as f64, h: b.height, tex });
+        }
+        // the figures: people walking their paths, at the scene's clock
+        let mut figures: Vec<FigureDef> = Vec::new();
+        let folders = self.asset_folders();
+        let project_dir = self.path.as_deref().and_then(Path::parent);
+        for f in sc.figures.iter().filter(|f| f.visible) {
+            let found = sumi_geom::asset_mesh::find_source(&f.person, "", project_dir, &folders);
+            match found.and_then(|p| se_core::figure::Person::load(&p).ok()) {
+                Some(p) => figures.push(FigureDef { figure: f.clone(), colours: p.part_colours(), height: p.height }),
+                None => assets.missing.push((f.person.clone(), "no such person in the library".into())),
+            }
+        }
+        let sk = se_core::figure::Skeleton::person();
         self.missing = assets.missing;
         self.own_textures = assets.own;
         // the ground: a big square under it all, in the environment's colour
@@ -154,6 +267,18 @@ impl App {
             }
         }
         // the box that frames the view is the Models', not the ground's
+        self.scenes.sprites_yaw = self.scenes.orbit.map_or(0.0, |o| o.yaw);
+        for f in &figures {
+            items.push(f.item(&sk, self.scenes.clock));
+        }
+        self.scenes.figures_clock = self.scenes.clock;
+        self.scenes.figures = figures;
+        self.scenes.figures_start = None;
+        for sp in &sprites {
+            items.push(sp.item(self.scenes.sprites_yaw));
+        }
+        self.scenes.sprites = sprites;
+        self.scenes.sprites_start = None;
         self.bounds = items.iter().filter(|i| i.gender != "GROUND").fold(None, |b, i| match b {
             None => Some((i.lo, i.hi)),
             Some((lo, hi)) => Some((lo.min(i.lo), hi.max(i.hi))),
@@ -189,6 +314,8 @@ impl App {
                 self.scenes.fires.push(sumi_render::render::Fire { base: [(lo[0] + hi[0]) / 2.0, hi[1], (lo[2] + hi[2]) / 2.0], radius, height: if flame > 0.0 { flame } else { radius * 3.0 }, seed });
             }
         }
+        // the flat mirrors: the large plane surfaces of smooth textures
+        self.scenes.mirrors = mirrors_of(&items, looks);
         // the grass: over the area the scene says, else over the Models' box, and not where something stands on the ground
         self.scenes.grass = None;
         if let (Some(env), Some((blo, bhi))) = (env, self.bounds) {
@@ -233,7 +360,7 @@ impl App {
             self.scenes.orbit = cam;
             let aspect = self.aspect();
             if let (Some((lo, hi)), Some(o)) = (fit, self.scenes.orbit.as_mut()) {
-                if o.distance >= 99.9 {
+                if o.distance >= 99.9 || std::mem::take(&mut self.scenes.fit_next) {
                     fit_bounds(o, lo, hi, aspect);
                 }
             }
@@ -251,12 +378,69 @@ impl App {
             egui::ScrollArea::vertical().show(ui, |ui| self.scene_panel(ui));
         });
         egui::Panel::bottom("scenes_row").show(ui, |ui| self.scenes_row(ui));
+        self.sound_window(ui.ctx());
         self.scene_view(ui, frame.wgpu_render_state());
     }
 
     /// VR side by side on (`--vr`).
     pub fn set_vr(&mut self, on: bool) {
         self.scenes.vr = on;
+    }
+
+    /// The billboards turn to face the camera: their vertices are written over in the view's buffer (the rest of the
+    /// scene isn't sent again).
+    fn face_sprites(&mut self, rs: &egui_wgpu::RenderState, yaw: f64) {
+        if self.scenes.sprites.is_empty() || (yaw - self.scenes.sprites_yaw).abs() < 0.004 || !self.items_are_scene {
+            return;
+        }
+        let n = self.scenes.sprites.len();
+        if self.items.len() < n {
+            return;
+        }
+        let first = self.items.len() - n;
+        let mut data: Vec<GpuVertex> = Vec::new();
+        for (k, sp) in self.scenes.sprites.iter().enumerate() {
+            let it = sp.item(yaw);
+            data.extend(it.geo.tris.iter().map(GpuVertex::from));
+            self.items[first + k] = it;
+        }
+        self.scenes.sprites_yaw = yaw;
+        if let (Some(start), Some(r)) = (self.scenes.sprites_start, self.renderer.as_mut()) {
+            r.scene.patch_tris(&rs.queue, start, &data);
+            r.shadow_dirty = true;
+        }
+    }
+
+    /// The figures walk: their vertices are written over in the view's buffer for the clock's moment, and the clock
+    /// runs on while it plays.
+    fn walk_figures(&mut self, rs: &egui_wgpu::RenderState, ui: &egui::Ui) {
+        if self.scenes.figures.is_empty() || !self.items_are_scene {
+            return;
+        }
+        if self.scenes.playing {
+            self.scenes.clock += ui.input(|i| i.stable_dt).min(0.1) as f64;
+            ui.ctx().request_repaint();
+        }
+        if (self.scenes.clock - self.scenes.figures_clock).abs() < 1e-9 {
+            return;
+        }
+        let (nf, nb) = (self.scenes.figures.len(), self.scenes.sprites.len());
+        if self.items.len() < nf + nb {
+            return;
+        }
+        let first = self.items.len() - nb - nf;
+        let sk = se_core::figure::Skeleton::person();
+        let mut data: Vec<GpuVertex> = Vec::new();
+        for (k, f) in self.scenes.figures.iter().enumerate() {
+            let it = f.item(&sk, self.scenes.clock);
+            data.extend(it.geo.tris.iter().map(GpuVertex::from));
+            self.items[first + k] = it;
+        }
+        self.scenes.figures_clock = self.scenes.clock;
+        if let (Some(start), Some(r)) = (self.scenes.figures_start, self.renderer.as_mut()) {
+            r.scene.patch_tris(&rs.queue, start, &data);
+            r.shadow_dirty = true;
+        }
     }
 
     pub(super) fn scene_view(&mut self, ui: &mut egui::Ui, rs: Option<&egui_wgpu::RenderState>) {
@@ -273,14 +457,17 @@ impl App {
             ui.ctx().request_repaint();
         }
         self.scenes.orbit = Some(orbit);
+        self.listen(ui, &orbit);
         let moving = ev.moved || wheel;
         let Some(rs) = rs else { return };
-        let (sc_shadows, sc_grid, sc_refl, sun, env) = {
+        self.face_sprites(rs, orbit.yaw);
+        self.walk_figures(rs, ui);
+        let (sc_shadows, sc_grid, sc_refl, sun, env, sc_lines) = {
             let Some(d) = &self.design else { return };
             let Some(sc) = d.scenes.scenes.get(self.scenes.scene) else { return };
             let env_id = self.scenes.env_override.clone().unwrap_or_else(|| sc.environment.clone());
             let env = d.scenes.environments.iter().find(|e| e.id == env_id).cloned();
-            (sc.shadows, sc.draw_grid, sc.reflections, sc.sun_direction(), env)
+            (sc.shadows, sc.draw_grid, sc.reflections, sc.sun_direction(), env, sc.show_lines)
         };
         let sun_f64 = sun;
         let sun = sun.map(|s| [s[0] as f32, s[1] as f32, s[2] as f32]).unwrap_or_else(view::sun);
@@ -329,6 +516,7 @@ impl App {
         });
         let blows = (self.has_sway || self.scenes.grass.is_some()) && wind[2] > 0.0;
         for x in u.iter_mut().chain(right_eye.iter_mut().flatten()) {
+            x.look[3] = fog as f32;
             x.wind = wind;
         }
         // a scene shows the materials with the sun's shadows (the Shadows mode is the colours alone)
@@ -355,8 +543,9 @@ impl App {
         let backdrop = env.as_ref().and_then(|e| environment_of(e, sun_f64, &self.scenes.photos, ui.ctx()));
         r.set_environment(&rs.device, &rs.queue, backdrop.as_ref());
         r.set_grass(&rs.queue, self.scenes.grass.as_ref().filter(|_| !matches!(mode, Mode::Wireframe | Mode::Hidden)));
-        r.no_edges = matches!(mode, Mode::Textured | Mode::Shadows);
+        r.no_edges = matches!(mode, Mode::Textured | Mode::Shadows) && !sc_lines;
         // shiny surfaces reflect the scene as the camera saw it (`Scene.Reflections`), moved to the box of the Models
+        r.set_mirrors(if sc_refl { &self.scenes.mirrors } else { &[] });
         r.set_reflections(self.bounds.filter(|_| sc_refl).map(|(lo, hi)| sumi_render::render::Reflections { min: [lo.x as f32, lo.y as f32, lo.z as f32], max: [hi.x as f32, hi.y as f32, hi.z as f32] }));
         r.draw(rs, mode, size, background, u, grid);
         if let Some(tex) = r.texture {
@@ -371,6 +560,25 @@ impl App {
             }
         }
         self.window_shot(ui.ctx());
+    }
+
+    /// The sounds as the camera hears them, while the Sounds frame's play button is down (`SoundPlayer.Update`).
+    fn listen(&mut self, ui: &egui::Ui, orbit: &Orbit) {
+        let sc = self.design.as_ref().and_then(|d| d.scenes.scenes.get(self.scenes.scene).map(|sc| (d, sc)));
+        let Some((d, sc)) = sc.filter(|_| self.scenes.listening) else {
+            self.audio.stop_scene();
+            return;
+        };
+        let dir = self.path.as_deref().and_then(Path::parent);
+        let dt = ui.input(|i| i.stable_dt).min(0.1) as f64;
+        let eye = orbit.eye();
+        let (busy, error) = self.audio.update(&sc.sounds, &d.scenes.sounds, &d.scenes.sound_mix, dir, eye, orbit.target - eye, dt);
+        if let Some(e) = error {
+            self.status = e;
+        }
+        if busy {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        }
     }
 
     /// Left (`pnlLeft`): the frames of toolbuttons, Camera, Lights, Shaders, Billboards and Sounds.
@@ -392,7 +600,10 @@ impl App {
                         act = Some(key);
                     }
                 }
-                b.add("actions/camera-aim.svg", "Move the selected camera to this view (not ported yet)", false, false);
+                let cam = matches!(self.scenes.selected, Some(Row::Camera(_)));
+                if b.add("actions/camera-aim.svg", "Move the selected camera to this view (select a camera in the list)", false, have && cam) {
+                    act = Some("camaim");
+                }
             });
             gui::frame(ui, "Lights", 2, |b| {
                 for (icon, tip, key) in [
@@ -418,10 +629,17 @@ impl App {
                 }
             });
             gui::frame(ui, "Billboards", 2, |b| {
-                b.add("actions/insert-image.svg", "Add billboard: a still picture that faces the camera (not ported yet)", false, false);
+                if b.add("actions/insert-image.svg", "Add billboard: a still picture that faces the camera", false, have) {
+                    act = Some("billboard");
+                }
             });
             gui::frame(ui, "Sounds", 2, |b| {
-                b.add("actions/multimedia-volume-control.svg", "Put a sound of the Sounds tab in this scene (not ported yet)", false, false);
+                if b.add("actions/multimedia-volume-control.svg", "Put a sound of the Sounds tab in this scene", false, have) {
+                    act = Some("sound");
+                }
+                if b.add("actions/media-playback-start.svg", "Hear the scene's sounds from the camera", self.scenes.listening, have) {
+                    self.scenes.listening = !self.scenes.listening;
+                }
             });
             ui.add_space(6.0);
             ui.checkbox(&mut self.scenes.vr, "VR view").on_hover_text("Two views, one for each eye, to see with a headset's lenses or cross-eyed; the camera is the head");
@@ -451,24 +669,48 @@ impl App {
             }
             "camsave" => {
                 if let Some(o) = &self.scenes.orbit {
-                    let name = format!("View {}", sc.cameras.len() + 1);
+                    let name = format!("Camera {}", sc.cameras.len() + 1);
                     sc.cameras.push(SavedCamera { name, view: from_orbit(o) });
                     sc.camera = from_orbit(o);
+                    self.scenes.selected = Some(Row::Camera(sc.cameras.len() - 1));
                     d.dirty = true;
                 }
             }
             "lightsun" => {
                 let n = sc.lights.len() + 1;
                 sc.lights.push(Light { name: format!("Sun {n}"), kind: LightKind::Sun, position: [0.4, 1.0, 0.7], intensity: 0.75, ..Light::default() });
+                self.scenes.selected = Some(Row::Light(sc.lights.len() - 1));
                 d.dirty = true;
                 self.scenes.dirty = true;
             }
             "lightomni" => {
                 let n = sc.lights.len() + 1;
-                sc.lights.push(Light { name: format!("Lamp {n}"), kind: LightKind::Omni, position: [0.0, 2.5, 0.0], intensity: 0.8, ..Light::default() });
+                sc.lights.push(Light { name: format!("Point light {n}"), kind: LightKind::Omni, position: [0.0, 3.0, 0.0], ..Light::default() });
+                self.scenes.selected = Some(Row::Light(sc.lights.len() - 1));
                 d.dirty = true;
                 self.scenes.dirty = true;
             }
+            "camaim" => {
+                if let (Some(Row::Camera(i)), Some(o)) = (self.scenes.selected, &self.scenes.orbit) {
+                    if let Some(c) = sc.cameras.get_mut(i) {
+                        c.view = from_orbit(o);
+                        d.dirty = true;
+                    }
+                }
+            }
+            "billboard" => {
+                let target = self.scenes.orbit.as_ref().map(|o| o.target);
+                let picked = rfd::FileDialog::new().set_title("Choose a cut-out picture: a person, a tree, a car").add_filter("Pictures with transparency (PNG, WebP)", &["png", "webp"]).add_filter("All files", &["*"]).pick_file();
+                if let Some(path) = picked {
+                    let at = target.map_or([0.0; 3], |t| [t.x, sc.ground_height, t.z]);
+                    let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    sc.billboards.push(Billboard { name, image: path.to_string_lossy().into_owned(), position: at, ..Billboard::default() });
+                    self.scenes.selected = Some(Row::Billboard(sc.billboards.len() - 1));
+                    d.dirty = true;
+                    self.scenes.dirty = true;
+                }
+            }
+            "sound" => self.scenes.sound_menu = true,
             "lightremove" => {
                 sc.lights.pop();
                 d.dirty = true;
@@ -504,14 +746,46 @@ impl App {
         }
     }
 
-    /// The panel: placements, lights, saved views and environment of the scene.
+    /// The panel on the right (`pnlRight`): the table of Models and lights, the Properties of the selected one and the
+    /// Environment of the scene (`scene_grid.rs` has the two tables).
     fn scene_panel(&mut self, ui: &mut egui::Ui) {
+        self.scene_models_grid(ui);
+        self.scene_props_table(ui);
+        if !self.scenes.figures.is_empty() {
+            ui.add_space(4.0);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(egui::RichText::new("Time (people and moving things)").small().weak());
+                ui.horizontal(|ui| {
+                    if ui.button(if self.scenes.playing { "Pause" } else { "Play" }).clicked() {
+                        self.scenes.playing = !self.scenes.playing;
+                    }
+                    if ui.button("Start").clicked() {
+                        self.scenes.clock = 0.0;
+                    }
+                    ui.label(format!("{:.1} s", self.scenes.clock));
+                });
+                let mut t = self.scenes.clock;
+                if ui.add(egui::Slider::new(&mut t, 0.0..=120.0).text("s")).changed() {
+                    self.scenes.clock = t;
+                }
+            });
+        }
+        ui.add_space(4.0);
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(egui::RichText::new("Environment").small().weak());
+            self.scene_environment(ui);
+        });
+    }
+
+    /// The Environment frame: which environment, the sun's time and date, shadows, reflections, the section cut.
+    fn scene_environment(&mut self, ui: &mut egui::Ui) {
         let Some(d) = self.design.as_mut() else { return };
         let mut rebuild = false;
         let mut touched = false;
         let mut go_environment = false;
         let si = self.scenes.scene;
-        let models: Vec<(String, String)> = d.project.models.iter().map(|m| (m.id.clone(), m.name.clone())).collect();
         let envs: Vec<(String, String)> = d.scenes.environments.iter().map(|e| (e.id.clone(), e.name.clone())).collect();
         if d.scenes.scenes.get(si).is_none() {
             return;
@@ -530,8 +804,48 @@ impl App {
                 }
             });
         });
+        // the sun: time and date sliders, so dusk and night are a drag away (`sldSun`, `btnSun`)
+        ui.label(se_core::scene_rows::sun_text(sc));
+        if let Some((hour, day)) = se_core::scene_rows::sun_sliders(sc) {
+            let mut quarters = hour.map_or(48.0, |h| (h * 4.0).round());
+            let mut day_now = day as f64;
+            let mut moved: Option<(f64, Option<i64>)> = None;
+            ui.horizontal(|ui| {
+                ui.label(format!("Time {}", hour.map_or("-".to_string(), se_core::scene_rows::clock_text)));
+                if ui.add(egui::Slider::new(&mut quarters, 0.0..=96.0).show_value(false)).on_hover_text("Solar time of the scene's sun. Moving it places the sun by time and date (a sun study)").changed() {
+                    moved = Some((quarters / 4.0, None));
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(format!("Date {}", se_core::scene_rows::text_of_day(day)));
+                if ui.add(egui::Slider::new(&mut day_now, 1.0..=365.0).show_value(false)).on_hover_text("Day of the year. Latitude and north are in the sun's properties").changed() {
+                    moved = Some((hour.unwrap_or(12.0), Some(day_now as i64)));
+                }
+            });
+            ui.horizontal(|ui| {
+                for (label, tip, h) in [("Morning", "", Some(9.0)), ("Noon", "", Some(12.0)), ("Dusk", "A little before sunset on that date", None), ("Night", "The sun below the horizon: with the sky with clouds, stars and a moon; lamps light the scene", Some(22.0))] {
+                    if ui.button(label).on_hover_text(tip).clicked() {
+                        moved = h.or_else(|| se_core::scene_rows::dusk_hour(sc)).map(|h| (h, None));
+                    }
+                }
+            });
+            if let Some((h, d)) = moved {
+                se_core::scene_rows::set_sun_time(sc, h, d);
+                touched = true;
+                rebuild = true;
+            }
+        }
         ui.horizontal(|ui| {
             touched |= ui.checkbox(&mut sc.shadows, "Shadows").changed();
+        });
+        ui.horizontal(|ui| {
+            touched |= ui.checkbox(&mut sc.reflections, "Reflections").changed();
+        });
+        ui.horizontal(|ui| {
+            touched |= ui.checkbox(&mut sc.emissive, "Emissive light and glow").on_hover_text("Stored in the project; the view doesn't draw the glow yet").changed();
+        });
+        ui.horizontal(|ui| {
+            touched |= ui.checkbox(&mut sc.show_lines, "Lines and edges").on_hover_text("Draws the edges and lines of the Models over the faces (Gambas ShowLines)").changed();
         });
         ui.horizontal(|ui| {
             if ui.checkbox(&mut sc.section_on, "Section").changed() {
@@ -564,158 +878,6 @@ impl App {
                 rebuild = true;
             }
         });
-
-        ui.separator();
-        ui.heading("Placements");
-        let mut remove = None;
-        for (i, p) in sc.placements.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                if ui.checkbox(&mut p.visible, "").changed() {
-                    touched = true;
-                    rebuild = true;
-                }
-                ui.label(models.iter().find(|m| m.0 == p.model).map(|m| m.1.as_str()).unwrap_or("(missing Model)"));
-                if ui.small_button("x").on_hover_text("Remove").clicked() {
-                    remove = Some(i);
-                }
-            });
-            for (label, v, speed) in [("Position", &mut p.position, 0.1), ("Rotation°", &mut p.rotation, 1.0), ("Scale", &mut p.scale, 0.01)] {
-                ui.horizontal(|ui| {
-                    ui.label(label);
-                    for x in v.iter_mut() {
-                        if ui.add(egui::DragValue::new(x).speed(speed)).changed() {
-                            touched = true;
-                            rebuild = true;
-                        }
-                    }
-                });
-            }
-        }
-        if let Some(i) = remove {
-            sc.placements.remove(i);
-            touched = true;
-            rebuild = true;
-        }
-        ui.menu_button("Add a Model", |ui| {
-            for (id, name) in &models {
-                if ui.button(name).clicked() {
-                    sc.placements.push(Placement { model: id.clone(), ..Placement::default() });
-                    touched = true;
-                    rebuild = true;
-                    ui.close();
-                }
-            }
-        });
-
-        ui.separator();
-        ui.heading("Lights");
-        let mut remove = None;
-        for (i, l) in sc.lights.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                touched |= ui.checkbox(&mut l.enabled, "").changed();
-                ui.text_edit_singleline(&mut l.name);
-                if ui.small_button("x").clicked() {
-                    remove = Some(i);
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label(if l.kind == LightKind::Sun { "Sun" } else { "Omni" });
-                touched |= ui.add(egui::Slider::new(&mut l.intensity, 0.0..=1.0).text("intensity")).changed();
-            });
-            touched |= colour_edit(ui, "Colour", &mut l.color);
-            if l.kind == LightKind::Sun {
-                touched |= ui.checkbox(&mut l.shadow, "Casts a shadow").changed();
-                let mut study = l.study.is_some();
-                if ui.checkbox(&mut study, "Sun study (place, day, hour)").changed() {
-                    l.study = study.then_some(SunStudy { latitude: -27.5, day: 172, hour: 12.0, north: 0.0 });
-                    touched = true;
-                }
-                if let Some(s) = &mut l.study {
-                    let mut c = false;
-                    ui.horizontal(|ui| {
-                        ui.label("Latitude");
-                        c |= ui.add(egui::DragValue::new(&mut s.latitude).speed(0.1).range(-90.0..=90.0)).changed();
-                        ui.label("Day");
-                        c |= ui.add(egui::DragValue::new(&mut s.day).range(1..=365)).changed();
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Hour");
-                        c |= ui.add(egui::DragValue::new(&mut s.hour).speed(0.05).range(0.0..=24.0)).changed();
-                        ui.label("North°");
-                        c |= ui.add(egui::DragValue::new(&mut s.north).speed(1.0)).changed();
-                    });
-                    if c {
-                        l.position = s.direction();
-                        touched = true;
-                    }
-                    ui.label(format!("Sunset at {:.1} h", s.sunset_hour()));
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.label("Towards");
-                        for x in l.position.iter_mut() {
-                            touched |= ui.add(egui::DragValue::new(x).speed(0.05)).changed();
-                        }
-                    });
-                }
-            } else {
-                ui.horizontal(|ui| {
-                    ui.label("At");
-                    for x in l.position.iter_mut() {
-                        touched |= ui.add(egui::DragValue::new(x).speed(0.1)).changed();
-                    }
-                });
-            }
-        }
-        if let Some(i) = remove {
-            sc.lights.remove(i);
-            touched = true;
-        }
-        ui.horizontal(|ui| {
-            if ui.button("Add sun").clicked() {
-                let n = sc.lights.len() + 1;
-                sc.lights.push(Light { name: format!("Sun {n}"), kind: LightKind::Sun, position: [0.4, 1.0, 0.7], intensity: 0.75, ..Light::default() });
-                touched = true;
-            }
-            if ui.button("Add lamp").clicked() {
-                let n = sc.lights.len() + 1;
-                sc.lights.push(Light { name: format!("Lamp {n}"), kind: LightKind::Omni, position: [0.0, 2.5, 0.0], intensity: 0.8, ..Light::default() });
-                touched = true;
-            }
-        });
-
-        ui.separator();
-        ui.heading("Views");
-        let mut go = None;
-        let mut del = None;
-        for (i, c) in sc.cameras.iter().enumerate() {
-            ui.horizontal(|ui| {
-                if ui.button(&c.name).clicked() {
-                    go = Some(i);
-                }
-                if ui.small_button("x").clicked() {
-                    del = Some(i);
-                }
-            });
-        }
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.scenes.camera_name).desired_width(120.0).hint_text("name"));
-            if ui.button("Save this view").clicked() {
-                if let Some(o) = &self.scenes.orbit {
-                    let name = if self.scenes.camera_name.trim().is_empty() { format!("View {}", sc.cameras.len() + 1) } else { self.scenes.camera_name.trim().to_string() };
-                    sc.cameras.push(SavedCamera { name, view: from_orbit(o) });
-                    sc.camera = from_orbit(o);
-                    self.scenes.camera_name.clear();
-                    touched = true;
-                }
-            }
-        });
-        if let Some(i) = del {
-            sc.cameras.remove(i);
-            touched = true;
-        }
-        if let Some(i) = go {
-            self.scenes.orbit = Some(to_orbit(&sc.cameras[i].view));
-        }
 
         // the environment is edited in its own tab (shared by the scenes that use it)
         ui.separator();
@@ -785,6 +947,39 @@ mod section_tests {
 
     fn v(x: f32, y: f32) -> Vertex {
         Vertex { pos: [x, y, 0.0], normal: [0.0, 0.0, 1.0], color: [1.0; 4], tex: 0, uv: [0.0; 2] }
+    }
+
+    #[test]
+    fn a_figure_keeps_its_vertex_count_and_moves_with_the_clock() {
+        let sk = se_core::figure::Skeleton::person();
+        let figure = se_core::scene::PlacedFigure { path: vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]], speed: 1.3, ..Default::default() };
+        let def = FigureDef { figure, colours: [[1.0; 3]; 4], height: 1.75 };
+        let (a, b) = (def.vertices(&sk, 0.0), def.vertices(&sk, 3.0));
+        assert_eq!(a.len(), se_core::figure::vertex_count(&sk));
+        assert_eq!(a.len(), b.len());
+        let mean = |v: &[Vertex]| v.iter().map(|x| x.pos[0]).sum::<f32>() / v.len() as f32;
+        // 3 s at 1.3 m/s: about 3.9 m on
+        assert!((mean(&b) - mean(&a) - 3.9).abs() < 0.2, "{} {}", mean(&a), mean(&b));
+        assert_eq!(def.item(&sk, 0.0).gender, "FIGURE");
+    }
+
+    #[test]
+    fn a_billboard_faces_the_camera_and_stands_on_its_foot() {
+        let sp = SpriteDef { at: [2.0, 1.0, 3.0], w: 1.0, h: 2.0, tex: 5 };
+        for yaw in [0.0f64, 0.7, -2.0, 3.0] {
+            let q = sp.quad(yaw);
+            assert_eq!(q.len(), 6);
+            let to_camera = [yaw.sin() as f32, 0.0, yaw.cos() as f32];
+            let p = |k: usize| q[k].pos;
+            // the picture's plane is perpendicular to the way the camera looks, and horizontal edges stay level
+            let edge = [p(2)[0] - p(0)[0], p(2)[1] - p(0)[1], p(2)[2] - p(0)[2]];
+            assert!((edge[0] * to_camera[0] + edge[2] * to_camera[2]).abs() < 1e-5 && edge[1].abs() < 1e-6);
+            assert!(((edge[0] * edge[0] + edge[2] * edge[2]).sqrt() - 1.0).abs() < 1e-5);
+            assert_eq!(q.iter().map(|v| v.pos[1]).fold(f32::MAX, f32::min), 1.0);
+            assert_eq!(q.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max), 3.0);
+            let mid = (p(0)[0] + p(2)[0]) / 2.0;
+            assert!((mid - 2.0).abs() < 1e-5, "centred on its position");
+        }
     }
 
     #[test]
@@ -874,6 +1069,54 @@ fn markers(ui: &egui::Ui, rect: egui::Rect, vp: &glam::DMat4, sc: &se_core::scen
             p.text(a + egui::vec2(11.0, 0.0), egui::Align2::LEFT_CENTER, &s.name, font.clone(), col);
         }
     }
+}
+
+/// A texture this smooth is a mirror, not just a shiny surface (`MIRROR_ROUGHNESS`); smaller or less of its
+/// shine than these is not worth a plane (`MIRROR_AREA` m2, `MIRROR_SHARE`).
+const MIRROR_ROUGHNESS: f64 = 0.3;
+const MIRROR_AREA: f32 = 0.05;
+const MIRROR_SHARE: f32 = 0.1;
+
+/// The flat smooth surfaces of the scene, as planes [nx, ny, nz, d] (n . p + d = 0): for each texture of each chunk,
+/// the planes its triangles lie in (the same normal and distance, rounded) that hold at least `MIRROR_AREA`
+/// and `MIRROR_SHARE` of its triangles' area; the largest first, at most `MIRRORS` (`SceneLook.Mirrors`).
+fn mirrors_of(items: &[Item], looks: &[sumi_file::pack::TextureLook]) -> Vec<[f32; 4]> {
+    let mut found: Vec<(f32, [f32; 4])> = Vec::new();
+    for it in items {
+        let mut by_tex: std::collections::HashMap<u32, (f32, std::collections::HashMap<[i32; 4], (f32, [f32; 4])>)> = Default::default();
+        for t in it.geo.tris.chunks_exact(3) {
+            let Some(l) = (t[0].tex as usize).checked_sub(1).and_then(|k| looks.get(k)) else { continue };
+            if l.roughness > MIRROR_ROUGHNESS {
+                continue;
+            }
+            let p = |k: usize| glam::Vec3::from(t[k].pos);
+            let c = (p(1) - p(0)).cross(p(2) - p(0));
+            let len = c.length();
+            if len < 1e-9 {
+                continue;
+            }
+            let mut n = c / len;
+            // n and -n are one plane: the first component that isn't zero, positive
+            if n.x < -1e-6 || (n.x.abs() <= 1e-6 && n.y < -1e-6) || (n.x.abs() <= 1e-6 && n.y.abs() <= 1e-6 && n.z < 0.0) {
+                n = -n;
+            }
+            let d = -n.dot(p(0));
+            let key = [(n.x * 1000.0) as i32, (n.y * 1000.0) as i32, (n.z * 1000.0) as i32, (d * 200.0) as i32];
+            let e = by_tex.entry(t[0].tex).or_default();
+            e.0 += len / 2.0;
+            let pl = e.1.entry(key).or_insert((0.0, [n.x, n.y, n.z, d]));
+            pl.0 += len / 2.0;
+        }
+        for (range, planes) in by_tex.values() {
+            for (area, f) in planes.values() {
+                if *area >= MIRROR_AREA && *area >= range * MIRROR_SHARE {
+                    found.push((*area, *f));
+                }
+            }
+        }
+    }
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    found.into_iter().take(sumi_render::render::MIRRORS).map(|(_, f)| f).collect()
 }
 
 /// Where the grass doesn't grow (`SceneLook.GrassMask`): what stands on the ground or close over it, seen from above;

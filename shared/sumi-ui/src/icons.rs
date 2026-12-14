@@ -108,6 +108,8 @@ fn bytes(path: &str) -> &'static [u8] {
     match path {
         "actions/bug-report.svg" => include_bytes!("../icons/actions/bug-report.svg"),
         "actions/camera-aim.svg" => include_bytes!("../icons/actions/camera-aim.svg"),
+        "actions/camera-save.svg" => include_bytes!("../icons/actions/camera-save.svg"),
+        "actions/insert-image.svg" => include_bytes!("../icons/actions/insert-image.svg"),
         "actions/configure.svg" => include_bytes!("../icons/actions/configure.svg"),
         "actions/debug-run.svg" => include_bytes!("../icons/actions/debug-run.svg"),
         "actions/document-delete.svg" => include_bytes!("../icons/actions/document-delete.svg"),

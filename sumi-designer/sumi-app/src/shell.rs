@@ -635,29 +635,33 @@ impl App {
             });
         }
         if add || switch.is_some() {
-            let Some(d) = &mut self.doc else { return };
-            if add {
-                // a new Model like the current one, empty (`sumi.AddModel`)
-                let n = d.project.models.len() + 1;
-                let mut m = d.project.models[d.model].clone();
-                m.entities.clear();
-                m.name = format!("Model{n}");
-                m.id = format!("{n}");
-                m.is_auxiliar = false;
-                d.project.models.push(m);
-                switch = Some(d.project.models.len() - 1);
-                d.dirty = true;
-            }
-            if let Some(k) = switch {
-                // the Undo goes by place in a Model's list: it starts again in another one
-                d.model = k;
-                d.rebuild_all();
-                self.history.clear();
-                self.selection.clear();
-                self.focus = None;
-                self.set_view(View::Model);
-                self.mark_all();
-            }
+            self.change_model(add, switch);
+        }
+    }
+
+    /// A new empty Model like the current one (`sumi.AddModel`), or another one to draw and edit
+    pub(super) fn change_model(&mut self, add: bool, mut switch: Option<usize>) {
+        let Some(d) = &mut self.doc else { return };
+        if add {
+            let n = d.project.models.len() + 1;
+            let mut m = d.project.models[d.model].clone();
+            m.entities.clear();
+            m.name = format!("Model{n}");
+            m.id = format!("{n}");
+            m.is_auxiliar = false;
+            d.project.models.push(m);
+            switch = Some(d.project.models.len() - 1);
+            d.dirty = true;
+        }
+        if let Some(k) = switch {
+            // the Undo goes by place in a Model's list: it starts again in another one
+            d.model = k;
+            d.rebuild_all();
+            self.history.clear();
+            self.selection.clear();
+            self.focus = None;
+            self.set_view(View::Model);
+            self.mark_all();
         }
     }
 

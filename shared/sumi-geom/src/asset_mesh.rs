@@ -119,7 +119,7 @@ pub fn rgb(c: u32) -> [f32; 3] {
 
 /// The file types that can be mesh Assets (`IsMeshFile`).
 pub fn is_mesh_file(path: &Path) -> bool {
-    matches!(ext(path).as_str(), "glb" | "gltf" | "obj" | "stl" | "dwg" | "dxf")
+    matches!(ext(path).as_str(), "glb" | "gltf" | "obj" | "stl" | "dwg" | "dxf" | "person")
 }
 
 fn ext(path: &Path) -> String {
@@ -171,6 +171,7 @@ impl AssetMesh {
                 obj.fill(object, &mut m);
             }
             "stl" => read_stl(path, &mut m)?,
+            "person" => return read_person(path),
             "dwg" | "dxf" => return Err(format!("{}: .dwg and .dxf Assets are not read yet", path.display())),
             _ => return Err(format!("{}: not a mesh file", path.display())),
         }
@@ -914,6 +915,21 @@ fn primitive(g: &Gltf, p: &Value, mat: DMat4, tints: &mut HashMap<u64, Option<[f
 
 // ---------------------------------------------------------------------------------------------------------------
 // STL (`stl.LoadSTL`): binary or ASCII, in `DEFAULT_COLOR`
+
+/// A person standing, in meters and Y up whatever the unit and axis say.
+fn read_person(path: &Path) -> Result<AssetMesh, String> {
+    use crate::figure as fg;
+    let p = fg::Person::load(path)?;
+    let sk = fg::Skeleton::person();
+    let colours = p.part_colours();
+    let mut m = AssetMesh::default();
+    for c in fg::mesh(&sk, &fg::Pose::rest(&sk), [0.0; 3], 0.0, p.height) {
+        m.tris.push(c.pos);
+        m.colors.push(colours[c.part.min(3)]);
+    }
+    m.make_box();
+    Ok(m)
+}
 
 fn read_stl(path: &Path, m: &mut AssetMesh) -> Result<(), String> {
     let b = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;

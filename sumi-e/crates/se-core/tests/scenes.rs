@@ -76,7 +76,9 @@ fn files() -> Vec<(PathBuf, Option<PathBuf>)> {
         .filter(|(_, p)| p.exists())
         .map(|(i, p)| {
             let g = oracle.join(format!("{}-gambas.sumi-proj", i + 1));
-            (p, g.exists().then_some(g))
+            // a file saved since the reference was made (by sumi-e) is compared with itself
+            let stale = g.exists() && matches!((std::fs::metadata(&p).and_then(|m| m.modified()), std::fs::metadata(&g).and_then(|m| m.modified())), (Ok(f), Ok(r)) if f > r);
+            (p, (g.exists() && !stale).then_some(g))
         })
         .collect();
     // every kind of scene data (sounds, billboards, saved cameras, a sun study, a lost environment...)

@@ -824,3 +824,28 @@ Separate milestones inside: MTEXT layout (`rtext`) and dimensions.
 - **2026-12-06, a title bar on Wayland.** GNOME draws no title bar for Wayland windows and winit, built without
   `wayland-csd-adwaita`, drew one with no text: the title never showed. s2d-app now asks winit for it (sctk-adwaita,
   the title in GNOME's style, its font from fc-match).
+
+- **2026-12-11, SVG import, Caddy's last tools, settings** (`s2d-dxf/src/svg.rs` = Gambas' `SvgImport`, with the
+  same mapping: LINE; LWPOLYLINE with bulges for straight and circular segments; cubic SPLINE for Bezier and
+  elliptical arcs; CIRCLE or ELLIPSE when the transformation deforms it; Y flipped, mm with absolute units; colour
+  from stroke else fill, nearest CAD colour, black = ByLayer; text, images, `<use>`, CSS `<style>` left out).
+  The block library lists and previews `.svg` files and "Import files as blocks" takes them
+  (`library::is_block_file`, `libui::read_file`). Caddy has `import_svg`, `add_table` (`clipboard::make_table`),
+  `add_image` (PNG, JPG, BMP, GIF, TIFF: the `image` features were added to s2d-core and s2d-render; the size is
+  read from the file, proportions kept, rotation about the lower left corner) and `plot_pens` (read, set, clear,
+  load a .ctb): `NOT_YET` is gone and the system prompt no longer lists missing tools. The print preview now paints
+  the IMAGEs (`printing::picture_texture`, cached). Settings: Default line width (`LwDefault`:
+  `lineweights::default_width()` replaces the constant in the geometry, set when the settings are applied and
+  the drawing redrawn).
+  Checked in the notes against the code: Area's fill, exploding LEADER / MULTILEADER, Copy with a base point,
+  the Stretch preview, paper sheets from LAYOUT and the text bar's font were already done (the "Not yet" lines
+  above are older than the code).
+  **Done after your answers (2026-12-11):** a part of a text can be formatted in the drawing: Shift+arrows,
+  Shift+Home/End, Ctrl+A or a drag select; the top bar's font, height, B / I / S / U and the colour button then
+  change only the selection (the bar shows the selection's format), and "a/b" stacks a selected 1/2, 1#2 or 1^2;
+  a click in the text puts the caret, a click outside ends (`textedit.rs`; `RichText::{delete_range,
+  range_formats, format_range, stack_range}`). Ctrl+V with no text on the clipboard pastes a picture (arboard):
+  image files copied in the file manager, or a picture saved as PNG in the drawing's `images` folder; they
+  become IMAGEs that follow the mouse. Not looked at on screen (Xvfb has no clipboard).
+  **Really left:** image transparency (70 & 8), brightness, contrast and fade (you said not needed); Gambas' `ArcDensity` and regeneration settings (this version's geometry is not pixel based);
+  `IconFamily`; a local model (Ollama) for Caddy. Tests: svg (3), `import_svg`, `table_image_and_pens`.

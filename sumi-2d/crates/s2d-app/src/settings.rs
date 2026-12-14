@@ -39,6 +39,10 @@ pub struct Config {
     pub log_level: i32,
     /// The DWG converter chosen: 0 ODA, 1 LibreDWG (`FileConversion`, saved by name)
     pub converter: i32,
+    /// What the Default line width is, mm (`LwDefault`)
+    pub lw_default: f64,
+    /// The line that joins a grip to the one it depends on (`GripLineColor`)
+    pub grip_line: [u8; 3],
 }
 
 /// The log levels' names, as `config.json` keeps them
@@ -46,7 +50,7 @@ pub const LOG_LEVELS: [&str; 4] = ["debug", "info", "warning", "error"];
 
 impl Default for Config {
     fn default() -> Self {
-        Config { pick_pixels: 8, snap_pixels: 32, grip_pixels: 8, digits_coord: 2, digits_inquiries: 2, lw_display_scale: 4.0, background: [0, 0, 0], show_scale_bar: true, autosave_minutes: 15, log_level: 1, converter: 0 }
+        Config { pick_pixels: 8, snap_pixels: 32, grip_pixels: 8, digits_coord: 2, digits_inquiries: 2, lw_display_scale: 4.0, background: [0, 0, 0], show_scale_bar: true, autosave_minutes: 15, log_level: 1, converter: 0, lw_default: 0.25, grip_line: [0, 200, 255] }
     }
 }
 
@@ -74,6 +78,10 @@ impl Config {
         c.grip_pixels = int("GripSize", c.grip_pixels).clamp(3, 30);
         c.digits_coord = int("DigitsCoord", c.digits_coord).clamp(0, 8);
         c.digits_inquiries = int("DigitsInquiries", c.digits_inquiries).clamp(0, 8);
+        c.lw_default = v.get("LwDefault").and_then(Value::as_f64).unwrap_or(c.lw_default).clamp(0.0, 2.11);
+        if let Some(x) = v.get("GripLineColor").and_then(Value::as_i64) {
+            c.grip_line = [(x >> 16 & 255) as u8, (x >> 8 & 255) as u8, (x & 255) as u8];
+        }
         c.lw_display_scale = v.get("LwDisplayScale").and_then(Value::as_f64).unwrap_or(c.lw_display_scale).clamp(1.0, 20.0);
         // Gambas keeps colours as 0xRRGGBB
         if let Some(x) = v.get("ModelBackgroundColor").and_then(Value::as_i64) {
@@ -108,6 +116,8 @@ impl Config {
             "DigitsCoord": self.digits_coord, "DigitsInquiries": self.digits_inquiries, "LwDisplayScale": self.lw_display_scale,
             "ModelBackgroundColor": (self.background[0] as i64) << 16 | (self.background[1] as i64) << 8 | self.background[2] as i64,
             "ShowScaleBar": self.show_scale_bar, "AutoSaveMinutes": self.autosave_minutes,
+            "LwDefault": self.lw_default,
+            "GripLineColor": (self.grip_line[0] as i64) << 16 | (self.grip_line[1] as i64) << 8 | self.grip_line[2] as i64,
             "LogLevel": self.log_name(),
             "FileConversion": self.converter_name(),
         })
@@ -225,6 +235,7 @@ const DRAWING_ROWS: &[Row] = &[
 /// The part of `Config.Behaviour` sumi-2d has.
 const PROGRAM_ROWS: &[Row] = &[
     row("Display", "Background color", Kind::Color, "Background of the Model.", "ModelBackgroundColor"),
+    row("Drawing", "Default line width (mm)", Kind::Float(0.0, 2.11), "Used for entities and layers with the Default line width.", "LwDefault"),
     row("Display", "Show scale bar", Kind::Switch, "A bar of a round length at the lower right corner of the drawing.", "ShowScaleBar"),
     row("Display", "Line width display (pixels per mm)", Kind::Float(1.0, 20.0), "How wide line widths look in model space when they are shown (LWT button). Widths up to 0.25 mm are always one pixel.", "LwDisplayScale"),
     row(
@@ -476,6 +487,8 @@ fn value(d: &Settings, c: &Config, key: &str) -> Val {
         "MLineJustification" => Val::I(d.mline_justification),
         "PlotColorStyle" => Val::I(d.plot_color_style),
         "LwDisplayScale" => Val::F(c.lw_display_scale),
+        "LwDefault" => Val::F(c.lw_default),
+        "GripLineColor" => Val::C(c.grip_line),
         "SnapDistancePix" => Val::I(c.snap_pixels),
         "SelectTolerancePixDistance" => Val::I(c.pick_pixels),
         "GripSize" => Val::I(c.grip_pixels),
@@ -506,6 +519,8 @@ fn set_value(d: &mut Settings, c: &mut Config, key: &str, v: Val) {
         ("MLineJustification", Val::I(x)) => d.mline_justification = x,
         ("PlotColorStyle", Val::I(x)) => d.plot_color_style = x,
         ("LwDisplayScale", Val::F(x)) => c.lw_display_scale = x,
+        ("LwDefault", Val::F(x)) => c.lw_default = x,
+        ("GripLineColor", Val::C(x)) => c.grip_line = x,
         ("SnapDistancePix", Val::I(x)) => c.snap_pixels = x,
         ("SelectTolerancePixDistance", Val::I(x)) => c.pick_pixels = x,
         ("GripSize", Val::I(x)) => c.grip_pixels = x,

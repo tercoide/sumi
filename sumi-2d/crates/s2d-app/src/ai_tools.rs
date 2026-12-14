@@ -132,14 +132,29 @@ pub fn schemas() -> Value {
             "DIMDSEP": {"type": "integer", "enum": [44, 46], "description": "Decimal separator, as an ASCII code: 44 comma, 46 point."}}), json!([])),
         tool("view_drawing", "See the drawing: the next round gets an image of this area, with the colors of the screen on black. Use it with continue to check your work, or to look at a sketch-like drawing you must understand.", json!({"area": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x0, y0, x1, y1] in drawing units. Default: the whole drawing."}}), json!([])),
         tool("check_dimensions", "Look for dimension lines that cross the geometry and dimension texts that touch geometry, other texts or each other. Crossing a boundary around the object, like the edge of a lot, can be normal: judge each problem. Use it with continue after adding dimensions.", json!({"ids": {"type": "array", "items": {"type": "string"}, "description": "Dimensions to check. Default: all the dimensions of the sheet."}}), json!([])),
+        tool("add_table", "Add a table: a grid of lines with one text per cell, grouped as a block insert. Columns fit their longest text; numbers are right aligned. Text height: the drawing setting TextHeight.", json!({
+            "rows": {"type": "array", "minItems": 1, "items": {"type": "array", "items": {"type": ["string", "number", "null"]}}, "description": "Rows of cells, the first row usually the headers."},
+            "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "Top left corner, default [0, 0]."}}), json!(["rows"])),
+        tool("add_image", "Add a raster image (PNG, JPG, BMP...) from a file on the user's computer. It keeps its proportions.", json!({
+            "file": {"type": "string", "description": "Full path of the image file."},
+            "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "Lower left corner, default [0, 0]."},
+            "width": {"type": "number", "exclusiveMinimum": 0, "description": "Width in drawing units. Default: the width in pixels."},
+            "rotation": {"type": "number", "description": "Degrees, counterclockwise, around the lower left corner."},
+            "layer": {"type": "string"}, "color": {"type": "integer"}}), json!(["file"])),
+        tool("plot_pens", "Get or change the plot pens: the width in mm each color index prints with (like an AutoCAD .ctb). Colors without a pen print with the entity's own width. Call without arguments to read them.", json!({
+            "pens": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0, "maximum": 10}, "description": "Color index (1 to 255, as a string key) -> width in mm, e.g. {\"1\": 0.25, \"7\": 0.35}. 0 removes that pen."},
+            "clear": {"type": "boolean", "description": "Remove all pens first."},
+            "file": {"type": "string", "description": "Full path of an AutoCAD .ctb file to load."}}), json!([])),
+        tool("import_svg", "Import an SVG file as a block (lines, polylines, circles, ellipses and curves; no text). Optionally insert it.", json!({
+            "file": {"type": "string", "description": "Full path of the SVG file."}, "name": {"type": "string", "description": "Block name. Default: the file name."},
+            "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "If given, insert the block here: [x, y]."},
+            "scale": {"type": "number", "exclusiveMinimum": 0}}), json!(["file"])),
         tool("set_layer", "Create or change a layer: color, line type, line width, visibility, or make it current.", json!({
             "name": {"type": "string"}, "create": {"type": "boolean", "description": "Create the layer if it does not exist."}, "color": {"type": "integer"}, "linetype": {"type": "string"}, "linewidth": lw,
             "visible": {"type": "boolean"}, "frozen": {"type": "boolean"}, "locked": {"type": "boolean"}, "printable": {"type": "boolean"}, "current": {"type": "boolean"}}), json!(["name"]))
     ])
 }
 
-/// Gambas' tools this version doesn't have yet (the model is told, so it can say so)
-pub const NOT_YET: [&str; 4] = ["add_table", "add_image", "import_svg", "plot_pens"];
 
 // ============================================================ ids and results
 
@@ -590,8 +605,7 @@ pub fn run(doc: &mut Doc, tool: &str, input: &Value, allowed: bool) -> Outcome {
         _ => return Outcome::of(error(format!("The input of {tool} must be an object"))),
     };
     if !schemas().as_array().is_some_and(|a| a.iter().any(|t| t["name"] == tool)) {
-        let more = if NOT_YET.contains(&tool) { " (not in this version of the program yet)" } else { "" };
-        return Outcome::of(error(format!("Unknown tool {tool}{more}")));
+        return Outcome::of(error(format!("Unknown tool {tool}")));
     }
     if tool == "delete_entities" && !input["ids"].as_array().is_some_and(|a| !a.is_empty()) {
         return Outcome::of(error("delete_entities needs ids"));
@@ -632,6 +646,10 @@ pub fn run(doc: &mut Doc, tool: &str, input: &Value, allowed: bool) -> Outcome {
         "drawing_settings" => drawing_settings(doc, input),
         "dimension_style" => dimension_style(doc, input),
         "set_layer" => set_layer(doc, input),
+        "import_svg" => import_svg(doc, input),
+        "add_table" => add_table(doc, input),
+        "add_image" => add_image(doc, input),
+        "plot_pens" => plot_pens(doc, input),
         "check_dimensions" => check_dimensions(doc, input),
         "view_drawing" => return view_drawing(doc, input),
         _ => error(format!("Unknown tool {tool}")),
@@ -1260,6 +1278,174 @@ fn dimension_style(doc: &mut Doc, input: &Value) -> Value {
 }
 
 /// set_layer (`Cmd.DoLayer`): not undone
+/// A table of lines and texts as a block insert (`add_table`).
+fn add_table(doc: &mut Doc, input: &Value) -> Value {
+    let mut r = ok();
+    let Some(rows) = input["rows"].as_array().filter(|a| !a.is_empty()) else {
+        fail(&mut r, "rows must be an array of rows, each an array of cell texts");
+        return r;
+    };
+    let cell = |v: &Value| match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let cells: Vec<Vec<String>> = rows.iter().map(|row| row.as_array().map_or_else(|| vec![cell(row)], |a| a.iter().map(cell).collect())).collect();
+    let Some(at) = point_arg(input, "at", &mut r) else { return r };
+    let Some((insert, block)) = crate::clipboard::make_table(doc, &cells, at) else {
+        fail(&mut r, "The table is empty");
+        return r;
+    };
+    r["block"] = json!(block.name);
+    push(&mut r, "created", insert.handle);
+    r["changed"] = json!(true);
+    doc.edit_with_blocks("Add table", vec![], vec![], vec![insert], vec![block]);
+    r
+}
+
+/// A raster image from a file (`add_image`), as wide as asked, keeping its proportions.
+fn add_image(doc: &mut Doc, input: &Value) -> Value {
+    let mut r = ok();
+    let Some(path) = input["file"].as_str().map(std::path::Path::new).filter(|p| p.is_file()) else {
+        fail(&mut r, "file must be an existing image file");
+        return r;
+    };
+    let Ok((w, h)) = image::image_dimensions(path) else {
+        fail(&mut r, format!("Could not read the image {}", path.display()));
+        return r;
+    };
+    let Some(at) = point_arg(input, "at", &mut r) else { return r };
+    let Some(width) = number(input, "width", w as f64, &mut r) else { return r };
+    let Some(rotation) = number(input, "rotation", 0.0, &mut r) else { return r };
+    if width <= 0.0 {
+        fail(&mut r, "width must be > 0");
+        return r;
+    }
+    let step = width / w as f64;
+    let (c, s) = (rotation.to_radians().cos(), rotation.to_radians().sin());
+    let kind = EntityKind::Image(s2d_core::entity::Image {
+        at: at.extend(0.0),
+        u: glam::DVec3::new(c * step, s * step, 0.0),
+        v: glam::DVec3::new(-s * step, c * step, 0.0),
+        width_px: w as i32,
+        height_px: h as i32,
+        path: path.to_string_lossy().to_string(),
+        flags: 1,
+    });
+    let mut e = doc.new_entity(Handle(0), kind);
+    if let Err(m) = apply_style(doc, &mut e, input) {
+        fail(&mut r, m);
+        return r;
+    }
+    e.handle = doc.drawing.new_handle();
+    push(&mut r, "created", e.handle);
+    doc.edit("Add image", vec![], vec![], vec![e]);
+    r
+}
+
+/// The plot pens, read or changed (`plot_pens`).
+fn plot_pens(doc: &mut Doc, input: &Value) -> Value {
+    let mut r = ok();
+    let mut changed = false;
+    if input["clear"].as_bool() == Some(true) {
+        doc.drawing.plot_pens = vec![];
+        doc.drawing.plot_pens_file.clear();
+        changed = true;
+    }
+    if let Some(f) = input["file"].as_str().filter(|f| !f.is_empty()) {
+        match std::fs::read(f).map_err(|e| e.to_string()).and_then(|d| s2d_core::plot_pens::load_ctb(&d)) {
+            Ok(p) => {
+                doc.drawing.plot_pens = p;
+                doc.drawing.plot_pens_file = f.to_string();
+                changed = true;
+            }
+            Err(e) => {
+                fail(&mut r, format!("Could not read {f}: {e}"));
+                return r;
+            }
+        }
+    }
+    if let Some(m) = input["pens"].as_object() {
+        let mut set = Vec::new();
+        for (k, v) in m {
+            let Some(i) = k.parse::<usize>().ok().filter(|i| (1..=255).contains(i)) else {
+                fail(&mut r, format!("Pen colors go from 1 to 255, not {k}"));
+                return r;
+            };
+            let Some(w) = v.as_f64().filter(|w| (0.0..=10.0).contains(w)) else {
+                fail(&mut r, "Pen widths are in mm, between 0 and 10");
+                return r;
+            };
+            set.push((i, w));
+        }
+        if doc.drawing.plot_pens.len() < 256 {
+            doc.drawing.plot_pens.resize(256, 0.0);
+        }
+        for (i, w) in set {
+            doc.drawing.plot_pens[i] = w;
+        }
+        changed = true;
+    }
+    if changed {
+        doc.saved = false;
+        doc.redraw_all();
+        r["changed"] = json!(true);
+    }
+    let pens: Map<String, Value> = doc.drawing.plot_pens.iter().enumerate().skip(1).filter(|(_, w)| **w > 0.0).map(|(i, w)| (i.to_string(), json!(w))).collect();
+    r["pens"] = Value::Object(pens);
+    r["file"] = json!(doc.drawing.plot_pens_file);
+    r
+}
+
+/// An SVG file as a block of the drawing (`import_svg`), inserted at `at` when given.
+fn import_svg(doc: &mut Doc, input: &Value) -> Value {
+    let mut r = ok();
+    let Some(path) = input["file"].as_str().map(std::path::Path::new).filter(|p| p.is_file()) else {
+        fail(&mut r, "file must be an existing SVG file");
+        return r;
+    };
+    let stem = input["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| path.file_stem().map_or("svg".into(), |s| s.to_string_lossy().to_string()), String::from);
+    let name = s2d_core::library::free_name(&doc.drawing, &stem);
+    let file = match s2d_dxf::svg::load(path) {
+        Ok(f) => f,
+        Err(e) => {
+            fail(&mut r, format!("Could not import {}: {e}", path.display()));
+            return r;
+        }
+    };
+    if let Err(e) = s2d_core::library::add_block(&mut doc.drawing, &file, &name) {
+        fail(&mut r, format!("Could not import {}: {e}", path.display()));
+        return r;
+    }
+    doc.saved = false;
+    r["block"] = json!(name);
+    r["changed"] = json!(true);
+    if input["at"].is_null() {
+        return r;
+    }
+    let Some(at) = point_arg(input, "at", &mut r) else { return r };
+    let Some(scale) = number(input, "scale", 1.0, &mut r).filter(|s| *s > 0.0) else {
+        fail(&mut r, "scale must be a number above 0");
+        return r;
+    };
+    let kind = EntityKind::Insert(s2d_core::entity::Insert {
+        block: name,
+        at: at.extend(0.0),
+        scale: glam::DVec3::splat(scale),
+        rotation: 0.0,
+        attribs: vec![],
+        columns: 1,
+        rows: 1,
+        column_spacing: 0.0,
+        row_spacing: 0.0,
+    });
+    let mut e = doc.new_entity(Handle(0), kind);
+    e.handle = doc.drawing.new_handle();
+    push(&mut r, "created", e.handle);
+    doc.edit("Import SVG", vec![], vec![], vec![e]);
+    r
+}
+
 fn set_layer(doc: &mut Doc, input: &Value) -> Value {
     let mut r = ok();
     let Some(name) = input["name"].as_str().map(str::trim).filter(|n| !n.is_empty()) else {
@@ -1661,6 +1847,52 @@ mod tests {
     }
 
     #[test]
+    fn import_svg_makes_a_block_and_inserts_it() {
+        let dir = std::env::temp_dir().join(format!("s2d-svg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("plan.svg");
+        std::fs::write(&file, r#"<svg viewBox="0 0 10 10"><rect x="0" y="0" width="10" height="5"/></svg>"#).unwrap();
+        let mut d = doc();
+        let r = run_ok(&mut d, "import_svg", json!({"file": file.to_str().unwrap(), "at": [100, 50], "scale": 2}));
+        assert_eq!(r["block"], json!("plan"));
+        assert!(d.drawing.blocks.contains_key("plan"));
+        let e = entities(&d);
+        assert!(matches!(&e[0].kind, EntityKind::Insert(i) if i.block == "plan" && i.scale.x == 2.0));
+        // the name is free the second time
+        let r = run_ok(&mut d, "import_svg", json!({"file": file.to_str().unwrap()}));
+        assert_eq!(r["block"], json!("plan1"));
+        assert!(!run(&mut d, "import_svg", &json!({"file": "/nonexistent.svg"}), true).result["ok"].as_bool().unwrap());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn table_image_and_pens() {
+        let mut d = doc();
+        let r = run_ok(&mut d, "add_table", json!({"rows": [["Item", "Qty"], ["Bolt", 12], ["Nut", null]], "at": [10, 100]}));
+        assert!(r["block"].as_str().unwrap().starts_with("TABLE"));
+        assert!(matches!(&entities(&d)[0].kind, EntityKind::Insert(i) if i.block == r["block"].as_str().unwrap()));
+        assert!(!run(&mut d, "add_table", &json!({"rows": []}), true).result["ok"].as_bool().unwrap());
+        d.undo();
+        assert!(entities(&d).is_empty());
+        // an image keeps its proportions
+        let dir = std::env::temp_dir().join(format!("s2d-img-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.png");
+        image::RgbaImage::from_pixel(40, 20, image::Rgba([1, 2, 3, 255])).save(&f).unwrap();
+        run_ok(&mut d, "add_image", json!({"file": f.to_str().unwrap(), "at": [5, 5], "width": 80, "rotation": 90}));
+        let EntityKind::Image(im) = &entities(&d)[0].kind else { panic!() };
+        assert_eq!((im.width_px, im.height_px), (40, 20));
+        assert!((im.u.length() - 2.0).abs() < 1e-9 && im.u.x.abs() < 1e-9 && (im.u.y - 2.0).abs() < 1e-9);
+        std::fs::remove_dir_all(dir).ok();
+        // the pens
+        let r = run_ok(&mut d, "plot_pens", json!({"pens": {"1": 0.25, "7": 0.5}}));
+        assert_eq!(r["pens"], json!({"1": 0.25, "7": 0.5}));
+        assert_eq!(run_ok(&mut d, "plot_pens", json!({"pens": {"7": 0}}))["pens"], json!({"1": 0.25}));
+        assert!(!run(&mut d, "plot_pens", &json!({"pens": {"300": 1}}), true).result["ok"].as_bool().unwrap());
+        assert_eq!(run_ok(&mut d, "plot_pens", json!({"clear": true}))["pens"], json!({}));
+    }
+
+    #[test]
     fn a_wrong_entity_adds_nothing() {
         let mut d = doc();
         let r = run(&mut d, "add_entities", &json!({"entities": [{"entity": "LINE", "p": [0, 0, 1, 1]}, {"entity": "CIRCLE", "p": [0, 0]}]}), true).result;
@@ -1670,7 +1902,7 @@ mod tests {
         let r = run(&mut d, "add_entities", &json!({"entities": [{"entity": "LINE", "p": [0, 0, 1, 1], "layer": "NOPE"}]}), true).result;
         assert!(r["error"].as_str().unwrap().contains("Unknown layer NOPE"));
         let r = run(&mut d, "add_table", &json!({}), true).result;
-        assert!(r["error"].as_str().unwrap().contains("not in this version"));
+        assert!(r["error"].as_str().unwrap().contains("rows must be"));
     }
 
     /// The frame: local coordinates turned and moved, arcs and texts with them

@@ -248,12 +248,14 @@ impl App {
                 }
                 for f in &files {
                     let _ = std::fs::remove_file(f);
+                    let _ = std::fs::remove_file(se_core::project::Design::figures_path(f));
                 }
                 self.recovered = None;
             }
             2 => {
                 for f in &files {
                     let _ = std::fs::remove_file(f);
+                    let _ = std::fs::remove_file(se_core::project::Design::figures_path(f));
                 }
                 log::info("Recovered designs discarded", "errors::recovery_window");
                 self.recovered = None;

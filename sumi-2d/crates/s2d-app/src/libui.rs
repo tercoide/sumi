@@ -27,6 +27,9 @@ pub fn default_root() -> PathBuf {
 
 /// Reads a library file (a DXF).
 pub fn read_file(path: &Path) -> Result<s2d_core::Drawing, String> {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
+        return s2d_dxf::svg::load(path).map_err(|e| format!("Could not load {}: {e}", path.display()));
+    }
     s2d_dxf::read_dxf(path).map(|l| l.drawing).map_err(|e| format!("Could not load {}: {e}", path.display()))
 }
 
@@ -141,7 +144,7 @@ impl LibraryTab {
                 }
             }
             if ui.button(tr("Import files…")).on_hover_text(tr("DXF files from any folder, as blocks of this drawing")).clicked() {
-                if let Some(paths) = rfd::FileDialog::new().set_title("Import files as blocks").add_filter("DXF drawings", &["dxf", "DXF"]).pick_files() {
+                if let Some(paths) = rfd::FileDialog::new().set_title("Import files as blocks").add_filter("DXF drawings and SVG files", &["dxf", "DXF", "svg", "SVG"]).pick_files() {
                     let (added, failed) = import_files(doc, &paths);
                     self.message = if failed.is_empty() { String::new() } else { format!("Could not import:\n{}", failed.join("\n")) };
                     if let Some(last) = added.last() {

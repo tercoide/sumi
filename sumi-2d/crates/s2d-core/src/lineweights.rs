@@ -4,8 +4,20 @@
 pub const BY_LAYER: i32 = -1;
 pub const BY_BLOCK: i32 = -2;
 pub const BY_DEFAULT: i32 = -3;
-/// What "Default" means: 0.25 mm (AutoCAD's $LWDEFAULT)
+/// What "Default" means unless the program's settings say another: 0.25 mm (AutoCAD's $LWDEFAULT)
 pub const DEFAULT: i32 = 25;
+
+static DEFAULT_WIDTH: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(DEFAULT);
+
+/// What "Default" means now (the program's `LwDefault`), hundredths of a mm.
+pub fn default_width() -> i32 {
+    DEFAULT_WIDTH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Sets what "Default" means, in mm (0 to 2.11): the nearest standard width.
+pub fn set_default_mm(mm: f64) {
+    DEFAULT_WIDTH.store(snap((mm.clamp(0.0, 2.11) * 100.0).round() as i32), std::sync::atomic::Ordering::Relaxed);
+}
 /// Up to this width (hundredths of a mm) a line is one pixel on screen, as AutoCAD (Gambas' ThinMM)
 pub const THIN: i32 = 25;
 

@@ -1,10 +1,10 @@
 //! The Sounds tab (`fSounds`) and the Sprites tab (`fSprites`).
 //!
 //! Sounds: the design's clips in order, each with a name, file, group, volume, loop and fades, and the mix (a strip per
-//! group and a master). Play uses `aplay` (WAV only) if it is installed. Where a sound is heard is set in the Scenes tab.
-//! Sprites: the list only (add, rename, delete): what a sprite is made of is not decided in the Gambas program either.
+//! group and a master). Play uses `crate::audio` (WAV, OGG, MP3, FLAC). Where a sound is heard is set in the Scenes tab.
+//! Sprites are in `sprites_tab.rs`.
 
-use se_core::scene::{SoundClip, SoundMix, Sprite};
+use se_core::scene::{SoundClip, SoundMix};
 
 use super::*;
 
@@ -12,8 +12,10 @@ use super::*;
 pub struct SoundsState {
     pub sel: usize,
     pub sprite: usize,
-    playing: Option<std::process::Child>,
     pub status: String,
+    /// The person chosen in the Sprites tab, and the library's people once read.
+    pub person: Option<std::path::PathBuf>,
+    pub people: Option<super::sprites_tab::People>,
 }
 
 impl App {
@@ -26,6 +28,8 @@ impl App {
             return;
         };
         let st = &mut self.sounds;
+        let audio = &mut self.audio;
+        let dir = self.path.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
         let mut changed = false;
         egui::Panel::left("sound_list").default_size(260.0).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -77,6 +81,7 @@ impl App {
                 ui.label("No sounds: Add… a WAV, OGG, MP3 or FLAC file");
                 return;
             }
+            let mix = d.scenes.sound_mix.clone();
             let s = &mut d.scenes.sounds[st.sel.min(n - 1)];
             ui.horizontal(|ui| {
                 ui.label("Name");
@@ -106,65 +111,15 @@ impl App {
             changed |= ui.add(egui::Slider::new(&mut s.fade_out, 0.0..=10.0).text("Fade out (s)")).changed();
             ui.horizontal(|ui| {
                 if ui.button("Play").clicked() {
-                    if let Some(mut c) = st.playing.take() {
-                        let _ = c.kill();
-                    }
-                    st.status = match std::process::Command::new("aplay").arg("-q").arg(&s.path).spawn() {
-                        Ok(c) => {
-                            st.playing = Some(c);
-                            String::new()
-                        }
-                        Err(e) => format!("Can't play (needs aplay, WAV files): {e}"),
-                    };
+                    st.status = audio.play_clip(s, &mix, dir.as_deref()).err().unwrap_or_default();
                 }
                 if ui.button("Stop").clicked() {
-                    if let Some(mut c) = st.playing.take() {
-                        let _ = c.kill();
-                    }
+                    audio.stop_clip();
                 }
             });
+            audio.refresh_clip(s, &mix);
             ui.label(&st.status);
         });
-        if changed {
-            d.dirty = true;
-        }
-    }
-
-    pub(super) fn sprites_tab(&mut self, ui: &mut egui::Ui) {
-        if self.design.is_some() {
-            self.window_shot(ui.ctx());
-        }
-        let Some(d) = self.design.as_mut() else {
-            ui.label("File > Open a sumi-e project (.sumi-proj)");
-            return;
-        };
-        let st = &mut self.sounds;
-        let mut changed = false;
-        ui.horizontal(|ui| {
-            if ui.button("Add a sprite").clicked() {
-                let id = d.new_id();
-                let name = format!("Sprite {}", d.scenes.sprites.len() + 1);
-                d.scenes.sprites.push(Sprite { id, name });
-                st.sprite = d.scenes.sprites.len() - 1;
-                changed = true;
-            }
-            if ui.add_enabled(!d.scenes.sprites.is_empty(), egui::Button::new("Delete")).clicked() {
-                d.scenes.sprites.remove(st.sprite.min(d.scenes.sprites.len() - 1));
-                st.sprite = st.sprite.saturating_sub(1);
-                changed = true;
-            }
-        });
-        for (i, s) in d.scenes.sprites.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                if ui.selectable_label(st.sprite == i, "•").clicked() {
-                    st.sprite = i;
-                }
-                changed |= ui.text_edit_singleline(&mut s.name).changed();
-            });
-        }
-        if d.scenes.sprites.is_empty() {
-            ui.label("No sprites. What a sprite is made of is still to be decided (as in the Gambas program).");
-        }
         if changed {
             d.dirty = true;
         }

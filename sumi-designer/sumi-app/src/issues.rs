@@ -591,27 +591,30 @@ impl App {
             }
         });
         if status.is_some() || add.is_some() {
-            let Some(d) = &mut self.doc else { return };
-            let mut all = of(&d.project);
-            if let Some(x) = all.get_mut(k) {
-                if let Some(s) = status {
-                    x.status = s.into();
-                    x.auto = false;
-                }
-                if let Some(text) = add {
-                    x.comments.push(Comment { date: now(), author: user_name(), text: text.trim().to_string() });
-                }
-                x.modified = now();
-            }
-            store(&mut d.project, &all);
-            d.dirty = true;
+            self.edit_issue(k, status, add.as_deref());
         }
+    }
+
+    /// Closes or opens again issue k, or adds a comment to it
+    pub(super) fn edit_issue(&mut self, k: usize, status: Option<&str>, comment: Option<&str>) -> bool {
+        let Some(d) = &mut self.doc else { return false };
+        let mut all = of(&d.project);
+        let Some(x) = all.get_mut(k) else { return false };
+        if let Some(s) = status {
+            x.status = s.into();
+            x.auto = false;
+        }
+        if let Some(text) = comment {
+            x.comments.push(Comment { date: now(), author: user_name(), text: text.trim().to_string() });
+        }
+        x.modified = now();
+        store(&mut d.project, &all);
+        d.dirty = true;
+        true
     }
 
     fn export_issues(&mut self) {
         let Some(d) = &self.doc else { return };
-        let issues = of(&d.project);
-        let list: Vec<&Issue> = issues.iter().filter(|i| self.issues_ui.show_closed || i.status != "Closed").collect();
         let name = d.title();
         let mut dlg = rfd::FileDialog::new().add_filter("BCF", &["bcfzip", "bcf"]).set_file_name(format!("{}.bcfzip", name.trim_end_matches(".designer-proj")));
         if let Some(dir) = d.path.as_ref().and_then(|p| p.parent()) {
@@ -625,7 +628,17 @@ impl App {
                 p
             }
         };
-        let ks: Vec<usize> = issues.iter().enumerate().filter(|(_, i)| self.issues_ui.show_closed || i.status != "Closed").map(|(k, _)| k).collect();
+        self.export_issues_to(path, self.issues_ui.show_closed);
+    }
+
+    /// The issues (the closed ones too if asked) as BCF into `path`: each one is shown in turn for its picture, and
+    /// the file is written after the last
+    pub(super) fn export_issues_to(&mut self, path: std::path::PathBuf, closed: bool) {
+        let Some(d) = &self.doc else { return };
+        let issues = of(&d.project);
+        let list: Vec<&Issue> = issues.iter().filter(|i| closed || i.status != "Closed").collect();
+        let name = d.title();
+        let ks: Vec<usize> = issues.iter().enumerate().filter(|(_, i)| closed || i.status != "Closed").map(|(k, _)| k).collect();
         if ks.is_empty() {
             self.issues_ui.last = match export_bcf(&path, &name, &list, &HashMap::new()) {
                 Ok(()) => tf("{0} issues written to {1}", &[&0, &path.display().to_string()]),

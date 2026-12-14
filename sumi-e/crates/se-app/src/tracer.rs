@@ -3,8 +3,8 @@
 //! Shadows (the sun is a small disc), the sky's light, reflections of the metals and the light of what is emissive
 //! all come from the same calculation.
 //!
-//! Uses each triangle's colour, its emissive glow and its metal / roughness. Not yet: the textures' maps, the
-//! transparency of glass (it is left out), the normal maps, the fog.
+//! Uses each triangle's colour, its emissive glow, its metal / roughness (smooth surfaces mirror a little at grazing
+//! angles) and glass (reflects and refracts, index 1.5). Not yet: the normal maps and the grass.
 
 use glam::Vec3;
 
@@ -16,6 +16,82 @@ pub struct Tri {
     pub emissive: Vec3,
     pub metal: f32,
     pub rough: f32,
+    /// How much of the light goes through (glass: 1 minus its opacity); 0 = solid
+    pub glass: f32,
+    /// Its texture (the id of the Scenes' textures, 1..; 0 = its colour) and its corners' UVs (an Asset's own maps)
+    pub tex: u32,
+    pub uv: [[f32; 2]; 3],
+}
+
+/// What a hit surface looks like.
+#[derive(Clone, Copy)]
+struct Look {
+    color: Vec3,
+    emissive: Vec3,
+    metal: f32,
+    rough: f32,
+    glass: f32,
+}
+
+impl Tri {
+    fn look(&self) -> Look {
+        Look { color: self.color, emissive: self.emissive, metal: self.metal, rough: self.rough, glass: self.glass }
+    }
+}
+
+/// A colour map as the tracer reads it (sRGB bytes, RGBA, rows from the top).
+pub struct TexMap {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u8>,
+    /// 1 / tile, rotation, offset (`TexParams::place`)
+    pub place: [f32; 4],
+    pub factor: [f32; 4],
+    /// On the vertices' UVs, else seen from the three axes
+    pub by_uv: bool,
+    /// Under this alpha the face isn't there (leaves)
+    pub cutoff: f32,
+}
+
+impl TexMap {
+    /// The colour at `uv` (repeating), bilinear: linear RGB and alpha.
+    fn at(&self, u: f32, v: f32) -> (Vec3, f32) {
+        let (x, y) = (u.rem_euclid(1.0) * self.w as f32 - 0.5, v.rem_euclid(1.0) * self.h as f32 - 0.5);
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let px = |ix: f32, iy: f32| {
+            let (ix, iy) = ((ix as i64).rem_euclid(self.w as i64) as usize, (iy as i64).rem_euclid(self.h as i64) as usize);
+            let i = (iy * self.w + ix) * 4;
+            let c = |k: usize| (self.px[i + k] as f32 / 255.0).powf(2.2);
+            (Vec3::new(c(0), c(1), c(2)), self.px[i + 3] as f32 / 255.0)
+        };
+        let (a, b, c, d) = (px(x0, y0), px(x0 + 1.0, y0), px(x0, y0 + 1.0), px(x0 + 1.0, y0 + 1.0));
+        let top = (a.0.lerp(b.0, fx), a.1 + (b.1 - a.1) * fx);
+        let bottom = (c.0.lerp(d.0, fx), c.1 + (d.1 - c.1) * fx);
+        (top.0.lerp(bottom.0, fy), top.1 + (bottom.1 - top.1) * fy)
+    }
+
+    fn place_uv(&self, q: [f32; 2]) -> (f32, f32) {
+        let (x, y) = (q[0] * self.place[0], q[1] * self.place[0]);
+        let (c, s) = (self.place[1].cos(), self.place[1].sin());
+        (c * x - s * y + self.place[2], s * x + c * y + self.place[3])
+    }
+
+    /// The colour and alpha where the face is hit: at `p` with normal `n`, or at `uv`.
+    fn sample(&self, p: Vec3, n: Vec3, uv: [f32; 2]) -> (Vec3, f32) {
+        let f = Vec3::new(self.factor[0], self.factor[1], self.factor[2]);
+        if self.by_uv {
+            let (c, a) = self.at(uv[0], uv[1]);
+            return (c * f, a);
+        }
+        let mut b = n.abs().powf(4.0);
+        b /= (b.x + b.y + b.z).max(1e-5);
+        let (ux, uy) = self.place_uv([p.z, -p.y]);
+        let (vx, vy) = self.place_uv([p.x, p.z]);
+        let (wx, wy) = self.place_uv([p.x, -p.y]);
+        let c = self.at(ux, uy).0 * b.x + self.at(vx, vy).0 * b.y + self.at(wx, wy).0 * b.z;
+        (c * f, 1.0)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -39,6 +115,8 @@ pub struct Lamp {
 
 pub struct Scene {
     pub lamps: Vec<Lamp>,
+    /// The colour maps by texture id - 1
+    pub maps: Vec<Option<TexMap>>,
     tris: Vec<Tri>,
     order: Vec<u32>,
     nodes: Vec<Node>,
@@ -100,6 +178,8 @@ pub struct Light {
     pub sky_horizon: Vec3,
     /// How much the sky lights what is under it.
     pub sky_power: f32,
+    /// The fog's density per meter (`Environment.fog_density`): what is far fades into the sky behind it.
+    pub fog: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -151,7 +231,7 @@ fn slab(lo: Vec3, hi: Vec3, o: Vec3, inv: Vec3, tmax: f32) -> bool {
 impl Scene {
     pub fn new(tris: Vec<Tri>) -> Scene {
         let n = tris.len();
-        let mut s = Scene { lamps: Vec::new(), tris, order: (0..n as u32).collect(), nodes: Vec::new() };
+        let mut s = Scene { lamps: Vec::new(), maps: Vec::new(), tris, order: (0..n as u32).collect(), nodes: Vec::new() };
         if n > 0 {
             s.nodes.push(Node { lo: Vec3::ZERO, hi: Vec3::ZERO, first: 0, count: 0 });
             s.build(0, 0, n);
@@ -227,8 +307,17 @@ impl Scene {
         best
     }
 
+    /// Whether something solid is in the way: glass lets the light by.
     fn occluded(&self, o: Vec3, d: Vec3) -> bool {
-        self.closest(o, d).is_some()
+        let mut o = o;
+        for _ in 0..4 {
+            match self.closest(o, d) {
+                None => return false,
+                Some(h) if self.tris[h.tri as usize].glass > 0.0 => o += d * (h.t + 1e-3),
+                Some(_) => return true,
+            }
+        }
+        true
     }
 }
 
@@ -281,24 +370,74 @@ fn sky(l: &Light, d: Vec3) -> Vec3 {
     c
 }
 
+/// What glass bends light by (window glass).
+const GLASS_IOR: f32 = 1.5;
+
 impl Scene {
     fn radiance(&self, mut o: Vec3, mut d: Vec3, l: &Light, rng: &mut Rng) -> Vec3 {
         let (mut through, mut col) = (Vec3::ONE, Vec3::ZERO);
-        for depth in 0..4 {
+        let (mut depth, mut cutouts) = (0, 0);
+        // the fog: how far the eye's ray went to the first thing it met
+        let (dir0, mut reach, mut first) = (d, 0.0f32, None::<f32>);
+        while depth < 4 {
             let Some(h) = self.closest(o, d) else {
                 col += through * sky(l, d) * if depth == 0 { 1.0 } else { l.sky_power };
                 break;
             };
-            let t = &self.tris[h.tri as usize];
-            let p = o + d * h.t;
-            let mut n = (t.n[0] * (1.0 - h.u - h.v) + t.n[1] * h.u + t.n[2] * h.v).normalize_or_zero();
-            if n == Vec3::ZERO {
-                n = (t.p[1] - t.p[0]).cross(t.p[2] - t.p[0]).normalize_or_zero();
+            if depth == 0 {
+                reach += h.t;
             }
-            if n.dot(d) > 0.0 {
+            let tri = &self.tris[h.tri as usize];
+            let p = o + d * h.t;
+            let mut n = (tri.n[0] * (1.0 - h.u - h.v) + tri.n[1] * h.u + tri.n[2] * h.v).normalize_or_zero();
+            if n == Vec3::ZERO {
+                n = (tri.p[1] - tri.p[0]).cross(tri.p[2] - tri.p[0]).normalize_or_zero();
+            }
+            // the texture's colour where it was hit; a leaf's transparent part isn't there (the ray goes on)
+            let mut shown = tri.look();
+            if let Some(m) = (tri.tex as usize).checked_sub(1).and_then(|k| self.maps.get(k)).and_then(|m| m.as_ref()) {
+                let w = 1.0 - h.u - h.v;
+                let uv = [tri.uv[0][0] * w + tri.uv[1][0] * h.u + tri.uv[2][0] * h.v, tri.uv[0][1] * w + tri.uv[1][1] * h.u + tri.uv[2][1] * h.v];
+                let (c, a) = m.sample(p, n, uv);
+                if m.by_uv && a < m.cutoff && cutouts < 40 {
+                    o = p + d * 1e-3;
+                    cutouts += 1;
+                    continue;
+                }
+                shown.color = c;
+            }
+            if depth == 0 {
+                first = Some(reach);
+            }
+            depth += 1;
+            let t = &shown;
+            let outside = n.dot(d) <= 0.0;
+            if !outside {
                 n = -n;
             }
             col += through * t.emissive;
+            // glass: part of the light goes on straight through (what is not opaque), the rest reflects or
+            // refracts as the angle says (Fresnel), tinted by the glass
+            if t.glass > 0.0 {
+                if rng.next() > t.glass.max(0.35) {
+                    o = p + d * 1e-3;
+                    through *= t.color;
+                    continue;
+                }
+                let eta = if outside { 1.0 / GLASS_IOR } else { GLASS_IOR };
+                let cosi = (-d.dot(n)).clamp(0.0, 1.0);
+                let fresnel = 0.04 + 0.96 * (1.0 - cosi).powi(5);
+                let k = 1.0 - eta * eta * (1.0 - cosi * cosi);
+                if k < 0.0 || rng.next() < fresnel {
+                    d = (d - n * 2.0 * d.dot(n)).normalize();
+                    o = p + n * 1e-3;
+                } else {
+                    d = (d * eta + n * (eta * cosi - k.sqrt())).normalize();
+                    o = p - n * 1e-3;
+                    through *= t.color.powf(0.5);
+                }
+                continue;
+            }
             // the sun: a shadow ray to a point of its disc
             if let Some(s) = l.sun_dir {
                 let (a, b) = basis(s);
@@ -327,7 +466,16 @@ impl Scene {
                 col += through * t.color * lamp.color * (c / d2);
             }
             let origin = p + n * 1e-3;
-            if rng.next() < t.metal {
+            // a smooth surface also mirrors a little at a grazing angle (Fresnel), more the smoother it is
+            let cosi = (-d.dot(n)).clamp(0.0, 1.0);
+            let shine = (0.04 + 0.96 * (1.0 - cosi).powi(5)) * (1.0 - t.rough).powi(2);
+            if rng.next() < shine && t.metal < 1.0 {
+                let r = d - n * 2.0 * d.dot(n);
+                d = (r * (1.0 - t.rough) + cosine(n, rng) * t.rough).normalize();
+                if d.dot(n) <= 0.0 {
+                    d = r;
+                }
+            } else if rng.next() < t.metal {
                 // a metal: the mirror direction, blurred by its roughness
                 let r = d - n * 2.0 * d.dot(n);
                 let blur = cosine(n, rng);
@@ -344,6 +492,11 @@ impl Scene {
             if through.max_element() < 0.02 {
                 break;
             }
+        }
+        if let (true, Some(t0)) = (l.fog > 0.0, first) {
+            let mut up = dir0;
+            up.y = up.y.max(0.03);
+            col = sky(l, up.normalize()).lerp(col, (-l.fog * t0).exp());
         }
         col
     }
@@ -449,12 +602,12 @@ mod tests {
 
     fn quad(a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: Vec3, emissive: Vec3) -> Vec<Tri> {
         let n = (b - a).cross(c - a).normalize();
-        let mk = |p: [Vec3; 3]| Tri { p, n: [n; 3], color, emissive, metal: 0.0, rough: 1.0 };
+        let mk = |p: [Vec3; 3]| Tri { p, n: [n; 3], color, emissive, metal: 0.0, rough: 1.0, glass: 0.0, tex: 0, uv: [[0.0; 2]; 3] };
         vec![mk([a, b, c]), mk([a, c, d])]
     }
 
     fn light() -> Light {
-        Light { photo: None, sun_dir: Some(Vec3::new(0.0, 1.0, 0.0)), sun_color: Vec3::splat(2.0), sky_zenith: Vec3::new(0.4, 0.6, 0.9), sky_horizon: Vec3::splat(0.8), sky_power: 0.5 }
+        Light { photo: None, sun_dir: Some(Vec3::new(0.0, 1.0, 0.0)), sun_color: Vec3::splat(2.0), sky_zenith: Vec3::new(0.4, 0.6, 0.9), sky_horizon: Vec3::splat(0.8), sky_power: 0.5, fog: 0.0 }
     }
 
     #[test]
@@ -478,6 +631,22 @@ mod tests {
         // under the roof it sees the roof (lit from above only by bounces): much darker than the open floor
         assert!(sunny.x > 0.7, "{sunny:?}");
         assert!(shaded.x < sunny.x * 0.8, "{shaded:?} {sunny:?}");
+    }
+
+    #[test]
+    fn fog_fades_what_is_far_into_the_sky() {
+        let floor = quad(Vec3::new(-50.0, 0.0, -50.0), Vec3::new(-50.0, 0.0, 50.0), Vec3::new(50.0, 0.0, 50.0), Vec3::new(50.0, 0.0, -50.0), Vec3::splat(0.2), Vec3::ZERO);
+        let s = Scene::new(floor);
+        let mut rng = Rng::new(3);
+        let clear = light();
+        let foggy = Light { fog: 0.5, ..light() };
+        let d = Vec3::new(0.0, -0.1, 1.0).normalize();
+        let eye = Vec3::new(0.0, 1.0, 0.0);
+        let mean = |l: &Light, rng: &mut Rng| (0..32).map(|_| s.radiance(eye, d, l, rng)).sum::<Vec3>() / 32.0;
+        let (a, b) = (mean(&clear, &mut rng), mean(&foggy, &mut rng));
+        // the floor 10 m away is dark; through the fog it is the sky's colour
+        let sky_c = sky(&foggy, Vec3::new(d.x, 0.1, d.z).normalize());
+        assert!((b - sky_c).length() < (a - sky_c).length() * 0.2, "{a:?} {b:?} {sky_c:?}");
     }
 
     #[test]

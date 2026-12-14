@@ -1,5 +1,12 @@
-//! The assistant's tools (first generated from Gambas' AssistantBridge). The Gambas program was retired on 2026-12-01:
-//! edit this by hand from now on.
+//! The assistant's design tools, each one of the program's commands (`cmd.rs`), with what each takes. The window's
+//! own tools are in `ai_window.rs`. First generated from Gambas' AssistantBridge; the Gambas program was retired on
+//! 2026-12-01, so this is edited by hand.
+
+use serde_json::{json, Map, Value};
+
+/// (name, description, `param:type:description;...`, required ones). Types: s string, n number, i integer, b bool,
+/// p point [x, y, z], a array, o object, ids list of strings
+pub type ToolSpec = (&'static str, &'static str, &'static str, &'static str);
 
 /// (tool, command, description)
 pub const TOOLS: &[(&str, &str, &str)] = &[
@@ -20,7 +27,6 @@ pub const TOOLS: &[(&str, &str, &str)] = &[
     ("set_level", "LEVEL", "Create, change or delete a level (a floor, a horizontal plane at a Y elevation). Nodes belong to a level: changing its elevation moves its nodes and the columns on them. A level's height goes down to the level below; the lowest level's is its foundation depth. New columns drawn hold the current level: from the level below (or the footings) up to it."),
     ("set_floor", "FLOOR", "Create, change or delete a floor of the building configuration: foundation, 1st floor, 3rd to 10th (one floor with storeys 8), roof, tanks. Floors are stacked and make their levels by themselves. What matters is a floor's elevation: its beams, slab and the heads of its columns are there, and its walls rise from it. Its height goes down, to the floor below; the lowest floor's height is the foundation depth (its footings are at its elevation minus its height). Changing a height moves what is above; on the lowest it moves the footings."),
     ("set_wall_type", "WALLTYPE", "Create, change or delete a wall type: its kind, core material and thickness, and a finish on each side. Walls are added with add_entities as WALL, two points on beams or slabs, supported along their whole length."),
-    ("export_estru3d", "EXPORTE3D", "Write the calculation model as an Estru3D .ce5 file, with its loads. Every element goes on its own, connected by its nodes."),
     ("wiring", "WIRING", "The power wiring by AEA 90364, as data: boards, circuits (lighting, general outlets, special outlets, single loads, the apartment's HVAC) with demand, breaker, cable section, length, voltage drop and phase, the main line from each apartment's meter and the feeders to secondary boards, each dwelling's electrification grade and demand, the building's demand with its simultaneity, cable per section, and what each conduit carries. The first time, or with build, the program makes its circuits again; the user's stay."),
     ("special_view", "VIEW", "Show the user a special view of anything they ask to see: a tab like Isolate with only that (the real model, not a copy), any kind of element or mix. Build the set from what other tools return (ids) and/or filters that must all hold. Open it at the end of what you do, once; it replaces an earlier view without changes. Changes nothing in the design."),
     ("trace_network", "TRACE", "Follow a network: the shortest way from each of from to the nearest of to, through whatever joins two things: conduits (power, low currents, HVAC lines), pipes, air ducts, and the structure (members node to node, a footing under its node). to: ids, board (each power box's own board), main (its apartment's main board) or reach (everything connected). system keeps only links of that system (power, fire, data, refrigerant, cold, hot, drain, supply...). Returns ids, paths with their length, unreached; with view it opens the special view of what it found."),
@@ -55,4 +61,111 @@ pub const TOOLS: &[(&str, &str, &str)] = &[
     ("sweep_profile", "SWEEP", "Make a solid (MESH) by moving existing profiles along a path (a LINE, POLYLINE or SPLINE id; a closed one makes a ring): one per profile, on its layer; profile and path stay. The profile's center goes to the path's start, turned perpendicular to the path, and follows it, mitered at the corners. Tube frames, handles, mouldings, pipes. Without ids, uses the user's selection (the path is left out)."),
     ("divide_entities", "DIVIDE", "Divide faces of a MESH by curves drawn on them, or cut a free curve. A LINE or POLYLINE (circles and rectangles are polylines) lying on a face is imprinted into it and removed (keep = true leaves it): a closed one, inside the face, makes the face inside it a face of its own; an open one, from edge to edge, splits the face in two. The pieces stay faces of the same MESH, so they can be pushed or pulled. With at, the curve is not imprinted: it is cut there into two entities. Give the ids of the curves, not the mesh's; without ids, uses the user's selection."),
     ("push_pull_face", "PUSHPULL", "Move a face of a MESH along its outward normal: the face nearest 'at' moves 'distance' meters, positive out, negative in. If every face touching it is perpendicular to it (a box's top) they stretch; otherwise (a face made by divide_entities) it comes out with new side walls, or goes in as a pocket. A closed solid stays closed. Refused if a stretched face would turn over or a pocket would reach the other side. Give one MESH id; without ids, uses the selected MESH."),
+    ("undo", "UNDO", "Undo the last step of the drawing (the elements; the tables of types, levels, rooms and layers are not in the Undo). This request's earlier steps count."),
+    ("redo", "REDO", "Redo what was undone."),
+    ("array_entities", "ARRAY", "Copy entities in rows: nx, ny, nz items along X, Y (up) and Z, spaced dx, dy, dz. The original is the first. One undo step."),
+    ("array_polar", "ARRAYPOLAR", "Copy entities around the axis through base (axis, default the drawing plane's normal): n items in all, angle between them (default 360/n); rotate false keeps their orientation."),
+    ("array_path", "ARRAYPATH", "Copy entities along a path (the id of a line, polyline, circle, arc or spline): n items, distance apart (default spread over the path); base is the point of the entities that goes on the path, align turns them with it."),
+    ("stretch_entities", "STRETCH", "Cut entities at the plane through base square to the direction (to, or axis and distance): what is beyond moves and the cut is extruded; a negative distance removes a strip."),
+    ("cut_entities", "CUT", "Cut entities by the plane through base with that normal: meshes (capped), lines, polylines. keep both, front or back, or give side, a point on the part to keep."),
+    ("offset_entities", "OFFSET", "A copy grown by distance (negative shrinks): meshes, flat lines and polylines (circles become polylines). shell hollows a MESH with that wall; side is a point on the side wanted for curves."),
+    ("fillet_edge", "FILLET", "Round an edge of a MESH with radius: the edge from a to b, or the one nearest at, or corner (its three edges and a sphere)."),
+    ("chamfer_edge", "CHAMFER", "Bevel an edge of a MESH by distance: the edge from a to b, or the one nearest at, or corner."),
+    ("fit_nurbs", "NURBSFIT", "Fit a NURBS surface to the faces of a MESH: all of them, or those nearest the points at. replace removes the mesh."),
+    ("break_entities", "BREAK", "Make a hole or cut a piece off a mesh face with curves drawn on it (through: a hole to the other side; side: a point on the piece to remove), or remove the part of a free curve between the two points of at."),
+    ("measure_distance", "DISTANCE", "The length of each segment between points, the total and the delta. Changes nothing."),
+    ("measure_angle", "ANGLE", "The angle at the middle one of three points, or between the faces of two ids nearest the two points of at. Changes nothing."),
+    ("measure_area", "AREA", "The surface of each entity (or of its face nearest its point in at) and the total. Changes nothing."),
 ];
+
+/// What each design tool takes (those the viewing tools describe are left to them)
+pub const PARAMS: &[ToolSpec] = &[
+    ("drawing_info", "", "", ""),
+    ("list_layers", "", "", ""),
+    ("list_entities", "", "layer:s;entity:s:Entity type;limit:i;bbox:a:[x0, z0, x1, z1] in plan", ""),
+    ("get_entity", "", "id:s", "id"),
+    ("add_entities", "", "entities:a:[{entity, pts, props, layer, color}]", "entities"),
+    ("delete_entities", "", "ids:ids:Default the selection;all:b:Every entity;", ""),
+    ("move_entities", "", "ids:ids:Default the selection;all:b:Every entity;dx:n;dy:n;dz:n", ""),
+    ("copy_entities", "", "ids:ids:Default the selection;all:b:Every entity;dx:n;dy:n;dz:n", ""),
+    ("rotate_entities", "", "ids:ids:Default the selection;all:b:Every entity;angle:n:Degrees;base:p;axis:p", "angle"),
+    ("scale_entities", "", "ids:ids:Default the selection;all:b:Every entity;factor:n;base:p", "factor"),
+    ("mirror_entities", "", "ids:ids:Default the selection;all:b:Every entity;base:p;normal:p;keep:b:Keep the originals", "base,normal"),
+    ("set_properties", "", "ids:ids:Default the selection;all:b:Every entity;props:o;layer:s;color:i;linetype:s;linewidth:n", ""),
+    ("set_layer", "", "name:s;create:b;color:i;visible:b;frozen:b;locked:b;linetype:s;linewidth:n;current:b", "name"),
+    ("structure_info", "", "limit:i;analytical:b", ""),
+    ("set_level", "", "name:s;create:b;rename:s;delete:b;elevation:n;height:n;current:b", "name"),
+    ("set_floor", "", "name:s;create:b;rename:s;delete:b;kind:s:foundation, floor, roof, tanks or top;storeys:i;height:n;elevation:n;above:s:A floor;explode:b:Separate its storeys", "name"),
+    ("set_wall_type", "", "name:s;create:b;rename:s;delete:b;kind:s:bricks, steelframe or panels;material:s;thickness:n;finisha:s;finishb:s;color:s:Plan colour as 0xRRGGBB number or auto;current:b", "name"),
+    ("wiring", "", "build:b;fit:b", ""),
+    ("trace_network", "", "from:s:Ids, comma separated;to:s:Ids, board, main or reach;system:s;view:b;ghost:b;title:s", "from"),
+    ("set_circuit", "", "name:s;create:b;kind:s:IUG, TUG, TUE, ACU or HVAC;board:s;add:ids;remove:ids;breaker:n;section:n;delete:b", "name"),
+    ("power_loads", "", "room:s;place:b;catalog:b", ""),
+    ("hvac_info", "", "level:s", ""),
+    ("set_room", "", "name:s;create:b;rename:s;delete:b;use:s;area:s:Apartment;add:ids;remove:ids", ""),
+    ("set_destination", "", "name:s;create:b;rename:s;delete:b;p:n:kN/m2;current:b", "name"),
+    ("terrain", "", "create:b;points:a;origin:a;import:s:Survey CSV file;order:s:ENZ, NEZ, PENZ or PNEZ;grid:a;spacing:n;contours:s:Ids, or selection;elevation:n;platform:s:auto or an elevation;auto:b;margin:n;site_margin:n;contour:n;swell:n;plot:s:An id, selection or none;remove:a;clear:b;pits:b", ""),
+    ("lifts", "", "", ""),
+    ("grillage", "", "ids:ids;pts:a;type:s:one, central or waffle;direction:s:x or z;count:i;spacing:n;width:n;height:n;thickness:n;material:s", ""),
+    ("stairs", "", "", ""),
+    ("quantities", "", "level:s", ""),
+    ("plumbing", "", "level:s;supply:s:top, bottom or combined;hotwater:s:individual, central or none;sewage:s:network or biodigester;distribution:s:ceiling or roof;bidet:b;use:s;count:n;liters:n", ""),
+    ("place_bathroom", "", "wall:s;along:n;at:p;side:s:A or B;bidet:b;area:s", ""),
+    ("electrical_info", "", "level:s;area:s;system:s", ""),
+    ("connect_boxes", "", "from:s;to:s;system:s;tube:s;diameter:n;route:s:auto, ceiling, floor, slab or shaft;via:a", "from,to"),
+    ("set_floor_type", "", "name:s;create:b;rename:s;delete:b;top:s:A finish or none;bottom:s;current:b", "name"),
+    ("set_core_type", "", "name:s;create:b;rename:s;delete:b;kind:s;material:s;thickness:n;mass:n;r:n", "name"),
+    ("set_opening_type", "", "name:s;create:b;rename:s;delete:b;kind:s:window, door or other;width:n;height:n;sill:n;material:s;u:n;mass:n;current:b", "name"),
+    ("place_opening", "", "id:s:The wall;type:s;at:n;sill:n;index:i;remove:i", "id"),
+    ("set_section", "", "name:s;create:b;rename:s;delete:b;shape:s:rect, circle, I, T, L, C, RHS or CHS;b:n;h:n;tw:n;tf:n;points:a;material:s;current:b;current_beam:b", "name"),
+    ("set_material", "", "name:s;create:b;rename:s;delete:b;category:s;density:n;conductivity:n;specificheat:n;texture:s;color:i;e:n;g:n;strength:n;current_column:b;current_beam:b", "name"),
+    ("set_coat", "", "name:s;create:b;rename:s;delete:b;kind:s:render, screed, tiles, membrane, paint, varnish, cladding or other;material:s;thickness:n;texture:s;color:i", "name"),
+    ("set_finish", "", "name:s;create:b;rename:s;delete:b;layers:ids:Coats from the face outward", "name"),
+    ("paint_faces", "", "ids:ids;finish:s:Empty removes it;at:a:Points;faces:a:[[id, index], ...]", "finish"),
+    ("set_support", "", "ids:ids;at:a:Node points;level:s;kind:s:free, pinned or fixed;ux:b;uy:b;uz:b;rx:b;ry:b;rz:b", ""),
+    ("set_drawing_plane", "", "plane:s:XZ, XY or YZ", "plane"),
+    ("revolve_profile", "", "ids:ids;base:p;to:p;axis:p;angle:n;segments:i", "base"),
+    ("sweep_profile", "", "ids:ids;path:s;base:p;align:b", "path"),
+    ("divide_entities", "", "ids:ids;at:a;keep:b", "ids"),
+    ("push_pull_face", "", "id:s;at:p;distance:n", "at,distance"),
+    ("undo", "", "", ""),
+    ("redo", "", "", ""),
+    ("array_entities", "", "ids:ids:Default the selection;all:b:Every entity;nx:i;ny:i;nz:i;dx:n;dy:n;dz:n", ""),
+    ("array_polar", "", "ids:ids:Default the selection;all:b:Every entity;n:i;angle:n;base:p;axis:p;rotate:b", "n,base"),
+    ("array_path", "", "ids:ids:Default the selection;all:b:Every entity;path:s;n:i;distance:n;base:p;align:b", "path,n"),
+    ("stretch_entities", "", "ids:ids:Default the selection;all:b:Every entity;base:p;to:p;axis:p;distance:n", "base"),
+    ("cut_entities", "", "ids:ids:Default the selection;all:b:Every entity;base:p;normal:p;keep:s:both, front or back;side:p", "base,normal"),
+    ("offset_entities", "", "ids:ids:Default the selection;all:b:Every entity;distance:n;shell:b;side:p", "distance"),
+    ("fillet_edge", "", "id:s:The MESH;radius:n;a:p;b:p;at:p;corner:p", "radius"),
+    ("chamfer_edge", "", "id:s:The MESH;distance:n;a:p;b:p;at:p;corner:p", "distance"),
+    ("fit_nurbs", "", "id:s:The MESH;at:a;density:i;density_v:i;degree:i;replace:b", ""),
+    ("break_entities", "", "ids:ids;at:a;through:b;side:p;keep:b", "ids"),
+    ("measure_distance", "", "points:a:[[x, y, z], ...]", "points"),
+    ("measure_angle", "", "points:a:Three points;ids:ids:Or two meshes;at:a:A point of each face", ""),
+    ("measure_area", "", "ids:ids;at:a:A point of each face", ""),
+];
+
+/// The JSON schema of a tool's input
+pub fn input_schema(inputs: &str, required: &str) -> Value {
+    let mut props = Map::new();
+    for item in inputs.split(';').filter(|s| !s.is_empty()) {
+        let mut w = item.splitn(3, ':');
+        let (key, kind) = (w.next().unwrap_or(""), w.next().unwrap_or("s"));
+        let mut p = match kind {
+            "n" => json!({"type": "number"}),
+            "i" => json!({"type": "integer"}),
+            "b" => json!({"type": "boolean"}),
+            "p" => json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}),
+            "a" => json!({"type": "array"}),
+            "o" => json!({"type": "object"}),
+            "ids" => json!({"type": "array", "items": {"type": "string"}}),
+            _ => json!({"type": "string"}),
+        };
+        if let Some(d) = w.next() {
+            p["description"] = json!(d);
+        }
+        props.insert(key.into(), p);
+    }
+    let required: Vec<&str> = required.split(',').filter(|s| !s.is_empty()).collect();
+    json!({"type": "object", "properties": props, "required": required})
+}

@@ -121,7 +121,66 @@ impl Design {
     }
 }
 
+/// What Alter properties changes on the selection; what is `None` stays as it is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Alter {
+    pub layer: Option<String>,
+    pub linetype: Option<String>,
+    pub color: Option<i64>,
+    pub linewidth: Option<i64>,
+    pub visible: Option<bool>,
+}
+
 impl Design {
+    /// `Alter properties`: the selected entities take what `a` says, in one Undo step; how many changed.
+    pub fn alter(&mut self, hist: &mut History, which: &[usize], a: &Alter) -> usize {
+        let Some(mi) = self.model_index() else { return 0 };
+        let mut step = Vec::new();
+        for &i in which {
+            let Some(e) = self.project.models[mi].entities.get(i) else { continue };
+            let mut n = e.clone();
+            if let Some(l) = &a.layer {
+                n.layer = l.clone();
+            }
+            if let Some(l) = &a.linetype {
+                n.linetype = l.clone();
+            }
+            if let Some(c) = a.color {
+                n.color = c.clamp(0, 256);
+            }
+            if let Some(w) = a.linewidth {
+                n.linewidth = w.clamp(0, 200);
+            }
+            if let Some(v) = a.visible {
+                n.visible = v;
+            }
+            if n != *e {
+                step.push(Change::Set { at: i, old: Box::new(e.clone()), new: Box::new(n.clone()) });
+                self.project.models[mi].entities[i] = n;
+            }
+        }
+        let k = step.len();
+        if k > 0 {
+            hist.push(step);
+            self.dirty = true;
+            self.rebuild = true;
+        }
+        k
+    }
+
+    /// The layers' and line types' names, for the choices.
+    pub fn layer_names(&self) -> Vec<String> {
+        self.project.layers.iter().map(|l| l.name.clone()).collect()
+    }
+
+    pub fn linetype_names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.project.linetypes.iter().filter_map(|t| t.get("Name").and_then(|x| x.as_str()).map(String::from)).collect();
+        if v.is_empty() {
+            v.push("CONTINUOUS".into());
+        }
+        v
+    }
+
     /// `PaintSelection`: every face of the selected meshes takes finish `name` ("" takes it away), in one Undo step.
     /// The finish must be in the design (a library one is brought in first).
     pub fn paint_on(&mut self, hist: &mut History, which: &[usize], name: &str) -> Painted {
@@ -148,11 +207,62 @@ impl Design {
         }
         out
     }
+
+    /// `PAINT` with `faces`: the faces `(mesh, face)` take finish `name` ("" takes it away), in one Undo step; how many.
+    pub fn paint_faces(&mut self, hist: &mut History, faces: &[(usize, usize)], name: &str) -> usize {
+        let Some(mi) = self.model_index() else { return 0 };
+        let mut step = Vec::new();
+        let mut meshes: Vec<usize> = faces.iter().map(|f| f.0).collect();
+        meshes.sort_unstable();
+        meshes.dedup();
+        let mut count = 0;
+        for i in meshes {
+            let Some(e) = self.project.models[mi].entities.get(i) else { continue };
+            if !sumi_geom::paint::can_paint(e) {
+                continue;
+            }
+            let which: Vec<usize> = faces.iter().filter(|f| f.0 == i).map(|f| f.1).filter(|&k| k < sumi_geom::paint::face_count(e)).collect();
+            count += which.len();
+            if let Some(n) = sumi_geom::paint::painted(e, &which, name) {
+                step.push(Change::Set { at: i, old: Box::new(e.clone()), new: Box::new(n.clone()) });
+                self.project.models[mi].entities[i] = n;
+            }
+        }
+        if !step.is_empty() {
+            hist.push(step);
+            self.dirty = true;
+            self.rebuild = true;
+        }
+        count
+    }
+
+    pub fn finish_names(&self) -> Vec<String> {
+        self.project.finishes.iter().map(|f| f.name.clone()).collect()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_faces_given_are_painted() {
+        let mut d = design();
+        let mut h = History::default();
+        assert_eq!(d.paint_faces(&mut h, &[(0, 1), (0, 3), (1, 0), (2, 0), (0, 99)], "Painted"), 3);
+        assert_eq!(d.entities()[0].extra["face_finishes"], json!(["", "Painted", "", "Painted"]));
+        assert!(h.can_undo());
+    }
+
+    #[test]
+    fn alter_changes_what_it_is_told_in_one_step() {
+        let mut d = design();
+        let mut h = History::default();
+        let n = d.alter(&mut h, &[0, 99], &Alter { layer: Some("Walls".into()), color: Some(3), ..Default::default() });
+        assert_eq!(n, 1);
+        assert_eq!((d.entities()[0].layer.as_str(), d.entities()[0].color), ("Walls", 3));
+        assert_eq!(d.alter(&mut h, &[0], &Alter { layer: Some("Walls".into()), ..Default::default() }), 0, "nothing new, no step");
+    }
 
     fn design() -> Design {
         // a closed tetrahedron, an open triangle and a line

@@ -32,6 +32,12 @@ fn first_difference(a: &str, b: &str) -> String {
     format!("line counts {} vs {}", a.lines().count(), b.lines().count())
 }
 
+/// Whether `file` was written after `reference` was made.
+fn changed_since(file: &Path, reference: &Path) -> bool {
+    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    matches!((time(file), time(reference)), (Some(f), Some(r)) if f > r)
+}
+
 fn same_bytes(input: &Path, gambas: &Path) {
     let g = std::fs::read_to_string(gambas).unwrap();
     let r = saved(input);
@@ -116,7 +122,8 @@ fn the_users_projects_as_gambas_saves_them() {
     files.extend(found);
     for (i, f) in files.iter().enumerate() {
         let g = oracle.join(format!("{}-gambas.sumi-proj", i + 1));
-        if f.exists() && g.exists() {
+        // the reference is of the file as it was: one saved since (by sumi-e) has nothing to be compared with
+        if f.exists() && g.exists() && !changed_since(f, &g) {
             same_bytes(f, &g);
             eprintln!("{}: as Gambas saves it", f.display());
         }
@@ -125,4 +132,35 @@ fn the_users_projects_as_gambas_saves_them() {
     if s.exists() && g.exists() {
         same_bytes(&s, &g);
     }
+}
+
+/// The user's "lote 60" project, a fixed copy (`tests/data/lote60.sumi-proj`): the live file may change, this does not.
+/// The copy is kept only on the user's machine (the repository is public): without it there is nothing to check.
+#[test]
+fn the_lote_60_copy_reads_saves_and_reads_again() {
+    let copy = data("lote60.sumi-proj");
+    if !copy.exists() {
+        return;
+    }
+    let d = Design::load(&copy, &library::defaults()).unwrap();
+    assert!(d.entities().len() > 50, "{} entities", d.entities().len());
+    assert!(!d.scenes.scenes.is_empty());
+    // saving and reading what was saved changes nothing, and the bytes settle
+    let once = d.to_json().unwrap();
+    let again = Design::load_bytes(once.as_bytes(), &library::defaults()).unwrap();
+    assert_eq!(again.entities().len(), d.entities().len());
+    assert_eq!(again.scenes.scenes.len(), d.scenes.scenes.len());
+    // (ids given to what had none are given at the first reading, so the bytes settle at the second saving)
+    let twice = again.to_json().unwrap();
+    let third = Design::load_bytes(twice.as_bytes(), &library::defaults()).unwrap().to_json().unwrap();
+    // (a reading takes a few handles from the seed that the file keeps in two header lines; they are left out)
+    let body = |t: &str| t.lines().filter(|l| !l.starts_with("\"drawing\"") && !l.starts_with("\"headers\"")).collect::<Vec<_>>().join("\n");
+    assert!(body(&twice) == body(&third), "{}", first_difference(&body(&twice), &body(&third)));
+    // every entity has an id and they are all different
+    let mut ids: Vec<&str> = d.entities().iter().map(|e| e.id.as_str()).collect();
+    assert!(ids.iter().all(|i| !i.is_empty()));
+    ids.sort_unstable();
+    let n = ids.len();
+    ids.dedup();
+    assert_eq!(ids.len(), n);
 }

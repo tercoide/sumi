@@ -81,7 +81,7 @@ pub fn shapes_hiding(drw: &Drawing, block: &str, hidden: &[String]) -> Shapes {
     let mut out = Shapes::default();
     if let Some(b) = drw.blocks.get(block) {
         for e in b.entities.values() {
-            let ctx = Ctx { transform: DAffine2::IDENTITY, color: 7, layer: "0", line_type: "CONTINUOUS", width: lineweights::DEFAULT, owner: e.handle, hidden };
+            let ctx = Ctx { transform: DAffine2::IDENTITY, color: 7, layer: "0", line_type: "CONTINUOUS", width: lineweights::default_width(), owner: e.handle, hidden };
             entity(drw, e, &ctx, 0, &mut out);
         }
     }
@@ -95,14 +95,14 @@ pub fn strokes(drw: &Drawing, block: &str) -> Vec<Stroke> {
 
 /// What one entity of a sheet draws, leaving out the layers in `hidden` (as `shapes_hiding`, for one entity).
 pub fn entity_shapes_hiding(drw: &Drawing, e: &Entity, hidden: &[String], out: &mut Shapes) {
-    let ctx = Ctx { transform: DAffine2::IDENTITY, color: 7, layer: "0", line_type: "CONTINUOUS", width: lineweights::DEFAULT, owner: e.handle, hidden };
+    let ctx = Ctx { transform: DAffine2::IDENTITY, color: 7, layer: "0", line_type: "CONTINUOUS", width: lineweights::default_width(), owner: e.handle, hidden };
     entity(drw, e, &ctx, 0, out);
 }
 
 /// What one entity draws (an entity being edited, shown before it is put in the drawing).
 pub fn entity_shapes(drw: &Drawing, e: &Entity) -> Shapes {
     let mut out = Shapes::default();
-    let ctx = Ctx { transform: DAffine2::IDENTITY, color: 7, layer: "0", line_type: "CONTINUOUS", width: lineweights::DEFAULT, owner: e.handle, hidden: &[] };
+    let ctx = Ctx { transform: DAffine2::IDENTITY, color: 7, layer: "0", line_type: "CONTINUOUS", width: lineweights::default_width(), owner: e.handle, hidden: &[] };
     entity(drw, e, &ctx, 0, &mut out);
     out
 }
@@ -145,7 +145,7 @@ fn entity(drw: &Drawing, e: &Entity, ctx: &Ctx, depth: usize, out: &mut Shapes) 
         lineweights::BY_BLOCK => ctx.width,
         w => w,
     };
-    let width_code = if width_code < 0 { lineweights::DEFAULT } else { width_code };
+    let width_code = if width_code < 0 { lineweights::default_width() } else { width_code };
     let width = width_code as f64 / 100.0;
     let pen = crate::plot_pens::pen(&drw.plot_pens, index);
     let owner = ctx.owner;

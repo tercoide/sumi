@@ -322,6 +322,71 @@ impl RichText {
         }
     }
 
+    /// Deletes positions `a` to `b` (not including `b`).
+    pub fn delete_range(&mut self, a: usize, b: usize) {
+        let (mut items, last) = self.items();
+        let b = b.min(items.len());
+        if a < b {
+            items.drain(a..b);
+            self.set_items(items, last);
+        }
+    }
+
+    /// The formats of the characters (and fractions) in positions `a` to `b`, paragraph ends left out.
+    pub fn range_formats(&self, a: usize, b: usize) -> Vec<CharFormat> {
+        let (items, _) = self.items();
+        items
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| (a..b).contains(i))
+            .filter_map(|(_, x)| match x {
+                Item::Char(_, f) => Some(f.clone()),
+                Item::Stack(r) => Some(r.format.clone()),
+                Item::Break(_) => None,
+            })
+            .collect()
+    }
+
+    /// Changes the format of the characters in positions `a` to `b` (a part of the text, not all of it).
+    pub fn format_range(&mut self, a: usize, b: usize, change: impl Fn(&mut CharFormat)) {
+        let (mut items, last) = self.items();
+        for (i, x) in items.iter_mut().enumerate() {
+            if !(a..b).contains(&i) {
+                continue;
+            }
+            match x {
+                Item::Char(_, f) => change(f),
+                Item::Stack(r) => change(&mut r.format),
+                Item::Break(_) => {}
+            }
+        }
+        self.set_items(items, last);
+    }
+
+    /// The text in positions `a` to `b` becomes a stacked fraction: "1/2" (or "1#2", "1^2") has 1 above and 2
+    /// below. Returns the position after it, or None if the text there has no such sign (or has a paragraph).
+    pub fn stack_range(&mut self, a: usize, b: usize) -> Option<usize> {
+        let (mut items, last) = self.items();
+        let b = b.min(items.len());
+        if a >= b {
+            return None;
+        }
+        let mut text = String::new();
+        for x in &items[a..b] {
+            match x {
+                Item::Char(c, _) => text.push(*c),
+                _ => return None,
+            }
+        }
+        let at = text.find(['/', '#', '^'])?;
+        let kind = text[at..].chars().next()?;
+        let (top, bottom) = (text[..at].to_string(), text[at + 1..].to_string());
+        let Item::Char(_, format) = items[a].clone() else { return None };
+        items.splice(a..b, [Item::Stack(Run { format, content: RunContent::Stack { top, bottom, kind } })]);
+        self.set_items(items, last);
+        Some(a + 1)
+    }
+
     /// Changes the common format, and with it each run's (what the text bar chooses): a run with the old common
     /// font takes the new one; bold, italic, strike and underline that change change in every run.
     pub fn set_general(&mut self, font: &str, bold: bool, italic: bool, strike: bool, underline: bool) {

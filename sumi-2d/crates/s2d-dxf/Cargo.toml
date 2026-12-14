@@ -11,3 +11,4 @@ s2d-core = { path = "../s2d-core" }
 thiserror.workspace = true
 glam.workspace = true
 serde_json.workspace = true
+roxmltree = "0.21"

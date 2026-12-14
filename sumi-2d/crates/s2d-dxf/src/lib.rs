@@ -11,6 +11,7 @@ mod hatch;
 mod header;
 mod objects;
 mod reader;
+pub mod svg;
 mod tables;
 mod writer;
 pub mod tags;

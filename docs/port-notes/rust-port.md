@@ -202,3 +202,23 @@ go beyond the Gambas one, which stays in `~/sumi-designer` (and on GitHub) as a 
   walls made as sumi walls). `sumi_ifc::geom::subtract_convex` cuts a convex void (a box) out of the mesh's faces
   (`cut_voids` in `product_as`); the reveals are not drawn. Seen on `~/Descargas/shed.2x3.ifc` (SketchUp's walls come
   as one brep each, thin and not recognised as walls). Unit test `a_box_leaves_a_hole`; a void that is not convex is skipped.
+
+## 2026-12-13: the assistant does what the window does
+
+The user asked that the AI assistant can do whatever the user can through the UI. The Rust window is what was
+covered (the user: the Gambas API may be already surpassed).
+
+- Commands without a tool got one: undo, redo, the three arrays, stretch, cut, offset, fillet, chamfer, NURBS fit,
+  break, and the three measures. Every command of `cmd::LIST` has a tool (tested). `export_estru3d`, which only
+  answered "not in this version", is gone.
+- New `ai_window.rs`: select, parts (show, hide, lock, isolate), Models, tabs, new / open (also IFC) / save,
+  export (glb, IFC, BCF), issues (close, reopen, comment), iron profiles, Assets (list, import, place at a point,
+  against a host's face), the wall editor, the materials library, the clipboard, preferences.
+- The model now gets the JSON schema of every tool (before, only the viewing tools had one), and the context has
+  the selection's data, the Models, layers, wall types, sections, assets and hidden or locked parts.
+  `ai-api.md` is edited by hand: it no longer calls itself sumi-e, and the appendix that was in `ai.rs` is in it.
+- The assistant window asks before a step deletes, discards unsaved changes, writes over a file, touches the
+  library or a preference (Allow / Don't allow).
+- Not offered: the API key and the assistant's own settings, "Report a problem".
+- Checked offline under Xvfb on the base project (isolate and delete a wall, with the question). Never run against
+  the real API.

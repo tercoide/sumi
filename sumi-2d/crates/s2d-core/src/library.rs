@@ -35,9 +35,9 @@ pub fn free_name(drw: &Drawing, name: &str) -> String {
     out
 }
 
-/// Whether a file can be a block (`IsBlockFile`): a DXF. (Gambas also takes SVG.)
+/// Whether a file can be a block (`IsBlockFile`): a DXF or an SVG.
 pub fn is_block_file(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dxf"))
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dxf") || e.eq_ignore_ascii_case("svg"))
 }
 
 /// The folders in `dir`, sorted (`Folders`).

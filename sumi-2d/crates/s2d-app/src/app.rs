@@ -91,6 +91,8 @@ pub struct App {
     pub(crate) zoom: f64,
     /// A new text being dragged from its point 1
     pub(crate) text_from: Option<DVec2>,
+    /// A drag in the text being written is selecting
+    text_selecting: bool,
     /// What was copied (Gambas' `CadClipboard`)
     pub(crate) clipboard: Clipboard,
     /// The layer manager, while open
@@ -201,6 +203,7 @@ impl App {
     pub fn new() -> App {
         let config = Config::load();
         tools::set_inquiry_digits(config.digits_inquiries);
+        s2d_core::lineweights::set_default_mm(config.lw_default);
         let autosave = crate::autosave::AutoSave::default();
         let recovery = crate::autosave::left_over(&autosave.dir, autosave.pid);
         App { snap_modes: snap::DEFAULT_MODES, config, autosave, recovery, ..Default::default() }
@@ -651,10 +654,71 @@ impl App {
 
     /// Pastes the clipboard's text: what is pasted is selected and follows the mouse until a click puts it down.
     fn paste(&mut self, text: &str) {
+        if let crate::clipboard::Content::Files(files) = crate::clipboard::classify(text) {
+            return self.paste_files(&files);
+        }
         let Some(doc) = self.doc.as_mut() else { return };
         // where the mouse is, or the view's center
         let at = self.mouse.map(|m| m.0).or_else(|| doc.views.get(&doc.sheet).map(|v| v.center)).unwrap_or_default();
         match self.clipboard.paste(doc, text, at) {
+            Ok(p) => {
+                self.job.abandon(doc);
+                doc.selection = p.handles.into_iter().collect();
+                self.job = Job::move_from(p.base);
+                self.message = match crate::clipboard::classify(text) {
+                    crate::clipboard::Content::Table { rows, cols } => tf("Pasted a table of {0} rows and {1} columns: click where it goes", &[&rows.to_string(), &cols.to_string()]),
+                    crate::clipboard::Content::Entities => tr("Pasted drawing entities: click where they go"),
+                    _ => tr("Pasted text: click where it goes"),
+                };
+            }
+            Err(m) => self.message = m,
+        }
+    }
+
+    /// Where pasted pictures are saved: next to the drawing (its `images` folder), or in the program's folder
+    /// while it has no file.
+    fn pictures_dir(&self) -> std::path::PathBuf {
+        match self.doc.as_ref().and_then(|d| d.path.as_ref()).and_then(|p| p.parent()) {
+            Some(d) => d.join("images"),
+            None => crate::settings::config_dir().unwrap_or_default().join("pasted"),
+        }
+    }
+
+    /// Ctrl+V found a picture and no text (egui-winit): spreadsheet cells come as text first, so the text is
+    /// tried again here (arboard's own read), and only then the picture is pasted.
+    fn paste_image(&mut self, img: &egui::ColorImage) {
+        if let Some(text) = crate::clipboard::clipboard_text().filter(|t| !t.trim().is_empty()) {
+            self.paste(&text);
+            return;
+        }
+        let dir = self.pictures_dir();
+        match crate::clipboard::save_picture(&dir, img.size[0], img.size[1], img.pixels.iter().flat_map(|c| c.to_array())) {
+            Some(f) => self.paste_files(&[f]),
+            None => self.message = tr("The picture could not be saved"),
+        }
+    }
+
+    /// The Paste button: the clipboard read here (text first: spreadsheet cells; then a picture, then files).
+    pub(crate) fn paste_clipboard(&mut self) {
+        if let Some(text) = crate::clipboard::clipboard_text().filter(|t| !t.trim().is_empty()) {
+            return self.paste(&text);
+        }
+        let dir = self.pictures_dir();
+        let files = crate::clipboard::clipboard_pictures(&dir);
+        if files.is_empty() {
+            self.message = tr("The clipboard is empty");
+        } else {
+            self.paste_files(&files);
+        }
+    }
+
+    /// Picture files become IMAGEs that follow the mouse.
+    fn paste_files(&mut self, files: &[std::path::PathBuf]) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        let view = doc.views.get(&doc.sheet).cloned();
+        let at = self.mouse.map(|m| m.0).or_else(|| view.as_ref().map(|v| v.center)).unwrap_or_default();
+        let width = view.map_or(100.0, |v| 400.0 / v.zoom.max(1e-9));
+        match crate::clipboard::paste_pictures(doc, files, at, width) {
             Ok(p) => {
                 self.job.abandon(doc);
                 doc.selection = p.handles.into_iter().collect();
@@ -694,6 +758,8 @@ impl App {
                 egui::Event::Copy => self.copy(ctx, false),
                 egui::Event::Cut => self.copy(ctx, true),
                 egui::Event::Paste(text) => self.paste(&text),
+                // egui-winit gives this when the clipboard has a picture and no text it could read
+                egui::Event::PasteImage(img) => self.paste_image(&img),
                 _ => {}
             }
         }
@@ -791,6 +857,11 @@ impl App {
                     }
                     Key::Backspace => TextKey::Backspace,
                     Key::Delete => TextKey::Delete,
+                    Key::A if modifiers.command => TextKey::SelectAll,
+                    Key::ArrowLeft if modifiers.shift => TextKey::SelectLeft,
+                    Key::ArrowRight if modifiers.shift => TextKey::SelectRight,
+                    Key::Home if modifiers.shift => TextKey::SelectHome,
+                    Key::End if modifiers.shift => TextKey::SelectEnd,
                     Key::ArrowLeft => TextKey::Left,
                     Key::ArrowRight => TextKey::Right,
                     Key::Home => TextKey::Home,
@@ -823,9 +894,7 @@ impl App {
             doc.drawing.settings.current_color = color;
             doc.modify_selection("Change colour", |e| e.color = color);
             if let Some(t) = self.job.text.as_mut() {
-                let mut bar = t.bar.clone();
-                bar.color = color;
-                t.set_bar(bar);
+                t.change_color(color);
             }
         }
         if type_changed {
@@ -848,7 +917,7 @@ impl App {
     pub(crate) fn text_bar(&mut self, ui: &mut egui::Ui) {
         let drawing_height = self.doc.as_ref().map_or(2.5, |d| d.drawing.settings.text_height);
         let mut bar = match &self.job.text {
-            Some(t) => t.bar.clone(),
+            Some(t) => t.shown_bar(),
             None => crate::textedit::TextBar { height: drawing_height, ..self.text_format.clone() },
         };
         // shown as the field takes it (a drawing may have none): not a change by itself
@@ -888,7 +957,21 @@ impl App {
                 *on = !*on;
             }
         }
+        // a part of the text selected: the fraction button
+        if let Some(t) = self.job.text.as_mut().filter(|t| t.selection().is_some()) {
+            let b = ui.add(egui::Button::new("a/b")).on_hover_text(tr("Stack the selected 1/2, 1#2 or 1^2 as a fraction"));
+            if b.clicked() {
+                b.surrender_focus();
+                if !t.stack_selection() {
+                    self.message = tr("Select text like 1/2 to stack it");
+                }
+            }
+        }
         if bar == before {
+            return;
+        }
+        if let Some(t) = self.job.text.as_mut().filter(|t| t.selection().is_some()) {
+            t.change_bar(&before, bar);
             return;
         }
         self.text_format = crate::textedit::TextBar { height: 0.0, color: 256, ..bar.clone() };
@@ -950,6 +1033,10 @@ impl App {
             } else {
                 self.config = dlg.config.clone();
                 tools::set_inquiry_digits(self.config.digits_inquiries);
+                s2d_core::lineweights::set_default_mm(self.config.lw_default);
+                if let Some(doc) = self.doc.as_mut() {
+                    doc.redraw_all();
+                }
                 sumi_report::log::set_level(self.config.log_name());
                 if let Err(e) = self.config.save() {
                     self.message = tf("The settings could not be saved: {0}", &[&e]);
@@ -1782,6 +1869,34 @@ impl App {
                 (w, None)
             });
         }
+        // a text written or edited: a click on it puts the caret, a drag selects
+        let mut on_text = false;
+        if let (Some(t), Some(doc), Some((w, _))) = (self.job.text.as_mut().filter(|t| t.placed), self.doc.as_ref(), self.mouse) {
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                let origin = ui.input(|i| i.pointer.press_origin()).map(|q| view.to_world(pixel_of(q), size));
+                if let Some(i) = origin.and_then(|o| t.index_at(&doc.drawing, o)) {
+                    t.caret = i;
+                    t.anchor = Some(i);
+                    self.text_selecting = true;
+                }
+            }
+            if self.text_selecting && response.dragged_by(egui::PointerButton::Primary) {
+                if let Some(i) = t.index_at(&doc.drawing, w) {
+                    t.caret = i;
+                }
+            }
+            if response.drag_stopped_by(egui::PointerButton::Primary) {
+                self.text_selecting = false;
+                on_text = true;
+            }
+            if response.clicked_by(egui::PointerButton::Primary) {
+                if let Some(i) = t.index_at(&doc.drawing, w) {
+                    t.caret = i;
+                    t.anchor = None;
+                    on_text = true;
+                }
+            }
+        }
         // a new text: a drag gives its point 1 and point 2
         if self.job.text.as_ref().is_some_and(|t| !t.placed) && response.drag_started_by(egui::PointerButton::Primary) {
             self.text_from = self.mouse.map(|m| m.0);
@@ -1793,7 +1908,7 @@ impl App {
         }
         // a click a tool takes as a point doesn't also select (even if it ended the tool)
         let mut tool_clicked = false;
-        if self.job.wants_points() && response.clicked_by(egui::PointerButton::Primary) {
+        if self.job.wants_points() && !on_text && response.clicked_by(egui::PointerButton::Primary) {
             if let Some((p, _)) = self.mouse {
                 self.tool_point(p);
                 tool_clicked = true;
@@ -2133,6 +2248,23 @@ impl App {
             for f in &shapes.fills {
                 for tri in &f.triangles {
                     ui.painter().add(egui::Shape::convex_polygon(tri.iter().map(|p| screen(*p)).collect(), ink.color, egui::Stroke::NONE));
+                }
+            }
+            if let (EntityKind::MText(m), Some((a, b))) = (&e.kind, t.selection()) {
+                // each selected position as the stretch of its line between two carets
+                let font = s2d_core::geometry::style_font(&doc.drawing, &m.content.style);
+                let mut prev = s2d_core::text_layout::mtext_caret(m, font, a);
+                for i in a + 1..=b {
+                    let next = s2d_core::text_layout::mtext_caret(m, font, i);
+                    if let (Some([p0, p1]), Some([n0, n1])) = (prev, next) {
+                        // on one line: the foot hardly moves across the line
+                        let across = (n0 - p0).dot((p1 - p0).perp().normalize_or_zero()).abs();
+                        if across < (p1 - p0).length() * 0.3 {
+                            let quad = vec![screen(p0), screen(n0), screen(n1), screen(p1)];
+                            ui.painter().add(egui::Shape::convex_polygon(quad, egui::Color32::from_rgba_unmultiplied(70, 130, 255, 120), egui::Stroke::NONE));
+                        }
+                    }
+                    prev = next;
                 }
             }
             let time = ui.input(|i| i.time);

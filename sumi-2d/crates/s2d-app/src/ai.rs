@@ -186,13 +186,11 @@ impl Attachment {
 pub fn system_prompt() -> String {
     let mut s = API_MD.replace("GambasCAD", "sumi-2d");
     s.push_str("\n\n## In this version\n\n");
-    s.push_str(&format!(
-        "Tools not in this version yet (say so if the user needs them): {}.\n\
-         Entity data: LWPOLYLINE comes with `closed` and `bulges`, as add_entities takes them (not iparam and fparam); MTEXT with \
+    s.push_str(
+        "Entity data: LWPOLYLINE comes with `closed` and `bulges`, as add_entities takes them (not iparam and fparam); MTEXT with \
          `attachment` (DXF 71: 7 bottom left, 8 bottom center, 9 bottom right...); dimensions with `measure` (degrees for angles) and \
          their definition points 10 to 16 in `p`; INSERT with `block`, `scale`, `rotation` and `attribs`; other types with their `bbox`.\n",
-        ai_tools::NOT_YET.join(", ")
-    ));
+    );
     s.push_str("\n\n## Tool schemas\n\n");
     s.push_str(&ai_tools::schemas().to_string());
     s

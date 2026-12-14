@@ -20,7 +20,7 @@ use se_core::Design;
 use sumi_geom::meshbool::Op;
 use sumi_render::camera::Orbit;
 use crate::edit::{Again, Editor, Kind};
-use crate::snaps;
+use crate::{prefs, snaps};
 use crate::textures::Textures;
 use crate::textures_tab::TexturesTab;
 use sumi_ui::materials::MaterialsTab;
@@ -80,9 +80,12 @@ struct StlWin {
 mod environment_tab;
 mod gui;
 mod models_ui;
+pub(crate) mod ai_app;
 mod renders_tab;
+mod scene_grid;
 mod scenes_tab;
 mod sounds_tab;
+mod sprites_tab;
 
 pub struct App {
     pub tab: Tab,
@@ -108,11 +111,13 @@ pub struct App {
     own_textures: Vec<sumi_geom::asset_mesh::MeshMaterial>,
     orbit: Orbit,
     mouse: MouseNav,
-    editor: Editor,
+    pub(crate) editor: Editor,
     /// The entity under the mouse (`Model.HoveredEntity`), while selecting.
     hover: Option<usize>,
     /// A window being marked: its first corner (`cadSelection.RectActive`, `SelStartX/Y`).
     window: Option<egui::Pos2>,
+    /// Select with polyline: the corners clicked so far (Enter or a right click closes it; Alt takes what it crosses)
+    lasso: Option<Vec<egui::Pos2>>,
     /// What is typed at the cursor (`ScreenEntry`).
     typed: String,
     /// The point under the mouse and the snap that gave it (`CurentTrackedPoint`, `CurrentPoint`).
@@ -127,6 +132,8 @@ pub struct App {
     renders: renders_tab::RendersState,
     env: environment_tab::EnvState,
     sounds: sounds_tab::SoundsState,
+    audio: crate::audio::Audio,
+    pub(crate) ai: crate::ai::Assistant,
     /// `--render`: the Renders tab starts a render by itself and holds a `--shot` until it has some samples.
     pub auto_render: bool,
     was_moving: bool,
@@ -135,6 +142,13 @@ pub struct App {
     /// The Undo of each Model that isn't on view, by its id
     model_history: std::collections::HashMap<String, sumi_cad::history::History>,
     rename: Option<models_ui::Rename>,
+    alter: Option<models_ui::AlterForm>,
+    layer_table: bool,
+    /// The command box's text
+    command: String,
+    pub(crate) prefs: Option<prefs::Window>,
+    /// Config.SnapDistancePix
+    pub(crate) snap_pixels: f64,
     close_iso: bool,
     props_tab: u8,
     about: bool,
@@ -150,9 +164,9 @@ pub struct App {
     /// The isolated view, if open (`Design.Isolation`).
     isolation: Option<se_core::isolation::Isolation>,
     /// What is highlighted changed: the selection's and the hover's meshes are made again.
-    marks_dirty: bool,
+    pub(crate) marks_dirty: bool,
     /// The snaps that are on (`snaps::END`...).
-    snaps: u8,
+    snaps: u16,
     renderer: Option<Renderer>,
     scene_dirty: bool,
     needs_fit: bool,
@@ -160,6 +174,22 @@ pub struct App {
     vp: DMat4,
     status: String,
     frames: u32,
+    /// The status bar's toggles (`fMain`).
+    toggles: Toggles,
+}
+
+/// DYN, DXY, ORBIT and ORTHO: the distance and angle at the cursor, the legs dx dy dz, a left press that only turns the
+/// view, and the point that follows the nearest axis from the last one.
+#[derive(Debug, Default, Clone, Copy)]
+struct Toggles {
+    dyn_input: bool,
+    dxy: bool,
+    orbit: bool,
+    ortho: bool,
+    /// The drawing plane's dots are hidden (the axes stay)
+    no_grid: bool,
+    /// Parallel projection (no perspective), the same distance and field
+    parallel: bool,
 }
 
 impl App {
@@ -185,6 +215,7 @@ impl App {
             editor: Editor::default(),
             hover: None,
             window: None,
+            lasso: None,
             typed: String::new(),
             point: None,
             stl: None,
@@ -193,11 +224,18 @@ impl App {
             renders: Default::default(),
             env: Default::default(),
             sounds: Default::default(),
+            audio: Default::default(),
+            ai: Default::default(),
             auto_render: false,
             was_moving: false,
             has_sway: false,
             model_history: Default::default(),
             rename: None,
+            alter: None,
+            layer_table: false,
+            command: String::new(),
+            prefs: None,
+            snap_pixels: prefs::Prefs::load().snap_pixels as f64,
             close_iso: false,
             props_tab: 0,
             about: false,
@@ -218,11 +256,12 @@ impl App {
             vp: DMat4::IDENTITY,
             status: String::new(),
             frames: 0,
+            toggles: Toggles::default(),
         }
     }
 
     /// The materials library: sumi-e's (`Config.Root/materials.json`) if there, else the factory one.
-    fn library() -> sumi_file::library::Library {
+    pub(crate) fn library() -> sumi_file::library::Library {
         let file = config_dir().map(|d| d.join("materials.json"));
         sumi_file::library::load(file.as_deref())
     }
@@ -293,7 +332,14 @@ impl App {
         let dir = self.path.as_deref().and_then(Path::parent);
         let mut assets = sumi_geom::asset3d::Assets::new(dir, folders);
         self.items = sumi_geom::asset3d::build_model(p, &m.entities, &mut assets, &self.textures.ids);
+        self.items.extend(se_core::text3d::items(&m.entities));
         self.missing = assets.missing;
+        // a layer that is off or frozen is not shown
+        let hidden: std::collections::HashSet<&str> = p.layers.iter().filter(|l| !l.visible || l.frozen).map(|l| l.name.as_str()).collect();
+        if !hidden.is_empty() {
+            let ents = &m.entities;
+            self.items.retain(|it| ents.get(it.entity).is_none_or(|e| !hidden.contains(e.layer.as_str())));
+        }
         if let Some(iso) = &self.isolation {
             let ents = &m.entities;
             self.items.retain(|it| ents.get(it.entity).is_none_or(|e| !iso.hides(&e.id)));
@@ -331,7 +377,17 @@ impl App {
     }
 
     fn view_proj(&self) -> DMat4 {
-        self.orbit.proj(self.aspect(), self.extent()) * self.orbit.view()
+        self.proj() * self.orbit.view()
+    }
+
+    /// The projection: perspective, or parallel at the same distance and field.
+    fn proj(&self) -> DMat4 {
+        if !self.toggles.parallel {
+            return self.orbit.proj(self.aspect(), self.extent());
+        }
+        let h = self.orbit.distance * (self.orbit.fov / 2.0).tan();
+        let far = self.orbit.distance * 4.0 + self.extent() * 4.0 + 100.0;
+        DMat4::orthographic_rh(-h * self.aspect(), h * self.aspect(), -h, h, -far, far)
     }
 
     fn upload(&mut self, rs: &egui_wgpu::RenderState) {
@@ -349,6 +405,8 @@ impl App {
             .map(|e| e.id.as_str())
             .collect();
         self.has_sway = false;
+        self.scenes.sprites_start = None;
+        self.scenes.figures_start = None;
         for it in self.items.iter().filter(|i| !i.is_2d) {
             let (low, high) = if sways.contains(it.id.as_str()) {
                 self.has_sway = true;
@@ -357,6 +415,12 @@ impl App {
                 (0.0, 0.0)
             };
             let swaying = high > low;
+            if it.gender == "BILLBOARD" && self.scenes.sprites_start.is_none() {
+                self.scenes.sprites_start = Some(tris.len());
+            }
+            if it.gender == "FIGURE" && self.scenes.figures_start.is_none() {
+                self.scenes.figures_start = Some(tris.len());
+            }
             for t in it.geo.tris.chunks(3) {
                 // a triangle with a see-through corner is glass whole
                 // (a texture with a colour alpha, as Glass and Water have, makes its faces see-through too)
@@ -381,7 +445,10 @@ impl App {
         r.glass.upload(&rs.device, &glass, &[]);
         r.ghost.upload(&rs.device, &[], &[]);
         let (lo, hi) = self.bounds.unwrap_or((DVec3::splat(-10.0), DVec3::splat(10.0)));
-        let (dots, axes) = view::helpers(lo, hi);
+        let (mut dots, axes) = view::helpers(lo, hi);
+        if self.toggles.no_grid {
+            dots.clear();
+        }
         r.helpers.upload(&rs.device, &dots, &axes);
         // the textures the model uses now
         let used = self.items.iter().flat_map(|i| i.geo.tris.iter().map(|v| v.tex)).filter(|t| *t > 0).collect();
@@ -455,10 +522,17 @@ impl App {
 
     /// What is drawn of the shape being drawn.
     fn drawing_preview(&self) -> Vec<sumi_geom::Item> {
-        let (Some(d), Some(b)) = (&self.design, &self.editor.drawing) else { return Vec::new() };
-        let Some(e) = b.preview() else { return Vec::new() };
+        let Some(d) = &self.design else { return Vec::new() };
+        let e = match (&self.editor.drawing, self.editor.grip, self.point) {
+            (Some(b), _, _) => b.preview(),
+            (None, Some((i, k)), Some((p, _))) => d.entities().get(i).and_then(|e| se_core::nurbs::with_control_point(e, k, p)),
+            _ => None,
+        };
+        let Some(e) = e else { return Vec::new() };
         let mut assets = sumi_geom::asset3d::Assets::new(None, Vec::new());
-        sumi_geom::asset3d::build_model(&d.project, std::slice::from_ref(&e), &mut assets, &self.textures.ids)
+        let mut items = sumi_geom::asset3d::build_model(&d.project, std::slice::from_ref(&e), &mut assets, &self.textures.ids);
+        items.extend(se_core::text3d::items(std::slice::from_ref(&e)));
+        items
     }
 
     /// The ray under a point of the view.
@@ -503,7 +577,7 @@ impl App {
         let d = self.design.as_ref()?;
         let moving = |i: usize| self.editor.tool.as_ref().is_some_and(|t| t.preview.is_some() && self.editor.selection.contains(&i));
         let m = glam::DVec2::new(pos.x as f64, pos.y as f64);
-        if let Some((p, kind)) = snaps::find(d.entities(), &moving, &self.screen(), m, self.ray_at(pos), self.snaps, SNAP_PIXELS) {
+        if let Some((p, kind)) = snaps::find(d.entities(), &moving, &self.screen(), m, self.ray_at(pos), self.snaps, self.snap_pixels, self.from_point()) {
             return Some((p, Some(snaps::name(kind))));
         }
         let (o, dir) = self.ray_at(pos);
@@ -524,9 +598,27 @@ impl App {
 
     /// The entities a window from `a` to `b` takes: left to right all inside, right to left crossing.
     fn window_select(&self, a: egui::Pos2, b: egui::Pos2) -> Vec<usize> {
-        let screen = self.screen();
         let v = |p: egui::Pos2| glam::DVec2::new(p.x as f64, p.y as f64);
-        let w = select::Window::new(select::rect(v(a), v(b)), b.x <= a.x);
+        self.polygon_select(select::rect(v(a), v(b)), b.x <= a.x)
+    }
+
+    /// Select with polyline closed: what is wholly inside the screen polygon, or (`crossing`) touches it.
+    fn close_lasso(&mut self, crossing: bool) {
+        let Some(l) = self.lasso.take() else { return };
+        if l.len() < 3 {
+            self.editor.message = "A selection polyline needs three points".into();
+            return;
+        }
+        let poly = l.iter().map(|p| glam::DVec2::new(p.x as f64, p.y as f64)).collect();
+        let taken = self.polygon_select(poly, crossing);
+        self.editor.message = format!("{} entities in the polyline", taken.len());
+        self.editor.pick_window(&taken, Combine::New);
+        self.marks_dirty = true;
+    }
+
+    fn polygon_select(&self, poly: Vec<glam::DVec2>, crossing: bool) -> Vec<usize> {
+        let screen = self.screen();
+        let w = select::Window::new(poly, crossing);
         let pts = |vs: &[sumi_geom::Vertex]| -> Vec<DVec3> { vs.iter().map(|v| DVec3::new(v.pos[0] as f64, v.pos[1] as f64, v.pos[2] as f64)).collect() };
         let mut out: Vec<usize> = Vec::new();
         for it in &self.items {
@@ -544,7 +636,7 @@ impl App {
         for ev in events {
             match ev {
                 egui::Event::Text(t) => {
-                    if self.editor.tool.is_some() || self.editor.drawing.is_some() {
+                    if self.editor.tool.is_some() || self.editor.drawing.is_some() || self.editor.grip.is_some() {
                         self.typed.push_str(&t);
                     }
                 }
@@ -561,7 +653,7 @@ impl App {
                             self.editor.redo(d);
                         }
                         // L: cuts the loop of quads through the edge nearest the cursor, in the first selected mesh
-                        egui::Key::L if self.typed.is_empty() && !modifiers.command && self.editor.tool.is_none() => {
+                        egui::Key::L if self.typed.is_empty() && !modifiers.command && self.editor.tool.is_none() && self.editor.drawing.is_none() => {
                             if let (Some((p, _)), Some(&i)) = (self.point, self.editor.selection.first()) {
                                 self.editor.message = match d.loop_preview(i, p, 1, 0.5) {
                                     Some(((a, b), _)) => match d.loop_cut(&mut self.editor.history, i, a, b, 1, 0.5) {
@@ -575,6 +667,7 @@ impl App {
                         egui::Key::Backspace => {
                             self.typed.pop();
                         }
+                        egui::Key::Enter if self.lasso.is_some() => self.close_lasso(modifiers.alt),
                         egui::Key::Enter => {
                             let t = std::mem::take(&mut self.typed);
                             self.editor.typed(&t, d);
@@ -583,12 +676,15 @@ impl App {
                             // the text first, then the window, then the tool or the selection
                             if !self.typed.is_empty() {
                                 self.typed.clear();
+                            } else if self.lasso.is_some() {
+                                self.lasso = None;
                             } else if self.window.is_some() {
                                 self.window = None;
                             } else {
                                 self.editor.cancel();
                             }
                         }
+                        egui::Key::F8 => self.toggles.ortho = !self.toggles.ortho,
                         egui::Key::Delete if self.typed.is_empty() && !modifiers.command && !modifiers.alt => {
                             self.editor.start(Kind::Erase, d);
                         }
@@ -605,9 +701,12 @@ impl App {
     fn mouse_events(&mut self, ui: &egui::Ui, resp: &egui::Response) -> bool {
         let pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| self.rect.contains(*p));
         let selecting = self.editor.selecting();
+        // Fillet, Chamfer, Divide and Break point at what they work on
+        self.editor.add_pick = ui.input(|i| i.modifiers.command);
+        let picking = self.editor.tool.as_ref().is_some_and(|t| (t.kind.rounds() || t.kind.cuts() || t.kind == Kind::Sweep) && t.stage == 1 || t.kind == Kind::Array && t.stage == crate::array_tool::PATH);
         // the entity under the mouse, while selecting and not moving the view
         let hover = match pos {
-            Some(p) if selecting && self.window.is_none() && !ui.input(|i| i.pointer.any_down()) => {
+            Some(p) if (selecting || picking) && self.window.is_none() && !ui.input(|i| i.pointer.any_down()) => {
                 self.hit(p).map(|(e, _)| e)
             }
             _ if ui.input(|i| i.pointer.any_down()) => self.hover,
@@ -615,6 +714,7 @@ impl App {
         };
         if hover != self.hover {
             self.hover = hover;
+            self.editor.hover = hover;
             self.marks_dirty = true;
         }
         let ev = self.mouse.frame(&mut self.orbit, ui, resp);
@@ -624,6 +724,12 @@ impl App {
             self.window = None;
         }
         self.point = pos.and_then(|p| self.mouse_point(p));
+        // orthogonal (the toggle, or Ctrl): the point follows the nearest axis from the last one (`FaceWork.OrthoOn`)
+        if self.toggles.ortho || ui.input(|i| i.modifiers.command) {
+            if let (Some((p, k)), Some(b)) = (self.point, self.from_point()) {
+                self.point = Some((ortho_point(b, p), k.filter(|_| false)));
+            }
+        }
         let Some(d) = self.design.as_mut() else { return ev.moved };
         // the tool follows the mouse (`ToolsBase3D.MouseMove`)
         if let (Some((p, _)), Some(t)) = (self.point, &self.editor.tool) {
@@ -642,13 +748,28 @@ impl App {
             self.editor.point(p, false, d);
             self.marks_dirty = true;
         }
+        // a control point being moved: the surface follows the mouse
+        if self.editor.grip.is_some() {
+            self.marks_dirty = true;
+        }
+        let near_grip = pos.and_then(|q| self.grip_near(q));
         let Some(d) = self.design.as_mut() else { return ev.moved };
         let Some((b, at)) = ev.click else { return ev.moved };
         let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+        if self.lasso.is_some() {
+            if b.right {
+                self.close_lasso(ui.input(|i| i.modifiers.alt));
+            } else if b.left {
+                if let Some(l) = self.lasso.as_mut() {
+                    l.push(at);
+                }
+            }
+            return ev.moved;
+        }
         if b.right {
             // with a tool or drawing, Enter (or the step's default: `cadEntityBuilder.MouseUp`); else the last tool
             // again, on the entity under the mouse, or the last shape again (`RepeatLastTool`)
-            if self.editor.tool.is_some() || self.editor.drawing.is_some() {
+            if self.editor.tool.is_some() || self.editor.drawing.is_some() || self.editor.grip.is_some() {
                 self.editor.enter(d);
             } else {
                 match self.editor.last {
@@ -664,11 +785,15 @@ impl App {
                     None => {}
                 }
             }
+        } else if b.left && self.toggles.orbit {
+            // only the view moves
         } else if b.left {
             if !selecting {
                 if let Some((p, _)) = self.point {
                     self.editor.point(p, true, d);
                 }
+            } else if let Some((i, k)) = near_grip.filter(|_| self.window.is_none()) {
+                self.editor.take_grip(i, k);
             } else if let Some(a) = self.window.take() {
                 // the window ends: big enough to take something, else a click that takes nothing
                 let taken = if (at.x - a.x).abs() + (at.y - a.y).abs() > 10.0 { self.window_select(a, at) } else { Vec::new() };
@@ -683,6 +808,46 @@ impl App {
         ev.moved
     }
 
+    /// Where the tool or the shape being drawn measures from: its last point.
+    fn from_point(&self) -> Option<DVec3> {
+        if let Some(b) = &self.editor.drawing {
+            return b.last_point();
+        }
+        if let Some((i, k)) = self.editor.grip {
+            return self.control_points_of(i).0.get(k).copied();
+        }
+        let t = self.editor.tool.as_ref()?;
+        t.pts.last().copied().or(t.base)
+    }
+
+    fn control_points_of(&self, i: usize) -> (Vec<DVec3>, usize) {
+        self.design.as_ref().and_then(|d| d.entities().get(i)).map(se_core::nurbs::control_points).unwrap_or_default()
+    }
+
+    /// The NURBS surface whose grips show: the one selected alone, with nothing else going on.
+    fn gripped(&self) -> Option<usize> {
+        let e = &self.editor;
+        (e.tool.is_none() && e.drawing.is_none() && e.selection.len() == 1).then(|| e.selection[0])
+    }
+
+    /// The control point of the selected surface under the mouse.
+    fn grip_near(&self, pos: egui::Pos2) -> Option<(usize, usize)> {
+        if self.editor.grip.is_some() {
+            return None;
+        }
+        let i = self.gripped()?;
+        let screen = self.screen();
+        let m = glam::DVec2::new(pos.x as f64, pos.y as f64);
+        self.control_points_of(i)
+            .0
+            .iter()
+            .enumerate()
+            .filter_map(|(k, p)| screen.project(*p).map(|q| (k, q.distance(m))))
+            .filter(|(_, d)| *d <= PICK_PIXELS)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(k, _)| (i, k))
+    }
+
     /// Drawn over the view: the window, the tool's line from its base point, the snap, the text at the cursor.
     fn overlay(&self, ui: &egui::Ui) {
         let painter = ui.painter().with_clip_rect(self.rect);
@@ -695,6 +860,53 @@ impl App {
             painter.rect_filled(r, 0.0, c.gamma_multiply(0.12));
             painter.rect_stroke(r, 0.0, egui::Stroke::new(1.0, c), egui::StrokeKind::Inside);
         }
+        // the faces the Area and Paint tools hold
+        if let (Some(t), Some(d)) = (&self.editor.tool, &self.design) {
+            let screen = self.screen();
+            for &(i, f, _) in &t.faces {
+                let Some(e) = d.entities().get(i) else { continue };
+                let (faces, _) = sumi_geom::imprint::mesh_of(e);
+                let Some(face) = faces.get(f) else { continue };
+                let pts: Vec<egui::Pos2> = face.iter().filter_map(|p| screen.project(*p)).map(|q| egui::pos2(q.x as f32, q.y as f32)).collect();
+                if pts.len() == face.len() && pts.len() >= 3 {
+                    painter.add(egui::Shape::convex_polygon(pts, egui::Color32::from_rgba_unmultiplied(255, 200, 60, 70), egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 200, 60))));
+                }
+            }
+        }
+        // the control net of the selected NURBS surface and its grips
+        if let Some(i) = self.gripped() {
+            let (mut points, row) = self.control_points_of(i);
+            if let (Some((_, k)), Some((p, _))) = (self.editor.grip, self.point) {
+                if let Some(q) = points.get_mut(k) {
+                    *q = p;
+                }
+            }
+            let screen = self.screen();
+            let at: Vec<Option<egui::Pos2>> = points.iter().map(|p| screen.project(*p).map(|q| egui::pos2(q.x as f32, q.y as f32))).collect();
+            let net = egui::Stroke::new(1.0, egui::Color32::from_rgb(90, 150, 255));
+            for (k, p) in at.iter().enumerate() {
+                let Some(p) = *p else { continue };
+                if (k + 1) % row != 0 {
+                    if let Some(Some(q)) = at.get(k + 1) {
+                        painter.line_segment([p, *q], net);
+                    }
+                }
+                if let Some(Some(q)) = at.get(k + row) {
+                    painter.line_segment([p, *q], net);
+                }
+                let taken = self.editor.grip.is_some_and(|g| g.1 == k);
+                let c = if taken { egui::Color32::from_rgb(255, 170, 40) } else { egui::Color32::from_rgb(90, 150, 255) };
+                painter.rect_filled(egui::Rect::from_center_size(p, egui::vec2(7.0, 7.0)), 0.0, c);
+            }
+        }
+        if let Some(l) = &self.lasso {
+            let c = egui::Color32::from_rgb(60, 200, 80);
+            let mut path = l.clone();
+            path.extend(pos);
+            if path.len() > 1 {
+                painter.add(egui::Shape::line(path, egui::Stroke::new(1.5, c)));
+            }
+        }
         let screen = self.screen();
         let to = |p: DVec3| screen.project(p).map(|q| egui::pos2(q.x as f32, q.y as f32));
         if let Some((a, b)) = self.editor.drawing.as_ref().and_then(|d| d.rubber()) {
@@ -702,7 +914,19 @@ impl App {
                 painter.line_segment([a, b], egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 170, 40)));
             }
         }
-        if let (Some(t), Some((p, _))) = (&self.editor.tool, self.point) {
+        if let Some(t) = self.editor.tool.as_ref().filter(|t| t.kind.measures()) {
+            // the marked points, and the leg to the mouse, in the ruler's green
+            let green = egui::Stroke::new(2.0, egui::Color32::from_rgb(0, 160, 90));
+            let mut chain: Vec<DVec3> = t.pts.clone();
+            if let (Some((p, _)), false) = (self.point, chain.is_empty()) {
+                chain.push(p);
+            }
+            for w in chain.windows(2) {
+                if let (Some(a), Some(b)) = (to(w[0]), to(w[1])) {
+                    painter.line_segment([a, b], green);
+                }
+            }
+        } else if let (Some(t), Some((p, _))) = (&self.editor.tool, self.point) {
             if let (Some(a), Some(b)) = (t.base.and_then(to), to(p)) {
                 painter.line_segment([a, b], egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 170, 40)));
             }
@@ -712,6 +936,47 @@ impl App {
                 let s = 5.0;
                 painter.rect_stroke(egui::Rect::from_center_size(q, egui::vec2(2.0 * s, 2.0 * s)), 0.0, egui::Stroke::new(1.5, egui::Color32::YELLOW), egui::StrokeKind::Middle);
                 painter.text(q + egui::vec2(8.0, 8.0), egui::Align2::LEFT_TOP, kind, egui::FontId::proportional(11.0), egui::Color32::YELLOW);
+            }
+        }
+        // the dimensions' text: the measure (or the text that replaces it) at the middle of the dimension line
+        if self.tab == Tab::Models {
+            if let Some(d) = &self.design {
+                for e in d.entities().iter().filter(|e| e.visible && e.entity.starts_with("DIMENSION")) {
+                    let pts: Vec<DVec3> = e.points().map(DVec3::from).collect();
+                    let Some((a, b, p, _)) = sumi_geom::elements::dimension(e, &pts) else { continue };
+                    let u = sumi_geom::elements::dim_dir(e, a, b);
+                    let round = matches!(e.entity.as_str(), "DIMENSION_RADIUS" | "DIMENSION_DIAMETER");
+                    let (a2, b2) = if round { (p, p) } else { (p + u * (a - p).dot(u), p + u * (b - p).dot(u)) };
+                    let measure = sumi_geom::elements::dim_value(e, a, b);
+                    let text = match e.drawing() {
+                        Some(sumi_file::drawing::Drawing::Dimension(dd)) if !dd.text_override.is_empty() => dd.text_override,
+                        _ if e.entity == "DIMENSION_RADIUS" => format!("R{measure:.2}"),
+                        _ if e.entity == "DIMENSION_DIAMETER" => format!("\u{2300}{measure:.2}"),
+                        _ => format!("{measure:.2}"),
+                    };
+                    if let Some(q) = to((a2 + b2) / 2.0) {
+                        painter.text(q + egui::vec2(0.0, -4.0), egui::Align2::CENTER_BOTTOM, text, egui::FontId::proportional(12.0), egui::Color32::from_rgb(240, 190, 90));
+                    }
+                }
+            }
+        }
+        // the dynamic input: the distance and angle from the last point, and its legs (`DrawingAids.DrawDynInput`)
+        if let (Some(b), Some((p, _))) = (self.from_point(), self.point) {
+            if self.toggles.dyn_input || self.toggles.dxy {
+                if let (Some(qa), Some(qb)) = (to(b), to(p)) {
+                    let v = p - b;
+                    let mid = qa + (qb - qa) * 0.5;
+                    let mut text = Vec::new();
+                    if self.toggles.dyn_input {
+                        let ang = v.z.atan2(v.x).to_degrees();
+                        let ang = if ang < 0.0 { ang + 360.0 } else { ang };
+                        text.push(format!("{:.3}  {:.1}°", v.length(), ang));
+                    }
+                    if self.toggles.dxy {
+                        text.push(format!("dx {:.3}  dy {:.3}  dz {:.3}", v.x, v.z, v.y));
+                    }
+                    painter.text(mid + egui::vec2(6.0, -6.0), egui::Align2::LEFT_BOTTOM, text.join("\n"), egui::FontId::proportional(12.0), egui::Color32::from_rgb(120, 200, 255));
+                }
             }
         }
         // the prompt and what is typed, by the cursor (`DrawingAids.Helper`, `ScreenEntry`)
@@ -765,7 +1030,8 @@ impl App {
         }
         self.vp = self.view_proj();
         // the keys, then the mouse: the camera's movement (Gambas sumi-e's, nav), hover, the tools
-        if resp.hovered() || resp.has_focus() {
+        // not what is being written in the assistant or another box
+        if (resp.hovered() || resp.has_focus()) && !ui.ctx().egui_wants_keyboard_input() {
             self.keys(ui);
         }
         let letters = self.typed.is_empty() && self.editor.tool.is_none() && self.editor.drawing.is_none();
@@ -773,6 +1039,22 @@ impl App {
         let moved = self.mouse_events(ui, &resp)
             | nav::wheel(&mut self.orbit, ui, &resp, rect, vp)
             | (resp.hovered() && nav::keys(&mut self.orbit, ui.ctx(), rect, vp, letters));
+        // a box the Select by volume tool chose: what is wholly in it (or, crossing, touches it) is selected
+        if let Some((lo, hi, crossing)) = self.editor.box_request.take() {
+            let mut taken: Vec<usize> = Vec::new();
+            for it in self.items.iter().filter(|i| i.entity != usize::MAX) {
+                let inside = it.lo.cmpge(lo).all() && it.hi.cmple(hi).all();
+                let touches = it.lo.cmple(hi).all() && it.hi.cmpge(lo).all();
+                if (inside || crossing && touches) && !taken.contains(&it.entity) {
+                    taken.push(it.entity);
+                }
+            }
+            let combine = if self.editor.add_pick { Combine::Add } else { Combine::New };
+            self.editor.pick_window(&taken, combine);
+            self.editor.message = format!("{} entities in the box", taken.len());
+            self.marks_dirty = true;
+            ui.ctx().request_repaint();
+        }
         if self.was_moving && !moved {
             ui.ctx().request_repaint();
         }
@@ -798,7 +1080,7 @@ impl App {
         let size = [(rect.width() * ppp).round() as u32, (rect.height() * ppp).round() as u32];
         let f = view::Frame {
             vp: self.vp,
-            proj: self.orbit.proj(self.aspect(), self.extent()),
+            proj: self.proj(),
             mode: self.mode,
             plan: false,
             eye: self.orbit.eye(),
@@ -879,18 +1161,10 @@ impl App {
     fn export_stl(&mut self, w: &StlWin) -> String {
         let scale = se_core::stl::parse_scale(&w.scale);
         let sel: std::collections::HashSet<usize> = self.editor.selection.iter().copied().collect();
-        let Some(d) = &self.design else { return "No design".into() };
-        let ents = d.entities();
-        let pieces: Vec<(String, Vec<[DVec3; 3]>)> = self
-            .items
-            .iter()
-            .filter(|i| !i.is_2d && (sel.is_empty() || sel.contains(&i.entity)))
-            .map(|i| {
-                let v = |k: usize| DVec3::new(i.geo.tris[k].pos[0] as f64, i.geo.tris[k].pos[1] as f64, i.geo.tris[k].pos[2] as f64);
-                let tris = (0..i.geo.tris.len() / 3).map(|t| [v(t * 3), v(t * 3 + 1), v(t * 3 + 2)]).collect();
-                (ents.get(i.entity).map(|e| e.id.clone()).unwrap_or_default(), tris)
-            })
-            .collect();
+        let pieces = self.stl_pieces(&sel);
+        if self.design.is_none() {
+            return "No design".into();
+        }
         match se_core::stl::export(&pieces, scale, w.flip, w.overlap, 0.8) {
             Err(e) => e,
             Ok((bytes, r)) => {
@@ -911,6 +1185,21 @@ impl App {
                 said
             }
         }
+    }
+
+    /// The triangles of each solid of `only` (none: all), by entity id.
+    fn stl_pieces(&self, only: &std::collections::HashSet<usize>) -> Vec<(String, Vec<[DVec3; 3]>)> {
+        let Some(d) = &self.design else { return Vec::new() };
+        let ents = d.entities();
+        self.items
+            .iter()
+            .filter(|i| !i.is_2d && (only.is_empty() || only.contains(&i.entity)))
+            .map(|i| {
+                let v = |k: usize| DVec3::new(i.geo.tris[k].pos[0] as f64, i.geo.tris[k].pos[1] as f64, i.geo.tris[k].pos[2] as f64);
+                let tris = (0..i.geo.tris.len() / 3).map(|t| [v(t * 3), v(t * 3 + 1), v(t * 3 + 2)]).collect();
+                (ents.get(i.entity).map(|e| e.id.clone()).unwrap_or_default(), tris)
+            })
+            .collect()
     }
 
     /// `Isolation.Close`: back to the whole Model.
@@ -970,7 +1259,10 @@ impl App {
                 self.stl = Some(StlWin { scale: "1".into(), flip: false, overlap: 0.05, said: String::new() });
             }
             ui.separator();
-            tb(ui, "actions/configure.svg", "Preferences (not ported yet)", false, false);
+            if tb(ui, "actions/configure.svg", "Preferences", self.prefs.is_some(), true).clicked() {
+                let p = prefs::Prefs::load();
+                self.prefs = Some(prefs::Window { saved: p.clone(), edit: p, message: String::new() });
+            }
             ui.separator();
             if tb(ui, "actions/zoom-fit-drawing.svg", "Zoom to view all the drawing", false, can).clicked() {
                 self.needs_fit = true;
@@ -987,7 +1279,9 @@ impl App {
                 }
             }
             ui.separator();
-            tb(ui, "cad/set-levels.svg", "Layer table (not ported yet)", false, false);
+            if tb(ui, "cad/set-levels.svg", "Layer table: show, freeze and lock the layers", self.layer_table, can).clicked() {
+                self.layer_table = !self.layer_table;
+            }
             ui.separator();
             if tb(ui, "actions/help-about.svg", "About this program", false, true).clicked() {
                 self.about = !self.about;
@@ -1022,6 +1316,7 @@ impl App {
             editor: Editor::default(),
             hover: None,
             window: None,
+            lasso: None,
             typed: String::new(),
             point: None,
             stl: None,
@@ -1030,11 +1325,18 @@ impl App {
             renders: Default::default(),
             env: Default::default(),
             sounds: Default::default(),
+            audio: Default::default(),
+            ai: Default::default(),
             auto_render: false,
             was_moving: false,
             has_sway: false,
             model_history: Default::default(),
             rename: None,
+            alter: None,
+            layer_table: false,
+            command: String::new(),
+            prefs: None,
+            snap_pixels: 10.0,
             close_iso: false,
             props_tab: 0,
             about: false,
@@ -1055,6 +1357,7 @@ impl App {
             vp: DMat4::IDENTITY,
             status: String::new(),
             frames: 0,
+            toggles: Toggles::default(),
         };
         app.design = Some(d);
         app.build();
@@ -1084,6 +1387,11 @@ impl App {
         self.recovery_window(&ctx);
         crate::errors::crash_test(self.design.as_mut());
         self.rename_window(&ctx);
+        self.alter_window(&ctx);
+        self.layer_window(&ctx);
+        self.prefs_window(&ctx);
+        self.ai_poll(&ctx);
+        self.ai_window(&ctx);
         self.close_iso_window(&ctx);
         if self.about {
             egui::Window::new("About sumi-e").open(&mut self.about).collapsible(false).resizable(false).show(&ctx, |ui| {
@@ -1110,6 +1418,33 @@ impl App {
         }
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
+                if self.tab == Tab::Models {
+                    for (label, tip, on) in [
+                        ("DYN", "Dynamic input: the distance and angle from the last point, at the cursor", &mut self.toggles.dyn_input),
+                        ("DXY", "The legs dx, dy and dz from the last point", &mut self.toggles.dxy),
+                        ("ORBIT", "A left press only turns the view: it doesn't select or give points", &mut self.toggles.orbit),
+                        ("ORTHO", "Orthogonal (F8, or Ctrl while drawing): the point follows the nearest axis from the last one", &mut self.toggles.ortho),
+                    ] {
+                        if ui.add(egui::Button::selectable(*on, label)).on_hover_text(tip).clicked() {
+                            *on = !*on;
+                        }
+                    }
+                    ui.separator();
+                    let r = ui.add(egui::TextEdit::singleline(&mut self.command).hint_text("Command").desired_width(110.0));
+                    let r = r.on_hover_text("A command and Enter: line, circle, move, copy, offset, fillet, union, undo... (L, CC, M, FF are short for them)");
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.command.trim().is_empty() {
+                        let text = std::mem::take(&mut self.command);
+                        if ui.input(|i| i.modifiers.command) {
+                            self.ai_ask_text(ui.ctx(), &text);
+                        } else {
+                            self.run_command(&text);
+                        }
+                    }
+                    if ui.selectable_label(self.ai.open, "AI").on_hover_text("The assistant (Claude): ask in words; Ctrl+Enter in the command box sends it there").clicked() {
+                        self.ai.open = !self.ai.open;
+                    }
+                    ui.separator();
+                }
                 if !self.editor.message.is_empty() {
                     ui.colored_label(egui::Color32::from_rgb(240, 180, 90), &self.editor.message);
                     ui.separator();
@@ -1137,6 +1472,14 @@ impl App {
                 }
             });
         });
+        // the scene's sounds are heard only while it is on screen
+        if self.tab != Tab::Scenes {
+            self.audio.stop_scene();
+        }
+        // the library's people are read again after other tabs, which may have changed them
+        if !matches!(self.tab, Tab::Sprites | Tab::Scenes) {
+            self.sounds.people = None;
+        }
         egui::CentralPanel::default().show(ui, |ui| match self.tab {
             Tab::Models => self.models_tab(ui, frame),
             Tab::Scenes => self.scenes_tab(ui, frame),
@@ -1268,7 +1611,6 @@ pub fn make_starter_textures() {
 }
 
 /// How near (pixels) an end point catches the mouse.
-const SNAP_PIXELS: f64 = 10.0;
 /// How near (pixels) a line is under the mouse.
 const PICK_PIXELS: f64 = 5.0;
 
@@ -1413,6 +1755,300 @@ mod tests {
     }
 
     #[test]
+    fn an_assistants_script_changes_the_model_as_one_undo() {
+        let mut r = Run::new(design());
+        let n = r.app.design.as_ref().unwrap().entities().len();
+        let script = serde_json::json!({"message": "Two lines.", "steps": [
+            {"tool": "add_entities", "input": {"entities": [{"entity": "LINE", "pts": [0, 0, 2, 1, 0, 2]}]}},
+            {"tool": "add_entities", "input": {"entities": [{"entity": "LINE", "pts": [0, 0, 3, 1, 0, 3]}]}}]});
+        r.app.ai_run_script(&egui::Context::default(), &script, false);
+        let d = r.app.design.as_mut().unwrap();
+        assert_eq!(d.entities().len(), n + 2);
+        assert!(r.app.editor.undo(d));
+        assert_eq!(d.entities().len(), n);
+    }
+
+    #[test]
+    fn an_assistant_reaches_the_window_models_views_and_files() {
+        let dir = std::env::temp_dir().join(format!("se-ai-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut r = Run::new(design());
+        let ctx = egui::Context::default();
+        let run = |app: &mut App, steps: serde_json::Value| {
+            app.ai_run_script(&ctx, &serde_json::json!({"message": "", "steps": steps}), false);
+        };
+        run(&mut r.app, serde_json::json!([
+            {"tool": "add_entities", "input": {"entities": [{"entity": "PARALLELEPIPED", "pts": [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1], "props": {"dy": 1}}]}},
+            {"tool": "set_view", "input": {"view": "top", "mode": "wireframe", "grid": false, "snaps": ["end"]}},
+            {"tool": "export_stl", "input": {"file": dir.join("a.stl"), "all": true}},
+            {"tool": "save_design", "input": {"file": dir.join("a.sumi-proj")}},
+            {"tool": "set_model", "input": {"name": "Second", "create": true}},
+        ]));
+        assert!(dir.join("a.stl").is_file() && dir.join("a.sumi-proj").is_file());
+        assert_eq!((r.app.mode, r.app.toggles.no_grid, r.app.snaps), (Mode::Wireframe, true, snaps::END));
+        let d = r.app.design.as_ref().unwrap();
+        assert_eq!(d.project.models[d.model_index().unwrap()].name, "Second");
+        assert!(d.entities().is_empty());
+        // the Model with the box into the scene, so that there is something to see
+        let first = r.app.design.as_ref().unwrap().project.models[0].name.clone();
+        run(&mut r.app, serde_json::json!([
+            {"tool": "add_scene_item", "input": {"type": "model", "what": first}},
+            {"tool": "render_scene", "input": {"file": dir.join("a.png"), "samples": 1, "resolution": "64x64"}},
+        ]));
+        let t0 = std::time::Instant::now();
+        while !dir.join("a.png").is_file() && t0.elapsed().as_secs() < 30 {
+            std::thread::yield_now();
+        }
+        assert!(dir.join("a.png").is_file(), "the render is written");
+        run(&mut r.app, serde_json::json!([{"tool": "set_model", "input": {"name": "Second", "delete": true}}]));
+        assert_eq!(r.app.design.as_ref().unwrap().model_tabs().len(), 2, "deleting waits for the user's yes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn divide_cuts_the_line_pointed_at_and_break_removes_a_piece() {
+        let mut r = Run::new(design());
+        let n = r.app.design.as_ref().unwrap().entities().len();
+        r.app.editor.start(Kind::Divide, r.app.design.as_mut().unwrap());
+        // pointing at nothing says so; at the line (2,0,3)-(3,0,3) it takes it
+        let on_line = r.at(DVec3::new(2.5, 0.0, 3.0));
+        r.hover(on_line);
+        r.click(on_line);
+        assert_eq!(r.app.editor.tool.as_ref().unwrap().stage, 2, "{}", r.app.editor.message);
+        r.typed("2.5,0,3");
+        let d = r.app.design.as_ref().unwrap();
+        assert_eq!(d.entities().len(), n + 1, "{}", r.app.editor.message);
+        assert_eq!(r.app.editor.tool.as_ref().unwrap().stage, 1);
+        r.app.editor.cancel();
+        assert!(r.app.editor.tool.is_none());
+    }
+
+    #[test]
+    fn revolve_turns_the_selected_line_into_a_mesh() {
+        let mut r = Run::new(design());
+        let n = r.app.design.as_ref().unwrap().entities().len();
+        let line = r.app.design.as_ref().unwrap().entities().iter().position(|e| e.id == "L1").unwrap();
+        r.app.editor.selection = vec![line];
+        r.app.editor.start(Kind::Revolve, r.app.design.as_mut().unwrap());
+        r.hover(r.at(DVec3::new(0.5, 0.5, 0.5)));
+        assert!(r.app.editor.prompt.contains("First point of the axis"), "{}", r.app.editor.prompt);
+        r.typed("0,0,0");
+        r.typed("");
+        assert!(r.app.editor.prompt.contains("Angle [360]"), "{}", r.app.editor.prompt);
+        r.typed("");
+        let d = r.app.design.as_ref().unwrap();
+        assert_eq!(d.entities().len(), n + 1, "{}", r.app.editor.message);
+        assert_eq!(d.entities()[n].entity, "MESH");
+    }
+
+    #[test]
+    fn a_3d_text_is_typed_in_and_can_be_picked() {
+        let mut r = Run::new(design());
+        let n = r.app.design.as_ref().unwrap().entities().len();
+        r.app.editor.drawing = Some(crate::draw::Builder::new(se_core::draw::Shape::Text, DVec3::Y, "0", "CONTINUOUS"));
+        r.hover(r.at(DVec3::new(0.5, 1.0, 0.5)));
+        r.typed("-1,0,4");
+        r.typed("");
+        r.typed("0.5");
+        r.typed("0.1");
+        r.typed("Lobby, 2");
+        let d = r.app.design.as_ref().unwrap();
+        assert_eq!(d.entities().len(), n + 1, "{}", r.app.editor.message);
+        let e = &d.entities()[n];
+        assert_eq!((e.entity.as_str(), e.sparam.as_ref().unwrap()[0].as_str()), ("TEXT", "Lobby, 2"), "commas and all");
+        assert_eq!(e.fparam.as_ref().unwrap()[..3], [0.5, 0.0, 0.1]);
+        // it shows and is picked like a solid (a machine without fonts draws nothing)
+        let e = e.clone();
+        r.frame(vec![]);
+        assert!(se_core::text3d::geometry(&e).is_empty() || r.app.items.iter().any(|it| it.entity == n && !it.geo.tris.is_empty()));
+    }
+
+    #[test]
+    fn a_nurbs_surface_is_drawn_fitted_and_reshaped_by_a_grip() {
+        let mut r = Run::new(design());
+        let n = r.app.design.as_ref().unwrap().entities().len();
+        r.app.editor.drawing = Some(crate::draw::Builder::new(se_core::draw::Shape::Nurbs, DVec3::Y, "0", "CONTINUOUS"));
+        r.hover(r.at(DVec3::new(0.5, 1.0, 0.5)));
+        r.typed("1,0,2");
+        let d = r.app.design.as_ref().unwrap();
+        assert_eq!(d.entities()[n].entity, "NURBSSURFACE", "{}", r.app.editor.message);
+        assert_eq!(r.app.editor.selection, [n]);
+        // its first control point is at the base point: click it, then type where it goes
+        let corner = r.at(DVec3::new(1.0, 0.0, 2.0));
+        r.click(corner);
+        assert_eq!(r.app.editor.grip, Some((n, 0)), "{}", r.app.editor.message);
+        r.typed("@0,1,0");
+        assert_eq!(r.app.editor.grip, None);
+        let p = se_core::nurbs::control_points(&r.app.design.as_ref().unwrap().entities()[n]).0[0];
+        assert!(p.distance(DVec3::new(1.0, 1.0, 2.0)) < 1e-6, "{p}");
+        // from the faces of the first box: all six, a 4 x 4 net, keeping them
+        r.app.editor.selection = vec![0];
+        r.app.editor.start(Kind::NurbsFit, r.app.design.as_mut().unwrap());
+        assert!(r.app.editor.prompt.contains("6 faces"), "{}", r.app.editor.prompt);
+        let top = r.at(DVec3::new(0.5, 1.0, 0.5));
+        r.hover(top);
+        r.click(top);
+        assert!(r.app.editor.prompt.contains("1 faces"), "{}", r.app.editor.prompt);
+        r.typed("");
+        r.typed("4");
+        let d = r.app.design.as_ref().unwrap();
+        assert_eq!(d.entities().len(), n + 2, "{}", r.app.editor.message);
+        assert_eq!(se_core::nurbs::control_points(&d.entities()[n + 1]).0.len(), 16);
+        assert_eq!(d.entities()[0].entity, "MESH");
+    }
+
+    #[test]
+    fn shell_leaves_the_clicked_face_open() {
+        let mut r = Run::new(design());
+        let faces = |r: &Run| r.app.design.as_ref().unwrap().entities()[0].extra["faces"].as_array().unwrap().len();
+        r.app.editor.selection = vec![0];
+        r.app.editor.start(Kind::Shell, r.app.design.as_mut().unwrap());
+        let top = r.at(DVec3::new(0.5, 1.0, 0.5));
+        r.hover(top);
+        r.click(top);
+        assert!(r.app.editor.prompt.contains("1 faces open"), "{} / {}", r.app.editor.prompt, r.app.editor.message);
+        r.typed("");
+        r.typed("0.1");
+        // five faces outside, five inside, four strips around the hole
+        assert_eq!(faces(&r), 14, "{}", r.app.editor.message);
+        assert!(r.app.editor.tool.is_none());
+    }
+
+    #[test]
+    fn area_adds_the_faces_clicked() {
+        let mut r = Run::new(design());
+        r.app.editor.start(Kind::Area, r.app.design.as_mut().unwrap());
+        let top = r.at(DVec3::new(0.5, 1.0, 0.5));
+        r.hover(top);
+        r.click(top);
+        assert!(r.app.editor.prompt.contains("1 faces: 1.000"), "{} / {}", r.app.editor.prompt, r.app.editor.message);
+        r.typed("");
+        assert_eq!(r.app.editor.message, "Area = 1.000 m² (1 faces)");
+    }
+
+    #[test]
+    fn paint_puts_a_finish_on_the_faces_clicked() {
+        let mut r = Run::new(design());
+        r.app.design.as_mut().unwrap().project.finishes.push(sumi_file::model::Finish { name: "Plaster".into(), ..Default::default() });
+        r.app.editor.start(Kind::Paint, r.app.design.as_mut().unwrap());
+        let top = r.at(DVec3::new(0.5, 1.0, 0.5));
+        r.hover(top);
+        r.click(top);
+        r.typed("nonsense");
+        assert!(r.app.editor.message.contains("Plaster"), "{}", r.app.editor.message);
+        r.typed("plaster");
+        assert_eq!(r.app.editor.message, "1 faces got Plaster");
+        let f = r.app.design.as_ref().unwrap().entities()[0].extra["face_finishes"].as_array().unwrap().iter().filter(|x| x.as_str() == Some("Plaster")).count();
+        assert_eq!(f, 1);
+    }
+
+    #[test]
+    fn trim_cuts_the_selection_by_a_plane() {
+        let mut r = Run::new(design());
+        r.app.editor.selection = vec![0];
+        r.app.editor.start(Kind::Trim, r.app.design.as_mut().unwrap());
+        r.hover(r.at(DVec3::new(0.5, 0.5, 0.5)));
+        // a vertical plane through x = 0.5 (two points, then square to the drawing plane)
+        r.typed("0.5,0,0");
+        r.typed("0.5,0,1");
+        r.typed("");
+        assert!(r.app.editor.prompt.contains("Click the side to keep"), "{}", r.app.editor.prompt);
+        r.typed("b");
+        let n = r.app.design.as_ref().unwrap().entities().len();
+        assert!(n >= 4, "{} {}", n, r.app.editor.message);
+        assert!(r.app.editor.message.contains("cut"), "{}", r.app.editor.message);
+    }
+
+    #[test]
+    fn select_by_volume_takes_what_is_wholly_inside() {
+        let mut r = Run::new(design());
+        r.app.editor.start(Kind::SelectBox, r.app.design.as_mut().unwrap());
+        r.hover(r.at(DVec3::new(0.5, 0.5, 0.5)));
+        // the first box is 0..1, the second 3..4: a box round the first only
+        r.typed("-0.5,0,-0.5");
+        r.typed("1.5,0,1.5");
+        assert!(r.app.editor.prompt.contains("Height"), "{}", r.app.editor.prompt);
+        r.typed("");
+        r.frame(vec![]);
+        assert_eq!(r.ids(), ["B1"], "{}", r.app.editor.message);
+    }
+
+    #[test]
+    fn select_with_polyline_takes_what_is_inside_it() {
+        let mut r = Run::new(design());
+        r.app.lasso = Some(Vec::new());
+        // a triangle round the first box only
+        let c = r.at(DVec3::new(0.5, 0.5, 0.5));
+        let far = r.at(DVec3::new(3.5, 0.5, 0.5));
+        let w = (far - c).length();
+        let k = w * 0.4;
+        for d in [egui::vec2(-k, -k), egui::vec2(k, -k), egui::vec2(k, k), egui::vec2(-k, k)] {
+            r.click(c + d);
+        }
+        assert_eq!(r.app.lasso.as_ref().map(|l| l.len()), Some(4));
+        r.key(egui::Key::Enter);
+        assert!(r.app.lasso.is_none());
+        assert_eq!(r.ids(), ["B1"], "{}", r.app.editor.message);
+    }
+
+    #[test]
+    fn a_layer_turned_off_is_not_drawn() {
+        let mut r = Run::new(design());
+        let n = r.app.items.len();
+        assert!(n >= 3);
+        let d = r.app.design.as_mut().unwrap();
+        let name = d.project.layers[0].name.clone();
+        assert_eq!(name, "0");
+        d.project.layers[0].visible = false;
+        r.app.build();
+        assert!(r.app.items.is_empty(), "{}", r.app.items.len());
+        r.app.design.as_mut().unwrap().project.layers[0].visible = true;
+        r.app.build();
+        assert_eq!(r.app.items.len(), n);
+    }
+
+    #[test]
+    fn parallel_projection_has_parallel_rays_and_picks_the_same() {
+        let mut r = Run::new(design());
+        let p = r.at(DVec3::new(0.5, 0.5, 0.5));
+        r.app.toggles.parallel = true;
+        r.app.vp = r.app.view_proj();
+        let (_, d1) = r.app.ray_at(egui::pos2(p.x - 100.0, p.y));
+        let (_, d2) = r.app.ray_at(egui::pos2(p.x + 100.0, p.y));
+        assert!((d1 - d2).length() < 1e-9, "{d1} {d2}");
+        // the box is still under its own screen point
+        let q = r.app.screen().project(DVec3::new(0.5, 0.5, 0.5)).unwrap();
+        r.hover(egui::pos2(q.x as f32, q.y as f32));
+        assert_eq!(r.app.hover, Some(0));
+    }
+
+    #[test]
+    fn a_command_word_starts_its_tool() {
+        let mut r = Run::new(design());
+        r.app.run_command("cc");
+        assert!(r.app.editor.drawing.as_ref().is_some_and(|d| d.shape == Shape::Circle));
+        r.app.editor.cancel();
+        r.app.run_command("all");
+        assert_eq!(r.app.editor.selection.len(), 3);
+        r.app.run_command("ff");
+        assert!(r.app.editor.tool.as_ref().is_some_and(|t| t.kind == Kind::Offset));
+        r.app.editor.cancel();
+        r.app.run_command("nonsense");
+        assert!(r.app.editor.message.contains("Unknown"));
+    }
+
+    #[test]
+    fn the_lote_60_copy_builds_its_shapes() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../se-core/tests/data/lote60.sumi-proj");
+        let d = se_core::Design::load(&path, &sumi_file::library::defaults()).unwrap();
+        let r = Run::new(d);
+        assert!(r.app.items.len() > 50, "{} items", r.app.items.len());
+        let (lo, hi) = r.app.bounds.expect("it has a size");
+        assert!((hi - lo).length() > 5.0, "{lo} {hi}");
+    }
+
+    #[test]
     fn hover_click_window_and_esc() {
         let mut r = Run::new(design());
         assert!(r.app.items.len() >= 3);
@@ -1447,6 +2083,92 @@ mod tests {
         let mut got = r.ids();
         got.sort();
         assert_eq!(got, ["B1", "B2"]);
+    }
+
+    #[test]
+    fn the_ruler_and_the_protractor_measure_typed_points() {
+        let mut r = Run::new(design());
+        r.app.editor.start(Kind::Ruler, r.app.design.as_mut().unwrap());
+        // no selection asked for: it starts at its first point
+        assert_eq!(r.app.editor.prompt, "Distance -> First point");
+        r.hover(r.at(DVec3::new(0.5, 0.5, 0.5)));
+        r.typed("0,0,0");
+        r.typed("3,0,0");
+        r.typed("3,4,0");
+        // the leg to the mouse counts in the prompt, not in the result
+        assert!(r.app.editor.prompt.contains("Total length"), "{}", r.app.editor.prompt);
+        r.typed("");
+        assert_eq!(r.app.editor.message, "Last segment = 4.000, Total length = 7.000");
+        assert_eq!(r.app.editor.report_length, Some(7.0));
+        // another measure began; Enter with nothing marked leaves the tool
+        assert_eq!(r.app.editor.prompt, "Distance -> First point");
+        r.typed("");
+        assert!(r.app.editor.tool.is_none());
+        // the protractor: the same point as the vertex is refused
+        r.app.editor.start(Kind::Protractor, r.app.design.as_mut().unwrap());
+        r.typed("1,0,0");
+        r.typed("0,0,0");
+        r.typed("0,0,0");
+        assert_eq!(r.app.editor.message, "The points must differ from the vertex");
+        r.typed("0,2,0");
+        assert_eq!(r.app.editor.message, "Angle = 90.000°");
+        assert_eq!(r.app.editor.report_angle, Some(90.0));
+    }
+
+    #[test]
+    fn an_array_makes_its_copies_in_one_undo_step() {
+        let mut r = Run::new(design());
+        let before = r.app.design.as_ref().unwrap().entities().len();
+        r.app.editor.selection = vec![0];
+        r.app.editor.start(Kind::Array, r.app.design.as_mut().unwrap());
+        r.hover(r.at(DVec3::new(0.5, 0.5, 0.5)));
+        assert!(r.app.editor.prompt.contains("Rectangular or Polar"), "{}", r.app.editor.prompt);
+        r.typed("");
+        r.typed("3,2,1");
+        r.typed("0,0,5");
+        let d = r.app.design.as_ref().unwrap();
+        assert_eq!(d.entities().len(), before + 5, "{}", r.app.editor.message);
+        assert!(r.app.editor.tool.is_none());
+        r.mods = egui::Modifiers::COMMAND;
+        r.key(egui::Key::Z);
+        r.mods = Default::default();
+        r.frame(vec![]);
+        assert_eq!(r.app.design.as_ref().unwrap().entities().len(), before);
+    }
+
+    #[test]
+    fn an_array_goes_along_a_path_clicked() {
+        let mut r = Run::new(design());
+        let before = r.app.design.as_ref().unwrap().entities().len();
+        r.app.editor.selection = vec![0];
+        r.app.editor.start(Kind::Array, r.app.design.as_mut().unwrap());
+        let on_line = r.at(DVec3::new(2.5, 0.0, 3.0));
+        r.hover(on_line);
+        r.typed("a");
+        assert!(r.app.editor.prompt.contains("Click the path"), "{}", r.app.editor.prompt);
+        r.click(on_line);
+        assert!(r.app.editor.prompt.contains("Number of items on the path"), "{} / {}", r.app.editor.prompt, r.app.editor.message);
+        r.typed("3");
+        r.typed("");
+        r.typed("n");
+        let d = r.app.design.as_ref().unwrap();
+        assert_eq!(d.entities().len(), before + 2, "{}", r.app.editor.message);
+    }
+
+    #[test]
+    fn offset_asks_for_a_distance_and_refuses_zero() {
+        let mut r = Run::new(design());
+        r.app.editor.selection = vec![0];
+        r.app.editor.start(Kind::Offset, r.app.design.as_mut().unwrap());
+        r.hover(r.at(DVec3::new(0.5, 0.5, 0.5)));
+        assert!(r.app.editor.prompt.contains("Distance (negative: smaller;"), "{}", r.app.editor.prompt);
+        r.typed("s");
+        assert!(r.app.editor.prompt.contains("Shell wall"), "{}", r.app.editor.prompt);
+        r.typed("0");
+        assert_eq!(r.app.editor.message, "The distance must not be zero");
+        // a box isn't a mesh: said, and the tool goes on asking
+        r.typed("0.2");
+        assert!(r.app.editor.message.contains("MESH") || r.app.editor.message.contains("hollow"), "{}", r.app.editor.message);
     }
 
     #[test]
@@ -1573,5 +2295,32 @@ mod tests {
         r.click(r.at(DVec3::new(3.5, 0.5, 0.5)));
         r.key(egui::Key::Delete);
         assert_eq!(r.app.design.as_ref().unwrap().entities().len(), 2);
+    }
+}
+
+/// The point moved onto the axis nearest to the way from `base` to it (`FaceWork.Ortho` in the world's axes).
+pub(crate) fn ortho_point(base: DVec3, p: DVec3) -> DVec3 {
+    let v = p - base;
+    let a = v.abs();
+    let axis = if a.x >= a.y && a.x >= a.z {
+        DVec3::X
+    } else if a.z >= a.y {
+        DVec3::Z
+    } else {
+        DVec3::Y
+    };
+    base + axis * v.dot(axis)
+}
+
+#[cfg(test)]
+mod ortho_tests {
+    use super::*;
+
+    #[test]
+    fn the_point_follows_the_nearest_axis() {
+        let b = DVec3::new(1.0, 2.0, 3.0);
+        assert_eq!(ortho_point(b, b + DVec3::new(5.0, 1.0, -2.0)), b + DVec3::new(5.0, 0.0, 0.0));
+        assert_eq!(ortho_point(b, b + DVec3::new(0.5, 0.2, -2.0)), b + DVec3::new(0.0, 0.0, -2.0));
+        assert_eq!(ortho_point(b, b + DVec3::new(0.1, 3.0, 0.2)), b + DVec3::new(0.0, 3.0, 0.0));
     }
 }
