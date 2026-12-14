@@ -40,6 +40,9 @@ pub enum EditError {
     SameNode(String),
     HandleInUse(String),
     EmptyHandle,
+    /// A plate needs 3 or 4 different nodes.
+    PlateNodes,
+    ThicknessNotPositive,
 }
 
 impl std::fmt::Display for EditError {
@@ -49,6 +52,8 @@ impl std::fmt::Display for EditError {
             EditError::SameNode(h) => write!(f, "a bar cannot start and end at node '{h}'"),
             EditError::HandleInUse(h) => write!(f, "handle '{h}' is already used"),
             EditError::EmptyHandle => write!(f, "empty handle"),
+            EditError::PlateNodes => write!(f, "a plate needs 3 or 4 different nodes"),
+            EditError::ThicknessNotPositive => write!(f, "the thickness must be positive"),
         }
     }
 }
@@ -60,6 +65,7 @@ impl Model {
         let mut s: HashSet<&str> = HashSet::new();
         s.extend(self.nodes.iter().map(|n| n.handle.as_str()));
         s.extend(self.bars.iter().map(|b| b.handle.as_str()));
+        s.extend(self.plates.iter().map(|x| x.handle.as_str()));
         s.extend(self.slabs.iter().map(|x| x.handle.as_str()));
         s.extend(self.walls.iter().map(|x| x.handle.as_str()));
         s.extend(self.beams.iter().map(|x| x.handle.as_str()));
@@ -123,6 +129,8 @@ impl Model {
         let h = self.nodes.remove(index).handle;
         let removed: Vec<String> = self.bars.iter().filter(|b| b.ni == h || b.nf == h).map(|b| b.handle.clone()).collect();
         self.bars.retain(|b| b.ni != h && b.nf != h);
+        // a plate cannot lose a corner: it goes too
+        self.plates.retain(|p| !p.nodes.contains(&h));
         removed
     }
 
@@ -132,7 +140,8 @@ impl Model {
 
     /// `e3d.PurgarNudos`: removes nodes no bar uses. Returns how many.
     pub fn purge_loose_nodes(&mut self) -> usize {
-        let used: HashSet<String> = self.bars.iter().flat_map(|b| [b.ni.clone(), b.nf.clone()]).collect();
+        let mut used: HashSet<String> = self.bars.iter().flat_map(|b| [b.ni.clone(), b.nf.clone()]).collect();
+        used.extend(self.plates.iter().flat_map(|p| p.nodes.iter().cloned()));
         let before = self.nodes.len();
         self.nodes.retain(|n| used.contains(&n.handle));
         before - self.nodes.len()
@@ -160,7 +169,41 @@ impl Model {
                 b.nf = new.to_string();
             }
         }
+        for p in &mut self.plates {
+            for n in p.nodes.iter_mut().filter(|n| **n == old) {
+                *n = new.to_string();
+            }
+        }
         Ok(())
+    }
+
+    /// Adds a plate (shell element) on 3 or 4 existing nodes in perimeter order; with 3 the last one
+    /// repeats (a triangle). Returns its handle.
+    pub fn add_plate(&mut self, nodes: &[&str], thickness: f64, material: &str) -> Result<String, EditError> {
+        if !(3..=4).contains(&nodes.len()) {
+            return Err(EditError::PlateNodes);
+        }
+        for h in nodes {
+            if self.node(h).is_none() {
+                return Err(EditError::NodeNotFound(h.to_string()));
+            }
+        }
+        let distinct: HashSet<&&str> = nodes.iter().collect();
+        if distinct.len() != nodes.len() {
+            return Err(EditError::PlateNodes);
+        }
+        if thickness.is_nan() || thickness <= 0.0 {
+            return Err(EditError::ThicknessNotPositive);
+        }
+        let handle = self.new_handle();
+        let last = nodes[nodes.len() - 1];
+        let n = |i: usize| nodes.get(i).copied().unwrap_or(last).to_string();
+        self.plates.push(Plate { handle: handle.clone(), nodes: [n(0), n(1), n(2), n(3)], thickness, material: material.to_string(), slab: String::new(), loads: Vec::new() });
+        Ok(handle)
+    }
+
+    pub fn remove_plate(&mut self, index: usize) {
+        self.plates.remove(index);
     }
 
     /// Adds a section, returns its index.
@@ -536,6 +579,32 @@ mod tests {
         assert_eq!(m.bars[1].ni, "corner");
         let other = m.nodes[0].handle.clone();
         assert_eq!(m.rename_node(1, &other), Err(EditError::HandleInUse(other)));
+    }
+
+    #[test]
+    fn plates_follow_their_nodes() {
+        let mut m = Model::default();
+        let hs: Vec<String> = (0..5).map(|i| m.add_node(i as f64, 0.0, (i % 2) as f64)).collect();
+        let p = m.add_plate(&[&hs[0], &hs[1], &hs[2], &hs[3]], 0.1, "H").unwrap();
+        let t = m.add_plate(&[&hs[0], &hs[1], &hs[4]], 0.2, "H").unwrap();
+        assert_eq!(m.plates[1].nodes[3], m.plates[1].nodes[2], "a triangle repeats its last node");
+        assert!(m.used_handles().contains(p.as_str()) && m.used_handles().contains(t.as_str()));
+        assert_eq!(m.add_plate(&[&hs[0], &hs[0], &hs[1]], 0.1, "H"), Err(EditError::PlateNodes));
+        assert_eq!(m.add_plate(&[&hs[0], &hs[1]], 0.1, "H"), Err(EditError::PlateNodes));
+        assert_eq!(m.add_plate(&[&hs[0], &hs[1], "nope"], 0.1, "H"), Err(EditError::NodeNotFound("nope".into())));
+        assert_eq!(m.add_plate(&[&hs[0], &hs[1], &hs[2]], 0.0, "H"), Err(EditError::ThicknessNotPositive));
+        // loose nodes: those of plates are not loose
+        assert_eq!(m.purge_loose_nodes(), 0);
+        // renaming a node renames it in the plates
+        m.rename_node(1, "NEW").unwrap();
+        assert!(m.plates.iter().all(|q| q.nodes.contains(&"NEW".to_string())));
+        // removing a corner removes the plates that use it
+        let i = m.node_index(&hs[3]).unwrap();
+        m.remove_node(i);
+        assert_eq!(m.plates.len(), 1);
+        assert_eq!(m.plates[0].handle, t);
+        m.remove_plate(0);
+        assert!(m.plates.is_empty());
     }
 
     #[test]

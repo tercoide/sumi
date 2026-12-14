@@ -23,4 +23,10 @@ cargo run --release -p e3d-cli -- fem sumi-struct3d/Examples/test-APP93.ce5     
 cargo test --release -p e3d-core -p e3d-solver -p e3d-design -p e3d-mesh -p e3d-report
 ```
 
+Files: the program saves **`.struc3d-proj`** (JSON; `.struc3d-projz` gzipped), which keeps the project's own materials, plates and
+units (design in `docs/FORMAT-struc3d-proj.md`). It opens `.ce5` (the Gambas format), imports STAAD `.std` (File > Import STAAD…, which
+asks the units of the file and the working units first; steel TABLE sections come from `data/perfiles/`), and exports `.ce5` for the
+Gambas program (File > Export for Gambas…, listing what it cannot carry). `e3d roundtrip <in> <out.struc3d-proj>` converts from
+the command line.
+
 `Examples/` and `data/materiales.estru3d-lib` are copies of the Gambas tree's samples and material library.

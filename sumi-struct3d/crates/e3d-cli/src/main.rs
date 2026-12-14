@@ -1,7 +1,8 @@
 //! `e3d` – headless estru3D tool.
 //!
 //!   e3d info      <file>              summary + load warnings
-//!   e3d roundtrip <file> <out>        read and save again (v6), like Gambas "Save"
+//!   e3d roundtrip <file> <out>        read and save again (v6), like Gambas "Save"; <out> .struc3d-proj / -projz
+//!                                     writes the new project format (also from .ce5 and .std)
 //!   e3d dump      <file>              interpreted model (diff against Gambas Comparar.DumpModel)
 //!   e3d calc      <file>              results (diff against Gambas Comparar.DumpResults)
 //!   e3d report    <file> [-o out.html] [--csv dir]
@@ -20,6 +21,8 @@
 //!                            reader worked but whose solver has the same bugs
 //!   --no-renumber            calc: keep the file's node order (no Cuthill–McKee)
 //!   --no-sections            calc: omit SECT records
+//!   --file-units L,F         STAAD .std: units of the file's numbers (e.g. METER,KN), default what it declares
+//!   --work-units l,f         STAAD .std: units of the model (metr|cent|inch|feet, kilo|tons|pndf|knwt)
 //!
 //!   e3d fixes                list the Gambas bugs corrected in the default mode
 
@@ -76,6 +79,8 @@ fn main() -> ExitCode {
     let with_original = take_flag(&mut args, "--original");
     let Ok(max_gauss) = take_opt(&mut args, "--max-gauss") else { return usage() };
     let Ok(slabs) = take_opt(&mut args, "--slabs") else { return usage() };
+    // STAAD import: --file-units METER,KN (the file's numbers) and --work-units metr,knwt (the model's)
+    let (Ok(file_units), Ok(work_units)) = (take_opt(&mut args, "--file-units"), take_opt(&mut args, "--work-units")) else { return usage() };
     if args.first().map(String::as_str) == Some("fixes") {
         println!("Gambas behaviours corrected unless --gambas-compat is given:");
         println!("  R1  reader: bar sections resolved after the whole file (name, key, first); every v5 bar got \"unitaria\"");
@@ -99,7 +104,35 @@ fn main() -> ExitCode {
     };
     let (Some(cmd), Some(file)) = (args.first(), args.get(1)) else { return usage() };
 
-    let mut loaded = match ce5::read_file_with(&PathBuf::from(file), &lib, mode) {
+    let path = PathBuf::from(file);
+    let mut lib = lib;
+    let mut input_project: Option<e3d_core::project::Project> = None;
+    let loaded = if e3d_core::staad::is_staad_path(&path) {
+        // STAAD input: imported in m / kN; the materials it needs join the library
+        let mut o = e3d_core::staad::ImportOptions::default();
+        if let Some(f) = &file_units {
+            let (l, fo) = f.split_once(',').unwrap_or((f, "KN"));
+            o.file_units = Some((l.to_uppercase(), fo.to_uppercase()));
+        }
+        if let Some(w) = &work_units {
+            let (l, fo) = w.split_once(',').unwrap_or((w, "knwt"));
+            o.work.length = l.into();
+            o.work.force = fo.into();
+        }
+        e3d_core::staad::read_file_with(&path, &mut lib, &o).map_err(|e| e.to_string())
+    } else if e3d_core::project::is_project_path(&path) {
+        // a project brings its own materials
+        e3d_core::project::load(&path).map_err(|e| e.to_string()).map(|(p, info)| {
+            lib = p.library();
+            let warnings = info.warnings.iter().map(|w| ce5::Warning { line: 0, message: w.clone() }).collect();
+            let model = p.model.clone();
+            input_project = Some(p);
+            ce5::Loaded { model, warnings }
+        })
+    } else {
+        ce5::read_file_with(&path, &lib, mode).map_err(|e| e.to_string())
+    };
+    let mut loaded = match loaded {
         Ok(l) => l,
         Err(e) => {
             eprintln!("{file}: {e}");
@@ -148,7 +181,16 @@ fn main() -> ExitCode {
         }
         "roundtrip" => {
             let Some(out) = args.get(2) else { return usage() };
-            if let Err(e) = ce5::write_file(&PathBuf::from(out), &loaded.model) {
+            let out_path = PathBuf::from(out);
+            let written = if e3d_core::project::is_project_path(&out_path) {
+                // .struc3d-proj(z): the project's own materials, kept fields and all
+                let mut p = input_project.take().unwrap_or_else(|| e3d_core::project::Project::from_model(loaded.model.clone(), &lib));
+                p.model = loaded.model.clone();
+                e3d_core::project::save(&out_path, &p).map_err(|e| e.to_string())
+            } else {
+                ce5::write_file(&out_path, &loaded.model).map_err(|e| e.to_string())
+            };
+            if let Err(e) = written {
                 eprintln!("{out}: {e}");
                 return ExitCode::FAILURE;
             }

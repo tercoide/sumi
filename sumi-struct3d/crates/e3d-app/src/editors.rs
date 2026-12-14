@@ -2,7 +2,8 @@
 
 use crate::scene::Picked;
 use e3d_i18n::{t as tr, tf};
-use e3d_core::{BarLoad, MaterialLibrary, Model, NodeLoad, Section, Support, NUM_STATES};
+use e3d_core::units::UnitFactors;
+use e3d_core::{BarLoad, Material, MaterialLibrary, Model, NodeLoad, Section, Support, NUM_STATES};
 use eframe::egui::{self, Color32, RichText};
 use egui_extras::{Column, TableBuilder};
 
@@ -11,19 +12,23 @@ pub enum Tab {
     Project,
     Nodes,
     Bars,
+    Plates,
     NodeLoads,
     BarLoads,
     Sections,
+    Materials,
     Combinations,
 }
 
-const TABS: [(Tab, &str); 7] = [
+const TABS: [(Tab, &str); 9] = [
     (Tab::Project, "Project"),
     (Tab::Nodes, "Nodes"),
     (Tab::Bars, "Bars"),
+    (Tab::Plates, "Plates"),
     (Tab::NodeLoads, "Node loads"),
     (Tab::BarLoads, "Bar loads"),
     (Tab::Sections, "Sections"),
+    (Tab::Materials, "Materials"),
     (Tab::Combinations, "Combinations"),
 ];
 
@@ -73,8 +78,12 @@ pub struct Editors {
     pub tab: Option<Tab>,
     new_node: [f64; 3],
     new_bar: (String, String),
+    /// plate being added: corner handles (the 4th may stay empty: a triangle), thickness
+    new_plate: ([String; 4], f64),
     new_nload_node: String,
     new_bload_bar: String,
+    /// "Add from library": the template picked
+    new_material: String,
     error: String,
     last_picked: Option<Picked>,
 }
@@ -88,7 +97,8 @@ pub struct Outcome {
 }
 
 impl Editors {
-    pub fn ui(&mut self, ui: &mut egui::Ui, m: &mut Model, lib: &MaterialLibrary, state: i32, picked: &mut Option<Picked>) -> Outcome {
+    /// `mats`: the project's materials; `templates`: the library they can be added from.
+    pub fn ui(&mut self, ui: &mut egui::Ui, m: &mut Model, mats: &mut Vec<Material>, templates: &MaterialLibrary, state: i32, picked: &mut Option<Picked>) -> Outcome {
         let tab = *self.tab.get_or_insert(Tab::Nodes);
         ui.horizontal(|ui| {
             for (t, name) in TABS {
@@ -108,13 +118,115 @@ impl Editors {
         match tab {
             Tab::Project => out.changed = project(ui, m),
             Tab::Nodes => self.nodes(ui, m, picked, scroll_to, &mut out),
-            Tab::Bars => self.bars(ui, m, lib, picked, scroll_to, &mut out),
+            Tab::Bars => self.bars(ui, m, mats, picked, scroll_to, &mut out),
+            Tab::Plates => self.plates(ui, m, mats, state, &mut out),
             Tab::NodeLoads => self.node_loads(ui, m, state, &mut out),
             Tab::BarLoads => self.bar_loads(ui, m, state, &mut out),
             Tab::Sections => sections(ui, m, &mut out),
+            Tab::Materials => self.materials(ui, m, mats, templates, &mut out),
             Tab::Combinations => out.changed = combinations(ui, m),
         }
         out
+    }
+
+    /// Plates (shell elements): corners, thickness, material, and the pressure of the current load state.
+    fn plates(&mut self, ui: &mut egui::Ui, m: &mut Model, mats: &[Material], state: i32, out: &mut Outcome) {
+        ui.horizontal(|ui| {
+            ui.label(tr("New plate, nodes"));
+            for (k, h) in self.new_plate.0.iter_mut().enumerate() {
+                let hint = if k == 3 { tr("(empty: triangle)") } else { "" };
+                ui.add(egui::TextEdit::singleline(h).desired_width(50.0).hint_text(hint));
+            }
+            ui.label(tr("Thickness"));
+            num(ui, &mut self.new_plate.1);
+            if ui.button(tr("Add plate")).clicked() {
+                let hs: Vec<&str> = self.new_plate.0.iter().map(|h| h.trim()).filter(|h| !h.is_empty()).collect();
+                let material = mats.first().map(|x| x.name.clone()).unwrap_or_default();
+                match m.add_plate(&hs, self.new_plate.1, &material) {
+                    Ok(_) => {
+                        out.changed = true;
+                        out.structural = true;
+                        self.error.clear();
+                    }
+                    Err(e) => self.error = e.to_string(),
+                }
+            }
+        });
+        if !m.plates.is_empty() {
+            ui.label(tr("Plates need a space frame (type 4). The pressure is in global axes, force per area, for the current load state."));
+        }
+        let mut delete = None;
+        let st = state;
+        TableBuilder::new(ui)
+            .striped(true)
+            .column(Column::auto())
+            .columns(Column::initial(60.0), 4)
+            .column(Column::initial(70.0))
+            .column(Column::initial(130.0))
+            .columns(Column::auto(), 3)
+            .column(Column::auto())
+            .header(20.0, |mut h| {
+                for t in [tr("Plate"), "N1", "N2", "N3", "N4", &tr("Thickness"), &tr("Material"), "qx", "qy", "qz", ""] {
+                    h.col(|ui| {
+                        ui.strong(t);
+                    });
+                }
+            })
+            .body(|body| {
+                body.rows(22.0, m.plates.len(), |mut row| {
+                    let i = row.index();
+                    let p = &mut m.plates[i];
+                    row.col(|ui| {
+                        ui.label(&p.handle);
+                    });
+                    for k in 0..4 {
+                        row.col(|ui| {
+                            // corners are references: shown, not typed (a wrong handle would break the plate)
+                            ui.label(&p.nodes[k]);
+                        });
+                    }
+                    row.col(|ui| out.changed |= num(ui, &mut p.thickness));
+                    row.col(|ui| {
+                        egui::ComboBox::from_id_salt(("plmat", i)).selected_text(&p.material).show_ui(ui, |ui| {
+                            for x in mats {
+                                if ui.selectable_value(&mut p.material, x.name.clone(), &x.name).changed() {
+                                    out.changed = true;
+                                }
+                            }
+                        });
+                    });
+                    // the pressure of the current state: the sum of its loads, edited as one
+                    let mut q = [0.0f64; 3];
+                    for c in p.loads.iter().filter(|c| c.state == st) {
+                        q[0] += c.qx;
+                        q[1] += c.qy;
+                        q[2] += c.qz;
+                    }
+                    let before = q;
+                    for v in q.iter_mut() {
+                        row.col(|ui| {
+                            num(ui, v);
+                        });
+                    }
+                    if q != before && (1..=NUM_STATES as i32).contains(&st) {
+                        p.loads.retain(|c| c.state != st);
+                        if q != [0.0; 3] {
+                            p.loads.push(e3d_core::PlateLoad { qx: q[0], qy: q[1], qz: q[2], state: st });
+                        }
+                        out.changed = true;
+                    }
+                    row.col(|ui| {
+                        if del_button(ui) {
+                            delete = Some(i);
+                        }
+                    });
+                });
+            });
+        if let Some(i) = delete {
+            m.remove_plate(i);
+            out.changed = true;
+            out.structural = true;
+        }
     }
 
     fn nodes(&mut self, ui: &mut egui::Ui, m: &mut Model, picked: &mut Option<Picked>, scroll_to: Option<Picked>, out: &mut Outcome) {
@@ -204,14 +316,14 @@ impl Editors {
         }
     }
 
-    fn bars(&mut self, ui: &mut egui::Ui, m: &mut Model, lib: &MaterialLibrary, picked: &mut Option<Picked>, scroll_to: Option<Picked>, out: &mut Outcome) {
+    fn bars(&mut self, ui: &mut egui::Ui, m: &mut Model, mats: &[Material], picked: &mut Option<Picked>, scroll_to: Option<Picked>, out: &mut Outcome) {
         ui.horizontal(|ui| {
             ui.label(tr("New bar  from node"));
             ui.add(egui::TextEdit::singleline(&mut self.new_bar.0).desired_width(60.0));
             ui.label(tr("to node"));
             ui.add(egui::TextEdit::singleline(&mut self.new_bar.1).desired_width(60.0));
             if ui.button(tr("Add bar")).clicked() {
-                let mat = lib.materials.get(1).map(|x| x.name.clone()).unwrap_or_default();
+                let mat = mats.first().map(|x| x.name.clone()).unwrap_or_default();
                 match m.add_bar(self.new_bar.0.trim(), self.new_bar.1.trim(), &mat, None) {
                     Ok(_) => {
                         *picked = Some(Picked::Bar(m.bars.len() - 1));
@@ -266,7 +378,7 @@ impl Editors {
                     }
                     row.col(|ui| {
                         egui::ComboBox::from_id_salt(("mat", i)).selected_text(&b.material).width(120.0).show_ui(ui, |ui| {
-                            for mt in &lib.materials {
+                            for mt in mats {
                                 out.changed |= ui.selectable_value(&mut b.material, mt.name.clone(), &mt.name).changed();
                             }
                         });
@@ -479,6 +591,140 @@ fn project(ui: &mut egui::Ui, m: &mut Model) -> bool {
         ui.end_row();
     });
     changed
+}
+
+/// Number field that scales its drag speed with the value (E is 10^7, a Poisson ratio is 0.2).
+fn num_scaled(ui: &mut egui::Ui, v: &mut f64) -> bool {
+    let speed = (v.abs() * 1e-3).max(1e-6);
+    ui.add(egui::DragValue::new(v).speed(speed).max_decimals(8)).changed()
+}
+
+impl Editors {
+    /// The project's materials. Values are shown in the project's units (E, G, fy: force/length²;
+    /// density: force/length³) and kept in library units (kilo/cm², kg/m³).
+    fn materials(&mut self, ui: &mut egui::Ui, m: &mut Model, mats: &mut Vec<Material>, templates: &MaterialLibrary, out: &mut Outcome) {
+        let uf = UnitFactors::from_units(&m.units);
+        let (len, force) = (m.units.length.clone(), m.units.force.clone());
+        let used: Vec<usize> = mats
+            .iter()
+            .map(|x| {
+                m.bars.iter().filter(|b| b.material == x.name).count()
+                    + m.plates.iter().filter(|p| p.material == x.name).count()
+                    + m.slabs.iter().filter(|l| l.material == x.name).count()
+                    + m.walls.iter().filter(|w| w.material == x.name).count()
+            })
+            .collect();
+        ui.horizontal(|ui| {
+            // from the library: the templates this project does not have yet
+            let missing: Vec<&Material> = templates.materials.iter().filter(|t| !t.name.starts_with('<') && !mats.iter().any(|x| x.name == t.name)).collect();
+            if self.new_material.is_empty() || !missing.iter().any(|t| t.name == self.new_material) {
+                self.new_material = missing.first().map(|t| t.name.clone()).unwrap_or_default();
+            }
+            ui.label(tr("From the library"));
+            egui::ComboBox::from_id_salt("tmpl").selected_text(&self.new_material).width(160.0).show_ui(ui, |ui| {
+                for t in &missing {
+                    ui.selectable_value(&mut self.new_material, t.name.clone(), &t.name);
+                }
+            });
+            if ui.add_enabled(!missing.is_empty(), egui::Button::new(tr("Add"))).clicked() {
+                if let Some(t) = missing.iter().find(|t| t.name == self.new_material) {
+                    mats.push(Material { handle: mats.len().to_string(), ..(*t).clone() });
+                    out.changed = true;
+                }
+            }
+            ui.separator();
+            if ui.button(tr("New material")).clicked() {
+                let mut n = mats.len() + 1;
+                while mats.iter().any(|x| x.name == format!("Material{n}")) {
+                    n += 1;
+                }
+                mats.push(Material { handle: mats.len().to_string(), name: format!("Material{n}"), e: 1.0, g: 1.0, yield_stress: 1.0, density: 1.0 });
+                out.changed = true;
+            }
+        });
+        ui.label(RichText::new(tr("These materials belong to the project and are saved in it (.struc3d-proj); a .ce5 keeps only their names.")).weak().small());
+        let heads = [
+            tr("Name").to_string(),
+            format!("E [{force}/{len}²]"),
+            format!("G [{force}/{len}²]"),
+            format!("fy [{force}/{len}²]"),
+            format!("{} [{force}/{len}³]", tr("Density")),
+            tr("Used by").to_string(),
+            String::new(),
+        ];
+        let mut delete = None;
+        let mut renames: Vec<(String, String)> = Vec::new();
+        let names: Vec<String> = mats.iter().map(|x| x.name.clone()).collect();
+        TableBuilder::new(ui)
+            .striped(true)
+            .resizable(true)
+            .column(Column::initial(160.0))
+            .columns(Column::initial(110.0), 4)
+            .column(Column::auto())
+            .column(Column::auto())
+            .header(20.0, |mut h| {
+                for t in &heads {
+                    h.col(|ui| {
+                        ui.strong(t);
+                    });
+                }
+            })
+            .body(|body| {
+                body.rows(22.0, mats.len(), |mut row| {
+                    let k = row.index();
+                    let mt = &mut mats[k];
+                    row.col(|ui| {
+                        let old = mt.name.clone();
+                        if ui.add(egui::TextEdit::singleline(&mut mt.name).desired_width(150.0)).changed() {
+                            let dup = names.iter().enumerate().any(|(i, n)| i != k && *n == mt.name);
+                            if mt.name.is_empty() || dup {
+                                mt.name = old; // names identify the material: no empty or repeated ones
+                            } else {
+                                renames.push((old, mt.name.clone()));
+                                out.changed = true;
+                            }
+                        }
+                    });
+                    let (f_eg, f_den) = (uf.factor_eg, uf.factor_den);
+                    for (v, f) in [(&mut mt.e, f_eg), (&mut mt.g, f_eg), (&mut mt.yield_stress, f_eg), (&mut mt.density, f_den)] {
+                        row.col(|ui| {
+                            let mut shown = *v * f;
+                            if num_scaled(ui, &mut shown) && f != 0.0 {
+                                *v = shown / f;
+                                out.changed = true;
+                            }
+                        });
+                    }
+                    row.col(|ui| {
+                        ui.label(used[k].to_string());
+                    });
+                    row.col(|ui| {
+                        if ui.add_enabled(used[k] == 0, egui::Button::new("✖").small()).on_hover_text(if used[k] == 0 { tr("Delete") } else { tr("In use: change those elements first") }).clicked() {
+                            delete = Some(k);
+                        }
+                    });
+                });
+            });
+        // a renamed material keeps its users
+        for (old, new) in renames {
+            for b in m.bars.iter_mut().filter(|b| b.material == old) {
+                b.material = new.clone();
+            }
+            for p in m.plates.iter_mut().filter(|p| p.material == old) {
+                p.material = new.clone();
+            }
+            for l in m.slabs.iter_mut().filter(|l| l.material == old) {
+                l.material = new.clone();
+            }
+            for w in m.walls.iter_mut().filter(|w| w.material == old) {
+                w.material = new.clone();
+            }
+        }
+        if let Some(k) = delete {
+            mats.remove(k);
+            out.changed = true;
+        }
+    }
 }
 
 fn sections(ui: &mut egui::Ui, m: &mut Model, out: &mut Outcome) {

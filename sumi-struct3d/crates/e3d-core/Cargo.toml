@@ -8,3 +8,5 @@ authors.workspace = true
 
 [dependencies]
 e3d-i18n = { path = "../e3d-i18n" }
+serde_json.workspace = true
+flate2.workspace = true

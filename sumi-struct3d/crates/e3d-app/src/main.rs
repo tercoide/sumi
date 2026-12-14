@@ -139,6 +139,13 @@ fn solver_label(k: SolverKind) -> &'static str {
 }
 
 /// Opens a file with the system's default application.
+/// How many working-length units a file-length unit is, for the form's example.
+fn fmt_unit_ratio(file_length: &str, work_length: &str) -> String {
+    let w = e3d_core::staad::work_factors(&e3d_core::Units { length: work_length.into(), ..Default::default() }).0;
+    let f = e3d_core::staad::length_factor(file_length).unwrap_or(1.0);
+    format!("{:.6}", f / w).trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 fn open_in_browser(path: &std::path::Path) {
     #[cfg(target_os = "windows")]
     let r = std::process::Command::new("cmd").args(["/C", "start", ""]).arg(path).spawn();
@@ -184,6 +191,21 @@ struct App {
     /// With plates: the calculation model, drawn instead of the project
     /// (read only; edits go to the project and recalculate).
     shown: Option<Model>,
+    /// The units form shown before reading a file that is not a `.ce5`.
+    import_dlg: Option<ImportDlg>,
+    /// `.ce5` export waiting for the user to accept what it loses: (path, what)
+    export_ask: Option<(PathBuf, Vec<String>)>,
+}
+
+/// Form "units of the file / working units", opened on every import
+/// (as estru3D's project information form had its units lists).
+struct ImportDlg {
+    path: PathBuf,
+    /// What the file says (first `UNIT`).
+    declared: e3d_core::staad::DeclaredUnits,
+    file_length: String,
+    file_force: String,
+    work: e3d_core::Units,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -207,6 +229,8 @@ impl Default for App {
             picked: None,
             message: tr("Open a .ce5 file or start a new one (File menu)").into(),
             pending: None,
+            import_dlg: None,
+            export_ask: None,
             allow_close: false,
             gen_ask: None,
             gen_done: None,
@@ -251,9 +275,13 @@ impl App {
 
     fn run(&mut self, p: Pending) {
         match p {
-            Pending::New => self.set_doc(Doc::new(Model { structure_type: 3, ..Model::default() }), tr("New structure (plane frame)").into()),
+            Pending::New => {
+                // a new project starts with the library's materials (the library is the list of templates)
+                let mats = self.lib.materials.iter().filter(|m| !m.name.starts_with('<')).cloned().collect();
+                self.set_doc(Doc::with_materials(Model { structure_type: 3, ..Model::default() }, mats), tr("New structure (plane frame)").into())
+            }
             Pending::Open(path) => {
-                let path = path.or_else(|| rfd::FileDialog::new().add_filter("estru3D", &["ce5", "estru3d", "estru3d-struct"]).pick_file());
+                let path = path.or_else(|| rfd::FileDialog::new().add_filter("estru3D / STAAD", &["struc3d-proj", "struc3d-projz", "ce5", "estru3d", "estru3d-struct", "std"]).pick_file());
                 if let Some(p) = path {
                     self.open(p);
                 }
@@ -263,6 +291,33 @@ impl App {
     }
 
     fn open(&mut self, path: PathBuf) {
+        if e3d_core::staad::is_staad_path(&path) {
+            // never import silently: the units form comes first
+            match e3d_core::staad::detect_units_file(&path) {
+                Ok(declared) => {
+                    let last = self.doc.as_ref().map(|d| d.model.units.clone()).unwrap_or_else(|| e3d_core::staad::ImportOptions::default().work);
+                    self.import_dlg = Some(ImportDlg {
+                        file_length: declared.length.clone().unwrap_or_else(|| "METER".into()),
+                        file_force: declared.force.clone().unwrap_or_else(|| "KN".into()),
+                        declared,
+                        work: last,
+                        path,
+                    });
+                }
+                Err(e) => self.message = format!("{}: {e}", path.display()),
+            }
+            return;
+        }
+        if e3d_core::project::is_project_path(&path) {
+            match Doc::open_project(&path) {
+                Ok(d) => {
+                    let msg = tf("{0} — {1} nodes, {2} bars, {3} read warnings", &[&path.display(), &d.model.nodes.len(), &d.model.bars.len(), &d.warnings.len()]);
+                    self.set_doc(d, msg);
+                }
+                Err(e) => self.message = format!("{}: {e}", path.display()),
+            }
+            return;
+        }
         match Doc::open(&path, &self.lib, self.mode()) {
             Ok(d) => {
                 let msg = tf("{0} — {1} nodes, {2} bars, {3} read warnings", &[&path.display(), &d.model.nodes.len(), &d.model.bars.len(), &d.warnings.len()]);
@@ -285,19 +340,28 @@ impl App {
     /// Returns false if cancelled or failed.
     fn save(&mut self, save_as: bool) -> bool {
         let Some(d) = &mut self.doc else { return false };
+        // Save always writes the project. A document that came from a .ce5 (or a STAAD file) asks for
+        // a project name first, suggested from the old one; the .ce5 itself is never overwritten.
         let path = match (&d.path, save_as) {
-            (Some(p), false) => Some(p.clone()),
+            (Some(p), false) if e3d_core::project::is_project_path(p) => Some(p.clone()),
             _ => {
-                let mut dlg = rfd::FileDialog::new().add_filter("estru3D", &["ce5"]);
+                let mut dlg = rfd::FileDialog::new().add_filter("sumi-struct3d", &["struc3d-proj", "struc3d-projz"]);
                 if let Some(p) = &d.path {
                     if let Some(dir) = p.parent() {
                         dlg = dlg.set_directory(dir);
                     }
-                    if let Some(n) = p.file_name() {
-                        dlg = dlg.set_file_name(n.to_string_lossy());
+                    if let Some(stem) = p.file_stem() {
+                        dlg = dlg.set_file_name(format!("{}.struc3d-proj", stem.to_string_lossy()));
                     }
+                } else {
+                    dlg = dlg.set_file_name("untitled.struc3d-proj");
                 }
-                dlg.save_file()
+                dlg.save_file().map(|mut f| {
+                    if !e3d_core::project::is_project_path(&f) {
+                        f.set_extension("struc3d-proj");
+                    }
+                    f
+                })
             }
         };
         let Some(path) = path else { return false };
@@ -309,6 +373,58 @@ impl App {
             Err(e) => {
                 self.message = tf("Could not save {0}: {1}", &[&path.display(), &e]);
                 false
+            }
+        }
+    }
+
+    /// File > Export for Gambas: a `.ce5`. What it cannot carry is listed first and the user confirms.
+    fn export_ce5(&mut self) {
+        let Some(d) = &self.doc else { return };
+        let mut dlg = rfd::FileDialog::new().add_filter("estru3D (.ce5)", &["ce5"]);
+        if let Some(stem) = d.path.as_ref().and_then(|p| p.file_stem()) {
+            dlg = dlg.set_file_name(format!("{}.ce5", stem.to_string_lossy()));
+        }
+        let Some(mut path) = dlg.save_file() else { return };
+        if path.extension().is_none() {
+            path.set_extension("ce5");
+        }
+        let losses = d.ce5_losses(&self.lib);
+        if losses.is_empty() {
+            self.write_ce5(path);
+        } else {
+            self.export_ask = Some((path, losses));
+        }
+    }
+
+    fn write_ce5(&mut self, path: PathBuf) {
+        let Some(d) = &mut self.doc else { return };
+        self.message = match d.export_ce5(&path) {
+            Ok(()) => tf("Exported {0} for the Gambas program", &[&path.display()]),
+            Err(e) => tf("Could not save {0}: {1}", &[&path.display(), &e]),
+        };
+    }
+
+    fn export_dialog(&mut self, ui: &mut egui::Ui) {
+        let Some((path, losses)) = &self.export_ask else { return };
+        let (mut go, mut cancel) = (false, false);
+        egui::Modal::new(egui::Id::unique("export_ce5")).show(ui.ctx(), |ui| {
+            ui.heading(tr("Export for Gambas"));
+            ui.label(tf("A .ce5 cannot carry everything in this project. Exporting {0} loses:", &[&path.display()]));
+            for l in losses {
+                ui.label(format!("•  {l}"));
+            }
+            ui.add_space(6.0);
+            ui.label(tr("The project itself is not changed."));
+            ui.horizontal(|ui| {
+                go = ui.button(tr("Export anyway")).clicked();
+                cancel = ui.button(tr("Cancel")).clicked();
+            });
+        });
+        if cancel {
+            self.export_ask = None;
+        } else if go {
+            if let Some((p, _)) = self.export_ask.take() {
+                self.write_ce5(p);
             }
         }
     }
@@ -327,7 +443,8 @@ impl App {
         let t0 = std::time::Instant::now();
         let kind = if self.compat { SlabModel::File } else { self.slab_model };
         let (calc, _) = d.model.with_slab_model(kind);
-        let prep = e3d_solver::prepare(&calc, &self.lib, &opts).map_err(|e| e.to_string());
+        let lib = d.library();
+        let prep = e3d_solver::prepare(&calc, &lib, &opts).map_err(|e| e.to_string());
         if let Ok(p) = &prep {
             let states = p.loaded_states();
             for (s, r) in states.iter().zip(e3d_solver::solve_all(p, &states, &opts)) {
@@ -357,7 +474,8 @@ impl App {
         let kind = if self.compat { SlabModel::File } else { self.slab_model };
         let (calc, _) = d.model.with_slab_model(kind);
         let opts = self.opts();
-        let Ok(prep_c) = e3d_solver::prepare(&calc, &self.lib, &opts) else { return };
+        let lib = d.library();
+        let Ok(prep_c) = e3d_solver::prepare(&calc, &lib, &opts) else { return };
         let states = prep_c.loaded_states();
         let owned: Vec<StateResult> = e3d_solver::solve_all(&prep_c, &states, &opts).into_iter().filter_map(Result::ok).collect();
         let results: Vec<&StateResult> = owned.iter().collect();
@@ -366,7 +484,7 @@ impl App {
         let design = if self.compat {
             Vec::new()
         } else {
-            match e3d_design::run(&calc, &self.lib, &self.opts(), &e3d_design::Settings::default()) {
+            match e3d_design::run(&calc, &lib, &self.opts(), &e3d_design::Settings::default()) {
                 Ok(x) => e3d_design::tables(&x, &calc),
                 Err(e) => {
                     self.message = tf("Design not done: {0}", &[&e]);
@@ -375,7 +493,7 @@ impl App {
             }
         };
         let mode = format!("{mode}; {}: {}", tr("slabs"), slab_label(kind));
-        let inp = e3d_report::Input { model: &calc, lib: &self.lib, prep, results, file: d.path.as_ref().map(|p| p.display().to_string()), mode, design };
+        let inp = e3d_report::Input { model: &calc, lib: &lib, prep, results, file: d.path.as_ref().map(|p| p.display().to_string()), mode, design };
         if csv {
             let Some(dir) = rfd::FileDialog::new().pick_folder() else { return };
             let files = e3d_report::csv(&inp);
@@ -512,11 +630,19 @@ impl App {
                     self.request(Pending::Open(None));
                 }
                 let has = self.doc.is_some();
+                if ui.button(tr("Import STAAD…")).clicked() {
+                    if let Some(p) = rfd::FileDialog::new().add_filter("STAAD", &["std"]).pick_file() {
+                        self.request(Pending::Open(Some(p)));
+                    }
+                }
                 if ui.add_enabled(has, egui::Button::new(tr("Save")).shortcut_text("Ctrl+S")).clicked() {
                     self.save(false);
                 }
                 if ui.add_enabled(has, egui::Button::new(tr("Save as…")).shortcut_text("Ctrl+Shift+S")).clicked() {
                     self.save(true);
+                }
+                if ui.add_enabled(has, egui::Button::new(tr("Export for Gambas (.ce5)…"))).clicked() {
+                    self.export_ce5();
                 }
                 ui.separator();
                 if ui.add_enabled(has, egui::Button::new(tr("Report (opens in browser)"))).clicked() {
@@ -607,7 +733,8 @@ impl App {
             ui.label(tr("No structure open."));
             return;
         }
-        self.modeler.ui(ui, &self.lib);
+        let lib = self.doc.as_ref().map(|d| d.library()).unwrap_or_else(|| self.lib.clone());
+        self.modeler.ui(ui, &lib);
         ui.separator();
         let Some(d) = &self.doc else { return };
         let m = &d.model;
@@ -820,8 +947,8 @@ impl App {
                 Some(true) => {
                     self.gen_ask = None;
                     let compat = self.compat;
-                    let lib = &self.lib;
                     let d = self.doc.as_mut().unwrap();
+                    let lib = &d.library();
                     let reps = match kind {
                         GenKind::SelfWeight => {
                             let f = e3d_core::units::UnitFactors::from_units(&d.model.units);
@@ -874,7 +1001,7 @@ impl App {
     /// The three slab models side by side, as an HTML report.
     fn compare_slab_models(&mut self) {
         let Some(d) = &self.doc else { return };
-        match e3d_design::compare::compare(&d.model, &self.lib, &self.opts()) {
+        match e3d_design::compare::compare(&d.model, &d.library(), &self.opts()) {
             Ok(c) => {
                 let html = e3d_report::tables_html(&tr("Slab models compared"), d.path.as_ref().map(|p| p.display().to_string()), &e3d_design::compare::tables(&c));
                 let path = match &d.path {
@@ -890,6 +1017,77 @@ impl App {
                 }
             }
             Err(e) => self.message = tf("Comparison not done: {0}", &[&e]),
+        }
+    }
+
+    fn import_dialog(&mut self, ui: &mut egui::Ui) {
+        let Some(dlg) = &mut self.import_dlg else { return };
+        let (mut go, mut cancel) = (false, false);
+        egui::Modal::new(egui::Id::unique("import_units")).show(ui.ctx(), |ui| {
+            ui.heading(tr("Units of the file to import"));
+            ui.label(dlg.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+            ui.add_space(6.0);
+            match (&dlg.declared.length, &dlg.declared.force) {
+                (Some(l), Some(f)) => {
+                    ui.label(tf("The file declares: UNIT {0} {1}", &[l, f]));
+                }
+                _ => {
+                    ui.colored_label(egui::Color32::from_rgb(200, 120, 0), tr("The file does not declare its units. Choose the ones its numbers are in."));
+                }
+            }
+            egui::Grid::new("import_units_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                ui.label(tr("Length in the file"));
+                egui::ComboBox::from_id_salt("fl").selected_text(&dlg.file_length).show_ui(ui, |ui| {
+                    for n in e3d_core::staad::FILE_LENGTHS {
+                        ui.selectable_value(&mut dlg.file_length, n.to_string(), *n);
+                    }
+                });
+                ui.end_row();
+                ui.label(tr("Force in the file"));
+                egui::ComboBox::from_id_salt("ff").selected_text(&dlg.file_force).show_ui(ui, |ui| {
+                    for n in e3d_core::staad::FILE_FORCES {
+                        ui.selectable_value(&mut dlg.file_force, n.to_string(), *n);
+                    }
+                });
+                ui.end_row();
+            });
+            ui.separator();
+            ui.label(tr("Working units of the structure (everything is converted to them)"));
+            egui::Grid::new("work_units_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                ui.label(tr("Length"));
+                egui::ComboBox::from_id_salt("wl").selected_text(&dlg.work.length).show_ui(ui, |ui| {
+                    for n in e3d_core::staad::WORK_LENGTHS {
+                        ui.selectable_value(&mut dlg.work.length, n.to_string(), *n);
+                    }
+                });
+                ui.end_row();
+                ui.label(tr("Force"));
+                egui::ComboBox::from_id_salt("wf").selected_text(&dlg.work.force).show_ui(ui, |ui| {
+                    for n in e3d_core::staad::WORK_FORCES {
+                        ui.selectable_value(&mut dlg.work.force, n.to_string(), *n);
+                    }
+                });
+                ui.end_row();
+            });
+            ui.add_space(6.0);
+            ui.label(tf("1 {0} of the file = {1} {2} of the model", &[&dlg.file_length, &fmt_unit_ratio(&dlg.file_length, &dlg.work.length), &dlg.work.length]));
+            ui.horizontal(|ui| {
+                go = ui.button(tr("Import")).clicked();
+                cancel = ui.button(tr("Cancel")).clicked();
+            });
+        });
+        if cancel {
+            self.import_dlg = None;
+        } else if go {
+            let Some(dlg) = self.import_dlg.take() else { return };
+            let opts = e3d_core::staad::ImportOptions { file_units: Some((dlg.file_length, dlg.file_force)), work: dlg.work };
+            match Doc::import_staad(&dlg.path, &self.lib, &opts) {
+                Ok(d) => {
+                    let msg = tf("{0} (STAAD import) — {1} nodes, {2} bars, {3} warnings", &[&dlg.path.display(), &d.model.nodes.len(), &d.model.bars.len(), &d.warnings.len()]);
+                    self.set_doc(d, msg);
+                }
+                Err(e) => self.message = format!("{}: {e}", dlg.path.display()),
+            }
         }
     }
 
@@ -959,11 +1157,11 @@ impl eframe::App for App {
             ui.label(RichText::new(&self.message).small());
         });
         if let Some(d) = &mut self.doc {
-            let (lib, state) = (&self.lib, self.state);
+            let (templates, state) = (&self.lib, self.state);
             let editors = &mut self.editors;
             let picked = &mut self.picked;
             egui::Panel::bottom("editors").resizable(true).default_size(280.0).show(ui, |ui| {
-                let out = editors.ui(ui, &mut d.model, lib, state, picked);
+                let out = editors.ui(ui, &mut d.model, &mut d.materials, templates, state, picked);
                 if out.changed {
                     d.edited();
                 }
@@ -1006,6 +1204,8 @@ impl eframe::App for App {
             }
         }
         self.unsaved_dialog(ui);
+        self.import_dialog(ui);
+        self.export_dialog(ui);
         self.load_generation_dialogs(ui);
 
         // recalculate after edits, once the mouse is released

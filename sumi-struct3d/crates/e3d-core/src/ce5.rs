@@ -25,6 +25,8 @@
 //! * cargar5 raises a runtime error on `nLoad`, `Beam`, `Slab` and `Wall`
 //!   lines; we load them the sensible way and warn.
 //! * Numeric fields that Gambas could not convert (runtime error) read as 0.
+//! * Fixed mode: shapes that share a name but differ in values are told apart (`name (2)`), so that a
+//!   bar, which names its section, keeps its own when the file is written (see `disambiguate_section_names`).
 
 use crate::materials::MaterialLibrary;
 use crate::model::*;
@@ -501,6 +503,9 @@ pub fn read_with(text: &str, lib: &MaterialLibrary, mode: ReadMode) -> Result<Lo
     }
 
     // --- post-load fix-ups, same order as Gambas ---
+    if !compat {
+        disambiguate_section_names(&mut m, &mut w);
+    }
     let first = if m.sections.is_empty() { None } else { Some(0) };
     // fixed: name, then collection key, then first
     let resolve = |m: &Model, t: &str| m.sections.iter().position(|s| s.name == t).or_else(|| m.sections.iter().position(|s| s.handle == t));
@@ -543,6 +548,31 @@ pub fn read_with(text: &str, lib: &MaterialLibrary, mode: ReadMode) -> Result<Lo
     }
 
     Ok(Loaded { model: m, warnings: w })
+}
+
+fn same_section(a: &Section, b: &Section) -> bool {
+    a.kind == b.kind
+        && [(a.area, b.area), (a.ip, b.ip), (a.iy, b.iy), (a.iz, b.iz), (a.wp, b.wp), (a.wy, b.wy), (a.wz, b.wz), (a.a, b.a), (a.b, b.b), (a.c, b.c), (a.d, b.d), (a.e, b.e), (a.f, b.f)]
+            .iter()
+            .all(|(x, y)| x == y)
+}
+
+/// A bar names its section (v6) and the file is written that way, so a name must mean one section.
+/// v5 files refer to shapes by key ("4"), and some have several shapes with one name and different
+/// values (the same `R0.33x0.08` twice): written back by name, a bar would find the first one. The
+/// later ones are renamed `name (2)`, `name (3)`...; a repeat with the same values keeps its name
+/// (either is the same section). Fixed mode only: Gambas looks the name up and finds the first.
+fn disambiguate_section_names(m: &mut Model, w: &mut Vec<Warning>) {
+    for i in 1..m.sections.len() {
+        let same_name: Vec<usize> = (0..i).filter(|&j| m.sections[j].name == m.sections[i].name).collect();
+        if same_name.is_empty() || same_name.iter().any(|&j| same_section(&m.sections[j], &m.sections[i])) {
+            continue;
+        }
+        let base = m.sections[i].name.clone();
+        let new = (2..).map(|k| format!("{base} ({k})")).find(|c| !m.sections.iter().any(|s| &s.name == c)).unwrap();
+        w.push(Warning { line: 0, message: format!("section '{base}' appears again with other values: the later one (key '{}') is named '{new}'", m.sections[i].handle) });
+        m.sections[i].name = new;
+    }
 }
 
 /// `CStr(Float)`: Gambas general format (gbx_local.c, LF_GENERAL_NUMBER):
@@ -693,6 +723,31 @@ mod tests {
 
     fn lib() -> MaterialLibrary {
         MaterialLibrary::builtin()
+    }
+
+    #[test]
+    fn repeated_section_names_with_other_values_are_told_apart() {
+        // v5: bars name the shape by key; shapes 2 and 3 are both "R" but differ; shape 4 repeats 2
+        let text = "Estructural-5.0\nType\t3\nNode\t0\t0\t0\nNode\t1\t0\t0\nNode\t2\t0\t0\n\
+            Shape\tR\tG-Rectangular\t1\t1\t1\t1\t1\t1\t1\t0\t0\t0\t0\t0\t0\n\
+            Shape\tR\tG-Rectangular\t2\t2\t2\t2\t2\t2\t2\t0\t0\t0\t0\t0\t0\n\
+            Shape\tR\tG-Rectangular\t1\t1\t1\t1\t1\t1\t1\t0\t0\t0\t0\t0\t0\n\
+            Bar\t1\t2\t2\t1\t0\t0\t0\t0\t0\t0\t0\t0\n\
+            Bar\t2\t3\t2\t2\t0\t0\t0\t0\t0\t0\t0\t0\n";
+        let lib = lib();
+        let l = read(text, &lib).unwrap();
+        let names: Vec<&str> = l.model.sections.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["unitaria", "R", "R (2)", "R"]);
+        assert_eq!(l.model.bars[0].section, Some(1));
+        assert_eq!(l.model.bars[1].section, Some(2));
+        assert!(l.warnings.iter().any(|w| w.message.contains("R (2)")));
+        // written and read back: each bar still has its own section
+        let back = read(&write(&l.model), &lib).unwrap().model;
+        assert_eq!(back.section(back.bars[0].section).unwrap().area, 1.0);
+        assert_eq!(back.section(back.bars[1].section).unwrap().area, 2.0);
+        // Gambas mode keeps what Gambas does: the first one by name
+        let g = read_with(text, &lib, ReadMode::GambasCompat).unwrap().model;
+        assert!(g.sections.iter().all(|s| s.name != "R (2)"));
     }
 
     #[test]

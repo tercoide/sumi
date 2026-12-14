@@ -13,16 +13,18 @@ pub enum Tool {
     Node,
     Bar,
     Slab,
+    Plate,
     Support,
     NodeLoad,
     BarLoad,
 }
 
-pub const TOOLS: [(Tool, &str, &str); 7] = [
+pub const TOOLS: [(Tool, &str, &str); 8] = [
     (Tool::Select, "Select", "Click a node or a bar; Del deletes it"),
     (Tool::Node, "Node", "Click on the work plane"),
     (Tool::Bar, "Bar", "Click points one after another; right click or Esc ends the chain"),
     (Tool::Slab, "Slab", "Click the 4 corners in order around the slab"),
+    (Tool::Plate, "Plate", "Click 3 or 4 corners in order; for a triangle click the first corner again after the third"),
     (Tool::Support, "Support", "Click a node"),
     (Tool::NodeLoad, "Node load", "Click a node: adds the load to the current load state"),
     (Tool::BarLoad, "Bar load", "Click a bar: adds the load to the current load state"),
@@ -219,7 +221,7 @@ impl Modeler {
         o.cursor = cpos;
         if let Some(c) = cpos {
             o.hint = match self.tool {
-                Tool::Node | Tool::Bar | Tool::Slab => format!("{:.2}, {:.2}, {:.2}", c[0], c[1], c[2]),
+                Tool::Node | Tool::Bar | Tool::Slab | Tool::Plate => format!("{:.2}, {:.2}, {:.2}", c[0], c[1], c[2]),
                 _ => String::new(),
             };
         }
@@ -232,7 +234,7 @@ impl Modeler {
         }
         if let (Some(last), Some(c)) = (pts.last(), cpos) {
             o.lines.push((*last, c));
-            if self.tool == Tool::Slab && pts.len() == 3 {
+            if matches!(self.tool, Tool::Slab | Tool::Plate) && pts.len() == 3 {
                 o.lines.push((c, pts[0]));
             }
         }
@@ -308,6 +310,24 @@ impl Modeler {
                 }
                 Some(msg)
             }
+            Tool::Plate => {
+                let p = self.snap(m, hit)?;
+                // the first corner again, after the third: a triangle
+                let closes = self.pending.len() == 3 && Self::pos(m, &p).iter().zip(Self::pos(m, &self.pending[0])).all(|(a, b)| (a - b).abs() < 0.0005);
+                if !closes {
+                    self.pending.push(p);
+                    if self.pending.len() < 4 {
+                        return None;
+                    }
+                }
+                let pts = std::mem::take(&mut self.pending);
+                let hs: Vec<String> = pts.iter().map(|q| Self::node_for(m, q)).collect();
+                let refs: Vec<&str> = hs.iter().map(|h| h.as_str()).collect();
+                match m.add_plate(&refs, self.slab_thickness, &self.material) {
+                    Ok(h) => Some(tf("Plate {0}: nodes {1}, thickness {2}", &[&h, &hs.join(" "), &self.slab_thickness])),
+                    Err(e) => Some(e.to_string()),
+                }
+            }
             Tool::Support => {
                 let i = hit.node?;
                 let s = match self.support {
@@ -361,7 +381,7 @@ impl Modeler {
         let num = |ui: &mut egui::Ui, v: &mut f64| {
             ui.add(egui::DragValue::new(v).speed(0.01).max_decimals(4));
         };
-        if matches!(self.tool, Tool::Node | Tool::Bar | Tool::Slab) {
+        if matches!(self.tool, Tool::Node | Tool::Bar | Tool::Slab | Tool::Plate) {
             ui.horizontal(|ui| {
                 ui.label(tr("Plane"));
                 egui::ComboBox::from_id_salt("plane")
@@ -385,7 +405,7 @@ impl Modeler {
                 num(ui, &mut self.grid);
             });
         }
-        if matches!(self.tool, Tool::Bar | Tool::Slab) {
+        if matches!(self.tool, Tool::Bar | Tool::Slab | Tool::Plate) {
             ui.horizontal(|ui| {
                 ui.label(tr("Material"));
                 egui::ComboBox::from_id_salt("mmat").selected_text(&self.material).show_ui(ui, |ui| {
@@ -410,6 +430,12 @@ impl Modeler {
                             ui.selectable_value(&mut self.releases, r, crate::editors::release_label(r));
                         }
                     });
+                });
+            }
+            Tool::Plate => {
+                ui.horizontal(|ui| {
+                    ui.label(tr("Thickness"));
+                    num(ui, &mut self.slab_thickness);
                 });
             }
             Tool::Slab => {
@@ -518,6 +544,26 @@ mod tests {
         t.tool = Tool::Node;
         t.click(&mut m, &at(3.0, 3.0), 1);
         assert_eq!(m.bars.len(), 4);
+    }
+
+    #[test]
+    fn draw_plates_quad_and_triangle() {
+        let mut m = Model::default();
+        let mut t = Modeler { tool: Tool::Plate, level: 3.0, grid: 1.0, slab_thickness: 0.15, material: "H".into(), ..Modeler::default() };
+        let down = |x: f64, z: f64| Hit { node: None, bar: None, ray: ([x, 1e6, z], [0.0, -1.0, 0.0]) };
+        for (x, z) in [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)] {
+            t.click(&mut m, &down(x, z), 1);
+        }
+        assert_eq!(m.plates.len(), 1);
+        assert_eq!(m.nodes.len(), 4);
+        assert_eq!(m.plates[0].thickness, 0.15);
+        // a triangle on two of those nodes and a new one: close with the first corner
+        for (x, z) in [(0.0, 0.0), (4.0, 0.0), (2.0, -3.0), (0.0, 0.0)] {
+            t.click(&mut m, &down(x, z), 1);
+        }
+        assert_eq!(m.plates.len(), 2);
+        assert_eq!(m.nodes.len(), 5, "shared corners are reused");
+        assert_eq!(m.plates[1].nodes[2], m.plates[1].nodes[3]);
     }
 
     #[test]
