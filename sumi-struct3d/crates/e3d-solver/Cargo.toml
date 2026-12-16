@@ -8,3 +8,4 @@ authors.workspace = true
 
 [dependencies]
 e3d-core = { path = "../e3d-core" }
+e3d-i18n = { path = "../e3d-i18n" }

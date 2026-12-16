@@ -476,6 +476,38 @@ impl App {
         }
     }
 
+    /// The design's structure for sumi-struct3d, as a `.struc3d-proj` where the user says
+    pub(super) fn export_struct3d(&mut self) {
+        let Some(d) = &self.doc else { return };
+        let mut dlg = rfd::FileDialog::new().add_filter("sumi-struct3d", &["struc3d-proj", "struc3d-projz"]);
+        if let Some(cur) = d.path.as_deref() {
+            if let Some(dir) = cur.parent() {
+                dlg = dlg.set_directory(dir);
+            }
+            if let Some(stem) = cur.file_stem() {
+                dlg = dlg.set_file_name(format!("{}.struc3d-proj", stem.to_string_lossy()));
+            }
+        }
+        let Some(path) = dlg.save_file() else { return };
+        let path = if path.extension().is_none() { path.with_extension("struc3d-proj") } else { path };
+        self.export_struct3d_to(&path);
+    }
+
+    pub(super) fn export_struct3d_to(&mut self, path: &Path) {
+        let Some(d) = &self.doc else { return };
+        let name = d.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match crate::structural::export(&d.project, d.entities(), path, &name) {
+            Ok(r) => {
+                let mut s = tf("sumi-struct3d project written to {0}: {1}", &[&path.display(), &r.summary()]);
+                if !r.warnings.is_empty() {
+                    s += &format!(" ({})", r.warnings.join("; "));
+                }
+                self.status = s;
+            }
+            Err(e) => self.message = Some(tf("Could not write the sumi-struct3d project: {0}", &[&e])),
+        }
+    }
+
     /// The design as an IFC file (IFC4 or IFC4.3), where the user says (`File > Export > IFC`)
     pub(super) fn export_ifc(&mut self, schema: sumi_ifc::export::Schema) {
         let Some(d) = &self.doc else { return };
@@ -2590,10 +2622,29 @@ impl Settings {
             return;
         }
         let p = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        // the list is kept in config.json (FilesLastOpen1...), as the other programs of the suite do; the older
+        // list of rust-settings.json comes along the first time
+        if let Some(dir) = config_dir() {
+            if sumi_recent::recent_files(&dir).is_empty() && !self.recent.is_empty() {
+                let old: Vec<String> = self.recent.iter().rev().map(|r| r.to_string_lossy().into_owned()).collect();
+                let _ = sumi_recent::set_recent(&dir, &old);
+            }
+            let _ = sumi_recent::add_recent(&dir, &p.to_string_lossy());
+        }
         self.recent.retain(|r| r != &p);
         self.recent.insert(0, p);
         self.recent.truncate(10);
         self.save();
+    }
+
+    /// The files opened lately, the last first.
+    pub(crate) fn recent_list(&self) -> Vec<PathBuf> {
+        let list = config_dir().map(|d| sumi_recent::recent_files(&d)).unwrap_or_default();
+        if list.is_empty() {
+            self.recent.clone()
+        } else {
+            list.into_iter().map(PathBuf::from).collect()
+        }
     }
 }
 

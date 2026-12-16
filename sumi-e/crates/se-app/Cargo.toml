@@ -11,6 +11,7 @@ name = "sumi-e"
 path = "src/main.rs"
 
 [dependencies]
+sumi-recent = { path = "../../../shared/sumi-recent" }
 se-core = { path = "../se-core" }
 sumi-cad = { path = "../../../shared/sumi-cad" }
 sumi-file = { path = "../../../shared/sumi-file" }
@@ -30,3 +31,6 @@ serde_json.workspace = true
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 base64 = "0.22"
 rodio = { version = "0.23", default-features = false, features = ["playback", "flac", "mp3", "vorbis", "wav"] }
+
+[build-dependencies]
+sumi-version = { path = "../../../shared/sumi-version" }

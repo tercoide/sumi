@@ -54,7 +54,7 @@ fn main() -> eframe::Result {
     let new = args.iter().position(|a| a == "--new").map(|i| args.remove(i)).is_some();
     let file = args.first().map(std::path::PathBuf::from);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]).with_title("sumi-2d"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]).with_title(format!("sumi-2d {}", env!("SUMI_BUILD_VERSION"))),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };

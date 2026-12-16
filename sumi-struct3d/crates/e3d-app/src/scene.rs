@@ -725,6 +725,19 @@ impl Scene {
         let value: HashMap<usize, f64> = sum.into_iter().map(|(n, (s, c))| (n, s / c as f64)).collect();
         let vmax = value.values().fold(0.0f64, |a, x| a.max(x.abs()));
         if vmax == 0.0 {
+            // nothing to colour (diagram N has no plate value, or no load): keep the mesh visible
+            let st = Stroke::new(0.6, Color32::from_rgb(150, 90, 170));
+            for p in &m.plates {
+                let Some(ns) = p.nodes.iter().map(|h| idx.get(h.as_str()).copied()).collect::<Option<Vec<usize>>>() else { continue };
+                if ns.len() != 4 || !f.slabs || f.floor.is_some_and(|y| (m.nodes[ns[0]].y - y).abs() > 1e-3) {
+                    continue;
+                }
+                for k in 0..4 {
+                    if ns[k] != ns[(k + 1) % 4] {
+                        v.line(xyz(ns[k]), xyz(ns[(k + 1) % 4]), st);
+                    }
+                }
+            }
             return;
         }
         let mut mesh = egui::Mesh::default();

@@ -11,6 +11,7 @@ use sumi_render::{camera, render};
 mod doc;
 mod parts;
 mod structure;
+mod structural;
 mod floors;
 mod copies;
 mod route;
@@ -61,7 +62,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1400.0, 900.0])
-            .with_title("sumi-designer"),
+            .with_title(format!("sumi-designer {}", env!("SUMI_BUILD_VERSION"))),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };

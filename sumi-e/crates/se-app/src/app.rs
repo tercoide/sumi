@@ -271,6 +271,40 @@ impl App {
         self.template = self.design.is_some();
     }
 
+    /// Opens a file the user chose and, if it opened, keeps it among the recent files.
+    pub fn open_remembered(&mut self, path: &Path) {
+        self.open(path);
+        if self.path.as_deref() == Some(path) {
+            remember(path);
+        }
+    }
+
+    /// The arrow by Open: the files opened lately (as in sumi-2d).
+    fn recent_menu(&mut self, ui: &mut egui::Ui) {
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(12.0, 28.0), egui::Sense::click());
+        let r = r.on_hover_text("Recent files");
+        let ink = if r.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
+        let c = rect.center();
+        ui.painter().add(egui::Shape::convex_polygon(vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)], ink, egui::Stroke::NONE));
+        let mut chosen = None;
+        egui::Popup::menu(&r).show(|ui| {
+            // read each time the menu is drawn: another window may have added to it
+            let list = config_dir().map(|d| sumi_recent::recent_files(&d)).unwrap_or_default();
+            if list.is_empty() {
+                ui.label("No recent files");
+            }
+            for f in &list {
+                let p = Path::new(f);
+                if ui.add_enabled(p.exists(), egui::Button::new(sumi_recent::display_name(f))).on_hover_text(f).on_disabled_hover_text("The file is no longer there").clicked() {
+                    chosen = Some(p.to_path_buf());
+                }
+            }
+        });
+        if let Some(p) = chosen {
+            self.open_remembered(&p);
+        }
+    }
+
     pub fn open(&mut self, path: &Path) {
         let t0 = std::time::Instant::now();
         match Design::load(path, &Self::library()) {
@@ -300,6 +334,7 @@ impl App {
         let Some(d) = &self.design else { return };
         match d.save(path) {
             Ok(()) => {
+                remember(path);
                 self.path = Some(path.to_path_buf());
                 self.template = false;
                 if let Some(d) = &mut self.design {
@@ -1240,11 +1275,12 @@ impl App {
                     self.set_template();
                 }
             }
-            if tb(ui, "actions/document-open.svg", "Open a sumi-e project", false, true).clicked() {
+            if tb(ui, "actions/document-open.svg", "Open a sumi-e project (the arrow: recent files)", false, true).clicked() {
                 if let Some(f) = rfd::FileDialog::new().add_filter("sumi-e", &["sumi-proj"]).pick_file() {
-                    self.open(&f);
+                    self.open_remembered(&f);
                 }
             }
+            self.recent_menu(ui);
             if tb(ui, "actions/document-save.svg", "Save", false, can && self.path.is_some() && !self.template).clicked() {
                 if let Some(p) = self.path.clone() {
                     self.save_as(&p);
@@ -1396,7 +1432,7 @@ impl App {
         if self.about {
             egui::Window::new("About sumi-e").open(&mut self.about).collapsible(false).resizable(false).show(&ctx, |ui| {
                 ui.heading("sumi-e");
-                ui.label(format!("Version {} (Rust)", env!("CARGO_PKG_VERSION")));
+                ui.label(format!("Version {} (Rust)", env!("SUMI_BUILD_VERSION")));
                 ui.label("Models, scenes and renders: the Rust port of the Gambas program.");
             });
         }
@@ -1640,6 +1676,18 @@ fn fit_bounds(cam: &mut Orbit, lo: DVec3, hi: DVec3, aspect: f64) {
 }
 
 /// sumi-e's settings folder (`Config.Root`): `~/.config/sumi-e` on Linux.
+/// Puts a file first in the recent files (`FilesLastOpen1`... of `config.json`, shared with the other programs).
+pub fn remember(path: &Path) {
+    // a test's file is not one of the user's recent ones
+    if cfg!(test) {
+        return;
+    }
+    let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if let Some(dir) = config_dir() {
+        let _ = sumi_recent::add_recent(&dir, &full.to_string_lossy());
+    }
+}
+
 pub fn config_dir() -> Option<PathBuf> {
     if cfg!(target_os = "windows") {
         std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("sumi-e"))

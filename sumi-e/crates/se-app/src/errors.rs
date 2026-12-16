@@ -14,7 +14,7 @@ use sumi_report::{log, report};
 use crate::app::{config_dir, App};
 
 const PROGRAM: &str = "sumi-e";
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = env!("SUMI_BUILD_VERSION");
 const EXT: &str = "sumi-proj";
 
 #[derive(Default)]

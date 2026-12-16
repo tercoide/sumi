@@ -24,6 +24,7 @@
 
 pub mod elastic;
 pub mod gpow;
+pub mod diag;
 pub mod plates;
 pub mod sparse;
 

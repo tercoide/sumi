@@ -1,0 +1,8 @@
+[
+  { "name": "sumi-2d",       "package": "s2d-app",     "bin": "sumi-2d",       "dir": "sumi-2d",         "description": "CAD 2D (port de GambasCAD)", "description_en": "2D CAD (GambasCAD's port)" },
+  { "name": "sumi-e",        "package": "se-app",      "bin": "sumi-e",        "dir": "sumi-e",          "description": "Diseño 3D y renders", "description_en": "3D design and renders" },
+  { "name": "sumi-designer", "package": "sumi-app",    "bin": "sumi-designer", "dir": "sumi-designer",   "description": "BIM", "description_en": "BIM" },
+  { "name": "sumi-struct3d", "package": "e3d-app",     "bin": "estru3d",       "dir": "sumi-struct3d",   "description": "Estructuras (estru3D)", "description_en": "Structures (estru3D)" },
+  { "name": "sumi-struct3d (CLI)", "package": "e3d-cli", "bin": "e3d",         "dir": "sumi-struct3d",   "description": "Cálculo estructural por línea de comandos", "description_en": "Structural analysis from the command line", "gui": false },
+  { "name": "sumi (CLI)",    "package": "sumi-cli",    "bin": "sumi",          "dir": "shared/sumi-cli", "description": "Info y conversión de proyectos", "description_en": "Project info and conversion", "gui": false }
+]

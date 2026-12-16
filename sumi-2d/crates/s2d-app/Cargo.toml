@@ -11,6 +11,7 @@ name = "sumi-2d"
 path = "src/main.rs"
 
 [dependencies]
+sumi-recent = { path = "../../../shared/sumi-recent" }
 s2d-core = { path = "../s2d-core" }
 s2d-dxf = { path = "../s2d-dxf" }
 s2d-render = { path = "../s2d-render" }
@@ -33,3 +34,6 @@ ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 
 [dev-dependencies]
 pollster = "1"
+
+[build-dependencies]
+sumi-version = { path = "../../../shared/sumi-version" }

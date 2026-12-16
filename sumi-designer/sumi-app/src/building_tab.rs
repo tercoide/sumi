@@ -23,6 +23,7 @@ enum Act {
     Rename(String, String),
     Delete(String),
     Separate(String),
+    ExportStruct,
 }
 
 /// A number edited in place, given back when the edit ends (a drag let go, Enter, focus lost)
@@ -113,7 +114,9 @@ impl super::App {
             if ui.add_enabled(repeated, egui::Button::new(t("Separate storeys"))).on_hover_text(t("A floor of repeated storeys becomes single floors: its copies become elements of their own")).clicked() {
                 act = Some(Act::Separate(sel.clone().unwrap()));
             }
-            ui.add_enabled(false, egui::Button::image_and_text(icon("cad/bim-column.svg"), t("Export to Estru3D"))).on_disabled_hover_text(t("not in this version yet"));
+            if ui.add(egui::Button::image_and_text(icon("cad/bim-column.svg"), t("Export to sumi-struct3d"))).on_hover_text(t("Columns, beams, supports and slabs as a .struc3d-proj")).clicked() {
+                act = Some(Act::ExportStruct);
+            }
         });
         if let Some((name, kind, n, h, above)) = &mut bu.adding {
             ui.add_space(6.0);
@@ -174,6 +177,10 @@ impl super::App {
             }
         }
         let Some(a) = act else { return };
+        if matches!(a, Act::ExportStruct) {
+            self.export_struct3d();
+            return;
+        }
         let Some(d) = &mut self.doc else { return };
         let r = match a {
             Act::Kind(f, k) => set_kind(d, &f, &k),
@@ -189,6 +196,7 @@ impl super::App {
                 r
             }
             Act::Separate(f) => crate::copies::explode_floor(d, &f).map(|_| ()),
+            Act::ExportStruct => return,
             Act::Delete(f) => {
                 let r = delete_floor(d, &f);
                 if r.is_ok() {

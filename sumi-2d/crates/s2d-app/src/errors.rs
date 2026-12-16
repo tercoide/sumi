@@ -18,7 +18,7 @@ use crate::app::App;
 use crate::i18n::{tf, tr};
 
 pub const PROGRAM: &str = "sumi-2d";
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("SUMI_BUILD_VERSION");
 
 /// The report window (`FErrorReport`)
 #[derive(Default)]

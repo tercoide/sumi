@@ -931,6 +931,8 @@ dependencies = [
  "eframe",
  "egui_extras",
  "rfd",
+ "sumi-recent",
+ "sumi-version",
 ]
 
 [[package]]
@@ -989,6 +991,7 @@ name = "e3d-solver"
 version = "0.1.0"
 dependencies = [
  "e3d-core",
+ "e3d-i18n",
 ]
 
 [[package]]
@@ -3580,7 +3583,9 @@ dependencies = [
  "s2d-dxf",
  "s2d-render",
  "serde_json",
+ "sumi-recent",
  "sumi-report",
+ "sumi-version",
  "ureq",
  "winit",
 ]
@@ -3673,9 +3678,11 @@ dependencies = [
  "sumi-file",
  "sumi-geom",
  "sumi-i18n",
+ "sumi-recent",
  "sumi-render",
  "sumi-report",
  "sumi-ui",
+ "sumi-version",
  "ureq",
 ]
 
@@ -3965,6 +3972,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "bytemuck",
+ "e3d-core",
  "eframe",
  "egui",
  "egui-wgpu",
@@ -3979,9 +3987,11 @@ dependencies = [
  "sumi-geom",
  "sumi-i18n",
  "sumi-ifc",
+ "sumi-recent",
  "sumi-render",
  "sumi-report",
  "sumi-ui",
+ "sumi-version",
  "ureq",
  "zip",
 ]
@@ -4044,6 +4054,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "sumi-launcher"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "image",
+ "serde",
+ "serde_json",
+ "sumi-version",
+]
+
+[[package]]
+name = "sumi-recent"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "sumi-render"
 version = "0.1.0"
 dependencies = [
@@ -4073,6 +4102,10 @@ dependencies = [
  "sumi-file",
  "sumi-i18n",
 ]
+
+[[package]]
+name = "sumi-version"
+version = "0.1.0"
 
 [[package]]
 name = "svgtypes"

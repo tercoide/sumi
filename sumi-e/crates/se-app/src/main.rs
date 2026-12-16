@@ -51,7 +51,7 @@ fn main() -> eframe::Result {
     let window = args.iter().position(|a| a == "--window").map(|i| args.remove(i)).is_some();
     let file = args.first().map(PathBuf::from);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 900.0]).with_title("sumi-e"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 900.0]).with_title(format!("sumi-e {}", env!("SUMI_BUILD_VERSION"))),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
@@ -68,7 +68,7 @@ fn main() -> eframe::Result {
             app.window_mode = window;
             app.set_vr(vr);
             if let Some(f) = file {
-                app.open(&f);
+                app.open_remembered(&f);
             } else if let Some(b) = app::base_project() {
                 app.open(&b);
                 app.set_template();

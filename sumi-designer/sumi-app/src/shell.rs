@@ -269,19 +269,38 @@ impl App {
             if open.clicked() {
                 self.ask_or(Pending::Open(None));
             }
-            open.context_menu(|ui| {
-                for r in self.settings.recent.clone() {
-                    if ui.button(r.to_string_lossy()).clicked() {
-                        self.ask_or(Pending::Open(Some(r)));
+            // the arrow by Open (and a right click on Open): the files opened lately and the example project
+            let (rect, arrow) = ui.allocate_exact_size(egui::vec2(12.0, ICON + 8.0), egui::Sense::click());
+            let arrow = arrow.on_hover_text(t("Recent files"));
+            let ink = if arrow.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
+            let c = rect.center();
+            ui.painter().add(egui::Shape::convex_polygon(vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)], ink, egui::Stroke::NONE));
+            let mut chosen = None;
+            let mut list = |ui: &mut egui::Ui| {
+                let recent = self.settings.recent_list();
+                if recent.is_empty() {
+                    ui.label(t("No recent files"));
+                }
+                for r in recent {
+                    let name = r.file_name().map_or_else(|| r.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
+                    if ui.add_enabled(r.exists(), egui::Button::new(name)).on_hover_text(r.to_string_lossy()).on_disabled_hover_text(t("The file is no longer there")).clicked() {
+                        chosen = Some(r);
+                        ui.close();
                     }
                 }
                 if let Some(ex) = example_project() {
                     ui.separator();
                     if ui.button(t("Open example project")).clicked() {
-                        self.ask_or(Pending::Open(Some(ex)));
+                        chosen = Some(ex);
+                        ui.close();
                     }
                 }
-            });
+            };
+            egui::Popup::menu(&arrow).show(&mut list);
+            open.context_menu(&mut list);
+            if let Some(p) = chosen {
+                self.ask_or(Pending::Open(Some(p)));
+            }
             if icon_button(ui, "actions/document-save.svg", ICON, "Save", has, false).clicked() {
                 self.save(None);
             }
@@ -304,7 +323,9 @@ impl App {
                 if ui.button(t("Issues as BCF…")).clicked() {
                     self.main_tab = MAIN_TABS.iter().position(|x| *x == "Issues").unwrap_or(0);
                 }
-                ui.add_enabled(false, egui::Button::new(t("Estru3D .ce5 (the calculation is not in this version yet)")));
+                if ui.button(t("sumi-struct3d (.struc3d-proj)…")).clicked() {
+                    self.export_struct3d();
+                }
             });
             ui.separator();
             // Preferences: here the language and the hover inspector

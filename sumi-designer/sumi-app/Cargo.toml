@@ -11,6 +11,7 @@ name = "sumi-designer"
 path = "src/main.rs"
 
 [dependencies]
+sumi-recent = { path = "../../shared/sumi-recent" }
 base64 = "0.22"
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
@@ -20,6 +21,7 @@ sumi-render = { path = "../../shared/sumi-render" }
 sumi-cad = { path = "../../shared/sumi-cad" }
 sumi-ui = { path = "../../shared/sumi-ui" }
 sumi-ifc = { path = "../../shared/sumi-ifc" }
+e3d-core = { path = "../../sumi-struct3d/crates/e3d-core" }
 sumi-i18n = { path = "../../shared/sumi-i18n" }
 sumi-report = { path = "../../shared/sumi-report" }
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11", "accesskit"] }
@@ -32,3 +34,6 @@ glam.workspace = true
 bytemuck.workspace = true
 serde_json.workspace = true
 serde.workspace = true
+
+[build-dependencies]
+sumi-version = { path = "../../shared/sumi-version" }

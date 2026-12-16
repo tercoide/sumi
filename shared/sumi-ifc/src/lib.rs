@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use glam::{DMat4, DVec2, DVec3};
 use serde_json::{json, Map, Value};
-use sumi_file::data::{EntityData, ElementData, MemberData, NodeData, ShearWallData, SlabData, WallData};
+use sumi_file::data::{EntityData, ElementData, FootingData, MemberData, NodeData, ShearWallData, SlabData, WallData};
 use sumi_file::model::{Level, Material, Section, WallType};
 use sumi_file::{Entity, Project};
 
@@ -44,6 +44,7 @@ pub struct Report {
     pub slabs: usize,
     pub columns: usize,
     pub beams: usize,
+    pub footings: usize,
     /// Curved walls, made of straight ones along their chords
     pub curved: usize,
     pub rooms: usize,
@@ -65,8 +66,8 @@ impl Report {
         let mut v = vec![
             format!("{} from {}", self.schema, if self.origin.is_empty() { "?" } else { &self.origin }),
             format!(
-                "{} storeys, {} walls with {} openings, {} shear walls, {} slabs, {} columns, {} beams, {} rooms, {} meshes",
-                self.storeys, self.walls, self.openings, self.shear_walls, self.slabs, self.columns, self.beams, self.rooms, self.meshes
+                "{} storeys, {} walls with {} openings, {} shear walls, {} slabs, {} columns, {} beams, {} footings, {} rooms, {} meshes",
+                self.storeys, self.walls, self.openings, self.shear_walls, self.slabs, self.columns, self.beams, self.footings, self.rooms, self.meshes
             ),
         ];
         if let Some(n) = self.restored {
@@ -111,6 +112,7 @@ const WALLS: &[&str] = &["IFCWALL", "IFCWALLSTANDARDCASE", "IFCWALLELEMENTEDCASE
 const SLABS: &[&str] = &["IFCSLAB", "IFCSLABSTANDARDCASE", "IFCSLABELEMENTEDCASE"];
 const COLUMNS: &[&str] = &["IFCCOLUMN", "IFCCOLUMNSTANDARDCASE"];
 const BEAMS: &[&str] = &["IFCBEAM", "IFCBEAMSTANDARDCASE"];
+const FOOTINGS: &[&str] = &["IFCFOOTING"];
 const MEMBERS: &[&str] = &["IFCMEMBER", "IFCMEMBERSTANDARDCASE"];
 
 struct Importer<'a> {
@@ -643,6 +645,8 @@ impl<'a> Importer<'a> {
             self.slab(id, e, &body)
         } else if COLUMNS.contains(&ty) || BEAMS.contains(&ty) {
             self.member(id, e, &body, COLUMNS.contains(&ty))
+        } else if FOOTINGS.contains(&ty) {
+            self.footing(id, e, &body)
         } else if MEMBERS.contains(&ty) && self.framing(id, e) {
             // a rafter, a post, a brace: upright, a column; else a beam
             let dir = body.extrusion.as_ref().map(|x| x.dir).or_else(|| self.prism(e, &body.mesh).map(|x| x.dir));
@@ -1630,6 +1634,98 @@ impl<'a> Importer<'a> {
         } else {
             self.r.beams += 1;
         }
+        true
+    }
+
+    /// A footing whose body is a level rectangular slab (a pedestal on top is allowed): sumi's FOOTING, hung from its
+    /// node (on its top, under the column); a shaft (fuste) on it becomes a COLUMN from that node up to the column's base, its `b` along x, `l` along z, and `h` the slab's thickness.
+    /// A body that is not axis-aligned in plan stays a mesh.
+    fn footing(&mut self, id: u32, e: &Ent, body: &geom::Body) -> bool {
+        let m = self.metres(body.mesh.clone());
+        let pts: Vec<DVec3> = m.points().map(|p| self.to_sumi_m(p)).collect();
+        if pts.len() < 8 {
+            return false;
+        }
+        let (lo, hi) = pts.iter().fold((DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)), |(a, b), p| (a.min(*p), b.max(*p)));
+        let at = |y: f64| pts.iter().filter(move |p| (p.y - y).abs() < 1e-3);
+        let ext = |y: f64| at(y).fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |a, p| (a.0.min(p.x), a.1.max(p.x), a.2.min(p.z), a.3.max(p.z)));
+        let base = ext(lo.y);
+        let same = |a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)| (a.0 - b.0).abs() < 2e-3 && (a.1 - b.1).abs() < 2e-3 && (a.2 - b.2).abs() < 2e-3 && (a.3 - b.3).abs() < 2e-3;
+        // the bottom must be a rectangle: its four corners are all there
+        let corners = [(base.0, base.2), (base.1, base.2), (base.1, base.3), (base.0, base.3)];
+        if !corners.iter().all(|c| at(lo.y).any(|p| (p.x - c.0).abs() < 2e-3 && (p.z - c.1).abs() < 2e-3)) || at(lo.y).any(|p| ![base.0, base.1].iter().any(|x| (p.x - x).abs() < 2e-3) || ![base.2, base.3].iter().any(|z| (p.z - z).abs() < 2e-3)) {
+            return false;
+        }
+        // the first level above the bottom with the same plan is the slab's top; none: the body is the slab
+        let mut levels: Vec<f64> = pts.iter().map(|p| p.y).filter(|y| *y > lo.y + 1e-3).collect();
+        levels.sort_by(f64::total_cmp);
+        levels.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
+        let top = levels.iter().copied().find(|&y| same(ext(y), base)).unwrap_or(hi.y);
+        let h = top - lo.y;
+        let (b, l) = (base.1 - base.0, base.3 - base.2);
+        if h < 0.02 || b < 0.05 || l < 0.05 {
+            return false;
+        }
+        let centre = DVec3::new((base.0 + base.1) / 2.0, top, (base.2 + base.3) / 2.0);
+        // the shaft (fuste) on top: its plan and its top
+        let up: Vec<&DVec3> = pts.iter().filter(|p| p.y > top + 1e-3).collect();
+        let shaft = (up.len() >= 4).then(|| {
+            let (x0, x1) = up.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.x), a.1.max(p.x)));
+            let (z0, z1) = up.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.z), a.1.max(p.z)));
+            let y1 = up.iter().fold(f64::MIN, |a, p| a.max(p.y));
+            (DVec3::new((x0 + x1) / 2.0, top, (z0 + z1) / 2.0), x1 - x0, z1 - z0, y1)
+        });
+        // under a column: the node of the column's base over the slab (a shaft may stop short of it: up to half a
+        // metre), else the shaft's top or the slab's centre
+        let near = self
+            .nodes
+            .iter()
+            .filter_map(|(k, n)| {
+                let p = DVec3::new(k.0 as f64, k.1 as f64, k.2 as f64) / 1000.0;
+                (p.x >= base.0 - 1e-3 && p.x <= base.1 + 1e-3 && p.z >= base.2 - 1e-3 && p.z <= base.3 + 1e-3 && p.y >= top - 0.05 && p.y <= hi.y + 0.5)
+                    .then(|| (DVec3::new(p.x - centre.x, 0.0, p.z - centre.z).length() + (p.y - top) * 1e-3, p, n.clone()))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let material = self.material(id).unwrap_or_default();
+        let (np, nid, depth) = match (&shaft, near) {
+            // the footing's node on its top under the column; the shaft rises from it to the column's base
+            (Some((c, sx, sz, y1)), near) => {
+                let (top_p, up_p, up_id) = match near {
+                    Some((_, p, n)) => (DVec3::new(p.x, top, p.z), p, Some(n)),
+                    None => (*c, DVec3::new(c.x, *y1, c.z), None),
+                };
+                let lv = self.level_at(top_p.y);
+                let nid = self.node(top_p, &lv, e);
+                let lu = self.level_at(up_p.y);
+                let uid = up_id.unwrap_or_else(|| self.node(up_p, &lu, e));
+                if up_p.y - top_p.y > 0.02 && *sx > 0.02 && *sz > 0.02 {
+                    let section = self.section(&Shape::Rect { b: *sz, h: *sx }, None, true);
+                    let sid = self.id();
+                    let mut me = self.base_entity("COLUMN", "Structure/Columns", sid, &[top_p, up_p], e);
+                    me.set_element(&ElementData::Member(MemberData { section, material: material.clone(), node_i: nid.clone(), node_j: uid, ..Default::default() }));
+                    self.entities.push(me);
+                    self.r.columns += 1;
+                }
+                (top_p, nid, 0.0)
+            }
+            (None, Some((_, p, n))) => (p, n, (p.y - top).max(0.0)),
+            (None, None) => {
+                let lv = self.level_at(centre.y);
+                (centre, self.node(centre, &lv, e), 0.0)
+            }
+        };
+        self.colour_material(&material, &body.mesh);
+        let mut d = FootingData { node: nid, b: round(b), l: round(l), h: round(h), dx: round(centre.x - np.x), dz: round(centre.z - np.z), depth: round(depth), ..Default::default() };
+        if !material.is_empty() {
+            d.material = material.clone();
+        }
+        let eid = self.id();
+        let mut fe = self.base_entity("FOOTING", "Structure/Foundation", eid, &[np], e);
+        fe.set_element(&ElementData::Footing(d));
+        self.entities.push(fe);
+        let n = self.entities.len() - 1;
+        self.own_colour(n, &material, &body.mesh);
+        self.r.footings += 1;
         true
     }
 

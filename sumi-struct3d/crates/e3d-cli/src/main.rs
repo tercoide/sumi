@@ -33,7 +33,7 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: e3d <info|roundtrip|dump|loads|calc|design|fem|solvers|report|export> <file> [out]\n  \
+        "usage: e3d <info|roundtrip|dump|loads|check|calc|design|fem|solvers|report|export> <file> [out]\n  \
          [--materials <lib>] [--state <n>] [--solver band|gauss|sparse|pcg] [--original] [--max-gauss n] [--slabs archivo|hambly|mef] [--gambas-compat] [--compat-solver] [--no-sections]\n       e3d fixes"
     );
     ExitCode::from(2)
@@ -302,6 +302,35 @@ fn main() -> ExitCode {
                     }
                 }
                 eprintln!("CSV tables written to {dir}/");
+            }
+        }
+        "check" => {
+            // the calculation told step by step (what the program's Calculation window shows)
+            let opts = Options::default();
+            let mut log = e3d_solver::diag::precheck(&loaded.model, &lib, &opts);
+            if !log.has_errors() {
+                if let Ok(p) = e3d_solver::prepare(&loaded.model, &lib, &opts) {
+                    let states = p.loaded_states();
+                    let t0 = std::time::Instant::now();
+                    let results: Vec<_> = states.iter().zip(e3d_solver::solve_all(&p, &states, &opts)).map(|(s, r)| (*s, r.map_err(|e| e.to_string()))).collect();
+                    let list: Vec<_> = results.iter().map(|(s, r)| (*s, r.as_ref().map_err(|e| e.as_str()))).collect();
+                    e3d_solver::diag::postcheck(&mut log, &loaded.model, &p, &list, t0.elapsed().as_secs_f64());
+                }
+            }
+            for st in &log.steps {
+                let icon = match st.level {
+                    e3d_solver::diag::Level::Ok => "ok  ",
+                    e3d_solver::diag::Level::Info => "info",
+                    e3d_solver::diag::Level::Warn => "WARN",
+                    e3d_solver::diag::Level::Error => "FAIL",
+                };
+                println!("[{icon}] {}", st.title);
+                for l in &st.lines {
+                    println!("       {l}");
+                }
+            }
+            if log.has_errors() {
+                return ExitCode::FAILURE;
             }
         }
         "calc" => {

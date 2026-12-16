@@ -342,7 +342,7 @@ fn footing(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &FootingData) {
     let ux = DVec3::new(c, 0.0, -s);
     let uz = DVec3::new(s, 0.0, c);
     let centre = p + ux * d.dx + uz * d.dz;
-    let o = centre - ux * (d.b / 2.0) - uz * (d.l / 2.0) - DVec3::Y * d.h;
+    let o = centre - ux * (d.b / 2.0) - uz * (d.l / 2.0) - DVec3::Y * (d.h + d.depth);
     g.boxed(
         o,
         ux * d.b,

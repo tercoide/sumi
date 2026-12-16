@@ -25,7 +25,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Models up to this many equations are recalculated after every edit.
-const AUTO_CALC_LIMIT: usize = 3000;
 
 fn main() -> eframe::Result {
     e3d_i18n::init_from_env();
@@ -63,7 +62,7 @@ fn main() -> eframe::Result {
     };
     let file = args.first().map(PathBuf::from);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1300.0, 900.0]).with_title("estru3D"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1300.0, 900.0]).with_title(format!("sumi-struct3d {}", env!("SUMI_BUILD_VERSION"))),
         ..Default::default()
     };
     eframe::run_native(
@@ -99,6 +98,27 @@ fn main() -> eframe::Result {
 
 /// Width of the slab strip each bar carries (2 x its tributary width), per
 /// bar; 0 for bars that are not slab bars.
+/// sumi-struct3d's configuration folder: `$XDG_CONFIG_HOME` or `~/.config` (`%APPDATA%` on Windows), then `sumi-struct3d`.
+fn config_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("sumi-struct3d"))
+}
+
+/// Puts a file first in the recent files (the list is kept in `config.json`, as in the other programs of the suite).
+fn remember(path: &std::path::Path) {
+    // a test's file is not one of the user's recent ones
+    if cfg!(test) {
+        return;
+    }
+    let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if let Some(dir) = config_dir() {
+        let _ = sumi_recent::add_recent(&dir, &full.to_string_lossy());
+    }
+}
+
 fn strip_widths(m: &Model) -> Vec<f64> {
     let mut w = vec![0.0; m.bars.len()];
     let members = m.slab_members(false);
@@ -173,7 +193,9 @@ struct App {
     results: BTreeMap<i32, Result<StateResult, String>>,
     state: i32,
     compat: bool,
-    auto_calc: bool,
+    /// What the last calculation did, step by step, and the window that shows it.
+    calc_log: Option<(e3d_solver::diag::Log, f64)>,
+    show_log: bool,
     scene: Scene,
     editors: Editors,
     picked: Option<Picked>,
@@ -223,7 +245,8 @@ impl Default for App {
             results: BTreeMap::new(),
             state: 1,
             compat: false,
-            auto_calc: true,
+            calc_log: None,
+            show_log: false,
             scene: Scene::default(),
             editors: Editors::default(),
             picked: None,
@@ -312,6 +335,7 @@ impl App {
             match Doc::open_project(&path) {
                 Ok(d) => {
                     let msg = tf("{0} — {1} nodes, {2} bars, {3} read warnings", &[&path.display(), &d.model.nodes.len(), &d.model.bars.len(), &d.warnings.len()]);
+                    remember(&path);
                     self.set_doc(d, msg);
                 }
                 Err(e) => self.message = format!("{}: {e}", path.display()),
@@ -321,6 +345,7 @@ impl App {
         match Doc::open(&path, &self.lib, self.mode()) {
             Ok(d) => {
                 let msg = tf("{0} — {1} nodes, {2} bars, {3} read warnings", &[&path.display(), &d.model.nodes.len(), &d.model.bars.len(), &d.warnings.len()]);
+                remember(&path);
                 self.set_doc(d, msg);
             }
             Err(e) => self.message = format!("{}: {e}", path.display()),
@@ -334,7 +359,11 @@ impl App {
         self.prep = None;
         self.scene.fit_pending = true;
         self.message = msg;
-        self.calculate();
+        self.calc_log = None;
+        // nothing is calculated until the user asks: the results of an opened file are empty
+        if let Some(d) = &mut self.doc {
+            d.needs_calc = true;
+        }
     }
 
     /// Returns false if cancelled or failed.
@@ -368,6 +397,7 @@ impl App {
         match d.save_to(&path) {
             Ok(()) => {
                 self.message = tf("Saved {0}", &[&path.display()]);
+                remember(&path);
                 true
             }
             Err(e) => {
@@ -429,7 +459,23 @@ impl App {
         }
     }
 
+    /// The user pressed Calculate: calculates and shows the log.
     fn calculate(&mut self) {
+        self.calculate_with(true);
+    }
+
+    /// The results no longer match what is shown (options changed): they wait for Calculate.
+    fn invalidate(&mut self) {
+        self.results.clear();
+        self.prep = None;
+        self.shown = None;
+        if let Some(d) = &mut self.doc {
+            d.needs_calc = true;
+        }
+    }
+
+    /// Checks the model, solves it and checks what came out. `show`: open the log window.
+    fn calculate_with(&mut self, show: bool) {
         self.results.clear();
         let opts = self.opts();
         let n = self.equations();
@@ -444,15 +490,35 @@ impl App {
         let kind = if self.compat { SlabModel::File } else { self.slab_model };
         let (calc, _) = d.model.with_slab_model(kind);
         let lib = d.library();
-        let prep = e3d_solver::prepare(&calc, &lib, &opts).map_err(|e| e.to_string());
+        // 1. what the model looks like, before solving it
+        let mut log = e3d_solver::diag::precheck(&calc, &lib, &opts);
+        let prep = if log.has_errors() { Err(log.error_lines().join("; ")) } else { e3d_solver::prepare(&calc, &lib, &opts).map_err(|e| e.to_string()) };
+        // 2. solve
+        let t_solve = std::time::Instant::now();
         if let Ok(p) = &prep {
             let states = p.loaded_states();
             for (s, r) in states.iter().zip(e3d_solver::solve_all(p, &states, &opts)) {
                 self.results.insert(*s, r.map_err(|e| e.to_string()));
             }
-            if self.results.values().all(|r| r.is_ok()) {
-                self.message = tf("Calculated in {0} s ({1}, slabs: {2})", &[&format!("{:.2}", t0.elapsed().as_secs_f64()), &solver_label(opts.solver), &slab_label(kind)]);
+            // 3. what came out
+            let list: Vec<(i32, Result<&StateResult, &str>)> = self.results.iter().map(|(s, r)| (*s, r.as_ref().map_err(|e| e.as_str()))).collect();
+            e3d_solver::diag::postcheck(&mut log, &calc, p, &list, t_solve.elapsed().as_secs_f64());
+        } else if let Err(e) = &prep {
+            // the solver's own check found what the pre-check did not
+            if !log.has_errors() {
+                log.steps.push(e3d_solver::diag::Step { id: "check", title: tr("Check before solving").to_string(), level: e3d_solver::diag::Level::Error, lines: e.split("; ").map(String::from).collect() });
             }
+        }
+        let secs = t0.elapsed().as_secs_f64();
+        let worst = log.worst();
+        self.message = if worst == e3d_solver::diag::Level::Error {
+            tr("The calculation found errors: see the calculation log").to_string()
+        } else {
+            tf("Calculated in {0} s ({1}, slabs: {2}){3}", &[&format!("{secs:.2}"), &solver_label(opts.solver), &slab_label(kind), &if worst == e3d_solver::diag::Level::Warn { tr(" — with warnings: see the calculation log") } else { "" }])
+        };
+        self.calc_log = Some((log, secs));
+        if show {
+            self.show_log = true;
         }
         // strip width of each slab bar: the grillage colour map per metre
         self.scene.strip_width = if calc.plates.is_empty() { strip_widths(&calc) } else { Vec::new() };
@@ -460,11 +526,58 @@ impl App {
         self.prep = Some(prep);
     }
 
+    /// The calculation log: one line per check with what it found.
+    fn calc_window(&mut self, ui: &mut egui::Ui) {
+        use e3d_solver::diag::Level;
+        if !self.show_log {
+            return;
+        }
+        let Some((log, secs)) = &self.calc_log else { return };
+        let mut open = true;
+        egui::Window::new(tr("Calculation")).open(&mut open).default_width(640.0).default_height(460.0).resizable(true).show(ui.ctx(), |ui| {
+            let (e, w) = (log.count(Level::Error), log.count(Level::Warn));
+            let (icon, color, text) = if e > 0 {
+                ("✖", Color32::LIGHT_RED, tf("{0} errors, {1} warnings: the structure was not calculated", &[&e, &w]))
+            } else if w > 0 {
+                ("⚠", Color32::from_rgb(230, 170, 40), tf("Calculated with {0} warnings", &[&w]))
+            } else {
+                ("✔", Color32::from_rgb(110, 210, 130), tf("Calculated without problems in {0} s", &[&format!("{secs:.3}")]))
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon).color(color).size(20.0));
+                ui.label(RichText::new(text).strong());
+            });
+            ui.separator();
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                for s in &log.steps {
+                    let (icon, color) = match s.level {
+                        Level::Ok => ("✔", Color32::from_rgb(110, 210, 130)),
+                        Level::Info => ("ℹ", Color32::from_rgb(120, 170, 230)),
+                        Level::Warn => ("⚠", Color32::from_rgb(230, 170, 40)),
+                        Level::Error => ("✖", Color32::LIGHT_RED),
+                    };
+                    ui.horizontal_top(|ui| {
+                        ui.label(RichText::new(icon).color(color));
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(&s.title).strong());
+                            for (k, l) in s.lines.iter().enumerate() {
+                                let t = RichText::new(l).small();
+                                ui.label(if k == 0 || s.level >= Level::Warn { t } else { t.weak() });
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                }
+            });
+        });
+        self.show_log = open;
+    }
+
     /// Writes the HTML report next to the file (or in the temp folder) and
     /// opens it, or exports every table as CSV into a chosen folder.
     fn report(&mut self, csv: bool) {
         if self.doc.as_ref().is_some_and(|d| d.needs_calc) {
-            self.calculate();
+            self.calculate_with(false);
         }
         let (Some(d), Some(Ok(_))) = (&self.doc, &self.prep) else {
             self.message = tr("Nothing to report: the structure could not be calculated.").into();
@@ -629,6 +742,25 @@ impl App {
                 if ui.add(egui::Button::new(tr("Open…")).shortcut_text("Ctrl+O")).clicked() {
                     self.request(Pending::Open(None));
                 }
+                // the files opened or saved lately, the last first
+                let mut chosen = None;
+                ui.menu_button(tr("Recent files"), |ui| {
+                    let list = config_dir().map(|d| sumi_recent::recent_files(&d)).unwrap_or_default();
+                    if list.is_empty() {
+                        ui.label(tr("No recent files"));
+                    }
+                    for f in &list {
+                        let p = std::path::Path::new(f);
+                        let there = p.exists();
+                        if ui.add_enabled(there, egui::Button::new(sumi_recent::display_name(f))).on_hover_text(f).on_disabled_hover_text(tr("The file is no longer there")).clicked() {
+                            chosen = Some(p.to_path_buf());
+                            ui.close();
+                        }
+                    }
+                });
+                if let Some(p) = chosen {
+                    self.request(Pending::Open(Some(p)));
+                }
                 let has = self.doc.is_some();
                 if ui.button(tr("Import STAAD…")).clicked() {
                     if let Some(p) = rfd::FileDialog::new().add_filter("STAAD", &["std"]).pick_file() {
@@ -691,7 +823,9 @@ impl App {
                 if ui.add_enabled(self.doc.is_some(), egui::Button::new(tr("Calculate now"))).clicked() {
                     self.calculate();
                 }
-                ui.checkbox(&mut self.auto_calc, tf("After every edit (up to {0} equations)", &[&AUTO_CALC_LIMIT]));
+                if ui.add_enabled(self.calc_log.is_some(), egui::Button::new(tr("Show the calculation log"))).clicked() {
+                    self.show_log = true;
+                }
                 ui.separator();
                 ui.label(tr("Slab model"));
                 ui.add_enabled_ui(!self.compat, |ui| {
@@ -699,8 +833,8 @@ impl App {
                     for k in SlabModel::ALL {
                         ui.radio_value(&mut self.slab_model, k, slab_label(k));
                     }
-                    if self.slab_model != before && self.doc.is_some() {
-                        self.calculate();
+                    if self.slab_model != before {
+                        self.invalidate();
                     }
                 });
                 if ui.add_enabled(self.doc.is_some() && !self.compat, egui::Button::new(tr("Compare slab models (report)…"))).clicked() {
@@ -713,15 +847,15 @@ impl App {
                     for k in SolverKind::ALL {
                         ui.radio_value(&mut self.solver, k, solver_label(k));
                     }
-                    if self.solver != before && self.doc.is_some() {
-                        self.calculate();
+                    if self.solver != before {
+                        self.invalidate();
                     }
                 });
                 ui.separator();
                 if ui.checkbox(&mut self.compat, tr("Gambas-compatible (bugs included)")).changed() {
                     match self.doc.as_ref().and_then(|d| d.path.clone()).filter(|_| !self.dirty()) {
                         Some(p) => self.open(p), // the reader differs too
-                        None => self.calculate(),
+                        None => self.invalidate(),
                     }
                 }
             });
@@ -752,14 +886,17 @@ impl App {
         let levels = scene::floor_levels(m);
         let names = m.state_names.clone();
         let ncase = names.len() as i32;
-        if needs_calc && !no_bars {
-            ui.horizontal(|ui| {
-                ui.colored_label(Color32::YELLOW, tr("Results are out of date."));
-                if ui.button(tr("Calculate")).clicked() {
-                    self.calculate();
-                }
-            });
-        }
+        // the calculation never starts by itself: this button is the way
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!no_bars, egui::Button::new(RichText::new(tr("Calculate")).strong()).min_size(egui::vec2(110.0, 26.0))).clicked() {
+                self.calculate();
+            }
+            if needs_calc && !no_bars {
+                ui.colored_label(Color32::YELLOW, tr("Not calculated, or the model changed since."));
+            } else if self.calc_log.is_some() && ui.small_button(tr("Log")).on_hover_text(tr("Show the calculation log")).clicked() {
+                self.show_log = true;
+            }
+        });
         if let Some(Err(e)) = &self.prep {
             if no_bars {
                 ui.label(RichText::new(tr("Draw bars to calculate.")).weak());
@@ -1209,10 +1346,6 @@ impl eframe::App for App {
         self.export_dialog(ui);
         self.load_generation_dialogs(ui);
 
-        // recalculate after edits, once the mouse is released
-        let idle = ui.input(|i| !i.pointer.any_down());
-        if self.auto_calc && idle && self.doc.as_ref().is_some_and(|d| d.needs_calc) && self.equations() <= AUTO_CALC_LIMIT {
-            self.calculate();
-        }
+        self.calc_window(ui);
     }
 }

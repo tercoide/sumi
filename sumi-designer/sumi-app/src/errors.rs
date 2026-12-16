@@ -18,7 +18,7 @@ use sumi_report::{log, report};
 use super::{config_dir, App};
 
 const PROGRAM: &str = "sumi-designer";
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = env!("SUMI_BUILD_VERSION");
 
 /// The report window (`FErrorReport`)
 #[derive(Default)]

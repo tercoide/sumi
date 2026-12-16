@@ -1,0 +1,7 @@
+[package]
+name = "sumi-version"
+description = "Build numbers of the suite's programs: 0.0.1, 0.0.2... up one at each build; at 100 the middle number goes up"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
