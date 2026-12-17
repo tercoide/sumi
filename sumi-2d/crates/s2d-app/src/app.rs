@@ -87,6 +87,8 @@ pub struct App {
     pub(crate) mouse: Option<(DVec2, Option<SnapKind>)>,
     /// The object snaps that are on (`SnapKind` bits)
     pub(crate) snap_modes: u32,
+    /// Orthogonal drawing (F8, the status bar button): points keep to the horizontal or vertical from the last one
+    pub(crate) ortho: bool,
     /// The view's pixels per drawing unit, for the tools
     pub(crate) zoom: f64,
     /// A new text being dragged from its point 1
@@ -807,6 +809,14 @@ impl App {
             }
             self.drag_from = None;
         }
+        if pressed(Modifiers::NONE, Key::F6) {
+            self.config.dyn_input = !self.config.dyn_input;
+            let _ = self.config.save();
+        }
+        if pressed(Modifiers::NONE, Key::F8) {
+            self.ortho = !self.ortho;
+            self.message = if self.ortho { tr("Ortho on") } else { tr("Ortho off") };
+        }
         if pressed(Modifiers::NONE, Key::F3) {
             // F3 (AutoCAD): all snaps off, or back to the usual ones
             self.snap_modes = if self.snap_modes == 0 { snap::DEFAULT_MODES } else { 0 };
@@ -1470,6 +1480,7 @@ impl App {
         }
         let Some(doc) = self.doc.as_mut() else { return };
         let mouse = self.mouse.map(|m| m.0);
+        let tool = self.job.tool;
         match self.job.input(doc, Input::Text(text), mouse, self.zoom) {
             Ok(()) => self.message.clear(),
             Err(e) => self.message = e,
@@ -1478,6 +1489,10 @@ impl App {
             self.message = info;
         }
         self.end_job_if_done();
+        // a right click or Enter that ends a tool (Line and Polyline go on until then) says so
+        if self.job.tool == Tool::Select && tool != Tool::Select && self.message.is_empty() {
+            self.message = tf("{0} ended. Right click or Enter repeats it", &[&tr(tool.name())]);
+        }
     }
 
     /// Puts the grip being moved at `p` (one undo step).
@@ -1860,14 +1875,25 @@ impl App {
         if let Some(pos) = response.hover_pos() {
             let w = view.to_world(pixel_of(pos), size);
             let from = self.grip.map(|g| g.2).or(self.job.last_point());
-            self.mouse = Some(if snapping {
+            let mut m = if snapping {
                 match doc.snap(&sheet_block, w, self.config.snap_pixels as f64 / view.zoom, self.snap_modes, from) {
                     Some(sp) => (sp.at, Some(sp.kind)),
                     None => (w, None),
                 }
             } else {
                 (w, None)
-            });
+            };
+            // orthogonal (F8, or Ctrl held): the axis the pointer is farther along wins, as Gambas
+            if snapping && (self.ortho || ui.input(|i| i.modifiers.ctrl)) {
+                if let Some(f) = from {
+                    if (m.0.x - f.x).abs() > (m.0.y - f.y).abs() {
+                        m.0.y = f.y;
+                    } else {
+                        m.0.x = f.x;
+                    }
+                }
+            }
+            self.mouse = Some(m);
         }
         // a text written or edited: a click on it puts the caret, a drag selects
         let mut on_text = false;
@@ -2149,6 +2175,12 @@ impl App {
                     }
                 }
                 _ => {}
+            }
+            // dynamic input: the distance and angle, dX and dY from the last point (Gambas' `DrawDynInput`)
+            if let Some(from) = self.job.last_point() {
+                let radius_only = matches!((self.job.tool, self.job.step), (Tool::Circle | Tool::Arc | Tool::Polygon, "radius"));
+                let digits = self.config.digits_coord as usize;
+                dynamic_input(ui.painter(), screen(from), screen(m), (m - from, self.config.dyn_input, self.config.dyn_xy), radius_only, digits, paper);
             }
             // a dimension being drawn
             for part in self.job.dim_preview(doc, m) {
@@ -2537,5 +2569,73 @@ mod title_tests {
         let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
         assert_eq!(shown_path(&home.join("planos").join("casa.dxf")), format!("~{0}planos{0}casa.dxf", std::path::MAIN_SEPARATOR));
         assert_eq!(shown_path(Path::new("/srv/casa.dxf")), "/srv/casa.dxf");
+    }
+}
+
+/// A box with the text centred on `c`, turned `angle` radians (clockwise on the screen).
+fn dyn_box(painter: &egui::Painter, c: egui::Pos2, text: &str, fill: egui::Color32, angle: f32) {
+    let galley = painter.layout_no_wrap(text.to_string(), egui::FontId::proportional(11.0), egui::Color32::BLACK);
+    let (w, h) = (galley.size().x + 8.0, galley.size().y + 4.0);
+    let (cos, sin) = (angle.cos(), angle.sin());
+    let turn = |x: f32, y: f32| egui::pos2(c.x + x * cos - y * sin, c.y + x * sin + y * cos);
+    let corners = vec![turn(-w / 2.0, -h / 2.0), turn(w / 2.0, -h / 2.0), turn(w / 2.0, h / 2.0), turn(-w / 2.0, h / 2.0)];
+    painter.add(egui::Shape::convex_polygon(corners, fill, egui::Stroke::NONE));
+    let at = turn(-galley.size().x / 2.0, -galley.size().y / 2.0);
+    painter.add(egui::epaint::TextShape::new(at, galley, egui::Color32::BLACK).with_angle(angle));
+}
+
+/// The text's angle kept readable (never upside down).
+fn readable(mut a: f32) -> f32 {
+    use std::f32::consts::PI;
+    while a > PI / 2.0 {
+        a -= PI;
+    }
+    while a < -PI / 2.0 {
+        a += PI;
+    }
+    a
+}
+
+/// Dynamic input beside the segment from `pa` to `pc` (screen points): `(d, on, xy)` is the world difference and the
+/// two switches. A radius shows only its length.
+fn dynamic_input(painter: &egui::Painter, pa: egui::Pos2, pc: egui::Pos2, (d, on, xy): (DVec2, bool, bool), radius_only: bool, digits: usize, paper: bool) {
+    if !on && !xy {
+        return;
+    }
+    let aux = egui::Stroke::new(1.0, if paper { egui::Color32::from_gray(180) } else { egui::Color32::from_gray(110) });
+    let dashed = |a: egui::Pos2, b: egui::Pos2| painter.extend(egui::Shape::dashed_line(&[a, b], aux, 4.0, 3.0));
+    let mid = egui::pos2((pa.x + pc.x) / 2.0, (pa.y + pc.y) / 2.0);
+    let blue = egui::Color32::from_rgb(120, 180, 230);
+    let grey = egui::Color32::from_rgb(205, 205, 205);
+    let line_angle = (pc.y - pa.y).atan2(pc.x - pa.x);
+    let dist = format!("{:.*}", digits, d.length());
+    if radius_only {
+        if on {
+            dashed(pa, pc);
+            dyn_box(painter, mid, &dist, blue, readable(line_angle));
+        }
+        return;
+    }
+    if on {
+        let r = 45.0_f32;
+        dashed(pa, egui::pos2(pa.x + r * 1.3, pa.y));
+        let arc: Vec<egui::Pos2> = (0..=24).map(|i| {
+            let a = line_angle * i as f32 / 24.0;
+            egui::pos2(pa.x + r * a.cos(), pa.y + r * a.sin())
+        }).collect();
+        painter.extend(egui::Shape::dashed_line(&arc, aux, 3.0, 3.0));
+        dyn_box(painter, mid, &dist, blue, readable(line_angle));
+        let mut deg = d.y.atan2(d.x).to_degrees();
+        if deg < 0.0 {
+            deg += 360.0;
+        }
+        let sign = if line_angle >= 0.0 { 1.0 } else { -1.0 };
+        dyn_box(painter, egui::pos2(pa.x + r * 1.5 + 18.0, pa.y + r * 0.45 * sign), &format!("{deg:.1}°"), grey, 0.0);
+    }
+    if xy {
+        dashed(pa, egui::pos2(pc.x, pa.y));
+        dashed(egui::pos2(pc.x, pa.y), pc);
+        dyn_box(painter, egui::pos2((pa.x + pc.x) / 2.0, pa.y + 14.0), &format!("{:.*}", digits, d.x), grey, 0.0);
+        dyn_box(painter, egui::pos2(pc.x + 14.0, (pa.y + pc.y) / 2.0), &format!("{:.*}", digits, d.y), grey, std::f32::consts::FRAC_PI_2);
     }
 }

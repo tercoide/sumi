@@ -4517,3 +4517,15 @@ msgstr ""
 #: Undo.class:66
 msgid "<no description>"
 msgstr "<sin descripción>"
+
+msgid "Ortho on"
+msgstr "Orto activado"
+
+msgid "Ortho off"
+msgstr "Orto desactivado"
+
+msgid "F8 turns it on and off; Ctrl held turns it on"
+msgstr "F8 lo activa y desactiva; con Ctrl apretado se activa"
+
+msgid "{0} ended. Right click or Enter repeats it"
+msgstr "{0} terminada. Clic derecho o Enter la repite"

@@ -470,7 +470,10 @@ impl App {
             sep(ui);
             icons::missing(ui, "locks-grid", &tr("Show grid"), SMALL);
             ui.add_enabled(false, egui::Button::new("1.00").frame(false)).on_disabled_hover_text(format!("{}\n({})", tr("Change grid size"), tr("not in sumi-2d yet")));
-            icons::missing(ui, "locks-ortho", &tr("Orthogonal drawing"), SMALL);
+            let tip = format!("{}\n{}", tr("Orthogonal drawing"), tr("F8 turns it on and off; Ctrl held turns it on"));
+            if icons::button(ui, "locks-ortho", &tip, true, self.ortho, SMALL).clicked() {
+                self.ortho = !self.ortho;
+            }
             let lwt = self.doc.as_ref().is_some_and(|d| d.drawing.settings.show_line_widths);
             if icons::button(ui, "locks-lwt", &tr("Show true line widths"), self.doc.is_some(), lwt, SMALL).clicked() {
                 if let Some(d) = self.doc.as_mut() {
@@ -485,8 +488,14 @@ impl App {
                     self.message = tf("The settings could not be saved: {0}", &[&e]);
                 }
             }
-            icons::missing(ui, "locks-dyn", &tr("Show dynamic input (F6)"), SMALL);
-            icons::missing(ui, "locks-dxy", &tr("Show dX,dY"), SMALL);
+            if icons::button(ui, "locks-dyn", &tr("Show dynamic input (F6)"), true, self.config.dyn_input, SMALL).clicked() {
+                self.config.dyn_input = !self.config.dyn_input;
+                let _ = self.config.save();
+            }
+            if icons::button(ui, "locks-dxy", &tr("Show dX,dY"), true, self.config.dyn_xy, SMALL).clicked() {
+                self.config.dyn_xy = !self.config.dyn_xy;
+                let _ = self.config.save();
+            }
             sep(ui);
             if icons::button(ui, "debug-run", &tr("Debugging window"), true, self.log_window, SMALL).clicked() {
                 self.log_window = !self.log_window;

@@ -499,7 +499,7 @@ impl Job {
 
     /// Steps that only take typed text (or Enter).
     fn typed_only(&self) -> bool {
-        matches!(self.step, "keep" | "distance" | "radius" | "size" | "options") || (self.tool == Tool::Array && self.step != "center")
+        matches!(self.step, "keep" | "distance" | "size" | "options") || (self.tool == Tool::Fillet && self.step == "radius") || (self.tool == Tool::Array && self.step != "center")
             || (self.tool == Tool::Insert && matches!(self.step, "choose" | "attribs"))
             || self.build_typed_only()
     }
