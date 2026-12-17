@@ -1785,7 +1785,7 @@ pub fn parse_point(t: &str, last: Option<DVec2>, mouse: Option<DVec2>) -> Result
     }
 }
 
-fn add(doc: &mut Doc, name: &str, kind: EntityKind) {
+pub(crate) fn add(doc: &mut Doc, name: &str, kind: EntityKind) {
     let h = doc.drawing.new_handle();
     let e = doc.new_entity(h, kind);
     doc.add_entity(name, e);

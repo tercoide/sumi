@@ -35,6 +35,9 @@ pub struct Config {
     pub show_scale_bar: bool,
     /// While drawing: the distance and the angle by the segment, F6 (`DynInput`)
     pub dyn_input: bool,
+    /// The grid: dots at its spacing, and the points a tool takes with no snap fall on them (`GridActive`, `GridMinorSpacing`)
+    pub grid_on: bool,
+    pub grid_size: f64,
     /// While drawing: dX and dY (`DynInputXY`)
     pub dyn_xy: bool,
     /// Minutes between copies of a drawing with unsaved changes; 0 never (`AutoSaveMinutes`)
@@ -54,7 +57,7 @@ pub const LOG_LEVELS: [&str; 4] = ["debug", "info", "warning", "error"];
 
 impl Default for Config {
     fn default() -> Self {
-        Config { pick_pixels: 8, snap_pixels: 32, grip_pixels: 8, digits_coord: 2, digits_inquiries: 2, lw_display_scale: 4.0, background: [0, 0, 0], show_scale_bar: true, dyn_input: false, dyn_xy: false, autosave_minutes: 15, log_level: 1, converter: 0, lw_default: 0.25, grip_line: [0, 200, 255] }
+        Config { pick_pixels: 8, snap_pixels: 32, grip_pixels: 8, digits_coord: 2, digits_inquiries: 2, lw_display_scale: 4.0, background: [0, 0, 0], show_scale_bar: true, dyn_input: false, grid_on: false, grid_size: 1.0, dyn_xy: false, autosave_minutes: 15, log_level: 1, converter: 0, lw_default: 0.25, grip_line: [0, 200, 255] }
     }
 }
 
@@ -94,6 +97,8 @@ impl Config {
         c.autosave_minutes = int("AutoSaveMinutes", c.autosave_minutes).clamp(0, 1440);
         c.show_scale_bar = v.get("ShowScaleBar").and_then(Value::as_bool).unwrap_or(c.show_scale_bar);
         c.dyn_input = v.get("DynInput").and_then(Value::as_bool).unwrap_or(c.dyn_input);
+        c.grid_on = v.get("GridActive").and_then(Value::as_bool).unwrap_or(c.grid_on);
+        c.grid_size = v.get("GridMinorSpacing").and_then(Value::as_f64).filter(|g| *g > 0.0).unwrap_or(c.grid_size);
         c.dyn_xy = v.get("DynInputXY").and_then(Value::as_bool).unwrap_or(c.dyn_xy);
         c.converter = i32::from(v.get("FileConversion").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case("LibreDWG")));
         if let Some(l) = v.get("LogLevel").and_then(Value::as_str) {
@@ -121,7 +126,7 @@ impl Config {
             "SelectTolerancePixDistance": self.pick_pixels, "SnapDistancePix": self.snap_pixels, "GripSize": self.grip_pixels,
             "DigitsCoord": self.digits_coord, "DigitsInquiries": self.digits_inquiries, "LwDisplayScale": self.lw_display_scale,
             "ModelBackgroundColor": (self.background[0] as i64) << 16 | (self.background[1] as i64) << 8 | self.background[2] as i64,
-            "ShowScaleBar": self.show_scale_bar, "DynInput": self.dyn_input, "DynInputXY": self.dyn_xy, "AutoSaveMinutes": self.autosave_minutes,
+            "ShowScaleBar": self.show_scale_bar, "DynInput": self.dyn_input, "GridActive": self.grid_on, "GridMinorSpacing": self.grid_size, "DynInputXY": self.dyn_xy, "AutoSaveMinutes": self.autosave_minutes,
             "LwDefault": self.lw_default,
             "GripLineColor": (self.grip_line[0] as i64) << 16 | (self.grip_line[1] as i64) << 8 | self.grip_line[2] as i64,
             "LogLevel": self.log_name(),

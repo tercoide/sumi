@@ -25,6 +25,8 @@ mod icons;
 mod dimstyles;
 mod dimtool;
 mod doc;
+#[cfg(test)]
+mod flows;
 mod errors;
 mod infowin;
 mod libui;

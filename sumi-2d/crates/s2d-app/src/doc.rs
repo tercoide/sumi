@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use glam::DVec2;
 use s2d_core::chunks::Chunked;
 use s2d_core::geometry::{self, Shapes};
-use s2d_core::snap::{self, SnapPoint};
+use s2d_core::snap::{self, SnapKind, SnapPoint};
 use s2d_core::dimension;
 use s2d_core::drawing::Block;
 use s2d_core::transform::{self, Similarity};
@@ -118,7 +118,31 @@ impl Doc {
     pub fn snap(&mut self, block: &str, p: DVec2, tolerance: f64, modes: u32, from: Option<DVec2>) -> Option<SnapPoint> {
         let c = self.chunks(block);
         let parts: Vec<(&[SnapPoint], &Shapes)> = c.chunks.iter().filter(|k| k.near(p, tolerance)).map(|k| (k.snaps.as_slice(), &k.shapes)).collect();
-        snap::find_parts(&parts, p, tolerance, modes, from)
+        let mut best = snap::find_parts(&parts, p, tolerance, modes, from);
+        // tangents: from the last point to the circles and arcs (exact, not on the drawn polygon)
+        if let (true, Some(f)) = (modes & SnapKind::Tangent.bit() != 0, from) {
+            let mut d_best = best.map_or(f64::MAX, |b| b.at.distance(p));
+            if let Some(b) = self.drawing.blocks.get(block) {
+                for e in b.entities.values().filter(|e| e.visible && self.drawing.layers.get(&e.layer).is_none_or(|l| l.visible && !l.frozen)) {
+                    let (c, r, range) = match &e.kind {
+                        EntityKind::Circle(c) => (c.center.truncate(), c.radius, None),
+                        EntityKind::Arc(a) => (a.center.truncate(), a.radius, Some((a.start_angle, a.end_angle))),
+                        _ => continue,
+                    };
+                    if (c.distance(p) - r).abs() > tolerance + r {
+                        continue;
+                    }
+                    for q in snap::tangent_points(c, r, range, f) {
+                        let d = q.distance(p);
+                        if d <= tolerance && d < d_best {
+                            d_best = d;
+                            best = Some(SnapPoint { at: q, kind: SnapKind::Tangent });
+                        }
+                    }
+                }
+            }
+        }
+        best
     }
 
     /// The entity of a sheet nearest to `p` within `tolerance` (`pick::nearest` over the chunks near it).

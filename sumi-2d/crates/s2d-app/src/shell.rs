@@ -131,7 +131,7 @@ const SNAPS: &[(&str, &str, Option<SnapKind>)] = &[
     ("snap-node", "Snap node", Some(SnapKind::Node)),
     ("snap-perpendicular", "Snap perpendicular", Some(SnapKind::Perpendicular)),
     ("snap-quadrant", "Snap quadrant", Some(SnapKind::Quadrant)),
-    ("snap-tangent", "Snap tangent", None),
+    ("snap-tangent", "Snap tangent", Some(SnapKind::Tangent)),
 ];
 
 /// The size of the toolbar's and palette's icons, points
@@ -468,8 +468,16 @@ impl App {
                 }
             }
             sep(ui);
-            icons::missing(ui, "locks-grid", &tr("Show grid"), SMALL);
-            ui.add_enabled(false, egui::Button::new("1.00").frame(false)).on_disabled_hover_text(format!("{}\n({})", tr("Change grid size"), tr("not in sumi-2d yet")));
+            if icons::button(ui, "locks-grid", &format!("{}\n{}", tr("Show grid"), tr("F7 turns it on and off; with it on, points fall on it")), true, self.config.grid_on, SMALL).clicked() {
+                self.config.grid_on = !self.config.grid_on;
+                let _ = self.config.save();
+            }
+            let mut size = self.config.grid_size;
+            let changed = ui.add(egui::DragValue::new(&mut size).speed(0.05).range(0.0001..=1.0e6).min_decimals(2).max_decimals(4)).on_hover_text(tr("Change grid size")).changed();
+            if changed {
+                self.config.grid_size = size;
+                let _ = self.config.save();
+            }
             let tip = format!("{}\n{}", tr("Orthogonal drawing"), tr("F8 turns it on and off; Ctrl held turns it on"));
             if icons::button(ui, "locks-ortho", &tip, true, self.ortho, SMALL).clicked() {
                 self.ortho = !self.ortho;

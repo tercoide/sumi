@@ -809,6 +809,10 @@ impl App {
             }
             self.drag_from = None;
         }
+        if pressed(Modifiers::NONE, Key::F7) {
+            self.config.grid_on = !self.config.grid_on;
+            let _ = self.config.save();
+        }
         if pressed(Modifiers::NONE, Key::F6) {
             self.config.dyn_input = !self.config.dyn_input;
             let _ = self.config.save();
@@ -1883,6 +1887,11 @@ impl App {
             } else {
                 (w, None)
             };
+            // the grid on: a point with no snap falls on its nearest dot (Gambas' `gcd.Near`)
+            if snapping && self.config.grid_on && m.1.is_none() {
+                let g = grid_spacing(self.config.grid_size, view.zoom);
+                m.0 = DVec2::new((m.0.x / g).round() * g, (m.0.y / g).round() * g);
+            }
             // orthogonal (F8, or Ctrl held): the axis the pointer is farther along wins, as Gambas
             if snapping && (self.ortho || ui.input(|i| i.modifiers.ctrl)) {
                 if let Some(f) = from {
@@ -2123,6 +2132,24 @@ impl App {
         if self.config.show_scale_bar {
             let unit = if paper { "mm" } else { crate::clipboard::unit_name(doc.drawing.settings.units) };
             scale_bar(ui.painter(), rect, view.zoom, unit);
+        }
+        // the grid: dots, in the spacing that keeps them apart
+        if self.config.grid_on {
+            let g = grid_spacing(self.config.grid_size, view.zoom);
+            let (lo, hi) = (view.to_world(DVec2::new(0.0, size.y), size), view.to_world(DVec2::new(size.x, 0.0), size));
+            let dot = egui::Color32::from_gray(if paper { 150 } else { 110 });
+            let mut dots = Vec::new();
+            let mut y = (lo.y / g).ceil() * g;
+            while y <= hi.y && dots.len() < 40000 {
+                let mut x = (lo.x / g).ceil() * g;
+                while x <= hi.x {
+                    let q = view.to_pixel(DVec2::new(x, y), size);
+                    dots.push(egui::Shape::circle_filled(egui::pos2(rect.min.x + q.x as f32, rect.min.y + q.y as f32), 0.9, dot));
+                    x += g;
+                }
+                y += g;
+            }
+            ui.painter().extend(dots);
         }
         // the entity under the mouse while selecting, remarked (`DrawHoveredEntity`, `DrawRemark`): looked for when
         // the mouse moves
@@ -2406,6 +2433,10 @@ fn snap_marker(p: &egui::Painter, c: egui::Pos2, kind: SnapKind) {
         SnapKind::Nearest => {
             p.add(egui::Shape::closed_line(vec![v(-r, -r), v(r, -r), v(-r, r), v(r, r)], s));
         }
+        SnapKind::Tangent => {
+            p.circle_stroke(c + egui::vec2(0.0, 2.0), r - 1.0, s);
+            p.line_segment([v(-r, -r + 1.0), v(r, -r + 1.0)], s);
+        }
         SnapKind::Node => {
             p.circle_stroke(c, r, s);
             p.line_segment([v(-r, -r), v(r, r)], s);
@@ -2638,4 +2669,13 @@ fn dynamic_input(painter: &egui::Painter, pa: egui::Pos2, pc: egui::Pos2, (d, on
         dyn_box(painter, egui::pos2((pa.x + pc.x) / 2.0, pa.y + 14.0), &format!("{:.*}", digits, d.x), grey, 0.0);
         dyn_box(painter, egui::pos2(pc.x + 14.0, (pa.y + pc.y) / 2.0), &format!("{:.*}", digits, d.y), grey, std::f32::consts::FRAC_PI_2);
     }
+}
+
+/// The grid's spacing as it is shown: ten times more while the dots would be closer than 8 pixels (Gambas' `RebuildGrid`).
+fn grid_spacing(size: f64, zoom: f64) -> f64 {
+    let mut g = size.max(1e-6);
+    while g * zoom < 8.0 {
+        g *= 10.0;
+    }
+    g
 }

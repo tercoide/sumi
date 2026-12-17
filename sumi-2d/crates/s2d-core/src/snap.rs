@@ -25,10 +25,12 @@ pub enum SnapKind {
     Nearest = 128,
     /// An insertion point (blocks, texts) or a POINT
     Node = 256,
+    /// From the tool's last point to a circle or arc
+    Tangent = 512,
 }
 
 impl SnapKind {
-    pub const ALL: [SnapKind; 8] = [
+    pub const ALL: [SnapKind; 9] = [
         SnapKind::End,
         SnapKind::Mid,
         SnapKind::Center,
@@ -37,6 +39,7 @@ impl SnapKind {
         SnapKind::Perpendicular,
         SnapKind::Nearest,
         SnapKind::Node,
+        SnapKind::Tangent,
     ];
 
     pub fn bit(self) -> u32 {
@@ -53,6 +56,7 @@ impl SnapKind {
             SnapKind::Perpendicular => "Perp",
             SnapKind::Nearest => "Near",
             SnapKind::Node => "Node",
+            SnapKind::Tangent => "Tan",
         }
     }
 }
@@ -312,5 +316,47 @@ mod tests {
         // only nearest on: the foot on the closer line
         let s = find(&[], &shapes, DVec2::new(0.5, 0.05), 0.2, SnapKind::Nearest.bit(), None).unwrap();
         assert_eq!(s.at, DVec2::new(0.5, 0.0));
+    }
+}
+
+/// The tangent points from `from` to a circle or arc (center, radius, start and end angles; a whole circle when the
+/// angles are None), as Gambas' `TangentPoint`: none when `from` is inside or on it.
+pub fn tangent_points(center: DVec2, radius: f64, range: Option<(f64, f64)>, from: DVec2) -> Vec<DVec2> {
+    let d = from - center;
+    let dist = d.length();
+    if radius <= 0.0 || dist <= radius * (1.0 + 1e-9) {
+        return vec![];
+    }
+    let along = radius * radius / dist / dist;
+    let across = radius * (dist * dist - radius * radius).sqrt() / dist / dist;
+    [-1.0, 1.0]
+        .into_iter()
+        .map(|i| center + d * along + DVec2::new(-d.y, d.x) * (i * across))
+        .filter(|q| match range {
+            None => true,
+            Some((a, b)) => {
+                let ang = (q.y - center.y).atan2(q.x - center.x).rem_euclid(TAU);
+                let (a, b) = (a.rem_euclid(TAU), b.rem_euclid(TAU));
+                if a <= b { ang >= a - 1e-9 && ang <= b + 1e-9 } else { ang >= a - 1e-9 || ang <= b + 1e-9 }
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tangent_tests {
+    use super::*;
+
+    #[test]
+    fn tangent_from_a_point() {
+        // unit circle, from (2,0): the points are at x = 1/2, y = +-sqrt(3)/2
+        let t = tangent_points(DVec2::ZERO, 1.0, None, DVec2::new(2.0, 0.0));
+        assert_eq!(t.len(), 2);
+        for q in t {
+            assert!((q.x - 0.5).abs() < 1e-9 && (q.y.abs() - 0.75f64.sqrt()).abs() < 1e-9, "{q}");
+        }
+        assert!(tangent_points(DVec2::ZERO, 1.0, None, DVec2::new(0.5, 0.0)).is_empty());
+        // an arc over the upper half only
+        assert_eq!(tangent_points(DVec2::ZERO, 1.0, Some((0.0, std::f64::consts::PI)), DVec2::new(2.0, 0.0)).len(), 1);
     }
 }
