@@ -1,7 +1,7 @@
-//! What each element of a project looks like: triangles and edges built from its data, for the viewer and for
-//! picking. The Gambas reference is each class's `BuildGeometry` (and `BIMEntityBase.ExtrudeProfile`,
-//! `MemberAxes`); this first version builds the shapes from the data as saved, without the walls' cuts under
-//! beams and at joins or the slabs' holes (they need the sync code), see the plan.
+//! Cómo se ve cada elemento de un proyecto: triángulos y aristas construidos desde sus datos, para el visor y para
+//! elegir. La referencia de Gambas es el `BuildGeometry` de cada clase (y `BIMEntityBase.ExtrudeProfile`,
+//! `MemberAxes`); esta primera versión arma las formas desde los datos como se guardaron, sin los cortes de los muros
+//! bajo las vigas y en las uniones ni los huecos de las losas (necesitan el código de sincronización), ver el plan.
 
 pub mod solids;
 pub mod sweep;
@@ -40,24 +40,24 @@ use serde_json::Value;
 use sumi_file::model::{Finish, Level, Material, Section, WallType};
 use sumi_file::{Entity, Project};
 
-/// One drawable entity.
+/// Una entidad dibujable.
 #[derive(Debug, Clone)]
 pub struct Item {
-    /// Its place in its Model's entities.
+    /// Su lugar entre las entidades de su Modelo.
     pub entity: usize,
     pub gender: String,
     pub id: String,
     pub layer: String,
-    /// The storey (index in [`Ctx::levels`], by elevation) whose plan shows it.
+    /// El piso (índice en [`Ctx::levels`], por elevación) cuya planta la muestra.
     pub level: Option<usize>,
-    /// A reference for the plans (lines, circles...): hidden in 3D.
+    /// Una referencia para las plantas (líneas, círculos...): oculta en 3D.
     pub is_2d: bool,
     pub geo: Geo,
     pub lo: DVec3,
     pub hi: DVec3,
 }
 
-/// A model reference: {"file", "scale"} or just the file
+/// Una referencia a un modelo: {"file", "scale"} o sólo el archivo
 pub fn model_ref(v: &Value) -> Option<(String, f64)> {
     match v {
         Value::String(s) if !s.is_empty() && s != "none" => Some((s.clone(), 1.0)),
@@ -66,37 +66,37 @@ pub fn model_ref(v: &Value) -> Option<(String, f64)> {
     }
 }
 
-/// The tables the shapes need.
+/// Las tablas que necesitan las formas.
 pub struct Ctx<'a> {
-    /// Sorted by elevation.
+    /// Ordenados por elevación.
     pub levels: Vec<&'a Level>,
     pub sections: HashMap<&'a str, &'a Section>,
     pub materials: HashMap<&'a str, &'a Material>,
     pub wall_types: Vec<&'a WallType>,
     pub finishes: HashMap<&'a str, &'a Finish>,
-    /// Coat name -> (thickness, colour)
+    /// Nombre del revestimiento -> (espesor, color)
     pub coats: HashMap<String, (f64, [f32; 4])>,
-    /// Opening type -> (width, height, sill)
+    /// Tipo de abertura -> (ancho, alto, antepecho)
     pub openings: HashMap<String, (f64, f64, f64)>,
-    /// Opening type -> (kind: window or door, its frame's colour)
+    /// Tipo de abertura -> (clase: ventana o puerta, el color de su marco)
     pub opening_looks: HashMap<String, (String, [f32; 4])>,
-    /// What limits the walls (empty: walls rise whole to the level above).
+    /// Lo que limita los muros (vacío: los muros suben enteros hasta el nivel de arriba).
     pub supports: walls::Supports,
-    /// What cuts the slabs (empty: slabs whole).
+    /// Lo que corta las losas (vacío: losas enteras).
     pub holes: holes::Holes,
-    /// Coat name -> its kind (screed, membrane...)
+    /// Nombre del revestimiento -> su clase (contrapiso, membrana...)
     pub coat_kinds: HashMap<String, String>,
-    /// Floor type -> (top finish, bottom finish)
+    /// Tipo de piso -> (acabado superior, acabado inferior)
     pub floor_types: HashMap<String, (String, String)>,
-    /// What cuts the floors on slabs (empty: floors whole).
+    /// Lo que corta los pisos sobre losas (vacío: pisos enteros).
     pub floor_rects: floors::FloorRects,
-    /// Texture name -> its id in the renderer (1..); empty: nothing textured. The design's and the libraries'.
+    /// Nombre de textura -> su id en el renderizador (1..); vacío: nada con textura. Las del diseño y las de las bibliotecas.
     pub texture_ids: HashMap<String, u32>,
-    /// Coat name -> (its texture, its material)
+    /// Nombre del revestimiento -> (su textura, su material)
     pub coat_looks: HashMap<String, (String, String)>,
-    /// Fixture kind -> its real model (`"fixture_models"`: file relative to the project, scale)
+    /// Clase de artefacto -> su modelo real (`"fixture_models"`: archivo relativo al proyecto, escala)
     pub fixture_models: HashMap<String, (String, f64)>,
-    /// The project's folder, where its model files are
+    /// La carpeta del proyecto, donde están sus archivos de modelo
     pub project_dir: Option<std::path::PathBuf>,
 }
 
@@ -179,7 +179,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// The real model a fixture shows, if any: its own (`"model"`; "none" = the standard shape) or its kind's
+    /// El modelo real que muestra un artefacto, si hay: el propio (`"model"`; "none" = la forma estándar) o el de su clase
     pub fn fixture_model(&self, e: &Entity, kind: &str) -> Option<(std::sync::Arc<model3d::Model3d>, f64)> {
         let (file, scale) = match e.extra.get("model") {
             Some(Value::String(s)) if s == "none" => return None,
@@ -193,7 +193,7 @@ impl<'a> Ctx<'a> {
         model3d::load(&path).ok().map(|m| (m, scale))
     }
 
-    /// With the Model's beams, slabs, columns and walls, so walls get their steps and cuts.
+    /// Con las vigas, losas, columnas y muros del Modelo, para que los muros tengan sus pasos y cortes.
     pub fn with_entities(p: &'a Project, entities: &[Entity]) -> Self {
         let mut c = Ctx::new(p);
         c.supports = walls::Supports::new(&c, entities);
@@ -202,16 +202,16 @@ impl<'a> Ctx<'a> {
         c
     }
 
-    /// The level whose elevation is y (within 5 mm).
+    /// El nivel cuya elevación es y (a menos de 5 mm).
     pub fn level_at(&self, y: f64) -> Option<usize> {
         self.levels
             .iter()
             .position(|l| (l.elevation - y).abs() < 0.005)
     }
 
-    /// The storey whose plan shows an element at heights lo..hi (`PlanView.InRange`, simplified): what hangs
-    /// from a level (beams, slabs, column heads) belongs to the level at its top; what rises from one (walls,
-    /// fixtures, boxes) to the highest level at or below its bottom; footings to the lowest level.
+    /// El piso cuya planta muestra un elemento a alturas lo..hi (`PlanView.InRange`, simplificado): lo que cuelga de un
+    /// nivel (vigas, losas, cabezas de columna) pertenece al nivel de su tope; lo que sube desde uno (muros, artefactos,
+    /// cajas) al nivel más alto a la altura de su base o por debajo; las zapatas al nivel más bajo.
     pub fn storey_of(&self, gender: &str, lo: f64, hi: f64) -> Option<usize> {
         if self.levels.is_empty() {
             return None;
@@ -236,7 +236,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// A material's texture (`Materials.MaterialTexture`): the one it names, else its category's usual one.
+    /// La textura de un material (`Materials.MaterialTexture`): la que nombra, si no la habitual de su categoría.
     pub fn material_tex(&self, name: &str) -> u32 {
         let Some(m) = self.materials.get(name) else {
             return 0;
@@ -258,7 +258,7 @@ impl<'a> Ctx<'a> {
         self.texture_ids.get(usual).copied().unwrap_or(0)
     }
 
-    /// A coat's texture (`Materials.CoatTexture`): its own, else its material's.
+    /// La textura de un revestimiento (`Materials.CoatTexture`): la propia, si no la de su material.
     pub fn coat_tex(&self, name: &str) -> u32 {
         let Some((t, m)) = self.coat_looks.get(name) else {
             return 0;
@@ -269,8 +269,8 @@ impl<'a> Ctx<'a> {
         self.material_tex(m)
     }
 
-    /// An entity's texture (`Materials.TextureOf`): its own, else its material's (a wall's core, a member's
-    /// section's).
+    /// La textura de una entidad (`Materials.TextureOf`): la propia, si no la de su material (el núcleo de un muro, la de
+    /// la sección de un miembro).
     pub fn entity_tex(&self, e: &Entity) -> u32 {
         if self.texture_ids.is_empty() {
             return 0;
@@ -300,12 +300,12 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// The first level above y.
+    /// El primer nivel sobre y.
     pub fn next_level_above(&self, y: f64) -> Option<&Level> {
         self.levels.iter().copied().find(|l| l.elevation > y + 0.01)
     }
 
-    /// Where a level's storey starts (`Floors.LevelBase`): the level below, or the lowest one's foundation.
+    /// Dónde empieza el piso de un nivel (`Floors.LevelBase`): el nivel de abajo, o la fundación del más bajo.
     pub fn level_base(&self, i: usize) -> f64 {
         if i > 0 {
             self.levels[i - 1].elevation
@@ -319,7 +319,7 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// The geometry of one entity.
+/// La geometría de una entidad.
 pub fn build_entity(ctx: &Ctx, i: usize, e: &Entity) -> Option<Item> {
     if !e.visible {
         return None;
@@ -327,7 +327,7 @@ pub fn build_entity(ctx: &Ctx, i: usize, e: &Entity) -> Option<Item> {
     let geo = elements::build(ctx, e);
     let (lo, hi) = geo.bounds()?;
     let is_2d = elements::is_reference(&e.entity);
-    // the storey by the element's own points for what sits at a level (a slab's floor layers rise above it)
+    // el piso según los propios puntos del elemento para lo que está en un nivel (las capas de piso de una losa suben sobre él)
     let (ylo, yhi) = match e.entity.as_str() {
         "BEAM" | "SLAB" | "COLUMN" | "SHEARWALL" | "NODE" => e
             .points()
@@ -350,12 +350,12 @@ pub fn build_entity(ctx: &Ctx, i: usize, e: &Entity) -> Option<Item> {
     })
 }
 
-/// The geometry of every entity of a Model.
+/// La geometría de cada entidad de un Modelo.
 pub fn build_model(p: &Project, entities: &[Entity]) -> Vec<Item> {
     build_model_textured(p, entities, &HashMap::new())
 }
 
-/// The same, the faces textured with these textures (name -> the renderer's id, 1..)
+/// Lo mismo, con las caras con textura de estas texturas (nombre -> el id del renderizador, 1..)
 pub fn build_model_textured(p: &Project, entities: &[Entity], textures: &HashMap<String, u32>) -> Vec<Item> {
     let mut ctx = Ctx::with_entities(p, entities);
     ctx.texture_ids = textures.clone();
@@ -366,7 +366,7 @@ pub fn build_model_textured(p: &Project, entities: &[Entity], textures: &HashMap
         .collect()
 }
 
-/// A ray against an item's triangles: the distance along the ray to the nearest hit at a height inside `clip`.
+/// Un rayo contra los triángulos de un elemento: la distancia a lo largo del rayo hasta el golpe más cercano a una altura dentro de `clip`.
 pub fn ray_hit(item: &Item, o: DVec3, d: DVec3, clip: Option<(f64, f64)>) -> Option<f64> {
     let inv = DVec3::ONE / d;
     let t0 = (item.lo - DVec3::splat(0.02) - o) * inv;
@@ -393,7 +393,7 @@ pub fn ray_hit(item: &Item, o: DVec3, d: DVec3, clip: Option<(f64, f64)>) -> Opt
             }
         }
     }
-    // lines (2D references, ducts): within a few cm of the ray
+    // líneas (referencias 2D, conductos): a pocos cm del rayo
     if best.is_none() {
         for l in item.geo.lines.chunks_exact(2) {
             let a = builder::to_d(l[0].pos);
@@ -431,7 +431,7 @@ pub(crate) fn ray_triangle(o: DVec3, d: DVec3, a: DVec3, b: DVec3, c: DVec3) -> 
     (t > 1e-6).then_some(t)
 }
 
-/// The closest approach of a ray (unit d) and a segment: (distance along the ray, gap).
+/// El acercamiento mínimo de un rayo (d unitario) y un segmento: (distancia a lo largo del rayo, separación).
 fn ray_segment(o: DVec3, d: DVec3, a: DVec3, b: DVec3) -> Option<(f64, f64)> {
     let u = b - a;
     let w = o - a;
@@ -448,8 +448,8 @@ fn ray_segment(o: DVec3, d: DVec3, a: DVec3, b: DVec3) -> Option<(f64, f64)> {
 
 #[cfg(test)]
 mod tests {
-    /// A mesh's faces as Gambas textures them (`Coats.FaceTexture`, `Materials.TextureOf`): the finish's top coat
-    /// with a texture, else the face's own, else the entity's (its own, else its material's).
+    /// Las caras de una malla como las texturiza Gambas (`Coats.FaceTexture`, `Materials.TextureOf`): la capa superior del
+    /// acabado con textura, si no la propia de la cara, si no la de la entidad (la propia, si no la de su material).
     #[test]
     fn mesh_face_textures() {
         let p: Project = serde_json::from_value(serde_json::json!({
@@ -466,7 +466,7 @@ mod tests {
         let items = build_model_textured(&p, &p.models[0].entities, &ids);
         let tex_at = |y: f32| items[0].geo.tris.iter().find(|v| (v.pos[1] - y).abs() < 1e-6).map(|v| v.tex);
         assert_eq!((tex_at(0.0), tex_at(1.0), tex_at(2.0)), (Some(1), Some(3), Some(2)));
-        // without textures (sumi-designer's plans, a missing table): none
+        // sin texturas (las plantas de sumi-designer, una tabla que falta): ninguna
         let plain = build_model(&p, &p.models[0].entities);
         assert!(plain[0].geo.tris.iter().all(|v| v.tex == 0));
     }
@@ -476,14 +476,14 @@ mod tests {
 
     #[test]
     fn estru3d_axes() {
-        // a vertical member going up: y = -X, z = +Z
+        // un miembro vertical que sube: y = -X, z = +Z
         let [x, y, z] = member_axes(DVec3::ZERO, DVec3::Y * 3.0, 0.0).unwrap();
         assert!(
             x.abs_diff_eq(DVec3::Y, 1e-12)
                 && y.abs_diff_eq(DVec3::NEG_X, 1e-12)
                 && z.abs_diff_eq(DVec3::Z, 1e-12)
         );
-        // a beam along +X: y up, z = x × y
+        // una viga a lo largo de +X: y arriba, z = x × y
         let [x, y, z] = member_axes(DVec3::ZERO, DVec3::X * 5.0, 0.0).unwrap();
         assert!(y.abs_diff_eq(DVec3::Y, 1e-12) && z.abs_diff_eq(x.cross(y), 1e-12));
     }
@@ -491,7 +491,7 @@ mod tests {
     #[test]
     fn wall_cut_under_its_head() {
         use sumi_file::data::{ElementData, WallData};
-        // a 10 m wall 4 m high (no levels above to stop it), its head a gable: 1 m at its ends, 4 m at its middle
+        // un muro de 10 m y 4 m de alto (sin niveles arriba que lo detengan), su cabeza un hastial: 1 m en sus extremos, 4 m en el medio
         let mut p = Project::default();
         p.levels.push(Level { name: "L0".into(), elevation: 0.0, height: 1.0, ..Default::default() });
         let mut e = sumi_file::Entity { entity: "WALL".into(), id: "1".into(), visible: true, pts: vec![0.0, 0.0, 0.0, 10.0, 0.0, 0.0], ..Default::default() };
@@ -513,7 +513,7 @@ mod tests {
 
     #[test]
     fn shear_wall_with_openings() {
-        // 4 m long, 0 to 3 high, on Level 0 (base 0): a door 0.9 x 2.1 at 0.5 (a notch), a window 1 x 1 at 2.5, sill 1
+        // 4 m de largo, de 0 a 3 de alto, en el Nivel 0 (base 0): una puerta de 0,9 x 2,1 a 0,5 (una muesca), una ventana de 1 x 1 a 2,5, antepecho 1
         let mut p = Project::default();
         p.levels.push(Level { name: "L0".into(), elevation: 0.0, height: 0.0, ..Default::default() });
         p.levels.push(Level { name: "L1".into(), elevation: 3.0, height: 3.0, ..Default::default() });
@@ -525,7 +525,7 @@ mod tests {
         .unwrap();
         let items = build_model(&p, &[e]);
         let g = &items[0].geo;
-        // the face on the plane z = -0.1 (side B): its area
+        // la cara en el plano z = -0,1 (lado B): su área
         let area: f64 = g
             .tris
             .chunks_exact(3)
@@ -539,7 +539,7 @@ mod tests {
         assert!((items[0].lo.z + 0.1).abs() < 1e-6 && (items[0].hi.z - 0.1).abs() < 1e-6);
     }
 
-    /// Each slab and beam on the storey Gambas' plans put it in (by its nodes, not its floor layers).
+    /// Cada losa y viga en el piso en que las plantas de Gambas la ponen (por sus nodos, no por sus capas de piso).
     #[test]
     fn storeys_of_slabs() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/base.designer-proj");
@@ -557,7 +557,7 @@ mod tests {
     #[test]
     fn ear_clip_concave() {
         use glam::DVec2;
-        // an L: 6 points, 4 triangles, the whole area
+        // una L: 6 puntos, 4 triángulos, el área entera
         let l = [
             (0.0, 0.0),
             (2.0, 0.0),
@@ -588,7 +588,7 @@ mod tests {
             m.entities.iter().filter(|e| e.entity == "WALL").count()
         );
         assert!(items.iter().all(|i| i.lo.is_finite() && i.hi.is_finite()));
-        // every BIM element got some geometry
+        // todo elemento BIM recibió alguna geometría
         for g in [
             "COLUMN", "BEAM", "SLAB", "FOOTING", "STAIR", "PLUMBFIX", "ELECBOX", "PIPE", "CONDUIT",
             "TERRAIN",

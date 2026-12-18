@@ -1,7 +1,7 @@
-//! The terrain and its earthworks (`Tin.class`, `Terrain.module`): the surveyed ground as a TIN (Delaunay over its
-//! points in plan) and the report the Terrain tab shows: clearing, levelling, cut and fill to the platform, basement,
-//! footing pits, strip footing trenches, backfill, surplus and its haulage. Volumes are exact per triangle, clipped
-//! to each zone (convex, counter-clockwise in x, z).
+//! El terreno y sus movimientos de suelo (`Tin.class`, `Terrain.module`): el suelo relevado como un TIN (Delaunay sobre sus
+//! puntos en planta) y el informe que muestra la pestaña Terreno: desbroce, nivelación, desmonte y terraplén hasta la
+//! plataforma, subsuelo, pozos de zapatas, zanjas de zapatas corridas, relleno, excedente y su transporte. Los volúmenes son
+//! exactos por triángulo, recortados a cada zona (convexa, antihoraria en x, z).
 
 use glam::{DVec2, DVec3};
 use sumi_file::data::ElementData;
@@ -9,10 +9,10 @@ use sumi_file::Entity;
 
 use crate::{Ctx, Item};
 
-/// Points closer than this in plan are one (the first), m
+/// Puntos más cerca que esto en planta son uno (el primero), m
 const MERGE: f64 = 0.001;
 
-/// The ground: points (x, elevation, z) and triangles.
+/// El suelo: puntos (x, cota, z) y triángulos.
 pub struct Tin {
     pub p: Vec<DVec3>,
     pub tris: Vec<[usize; 3]>,
@@ -30,7 +30,7 @@ fn ccw(mut p: Vec<DVec2>) -> Vec<DVec2> {
     p
 }
 
-/// What of p is left of a->b (`FloorLayers.ClipHalf`).
+/// Qué de p queda a la izquierda de a->b (`FloorLayers.ClipHalf`).
 fn clip_half(p: &[DVec2], a: DVec2, b: DVec2) -> Vec<DVec2> {
     let n = p.len();
     let mut r = Vec::new();
@@ -48,7 +48,7 @@ fn clip_half(p: &[DVec2], a: DVec2, b: DVec2) -> Vec<DVec2> {
     r
 }
 
-/// What of p has a x + b z + c >= 0 (positive) or <= 0 (`Tin.ClipLinear`).
+/// Qué de p cumple a x + b z + c >= 0 (positivo) o <= 0 (`Tin.ClipLinear`).
 fn clip_linear(p: &[DVec2], k: [f64; 3], positive: bool) -> Vec<DVec2> {
     let n = p.len();
     let mut r = Vec::new();
@@ -103,7 +103,7 @@ impl Tin {
         DVec2::new(self.p[i].x, self.p[i].z)
     }
 
-    /// The triangle's plane: elevation = k0 x + k1 z + k2 (`PlaneOf`); None if flat in plan.
+    /// El plano del triángulo: cota = k0 x + k1 z + k2 (`PlaneOf`); None si es plano en planta.
     fn plane(&self, t: &[usize; 3]) -> Option<[f64; 3]> {
         let (a, b, c) = (self.p[t[0]], self.p[t[1]], self.p[t[2]]);
         let d = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
@@ -119,12 +119,12 @@ impl Tin {
         self.tris.iter().map(|t| area2(&[self.plan(t[0]), self.plan(t[1]), self.plan(t[2])]).abs()).sum()
     }
 
-    /// Lowest and highest
+    /// La más baja y la más alta
     pub fn range(&self) -> (f64, f64) {
         self.p.iter().fold((f64::MAX, f64::MIN), |(a, b), q| (a.min(q.y), b.max(q.y)))
     }
 
-    /// The elevation at (x, z), None outside
+    /// La cota en (x, z), None fuera
     pub fn elevation_at(&self, x: f64, z: f64) -> Option<f64> {
         let q = DVec2::new(x, z);
         for t in &self.tris {
@@ -144,8 +144,8 @@ impl Tin {
         None
     }
 
-    /// `Tin.Volume`: over the zone, with `above` what is above `bottom` up to the ground, not past `cap` (digging);
-    /// else what is missing from the ground up to `bottom` (filling). (volume, the zone's area the TIN covers)
+    /// `Tin.Volume`: sobre la zona, con `above` lo que está sobre `bottom` hasta el suelo, sin pasar `cap` (excavando);
+    /// si no, lo que falta del suelo hasta `bottom` (rellenando). (volumen, el área de la zona que cubre el TIN)
     pub fn volume(&self, zone: &[DVec2], bottom: f64, cap: f64, above: bool) -> (f64, f64) {
         if zone.len() < 3 {
             return (0.0, 0.0);
@@ -203,21 +203,21 @@ impl Tin {
     }
 }
 
-/// A footing's pit or a strip footing's trench (`Terrain.Pits`).
+/// El pozo de una zapata o la zanja de una zapata corrida (`Terrain.Pits`).
 #[derive(Debug, Clone)]
 pub struct Pit {
     pub footing: String,
     pub trench: bool,
     pub corners: Vec<DVec2>,
     pub bottom: f64,
-    /// Where it is dug from: the platform, or the basement's bottom
+    /// Desde dónde se excava: la plataforma, o el fondo del subsuelo
     pub cap: f64,
     pub volume: f64,
-    /// The pad (or strip) below the cap, and the column (or wall) below it
+    /// El plinto (o la corrida) bajo la tapa, y la columna (o muro) bajo él
     pub pad: f64,
     pub column: f64,
     pub backfill: f64,
-    /// What of it is over the TIN (0..1)
+    /// Cuánto de él está sobre el TIN (0..1)
     pub covered: f64,
 }
 
@@ -252,7 +252,7 @@ pub struct Report {
     pub warnings: Vec<String>,
 }
 
-/// The levels by elevation; the anchor: the first not underground (`AnchorLevel`).
+/// Los niveles por cota; el ancla: el primero que no es subterráneo (`AnchorLevel`).
 fn anchor(ctx: &Ctx) -> Option<f64> {
     let tol = 0.001;
     ctx.levels.iter().map(|l| l.elevation).find(|&e| e >= -tol).or_else(|| ctx.levels.last().map(|l| l.elevation))
@@ -280,7 +280,7 @@ fn inside(q: &[DVec2], p: DVec2) -> bool {
     (0..n).all(|i| (q[(i + 1) % n] - q[i]).perp_dot(p - q[i]) >= -1e-9)
 }
 
-/// Grown g on each side (a rectangle's four corners in order)
+/// Agrandado g por cada lado (las cuatro esquinas de un rectángulo en orden)
 fn grown(q: &[DVec2], g: f64) -> Vec<DVec2> {
     let (u, v) = (q[1] - q[0], q[3] - q[0]);
     if u.length() <= 0.0 || v.length() <= 0.0 {
@@ -290,7 +290,7 @@ fn grown(q: &[DVec2], g: f64) -> Vec<DVec2> {
     vec![q[0] - u - v, q[1] + u - v, q[2] + u + v, q[3] - u + v]
 }
 
-/// The earthworks of the Model's terrain (None: no terrain).
+/// Los movimientos de suelo del terreno del Modelo (None: sin terreno).
 pub fn report(ctx: &Ctx, ents: &[Entity], items: &[Item]) -> Option<Report> {
     let (te, td) = ents.iter().find_map(|e| match e.element() {
         Some(ElementData::Terrain(d)) => Some((e, d)),
@@ -315,7 +315,7 @@ pub fn report(ctx: &Ctx, ents: &[Entity], items: &[Item]) -> Option<Report> {
         point_list: pts.clone(),
         ..Default::default()
     };
-    // the platform: given, or under the slabs of the first level above ground (`Platform`)
+    // la plataforma: dada, o bajo las losas del primer nivel sobre el suelo (`Platform`)
     let anchor_y = anchor(ctx);
     r.platform = if td.auto == 0 {
         Some(td.platform)
@@ -325,12 +325,12 @@ pub fn report(ctx: &Ctx, ents: &[Entity], items: &[Item]) -> Option<Report> {
     if h.tris.is_empty() {
         r.warnings.push("The terrain needs at least three survey points that are not in a line".into());
     }
-    // the basement: the lowest level's slabs when it is underground
+    // el subsuelo: las losas del nivel más bajo cuando es subterráneo
     let basements: Vec<(Vec<DVec2>, f64)> = match (ctx.levels.first(), anchor_y) {
         (Some(l0), Some(a)) if (l0.elevation - a).abs() > 1e-9 => slabs_at(ents, l0.elevation).iter().map(|(e, d)| (quad(e), underside(e, d))).collect(),
         _ => vec![],
     };
-    // where the site is cleared: the plot, or the building's box plus the site margin (`WorkArea`)
+    // donde se desbroza el sitio: la parcela, o la caja del edificio más el margen del sitio (`WorkArea`)
     let plot: Option<Vec<Vec<DVec2>>> = ents.iter().find(|e| e.id == td.plot && td.plot != "none").and_then(|pl| {
         let mut f: Vec<DVec2> = pl.points().map(|p| DVec2::new(p[0], p[2])).collect();
         if f.len() >= 2 && f[0].distance(f[f.len() - 1]) < 1e-9 {
@@ -355,7 +355,7 @@ pub fn report(ctx: &Ctx, ents: &[Entity], items: &[Item]) -> Option<Report> {
             .unwrap_or_default()
     });
     r.work_area = work.iter().map(|p| area2(p).abs()).sum();
-    // what the building occupies: the anchor level's slabs, else its box (`Footprint`)
+    // lo que ocupa el edificio: las losas del nivel ancla, si no su caja (`Footprint`)
     r.footprint = anchor_y.map(|y| slabs_at(ents, y).iter().map(|(e, _)| area2(&quad(e)).abs()).sum()).unwrap_or(0.0);
     if r.footprint <= 0.0 {
         r.footprint = bbox.map(|(a, b)| (b.x - a.x) * (b.y - a.y)).unwrap_or(0.0);
@@ -374,7 +374,7 @@ pub fn report(ctx: &Ctx, ents: &[Entity], items: &[Item]) -> Option<Report> {
     for (q, y) in &basements {
         r.basement += h.volume(q, *y, vp, true).0;
     }
-    // the pits
+    // los pozos
     let cap_at = |p: DVec2| basements.iter().filter(|(q, _)| inside(q, p)).map(|(_, y)| *y).fold(vp, f64::min);
     let g = td.margin;
     for f in ents {
@@ -391,7 +391,7 @@ pub fn report(ctx: &Ctx, ents: &[Entity], items: &[Item]) -> Option<Report> {
         let (top, bottom) = (pc.y, pc.y - fd.h);
         let cap = cap_at(o);
         let (vol, a) = h.volume(&q, bottom, cap, true);
-        // the column starting at its node
+        // la columna que empieza en su nodo
         let mut col = 0.0;
         for c in ents {
             let Some(ElementData::Member(md)) = c.element() else { continue };
@@ -422,7 +422,7 @@ pub fn report(ctx: &Ctx, ents: &[Entity], items: &[Item]) -> Option<Report> {
             covered: if full > 0.0 { a / full } else { 0.0 },
         });
     }
-    // strip footings' trenches: the footing grown by the margin, less what its shear wall takes
+    // zanjas de zapatas corridas: la zapata agrandada por el margen, menos lo que ocupa su muro de corte
     for f in ents {
         let Some(ElementData::StripFooting(sd)) = f.element() else { continue };
         if f.pts.len() < 6 {
@@ -489,7 +489,7 @@ pub fn report(ctx: &Ctx, ents: &[Entity], items: &[Item]) -> Option<Report> {
 mod tests {
     use super::*;
 
-    /// A tilted plane: the volume over a square is its mean height times its area.
+    /// Un plano inclinado: el volumen sobre un cuadrado es su altura media por su área.
     #[test]
     fn volumes_of_a_plane() {
         let pts: Vec<DVec3> = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (5.0, 5.0)]
@@ -499,13 +499,13 @@ mod tests {
         let h = Tin::new(&pts);
         assert!((h.area() - 100.0).abs() < 1e-9);
         let sq = vec![DVec2::new(2.0, 2.0), DVec2::new(6.0, 2.0), DVec2::new(6.0, 6.0), DVec2::new(2.0, 6.0)];
-        // above 0: the mean ground 1.4 x 16 m2
+        // sobre 0: el suelo medio 1,4 x 16 m2
         let (v, a) = h.volume(&sq, 0.0, 1e30, true);
         assert!((v - 22.4).abs() < 1e-9 && (a - 16.0).abs() < 1e-9, "{v} {a}");
-        // filling up to 2: (2 - 1.4) x 16
+        // rellenando hasta 2: (2 - 1,4) x 16
         let (f, _) = h.volume(&sq, 2.0, 0.0, false);
         assert!((f - 9.6).abs() < 1e-9, "{f}");
-        // dug from 0 with a cap at 1.2: the ground is over the cap where x > 2 -> all capped except the strip x < 2
+        // excavado desde 0 con una tapa en 1,2: el suelo está sobre la tapa donde x > 2 -> todo con tapa salvo la franja x < 2
         let (c, _) = h.volume(&sq, 0.0, 1.2, true);
         assert!((c - 1.2 * 16.0).abs() < 1e-9, "{c}");
         assert!((h.elevation_at(5.0, 3.0).unwrap() - 1.5).abs() < 1e-9);

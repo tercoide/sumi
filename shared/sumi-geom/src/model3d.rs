@@ -1,6 +1,6 @@
-//! Real product models (a mid-poly toilet, basin, split unit...) read from glTF 2.0 (`.gltf`, `.glb`) or Wavefront OBJ
-//! (`.obj` with its `.mtl`): their triangles with each material's colour, in the file's units (glTF: meters, Y up,
-//! front +Z). Read once per file and kept while the file doesn't change.
+//! Modelos reales de productos (un inodoro, una pileta, una unidad split de polígonos medios...) leídos de glTF 2.0 (`.gltf`,
+//! `.glb`) u OBJ de Wavefront (`.obj` con su `.mtl`): sus triángulos con el color de cada material, en las unidades del
+//! archivo (glTF: metros, Y arriba, frente +Z). Se leen una vez por archivo y se conservan mientras el archivo no cambia.
 
 use glam::{DMat4, DQuat, DVec3};
 use serde_json::Value;
@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// A model: triangles (three corners and a linear RGBA colour) and its box
+/// Un modelo: triángulos (tres esquinas y un color RGBA lineal) y su caja
 #[derive(Debug, Default)]
 pub struct Model3d {
     pub tris: Vec<([DVec3; 3], [f32; 4])>,
@@ -45,7 +45,7 @@ fn cache() -> &'static Cache {
     C.get_or_init(Default::default)
 }
 
-/// The model in a file, read once (again if the file changed)
+/// El modelo de un archivo, leído una vez (otra vez si el archivo cambió)
 pub fn load(path: &Path) -> Result<Arc<Model3d>, String> {
     let time = std::fs::metadata(path).and_then(|m| m.modified()).map_err(|e| format!("{}: {e}", path.display()))?;
     if let Some((t, m)) = cache().lock().unwrap().get(path) {
@@ -89,7 +89,7 @@ fn base64(s: &str) -> Vec<u8> {
 }
 
 fn linear_to_srgb(c: [f32; 4]) -> [f32; 4] {
-    // glTF factors are linear; the view's colours are sRGB
+    // los factores de glTF son lineales; los colores de la vista son sRGB
     let s = |x: f32| if x <= 0.0031308 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
     [s(c[0]), s(c[1]), s(c[2]), c[3]]
 }
@@ -168,7 +168,7 @@ fn read_gltf(path: &Path) -> Result<Model3d, String> {
         }
     };
     let mut model = Model3d::default();
-    // the nodes of the scene, each with its transform down the tree
+    // los nodos de la escena, cada uno con su transformación hacia abajo del árbol
     let local = |n: &Value| -> DMat4 {
         if let Some(m) = n["matrix"].as_array().filter(|m| m.len() == 16) {
             let f: Vec<f64> = m.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect();
@@ -219,7 +219,7 @@ fn read_gltf(path: &Path) -> Result<Model3d, String> {
 fn read_obj(path: &Path) -> Result<Model3d, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let dir = path.parent().unwrap_or(Path::new(""));
-    // the materials' diffuse colours (Kd, already sRGB-like)
+    // los colores difusos de los materiales (Kd, ya parecidos a sRGB)
     let mut colours: HashMap<String, [f32; 4]> = HashMap::new();
     for line in text.lines() {
         if let Some(lib) = line.trim().strip_prefix("mtllib ") {

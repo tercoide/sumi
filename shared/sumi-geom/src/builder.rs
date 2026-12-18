@@ -1,4 +1,4 @@
-//! Triangles and lines for one element, and the shapes the elements are made of.
+//! Triángulos y líneas de un elemento, y las formas de que están hechos los elementos.
 
 use glam::{DVec2, DVec3};
 
@@ -8,26 +8,26 @@ pub struct Vertex {
     pub pos: [f32; 3],
     pub normal: [f32; 3],
     pub color: [f32; 4],
-    /// Its texture (`Ctx::texture_ids`), 0 = none: drawn in its colour.
+    /// Su textura (`Ctx::texture_ids`), 0 = ninguna: dibujada en su color.
     pub tex: u32,
-    /// Where it is on its texture, for a texture placed by the file's UVs (a mesh Asset's own); else unused.
+    /// Dónde está en su textura, para una textura puesta por las UV del archivo (la propia de un Asset de malla); si no, sin uso.
     pub uv: [f32; 2],
 }
 
-/// One element's geometry: triangles (three vertices each) and segments (two each), in world meters, Y up.
+/// La geometría de un elemento: triángulos (tres vértices cada uno) y segmentos (dos cada uno), en metros del mundo, Y arriba.
 #[derive(Debug, Clone, Default)]
 pub struct Geo {
     pub tris: Vec<Vertex>,
     pub lines: Vec<Vertex>,
-    /// The texture the triangles added now get.
+    /// La textura que reciben los triángulos que se agregan ahora.
     pub tex: u32,
-    /// Where the triangles drawn only for looks start (a wall's frames and glass: Gambas has none, so measures and
-    /// quantities stop there); None = all are the element's
+    /// Dónde empiezan los triángulos dibujados sólo por apariencia (los marcos y vidrios de un muro: Gambas no los tiene, así
+    /// que las medidas y cantidades se detienen allí); None = todos son del elemento
     pub own_tris: Option<usize>,
 }
 
 impl Geo {
-    /// The element's own triangles (what is measured)
+    /// Los triángulos propios del elemento (lo que se mide)
     pub fn own(&self) -> &[Vertex] {
         &self.tris[..self.own_tris.unwrap_or(self.tris.len()).min(self.tris.len())]
     }
@@ -93,7 +93,7 @@ impl Geo {
         }
     }
 
-    /// A flat polygon (any simple outline, convex or not).
+    /// Un polígono plano (cualquier contorno simple, convexo o no).
     pub fn polygon(&mut self, pts: &[DVec3], color: [f32; 4]) {
         if pts.len() < 3 {
             return;
@@ -109,7 +109,7 @@ impl Geo {
         }
     }
 
-    /// A prism: the outline `base` (a flat polygon) pushed along `d`; edges on its outlines and corners.
+    /// Un prisma: el contorno `base` (un polígono plano) empujado a lo largo de `d`; aristas en sus contornos y esquinas.
     pub fn prism(&mut self, base: &[DVec3], d: DVec3, color: [f32; 4], edge: Option<[f32; 4]>) {
         if base.len() < 3 {
             return;
@@ -133,7 +133,7 @@ impl Geo {
         }
     }
 
-    /// A box from its corner `o` along three edges.
+    /// Una caja desde su esquina `o` a lo largo de tres aristas.
     pub fn boxed(
         &mut self,
         o: DVec3,
@@ -146,7 +146,7 @@ impl Geo {
         self.prism(&[o, o + a, o + a + b, o + b], c, color, edge);
     }
 
-    /// Only the edges of a box (voids: ducts, shafts).
+    /// Sólo las aristas de una caja (huecos: conductos, pozos).
     pub fn box_edges(&mut self, o: DVec3, a: DVec3, b: DVec3, c: DVec3, color: [f32; 4]) {
         let base = [o, o + a, o + a + b, o + b];
         let top: Vec<DVec3> = base.iter().map(|p| *p + c).collect();
@@ -157,7 +157,7 @@ impl Geo {
         }
     }
 
-    /// A tube along a path: square for small sizes is enough at this scale; `w` x `h` across.
+    /// Un tubo a lo largo de un camino: cuadrado para tamaños chicos alcanza a esta escala; `w` x `h` de sección.
     pub fn tube(&mut self, path: &[DVec3], w: f64, h: f64, color: [f32; 4]) {
         for s in path.windows(2) {
             let (a, b) = (s[0], s[1]);
@@ -178,12 +178,12 @@ impl Geo {
         self.polyline(path, false, darker(color));
     }
 
-    /// A level plate from `y0` to `y1` with an outline and holes (x, z), edges on every outline.
+    /// Una placa de nivel de `y0` a `y1` con un contorno y huecos (x, z), aristas en cada contorno.
     pub fn plate(&mut self, outer: &[DVec2], holes: &[Vec<DVec2>], y0: f64, y1: f64, color: [f32; 4], edge: [f32; 4]) {
         let (flat, tris) = triangulate(outer, holes);
         let at = |p: DVec2, y: f64| DVec3::new(p.x, y, p.y);
         for [a, b, c] in tris {
-            // (x, z) counter-clockwise looks down from +Y: the top keeps it, the bottom turns it over
+            // (x, z) antihorario mira hacia abajo desde +Y: la cara superior lo conserva, la inferior lo da vuelta
             self.tri(at(flat[a], y1), at(flat[c], y1), at(flat[b], y1), color);
             self.tri(at(flat[a], y0), at(flat[b], y0), at(flat[c], y0), color);
         }
@@ -199,8 +199,8 @@ impl Geo {
         }
     }
 
-    /// A flat profile with holes pushed along d (`BIMEntityBase.ExtrudeProfile`): contours (outer first) in the
-    /// plane through `o` with axes u, v.
+    /// Un perfil plano con huecos empujado a lo largo de d (`BIMEntityBase.ExtrudeProfile`): contornos (el exterior primero) en el
+    /// plano por `o` con ejes u, v.
     pub fn extrude(&mut self, contours: &[Vec<DVec2>], o: DVec3, u: DVec3, v: DVec3, d: DVec3, color: [f32; 4], edge: [f32; 4]) {
         let Some((outer, holes)) = contours.split_first() else { return };
         if outer.len() < 3 {
@@ -224,15 +224,15 @@ impl Geo {
         }
     }
 
-    /// A triangle with a normal at each corner (smooth shading).
+    /// Un triángulo con una normal en cada esquina (sombreado suave).
     pub fn tri_smooth(&mut self, p: [DVec3; 3], n: [DVec3; 3], color: [f32; 4]) {
         for k in 0..3 {
             self.tris.push(Vertex { pos: to_f(p[k]), normal: to_f(n[k]), color, tex: self.tex, uv: [0.0; 2] });
         }
     }
 
-    /// A round tube along a path (pipes, conduits): `sides` faces around, smooth, a ball at each bend so the
-    /// joints close, the ends capped.
+    /// Un tubo redondo a lo largo de un camino (cañerías, conductos): `sides` caras alrededor, suave, una bola en cada
+    /// codo para que las uniones cierren, los extremos tapados.
     pub fn round_tube(&mut self, path: &[DVec3], radius: f64, color: [f32; 4]) {
         const SIDES: usize = 10;
         let ring = |c: DVec3, x: DVec3| -> Vec<(DVec3, DVec3)> {
@@ -260,7 +260,7 @@ impl Geo {
                 self.tri_smooth([ra[i].0, ra[j].0, rb[j].0], [ra[i].1, ra[j].1, rb[j].1], color);
                 self.tri_smooth([ra[i].0, rb[j].0, rb[i].0], [ra[i].1, rb[j].1, rb[i].1], color);
             }
-            // the start capped, or a ball where it bends
+            // el comienzo tapado, o una bola donde dobla
             if k == 0 {
                 for i in 0..SIDES {
                     self.tri(a, ra[(i + 1) % SIDES].0, ra[i].0, color);
@@ -277,7 +277,7 @@ impl Geo {
         }
     }
 
-    /// A small ball (the joint of a tube).
+    /// Una bolita (la unión de un tubo).
     pub fn ball(&mut self, c: DVec3, r: f64, color: [f32; 4]) {
         const U: usize = 10;
         const V: usize = 5;
@@ -313,7 +313,7 @@ pub fn darker(c: [f32; 4]) -> [f32; 4] {
     [c[0] * 0.45, c[1] * 0.45, c[2] * 0.45, 1.0]
 }
 
-/// Gambas colours are &HRRGGBB.
+/// Los colores de Gambas son &HRRGGBB.
 pub fn rgb(c: i64) -> [f32; 4] {
     let c = c.max(0) as u32;
     [
@@ -324,7 +324,7 @@ pub fn rgb(c: i64) -> [f32; 4] {
     ]
 }
 
-/// The polygon's normal (Newell), any winding.
+/// La normal del polígono (Newell), con cualquier sentido de giro.
 pub fn newell(pts: &[DVec3]) -> DVec3 {
     let mut n = DVec3::ZERO;
     for i in 0..pts.len() {
@@ -337,7 +337,7 @@ pub fn newell(pts: &[DVec3]) -> DVec3 {
     n
 }
 
-/// Two axes in the plane of normal n, so that u x v = n.
+/// Dos ejes en el plano de normal n, de modo que u x v = n.
 pub fn plane_axes(n: DVec3) -> (DVec3, DVec3) {
     let r = if n.y.abs() < 0.9 { DVec3::Y } else { DVec3::X };
     let u = r.cross(n).normalize();
@@ -345,7 +345,7 @@ pub fn plane_axes(n: DVec3) -> (DVec3, DVec3) {
     (u, v)
 }
 
-/// Ear clipping of a simple polygon (either winding); indices of the triangles, in the polygon's winding.
+/// Recorte de orejas de un polígono simple (cualquier sentido de giro); índices de los triángulos, en el sentido de giro del polígono.
 pub fn ear_clip(p: &[DVec2]) -> Vec<[usize; 3]> {
     let n = p.len();
     if n < 3 {
@@ -389,7 +389,7 @@ pub fn ear_clip(p: &[DVec2]) -> Vec<[usize; 3]> {
                 idx.remove(k);
             }
             None => {
-                // degenerate: fan the rest
+                // degenerado: abanico con el resto
                 let m = idx.len();
                 for k in 1..m - 1 {
                     out.push([idx[0], idx[k], idx[k + 1]]);
@@ -404,8 +404,8 @@ pub fn ear_clip(p: &[DVec2]) -> Vec<[usize; 3]> {
     out
 }
 
-/// A polygon with holes in triangles (mapbox's earcut, as Gambas' `Earcut`): the points (outer first, then each
-/// hole's) and triangles counter-clockwise in (x, y).
+/// Un polígono con huecos en triángulos (el earcut de mapbox, como el `Earcut` de Gambas): los puntos (el exterior primero,
+/// luego los de cada hueco) y triángulos antihorarios en (x, y).
 pub fn triangulate(outer: &[DVec2], holes: &[Vec<DVec2>]) -> (Vec<DVec2>, Vec<[usize; 3]>) {
     let mut pts: Vec<DVec2> = outer.to_vec();
     let mut starts = Vec::new();
@@ -429,9 +429,9 @@ pub fn triangulate(outer: &[DVec2], holes: &[Vec<DVec2>]) -> (Vec<DVec2>, Vec<[u
     (pts, tris)
 }
 
-/// A polygon with holes as one outline (earcut's hole elimination): each hole joined to the outline by a bridge
-/// from its rightmost point. Returns the outline (counter-clockwise, holes clockwise) for [`ear_clip`], and for each
-/// of its points the index of the input point (outline first, then each hole's in order).
+/// Un polígono con huecos como un solo contorno (la eliminación de huecos de earcut): cada hueco unido al contorno por un
+/// puente desde su punto más a la derecha. Devuelve el contorno (antihorario, huecos horarios) para [`ear_clip`], y para cada
+/// uno de sus puntos el índice del punto de entrada (el contorno primero, luego los de cada hueco en orden).
 pub fn bridge_holes(outer: &[DVec2], holes: &[Vec<DVec2>]) -> (Vec<DVec2>, Vec<usize>) {
     let signed = |p: &[DVec2]| -> f64 { (0..p.len()).map(|i| p[i].perp_dot(p[(i + 1) % p.len()])).sum() };
     let mut poly: Vec<(DVec2, usize)> = outer.iter().copied().zip(0..).collect();
@@ -456,7 +456,7 @@ pub fn bridge_holes(outer: &[DVec2], holes: &[Vec<DVec2>]) -> (Vec<DVec2>, Vec<u
     for h in hs {
         let m = (0..h.len()).max_by(|&i, &j| h[i].0.x.total_cmp(&h[j].0.x)).unwrap();
         let mp = h[m].0;
-        // the nearest edge to the right of M along +x
+        // la arista más cercana a la derecha de M a lo largo de +x
         let mut best: Option<(f64, usize)> = None;
         let n = poly.len();
         for i in 0..n {
@@ -471,7 +471,7 @@ pub fn bridge_holes(outer: &[DVec2], holes: &[Vec<DVec2>]) -> (Vec<DVec2>, Vec<u
             }
         }
         let Some((ix, mut k)) = best else { continue };
-        // a vertex inside the triangle M, I, P sees M better: the one at the smallest angle from the ray
+        // un vértice dentro del triángulo M, I, P ve mejor a M: el de menor ángulo respecto del rayo
         let ip = DVec2::new(ix, mp.y);
         let pk = poly[k].0;
         let mut best_angle = f64::MAX;
@@ -536,7 +536,7 @@ mod tests {
         assert!((area - (100.0 - 1.0 - 4.0)).abs() < 1e-9, "{area}");
     }
 
-    /// Two holes near the same edge (the base project's shafts in a 4 x 5 slab) leave their area open.
+    /// Dos huecos cerca de la misma arista (los pozos del proyecto base en una losa de 4 x 5) dejan su área abierta.
     #[test]
     fn two_holes_by_an_edge() {
         let r = |x0: f64, z0: f64, x1: f64, z1: f64| vec![DVec2::new(x0, z0), DVec2::new(x1, z0), DVec2::new(x1, z1), DVec2::new(x0, z1)];
@@ -545,7 +545,7 @@ mod tests {
         let (flat, tris) = triangulate(&outer, &holes);
         let area: f64 = tris.iter().map(|[a, b, c]| (flat[*b] - flat[*a]).perp_dot(flat[*c] - flat[*a]) / 2.0).sum();
         assert!((area - (20.0 - 0.12 - 0.09)).abs() < 1e-9, "{area}");
-        // no triangle covers a hole's middle
+        // ningún triángulo cubre el medio de un hueco
         for c in [DVec2::new(7.6, 2.1), DVec2::new(7.6, 4.6)] {
             assert!(!tris.iter().any(|[a, b, d]| in_tri(c, flat[*a], flat[*b], flat[*d])), "a triangle covers {c}");
         }

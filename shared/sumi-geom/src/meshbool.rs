@@ -1,13 +1,13 @@
-//! Booleans between closed solids (`MeshBool`): union, subtract and intersect of MESHes with flat faces. The engine is
-//! a BSP tree per solid (csg.js): each face, in convex polygons (concave ones triangulated), is clipped against the
-//! other solid's tree and the part that belongs to the operation stays. Then the pieces of each original face are put
-//! back together (`rebuild`): their inner edges cancel in pairs, what is left chains into outlines and each outline is
-//! a flat face again, with the texture and finish of the face it came from. A face left with holes (a MESH has none)
-//! goes in triangles. At the end a vertex that falls in the middle of a neighbour face's edge is added to that face so
-//! the mesh stays closed.
+//! Booleanas entre sólidos cerrados (`MeshBool`): unión, resta e intersección de MESH con caras planas. El motor es un
+//! árbol BSP por sólido (csg.js): cada cara, en polígonos convexos (los cóncavos triangulados), se recorta contra el árbol
+//! del otro sólido y la parte que pertenece a la operación queda. Luego las piezas de cada cara original se vuelven a
+//! juntar (`rebuild`): sus aristas interiores se anulan de a pares, lo que queda se encadena en contornos y cada
+//! contorno es de nuevo una cara plana, con la textura y el acabado de la cara de donde vino. Una cara que queda con
+//! huecos (una MESH no tiene) va en triángulos. Al final un vértice que cae en el medio de la arista de una cara vecina se
+//! agrega a esa cara para que la malla siga cerrada.
 //!
-//! Differences from Gambas: the faces come out in the order the groups are found here (Gambas walks a hash table), and
-//! the hidden diagonals of a face with holes (`Face.wireframe`) are not kept, as the file doesn't keep them.
+//! Diferencias con Gambas: las caras salen en el orden en que se encuentran los grupos aquí (Gambas recorre una tabla hash),
+//! y las diagonales ocultas de una cara con huecos (`Face.wireframe`) no se conservan, pues el archivo no las guarda.
 
 use std::collections::HashMap;
 
@@ -15,7 +15,7 @@ use glam::DVec3;
 
 use crate::imprint::Look;
 
-/// A distance from a plane that counts as on it (m).
+/// Una distancia a un plano que cuenta como estar sobre él (m).
 const EPS: f64 = 1e-5;
 const MAX_POLYS: usize = 20000;
 
@@ -26,7 +26,7 @@ pub enum Op {
     Intersect,
 }
 
-/// A solid: its faces (polygons) and each face's look (finish, texture).
+/// Un sólido: sus caras (polígonos) y el aspecto de cada cara (acabado, textura).
 #[derive(Clone, Debug, Default)]
 pub struct Solid {
     pub faces: Vec<Vec<DVec3>>,
@@ -60,13 +60,13 @@ struct Node {
     back: Option<usize>,
 }
 
-/// The BSP trees, in one arena.
+/// Los árboles BSP, en una sola arena.
 #[derive(Default)]
 struct Tree {
     nodes: Vec<Node>,
 }
 
-/// The vertices of a solid by position (to the 1e-5 m).
+/// Los vértices de un sólido por posición (a 1e-5 m).
 #[derive(Default)]
 struct Positions {
     pos: Vec<DVec3>,
@@ -85,7 +85,7 @@ impl Positions {
     }
 }
 
-/// The unit normal of a face, None without area (Newell).
+/// La normal unitaria de una cara, None sin área (Newell).
 fn newell(pts: &[DVec3]) -> Option<DVec3> {
     let mut n = DVec3::ZERO;
     for i in 0..pts.len() {
@@ -96,7 +96,7 @@ fn newell(pts: &[DVec3]) -> Option<DVec3> {
     (l >= 1e-12).then(|| n / l)
 }
 
-/// A unit direction perpendicular to `n`: with v = n x u, a counter-clockwise outline in (u, v) looks towards `n`.
+/// Una dirección unitaria perpendicular a `n`: con v = n x u, un contorno antihorario en (u, v) mira hacia `n`.
 fn basis(n: DVec3) -> DVec3 {
     let a = if n.x.abs() <= n.y.abs() && n.x.abs() <= n.z.abs() {
         DVec3::X
@@ -122,8 +122,8 @@ fn triangulate(uv: &[(f64, f64)], holes: &[usize]) -> Vec<usize> {
     earcutr::earcut(&flat, holes, 2).unwrap_or_default()
 }
 
-/// The faces of a solid as convex polygons facing out, and the looks (`Polygons`). `own_texture`/`first_texture`:
-/// a face without a texture takes the entity's when it is the second solid's and differs from the first's.
+/// Las caras de un sólido como polígonos convexos mirando hacia afuera, y los aspectos (`Polygons`). `own_texture`/`first_texture`:
+/// una cara sin textura toma la de la entidad cuando es la del segundo sólido y difiere de la del primero.
 fn polygons(s: &Solid, own_texture: &str, first_texture: Option<&str>, looks: &mut Vec<Look>) -> Result<Vec<Poly>, String> {
     if s.faces.len() < 4 {
         return Err("A boolean needs closed solids (MESH)".into());
@@ -192,7 +192,7 @@ fn polygons(s: &Solid, own_texture: &str, first_texture: Option<&str>, looks: &m
     Ok(out)
 }
 
-/// Faces with one sense, facing out, piece by piece. False if an edge isn't shared by two faces.
+/// Caras con un solo sentido, mirando hacia afuera, pieza por pieza. Falso si una arista no la comparten dos caras.
 fn orient(idx: &mut [Vec<usize>], pos: &[DVec3]) -> bool {
     let pair = |a: usize, b: usize| if a < b { (a, b) } else { (b, a) };
     let mut edges: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
@@ -247,10 +247,10 @@ fn orient(idx: &mut [Vec<usize>], pos: &[DVec3]) -> bool {
     true
 }
 
-// ------------------------------------------------------------------------ the tree
+// ------------------------------------------------------------------------ el árbol
 
-/// Splits `h` by the node's plane: into the lists of those on it (facing the same way or the other), in front or
-/// behind, whole or in two pieces.
+/// Divide `h` por el plano del nodo: en las listas de los que están sobre él (mirando al mismo lado o al otro), delante o
+/// detrás, enteros o en dos piezas.
 fn cleave(plane: (DVec3, f64), h: &Poly, co_front: &mut Vec<Poly>, co_back: &mut Vec<Poly>, front: &mut Vec<Poly>, back: &mut Vec<Poly>) {
     let (pn, pd) = plane;
     let n = h.v.len();
@@ -317,7 +317,7 @@ impl Tree {
         (t, root)
     }
 
-    /// Adds polygons to the tree under `root`.
+    /// Agrega polígonos al árbol bajo `root`.
     fn add_to(&mut self, root: usize, polys: Vec<Poly>) {
         let mut stack = vec![(root, polys)];
         while let Some((node, list)) = stack.pop() {
@@ -360,7 +360,7 @@ impl Tree {
         }
     }
 
-    /// What is left of `polys` outside the solid of the tree.
+    /// Lo que queda de `polys` fuera del sólido del árbol.
     fn clip_polys(&self, root: usize, polys: &[Poly]) -> Vec<Poly> {
         let Some(_) = self.nodes[root].plane else { return polys.to_vec() };
         let mut result = Vec::new();
@@ -380,7 +380,7 @@ impl Tree {
                     None => result.extend(front),
                 }
             }
-            // nothing behind: what is behind is inside, and goes
+            // nada detrás: lo que está detrás está adentro, y se va
             if !back.is_empty() {
                 if let Some(b) = self.nodes[node].back {
                     stack.push((b, back));
@@ -390,7 +390,7 @@ impl Tree {
         result
     }
 
-    /// The nodes under `root`.
+    /// Los nodos bajo `root`.
     fn under(&self, root: usize) -> Vec<usize> {
         let mut all = Vec::new();
         let mut stack = vec![root];
@@ -424,7 +424,7 @@ impl Tree {
     }
 }
 
-/// Takes out of the tree `a` (root `ra`) what is inside the tree `b` (root `rb`): `ClipTo`.
+/// Quita del árbol `a` (raíz `ra`) lo que está dentro del árbol `b` (raíz `rb`): `ClipTo`.
 fn clip_to(a: &mut Tree, ra: usize, b: &Tree, rb: usize) {
     for n in a.under(ra) {
         let polys = std::mem::take(&mut a.nodes[n].polys);
@@ -432,7 +432,7 @@ fn clip_to(a: &mut Tree, ra: usize, b: &Tree, rb: usize) {
     }
 }
 
-/// The two trees live in one arena each; operations that clip one by the other need both.
+/// Los dos árboles viven en una arena cada uno; las operaciones que recortan uno con el otro necesitan ambos.
 fn combine_polys(pa: Vec<Poly>, pb: Vec<Poly>, op: Op) -> Vec<Poly> {
     let (mut a, ra) = Tree::build(pa);
     let (mut b, rb) = Tree::build(pb);
@@ -471,9 +471,9 @@ fn combine_polys(pa: Vec<Poly>, pb: Vec<Poly>, op: Op) -> Vec<Poly> {
     a.all_polys(ra)
 }
 
-// ------------------------------------------------------------------------ from the pieces to the faces
+// ------------------------------------------------------------------------ de las piezas a las caras
 
-/// An edge count that remembers the order its keys came in.
+/// Una cuenta de aristas que recuerda el orden en que llegaron sus claves.
 #[derive(Default)]
 struct Counts {
     map: HashMap<(usize, usize), i32>,
@@ -490,7 +490,7 @@ impl Counts {
             }
         }
     }
-    /// One less; true if there was one.
+    /// Una menos; verdadero si había una.
     fn drop_one(&mut self, k: (usize, usize)) -> bool {
         match self.map.get(&k).copied() {
             Some(n) if n > 1 => {
@@ -513,7 +513,7 @@ fn dedupe_loop(a1: &mut Vec<usize>) {
     }
 }
 
-/// The vertices of `others` that fall on the segment a-b, in order along it (within 2 EPS).
+/// Los vértices de `others` que caen sobre el segmento a-b, en orden a lo largo de él (a menos de 2 EPS).
 fn on_segment(pos: &[DVec3], a: usize, b: usize, others: &[usize]) -> Vec<usize> {
     let (p, q) = (pos[a], pos[b]);
     let len2 = (q - p).length_squared();
@@ -548,7 +548,7 @@ fn uv_of(pos: &[DVec3], l: &[usize], u: DVec3, v: DVec3) -> Vec<(f64, f64)> {
     l.iter().map(|&k| (pos[k].dot(u), pos[k].dot(v))).collect()
 }
 
-/// The outline without the vertices left in the middle of a straight side.
+/// El contorno sin los vértices que quedaron en el medio de un lado recto.
 fn straight(pos: &[DVec3], l: &[usize], u: DVec3, v: DVec3) -> Vec<usize> {
     let mut out = l.to_vec();
     loop {
@@ -578,7 +578,7 @@ fn straight(pos: &[DVec3], l: &[usize], u: DVec3, v: DVec3) -> Vec<usize> {
     }
 }
 
-/// Whether the point (x, y) is inside the outline.
+/// Si el punto (x, y) está dentro del contorno.
 fn point_in_contour(c: &[(f64, f64)], x: f64, y: f64) -> bool {
     let mut inside = false;
     let n = c.len();
@@ -593,7 +593,7 @@ fn point_in_contour(c: &[(f64, f64)], x: f64, y: f64) -> bool {
     inside
 }
 
-/// The pieces of one original face, again a face for each outline.
+/// Las piezas de una cara original, otra vez una cara por contorno.
 fn merge_group(group: &[Poly], looks: &[Look], pos: &mut Positions, faces: &mut Vec<Vec<usize>>, face_looks: &mut Vec<Look>) {
     let look = looks[group[0].src].clone();
     let nrm = group[0].n;
@@ -621,7 +621,7 @@ fn merge_group(group: &[Poly], looks: &[Look], pos: &mut Positions, faces: &mut 
             }
         }
     }
-    // each edge split by the group's vertices on it; those that go and come back cancel
+    // cada arista dividida por los vértices del grupo sobre ella; las que van y vuelven se anulan
     let mut left = Counts::default();
     for i in 0..from.len() {
         let (a, b) = (from[i], to[i]);
@@ -634,7 +634,7 @@ fn merge_group(group: &[Poly], looks: &[Look], pos: &mut Positions, faces: &mut 
             }
         }
     }
-    // what is left is the border: from each vertex, where it goes
+    // lo que queda es el borde: desde cada vértice, adónde va
     let mut out: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut out_order: Vec<usize> = Vec::new();
     let mut border: std::collections::HashSet<(usize, usize)> = Default::default();
@@ -648,7 +648,7 @@ fn merge_group(group: &[Poly], looks: &[Look], pos: &mut Positions, faces: &mut 
         }
         border.insert(*k);
     }
-    // chained into outlines: at a vertex with several ways out, the one that turns most to the left
+    // encadenado en contornos: en un vértice con varias salidas, la que gira más a la izquierda
     let mut loops: Vec<Vec<usize>> = Vec::new();
     let mut areas: Vec<f64> = Vec::new();
     for &start in &out_order {
@@ -700,7 +700,7 @@ fn merge_group(group: &[Poly], looks: &[Look], pos: &mut Positions, faces: &mut 
             areas.push(t);
         }
     }
-    // counter-clockwise outlines are faces; clockwise ones, holes of the one that holds them
+    // los contornos antihorarios son caras; los horarios, huecos del que los contiene
     for i in 0..loops.len() {
         if areas[i] <= 0.0 {
             continue;
@@ -745,7 +745,7 @@ fn merge_group(group: &[Poly], looks: &[Look], pos: &mut Positions, faces: &mut 
     }
 }
 
-/// An edge with no partner (the neighbour face has it split): the vertices that fall on it are added.
+/// Una arista sin pareja (la cara vecina la tiene dividida): se agregan los vértices que caen sobre ella.
 fn mend(faces: &mut [Vec<usize>], pos: &[DVec3]) {
     for _ in 0..3 {
         let mut dir: std::collections::HashSet<(usize, usize)> = Default::default();
@@ -796,7 +796,7 @@ fn mend(faces: &mut [Vec<usize>], pos: &[DVec3]) {
 
 fn rebuild(pieces: Vec<Poly>, looks: &[Look]) -> Result<Solid, String> {
     let mut pos = Positions::default();
-    // the pieces by the face they came from, in the order those were first seen
+    // las piezas por la cara de donde vinieron, en el orden en que se vieron primero
     let mut order: Vec<usize> = Vec::new();
     let mut groups: HashMap<usize, Vec<Poly>> = HashMap::new();
     for h in pieces {
@@ -816,8 +816,8 @@ fn rebuild(pieces: Vec<Poly>, looks: &[Look]) -> Result<Solid, String> {
     Ok(Solid { faces: faces.iter().map(|f| f.iter().map(|&k| pos.pos[k]).collect()).collect(), looks: face_looks })
 }
 
-/// `Combine`: `a` with `b` joined, taken from or intersected by it. `a_texture`, `b_texture` are the entities' own
-/// textures: the cut surfaces of `b` take its when its faces have none.
+/// `Combine`: `a` unido con `b`, restado o intersecado por ella. `a_texture`, `b_texture` son las texturas propias de las
+/// entidades: las superficies cortadas de `b` toman la suya cuando sus caras no tienen.
 pub fn combine(a: &Solid, a_texture: &str, b: &Solid, b_texture: &str, op: Op) -> Result<Solid, String> {
     let mut looks: Vec<Look> = Vec::new();
     let pa = polygons(a, a_texture, None, &mut looks)?;
@@ -832,7 +832,7 @@ pub fn combine(a: &Solid, a_texture: &str, b: &Solid, b_texture: &str, op: Op) -
     rebuild(out, &looks)
 }
 
-/// The volume of a closed solid (positive facing out), for the tests and checks.
+/// El volumen de un sólido cerrado (positivo mirando hacia afuera), para las pruebas y verificaciones.
 pub fn volume(s: &Solid) -> f64 {
     let mut v = 0.0;
     for f in &s.faces {
@@ -847,7 +847,7 @@ pub fn volume(s: &Solid) -> f64 {
 mod tests {
     use super::*;
 
-    /// A box of faces facing out.
+    /// Una caja de caras mirando hacia afuera.
     pub fn cuboid(lo: DVec3, hi: DVec3) -> Solid {
         let p = |x: bool, y: bool, z: bool| DVec3::new(if x { hi.x } else { lo.x }, if y { hi.y } else { lo.y }, if z { hi.z } else { lo.z });
         let faces = vec![
@@ -876,7 +876,7 @@ mod tests {
         assert!(near(volume(&s), 8.0 - 1.0), "{}", volume(&s));
         let i = combine(&a, "", &b, "", Op::Intersect).unwrap();
         assert!(near(volume(&i), 1.0), "{}", volume(&i));
-        // every result is closed: each edge is in two faces
+        // todo resultado es cerrado: cada arista está en dos caras
         for r in [&u, &s, &i] {
             let mut edges: HashMap<(i64, i64, i64, i64, i64, i64), i32> = HashMap::new();
             let k = |p: DVec3| ((p.x * 1e5).round() as i64, (p.y * 1e5).round() as i64, (p.z * 1e5).round() as i64);
@@ -894,12 +894,12 @@ mod tests {
 
     #[test]
     fn a_hole_through_a_wall_and_what_is_left() {
-        // a wall 4 x 3 x 0.2 less a box through it: the opening's faces appear, and the front face has a hole
+        // un muro de 4 x 3 x 0,2 menos una caja que lo atraviesa: aparecen las caras de la abertura, y la cara de frente tiene un hueco
         let wall = cuboid(DVec3::ZERO, DVec3::new(4.0, 3.0, 0.2));
         let tool = cuboid(DVec3::new(1.0, 0.5, -1.0), DVec3::new(2.0, 2.0, 1.0));
         let r = combine(&wall, "", &tool, "Frame", Op::Subtract).unwrap();
         assert!(near(volume(&r), 4.0 * 3.0 * 0.2 - 1.0 * 1.5 * 0.2), "{}", volume(&r));
-        // the opening's four sides take the tool's texture
+        // los cuatro lados de la abertura toman la textura de la herramienta
         assert_eq!(r.looks.iter().filter(|l| l.1 == "Frame").count(), 4);
     }
 

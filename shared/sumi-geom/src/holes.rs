@@ -1,6 +1,6 @@
-//! What cuts a level slab (`Plumbing.SlabHoles`): ducts and shafts crossing its height, the stairs arriving at it
-//! and the lift shafts stopping there, each only when it falls wholly inside the slab. Air ducts' holes are not
-//! here yet.
+//! Lo que corta una losa de nivel (`Plumbing.SlabHoles`): conductos y pozos que cruzan su altura, las escaleras que
+//! llegan a ella y los pozos de ascensor que se detienen allí, cada uno sólo cuando cae por completo dentro de la losa. Los
+//! huecos de los conductos de aire todavía no están aquí.
 
 use glam::{DVec2, DVec3};
 use sumi_file::data::{LiftData, StairData};
@@ -10,17 +10,17 @@ use crate::walls::TOL;
 
 #[derive(Debug, Default)]
 pub struct Holes {
-    /// Ducts: from y to y, four corners (x, z)
+    /// Conductos: de y a y, cuatro esquinas (x, z)
     ducts: Vec<(f64, f64, Vec<DVec2>)>,
-    /// Stairs: the height they arrive at, their outline
+    /// Escaleras: la altura a la que llegan, su contorno
     stairs: Vec<(f64, Vec<DVec2>)>,
-    /// Lifts: the slabs from y to y (the top less the overhead), the shaft's inside, and out to its walls' axes
+    /// Ascensores: las losas de y a y (el tope menos el recorrido libre), el interior del pozo, y hasta los ejes de sus muros
     lifts: Vec<(f64, f64, Vec<DVec2>, Vec<DVec2>)>,
-    /// Air ducts: their axis and size across (width, height)
+    /// Conductos de aire: su eje y tamaño a lo ancho (ancho, alto)
     air: Vec<(Vec<DVec3>, f64, f64)>,
 }
 
-/// The clearance around an air duct's hole (`AirDucts.Clear`).
+/// La holgura alrededor del hueco de un conducto de aire (`AirDucts.Clear`).
 const AIR_CLEAR: f64 = 0.01;
 
 impl Holes {
@@ -56,19 +56,19 @@ impl Holes {
         h
     }
 
-    /// The holes of a slab with these corners, all at one height; none for an inclined one.
+    /// Los huecos de una losa con estas esquinas, todos a una altura; ninguno para una inclinada.
     pub fn of_slab(&self, quad: &[DVec3]) -> Vec<Vec<DVec2>> {
         self.of_slab_by_kind(quad).into_iter().flat_map(|(_, f)| f).collect()
     }
 
-    /// The same as (kind, holes) with kind 0 ducts, 3 air ducts, 1 stairs, 2 lifts, in that order
+    /// Lo mismo que (clase, huecos) con clase 0 conductos, 3 conductos de aire, 1 escaleras, 2 ascensores, en ese orden
     /// (`Plumbing.HolesSign`).
     pub fn of_slab_by_kind(&self, quad: &[DVec3]) -> Vec<(u8, Vec<Vec<DVec2>>)> {
         self.of_slab_kinds(quad, false)
     }
 
-    /// The holes air ducts make in a wall from a to b (`AirDucts.WallHoles`): from, to along it, bottom, top
-    /// above its base.
+    /// Los huecos que hacen los conductos de aire en un muro de a a b (`AirDucts.WallHoles`): desde, hasta a lo largo,
+    /// base, tope sobre su base.
     pub fn of_wall(&self, a: DVec3, b: DVec3) -> Vec<(f64, f64, f64, f64)> {
         let mut out = Vec::new();
         let len = DVec2::new(b.x - a.x, b.z - a.z).length();
@@ -112,8 +112,8 @@ impl Holes {
         out
     }
 
-    /// The holes for the calculation (`Plumbing.SlabHoles(s, ax, True)`): ducts, air ducts, stairs and lifts in that
-    /// order, a lift's shaft out to its walls' axes when that still falls inside the slab.
+    /// Los huecos para el cálculo (`Plumbing.SlabHoles(s, ax, True)`): conductos, conductos de aire, escaleras y ascensores
+    /// en ese orden, el pozo de un ascensor hasta los ejes de sus muros cuando eso todavía cae dentro de la losa.
     pub fn of_slab_calc(&self, quad: &[DVec3]) -> Vec<Vec<DVec2>> {
         self.of_slab_kinds(quad, true).into_iter().flat_map(|(_, f)| f).collect()
     }
@@ -142,7 +142,7 @@ impl Holes {
                 out.push((0, f.clone()));
             }
         }
-        // the air ducts crossing it (AirDucts.SlabQuads)
+        // los conductos de aire que la cruzan (AirDucts.SlabQuads)
         for (path, w, h) in &self.air {
             for s in path.windows(2) {
                 let (a, b) = (s[0], s[1]);
@@ -180,7 +180,7 @@ impl Holes {
     }
 }
 
-/// The inside of a lift's shaft, or grown by g each side (`Lifts.Shaft`).
+/// El interior del pozo de un ascensor, o agrandado en g por cada lado (`Lifts.Shaft`).
 pub fn lift_shaft(p: DVec3, d: &LiftData, g: f64) -> Vec<DVec2> {
     let (ux, uz) = (d.rotation.to_radians().sin(), d.rotation.to_radians().cos());
     let (u, a) = (DVec2::new(ux, uz), DVec2::new(-uz, ux));
@@ -189,7 +189,7 @@ pub fn lift_shaft(p: DVec3, d: &LiftData, g: f64) -> Vec<DVec2> {
     vec![c - a * w - u * dp, c + a * w - u * dp, c + a * w + u * dp, c - a * w + u * dp]
 }
 
-/// Inside or on the edge of a convex quad, either winding (`Electrical.InSlab`, with a little give for the edges).
+/// Dentro o en el borde de un cuadrilátero convexo, con cualquier sentido de giro (`Electrical.InSlab`, con un poco de holgura en los bordes).
 fn in_quad(q: &[DVec2], p: DVec2) -> bool {
     let (mut pos, mut neg) = (0, 0);
     for i in 0..4 {
@@ -237,7 +237,7 @@ fn two_flights(d: &StairData) -> bool {
     }
 }
 
-/// `Stairs.Count`; with a riser of its own, as many as fit its height (an even number for two flights)
+/// `Stairs.Count`; con una contrahuella propia, tantos como caben en su altura (un número par para dos tramos)
 pub fn stair_count(d: &StairData) -> usize {
     if d.risers > 0 {
         return d.risers.max(2) as usize;
@@ -262,7 +262,7 @@ pub fn stair_count(d: &StairData) -> usize {
     }
 }
 
-/// The going of each step: its own, else Blondel's 2R + T = 0.63 from its height and n risers
+/// La huella de cada escalón: la propia, si no la 2R + H = 0,63 de Blondel desde su altura y n contrahuellas.
 pub fn stair_tread(d: &StairData, n: usize) -> f64 {
     if d.tread_set > 0.0 {
         d.tread_set
@@ -271,8 +271,8 @@ pub fn stair_tread(d: &StairData, n: usize) -> f64 {
     }
 }
 
-/// `Stairs.Outline`: what it takes in plan (x, z).
-/// A stair's opening outline in plan (`Stairs.Outline`)
+/// `Stairs.Outline`: lo que ocupa en planta (x, z).
+/// El contorno de la abertura de una escalera en planta (`Stairs.Outline`)
 pub fn stair_outline_pub(p: DVec3, d: &StairData) -> Vec<DVec2> {
     stair_outline(p, d)
 }
@@ -312,7 +312,7 @@ fn stair_outline(p: DVec3, d: &StairData) -> Vec<DVec2> {
             pt(-w / 2.0, s1 + w),
         ],
         _ => {
-            // spiral: the sector it sweeps, or the whole circle
+            // espiral: el sector que barre, o el círculo entero
             let fin = d.radius;
             let c = o + r * (fin + w / 2.0);
             let rr = fin + w / 2.0;
@@ -336,8 +336,8 @@ fn stair_outline(p: DVec3, d: &StairData) -> Vec<DVec2> {
     }
 }
 
-/// What a stair stands on in plan, piece by piece (`Stairs.Footprint` from `Pieces`): each flight's quad, each
-/// landing, a spiral's wedges.
+/// Sobre qué se apoya una escalera en planta, pieza por pieza (`Stairs.Footprint` desde `Pieces`): el cuadrilátero de cada
+/// tramo, cada descanso, las cuñas de una espiral.
 pub fn stair_footprint(p: DVec3, d: &StairData) -> Vec<Vec<DVec2>> {
     let w = d.width;
     let n = stair_count(d);
@@ -354,7 +354,7 @@ pub fn stair_footprint(p: DVec3, d: &StairData) -> Vec<Vec<DVec2>> {
     let quad = |s: DVec2, u: DVec2, r: DVec2, c0: f64, c1: f64, s0: f64, s1: f64| {
         vec![s + r * c0 + u * s0, s + r * c1 + u * s0, s + r * c1 + u * s1, s + r * c0 + u * s1]
     };
-    // FlightQuad: across its width, along its n - 1 treads; its own right is (-dz, dx)
+    // FlightQuad: a lo ancho, a lo largo de sus n - 1 huellas; su propia derecha es (-dz, dx)
     let flight = |s: DVec2, dir: DVec2, k: usize| {
         let rr = DVec2::new(-dir.y, dir.x);
         quad(s, dir, rr, -w / 2.0, w / 2.0, 0.0, (k as f64 - 1.0) * t)

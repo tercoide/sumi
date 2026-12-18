@@ -1,6 +1,6 @@
-//! Mesh editing (`MeshEdit`): Join, Weld, LoopCut and Catmull-Clark Subdivide on the faces of a MESH, vertices joined
-//! by position (0.01 mm); each new face carries the finish and texture of the face it comes from. Hidden diagonals
-//! (`Face.wireframe`) aren't kept: the file doesn't store them.
+//! Edición de mallas (`MeshEdit`): Unir, Soldar, LoopCut y Subdividir Catmull-Clark sobre las caras de una MESH, con los
+//! vértices unidos por posición (0,01 mm); cada cara nueva lleva el acabado y la textura de la cara de donde viene. Las
+//! diagonales ocultas (`Face.wireframe`) no se conservan: el archivo no las guarda.
 
 use std::collections::HashMap;
 
@@ -10,7 +10,7 @@ use crate::imprint::Look;
 
 pub const MAX_FACES: usize = 200_000;
 
-/// A mesh by indices.
+/// Una malla por índices.
 #[derive(Clone, Debug, Default)]
 pub struct Indexed {
     pub pos: Vec<DVec3>,
@@ -42,7 +42,7 @@ impl Indexed {
         self.keys.get(&key(p)).copied()
     }
 
-    /// `LoadMesh`: faces with repeated vertices dropped, fewer than three vertices skipped.
+    /// `LoadMesh`: se descartan las caras con vértices repetidos, se omiten las de menos de tres vértices.
     pub fn load(faces: &[Vec<DVec3>], looks: &[Look]) -> Indexed {
         let mut m = Indexed::default();
         for (f, face) in faces.iter().enumerate() {
@@ -80,15 +80,15 @@ impl Indexed {
     }
 }
 
-/// What a Weld did.
+/// Lo que hizo un Soldar.
 #[derive(Debug, Default, PartialEq)]
 pub struct Welded {
     pub welded: usize,
     pub dropped: usize,
 }
 
-/// `Join`: the faces of the others in the first (a face without a texture of a mesh with one carries it).
-/// Each mesh is (faces, looks, the entity's texture).
+/// `Join`: las caras de las otras en la primera (una cara sin textura de una malla que la tiene la lleva).
+/// Cada malla es (caras, aspectos, la textura de la entidad).
 pub fn join(first: (&[Vec<DVec3>], &[Look], &str), others: &[(&[Vec<DVec3>], &[Look], &str)]) -> (Vec<Vec<DVec3>>, Vec<Look>) {
     let mut faces = first.0.to_vec();
     let mut looks: Vec<Look> = (0..faces.len()).map(|i| first.1.get(i).cloned().unwrap_or_default()).collect();
@@ -105,8 +105,8 @@ pub fn join(first: (&[Vec<DVec3>], &[Look], &str), others: &[(&[Vec<DVec3>], &[L
     (faces, looks)
 }
 
-/// `Weld`: vertices closer than `dist` become the first of their group (not averaged: faces stay flat), faces left
-/// without area go, and faces left one on top of the other go in pairs.
+/// `Weld`: los vértices más cerca que `dist` pasan a ser el primero de su grupo (sin promediar: las caras quedan planas), las
+/// caras que quedan sin área se van, y las que quedan una sobre otra se van de a pares.
 pub fn weld(m: &Indexed, dist: f64) -> Result<(Indexed, Welded), String> {
     if dist < 0.0 {
         return Err("The distance must not be negative".into());
@@ -160,7 +160,7 @@ pub fn weld(m: &Indexed, dist: f64) -> Result<(Indexed, Welded), String> {
         idx.push(a);
         looks.push(m.looks[i].clone());
     }
-    // faces with the same vertices are one on the other: both go (in pairs; a third stays)
+    // las caras con los mismos vértices están una sobre otra: ambas se van (de a pares; una tercera queda)
     let mut keep = vec![true; idx.len()];
     let mut same: HashMap<Vec<usize>, usize> = HashMap::new();
     for i in 0..idx.len() {
@@ -184,7 +184,7 @@ pub fn weld(m: &Indexed, dist: f64) -> Result<(Indexed, Welded), String> {
         return Err("Nothing would be left of the mesh".into());
     }
     let out = Welded { welded: n - reps, dropped: m.idx.len() - idx2.len() };
-    // the positions in use only, by position again
+    // sólo las posiciones en uso, otra vez por posición
     let faces: Vec<Vec<DVec3>> = idx2.iter().map(|f| f.iter().map(|&k| m.pos[k]).collect()).collect();
     Ok((Indexed::load(&faces, &looks2), out))
 }
@@ -196,7 +196,7 @@ fn seg_dist(p: DVec3, a: DVec3, b: DVec3) -> f64 {
     (a + d * t - p).length()
 }
 
-/// `NearestEdge`: the mesh's edge nearest to `p`.
+/// `NearestEdge`: la arista de la malla más cercana a `p`.
 pub fn nearest_edge(m: &Indexed, p: DVec3) -> Option<(DVec3, DVec3)> {
     let mut best: Option<(f64, (DVec3, DVec3))> = None;
     for f in &m.idx {
@@ -211,17 +211,17 @@ pub fn nearest_edge(m: &Indexed, p: DVec3) -> Option<(DVec3, DVec3)> {
     best.map(|x| x.1)
 }
 
-/// What a LoopCut did.
+/// Lo que hizo un LoopCut.
 #[derive(Debug, Default, PartialEq)]
 pub struct Cut {
     pub faces: usize,
     pub closed: bool,
-    /// The cut lines, two points each.
+    /// Las líneas de corte, dos puntos cada una.
     pub preview: Vec<(DVec3, DVec3)>,
 }
 
-/// `LoopCut`: from edge a-b, the row of quads that cross it is cut with `cuts` even cuts (one: at `at` from a, 0..1),
-/// until it returns, reaches a border or a face that isn't four-sided. `dry`: the result is only the preview.
+/// `LoopCut`: desde la arista a-b, la fila de cuadriláteros que la cruzan se corta con `cuts` cortes parejos (uno: en `at`
+/// desde a, 0..1), hasta que vuelve, llega a un borde o a una cara que no tiene cuatro lados. `dry`: el resultado es sólo la vista previa.
 pub fn loop_cut(m: &Indexed, pa: DVec3, pb: DVec3, cuts: usize, at: f64, dry: bool) -> Result<(Indexed, Cut), String> {
     if !(1..=100).contains(&cuts) {
         return Err("The cuts must be between 1 and 100".into());
@@ -280,7 +280,7 @@ pub fn loop_cut(m: &Indexed, pa: DVec3, pb: DVec3, cuts: usize, at: f64, dry: bo
     }
     let mut out = m.clone();
     out.keys.clear();
-    // the new points of each crossed edge, from its u
+    // los puntos nuevos de cada arista cruzada, desde su u
     let mut split: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     for r in &inn {
         for j in 0..2 {
@@ -350,7 +350,7 @@ pub fn loop_cut(m: &Indexed, pa: DVec3, pb: DVec3, cuts: usize, at: f64, dry: bo
     Ok((out, cut))
 }
 
-/// One level of Catmull-Clark: the mesh becomes all quads.
+/// Un nivel de Catmull-Clark: la malla pasa a ser todo cuadriláteros.
 fn one_level(m: &Indexed) -> Indexed {
     let nv = m.pos.len();
     let nf = m.idx.len();
@@ -427,7 +427,7 @@ fn one_level(m: &Indexed) -> Indexed {
     Indexed { pos, idx, looks, keys: HashMap::new() }
 }
 
-/// `Subdivide`: Catmull-Clark, `levels` 1..5; the result in triangles by the shorter diagonal.
+/// `Subdivide`: Catmull-Clark, `levels` 1..5; el resultado en triángulos por la diagonal más corta.
 pub fn subdivide(m: &Indexed, levels: usize) -> Result<Indexed, String> {
     if !(1..=5).contains(&levels) {
         return Err("The levels must be between 1 and 5".into());
@@ -505,7 +505,7 @@ mod tests {
         let s = subdivide(&m, 1).unwrap();
         assert_eq!(s.idx.len(), 6 * 4 * 2);
         assert!(closed(&s));
-        // Catmull-Clark pulls the corners in: (1/3 of the way) the corner (0,0,0) goes to (1/9...)
+        // Catmull-Clark tira de las esquinas hacia adentro: (1/3 del camino) la esquina (0,0,0) pasa a (1/9...)
         let c = s.pos[0];
         assert!((c.x - 2.0 / 9.0).abs() < 1e-9 && (c.y - 2.0 / 9.0).abs() < 1e-9, "{c:?}");
         assert!(subdivide(&m, 6).is_err());
@@ -526,10 +526,10 @@ mod tests {
         let m = Indexed::load(&all, &looks);
         let _ = la;
         let (w, r) = weld(&m, 0.001).unwrap();
-        // the two faces on x = 1 (one from each box) cancel; 12 - 2
+        // las dos caras en x = 1 (una de cada caja) se anulan; 12 - 2
         assert_eq!(w.idx.len(), 10);
         assert_eq!(r.dropped, 2);
-        // a far-away vertex pair is welded by a big distance, a small one doesn't
+        // un par de vértices lejanos se suelda con una distancia grande, uno chico no
         let mut near = cube();
         near.pos[0] += DVec3::new(0.0004, 0.0, 0.0);
         assert_eq!(weld(&near, 0.001).unwrap().1.welded, 0);

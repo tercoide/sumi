@@ -1,5 +1,5 @@
-//! What cuts the floors on slabs (walls, ducts, stairs, lift shafts) against each slab's signature as Gambas saved
-//! it (`FloorLayers.Signature`: ... / then `;flag x z x z x z x z` per rect at the slab's height, 5 decimals).
+//! Lo que corta los pisos sobre las losas (muros, conductos, escaleras, pozos de ascensor) contra la firma de cada losa como
+//! la guardó Gambas (`FloorLayers.Signature`: ... / luego `;marca x z x z x z x z` por rectángulo a la altura de la losa, 5 decimales).
 
 use std::path::PathBuf;
 

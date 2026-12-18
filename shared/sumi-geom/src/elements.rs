@@ -1,4 +1,4 @@
-//! One builder per entity class.
+//! Un constructor por clase de entidad.
 
 use sumi_file::drawing::Drawing;
 use glam::{DVec2, DVec3};
@@ -10,7 +10,7 @@ use crate::Ctx;
 
 const EDGE: [f32; 4] = [0.12, 0.12, 0.12, 1.0];
 
-/// The 2D entities: references for the plans, hidden in 3D (`designer.Is2D`).
+/// Las entidades 2D: referencias para las plantas, ocultas en 3D (`designer.Is2D`).
 pub fn is_reference(gender: &str) -> bool {
     matches!(
         gender,
@@ -85,7 +85,7 @@ fn pipe_colour(system: &str) -> [f32; 4] {
     }
 }
 
-/// Conduits by system (`LowCurrent.ColorOf` and the HVAC lines).
+/// Conductos por sistema (`LowCurrent.ColorOf` y las líneas de climatización).
 pub fn conduit_colour(system: &str) -> [f32; 4] {
     match system {
         "power" | "" => [0.95, 0.75, 0.1, 1.0],
@@ -101,10 +101,10 @@ pub fn conduit_colour(system: &str) -> [f32; 4] {
     }
 }
 
-// ------------------------------------------------------------------ structure
+// ------------------------------------------------------------------ estructura
 
-/// Estru3D's member axes (`BIMEntityBase.MemberAxes`): x along, y up in the vertical plane, z = x × y, turned by
-/// the rotation around x.
+/// Los ejes de miembro de Estru3D (`BIMEntityBase.MemberAxes`): x a lo largo, y arriba en el plano vertical, z = x × y,
+/// girados por la rotación alrededor de x.
 pub fn member_axes(a: DVec3, b: DVec3, rotation: f64) -> Option<[DVec3; 3]> {
     let x = (b - a).try_normalize()?;
     let d = (x.x * x.x + x.z * x.z).sqrt();
@@ -118,7 +118,7 @@ pub fn member_axes(a: DVec3, b: DVec3, rotation: f64) -> Option<[DVec3; 3]> {
     Some([x, y0 * c + z0 * s, z0 * c - y0 * s])
 }
 
-/// The section's outline centred on its centroid (`Section.RawContours`, `Update`): outer contour only.
+/// El contorno de la sección centrado en su centroide (`Section.RawContours`, `Update`): sólo el contorno exterior.
 pub fn section_outline(ctx: &Ctx, name: &str) -> Vec<DVec2> {
     match ctx.sections.get(name) {
         Some(s) => outline_of(s),
@@ -126,7 +126,7 @@ pub fn section_outline(ctx: &Ctx, name: &str) -> Vec<DVec2> {
     }
 }
 
-/// A section's outline centred on its centroid, whether or not the design has it (the profiles catalog).
+/// El contorno de una sección centrado en su centroide, la tenga o no el diseño (el catálogo de perfiles).
 pub fn outline_of(s: &sumi_file::model::Section) -> Vec<DVec2> {
     let (b, h, tw, tf) = (s.b, s.h, s.tw, s.tf);
     let (b2, h2, w2) = (b / 2.0, h / 2.0, tw / 2.0);
@@ -209,7 +209,7 @@ pub fn outline_of(s: &sumi_file::model::Section) -> Vec<DVec2> {
     if raw.len() < 3 {
         return rect(0.3, 0.3);
     }
-    // centroid (Green)
+    // centroide (Green)
     let (mut a, mut sx, mut sy) = (0.0, 0.0, 0.0);
     for i in 0..raw.len() {
         let (p, q) = (raw[i], raw[(i + 1) % raw.len()]);
@@ -261,7 +261,7 @@ fn member(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3], d: &MemberData) {
         outline.iter_mut().for_each(|p| p.x = -p.x);
         outline.reverse();
     }
-    // a hanging beam has its top at the nodes (cadBeam.SectionShift)
+    // una viga colgante tiene su tope en los nodos (cadBeam.SectionShift)
     let shift = if e.entity == "BEAM" && d.hang != 0 {
         -outline.iter().map(|p| p.y).fold(f64::MIN, f64::max)
     } else {
@@ -271,7 +271,7 @@ fn member(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3], d: &MemberData) {
         .iter()
         .map(|p| a + z * p.x + y * (p.y + shift))
         .collect();
-    // its own colour (imported), else its own material's (a section is only geometry)
+    // su color propio (importado), si no el de su material propio (una sección es sólo geometría)
     let colour = match own_colour(e) {
         Some(c) => c,
         None if d.material.is_empty() => [0.7, 0.7, 0.7, 1.0],
@@ -289,7 +289,7 @@ fn tint(c: [f32; 4], k: f32) -> [f32; 4] {
     [c[0] * k, c[1] * k, c[2] * k, c[3]]
 }
 
-/// An element's own colour (`"rgb"`: an imported one coloured apart from its material).
+/// El color propio de un elemento (`"rgb"`: uno importado con color aparte de su material).
 fn own_colour(e: &Entity) -> Option<[f32; 4]> {
     e.extra.get("rgb").and_then(|v| v.as_i64()).map(rgb)
 }
@@ -299,7 +299,7 @@ fn slab(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &SlabData, own: Option<[f32; 4
         return;
     }
     let quad = &pts[..4];
-    // cadSlab.Normal: up (or toward +Z on a vertical one)
+    // cadSlab.Normal: arriba (o hacia +Z en una vertical)
     let mut n = (quad[2] - quad[0]).cross(quad[3] - quad[1]).normalize_or_zero();
     if n == DVec3::ZERO {
         return;
@@ -308,7 +308,7 @@ fn slab(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &SlabData, own: Option<[f32; 4
         n = -n;
     }
     let t = if d.thickness > 0.0 { d.thickness } else { 0.001 };
-    // hanging: the top face at the nodes; else centred on them
+    // colgante: la cara superior en los nodos; si no, centrada en ellos
     let off = if d.hang != 0 { -t } else { -t / 2.0 };
     let colour = own.unwrap_or_else(|| ctx.material_colour(&d.material));
     let holes = ctx.holes.of_slab(quad);
@@ -353,8 +353,8 @@ fn footing(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &FootingData) {
     );
 }
 
-/// A shear wall (`cadShearWall.BuildGeometry`): a concrete plate on its base line `P[0]`-`P[1]`, from its bottom
-/// (`P[0].y`) to its top (`P[2].y`), its openings notches where they touch the base or the head, else holes.
+/// Un muro de corte (`cadShearWall.BuildGeometry`): una placa de hormigón sobre su línea base `P[0]`-`P[1]`, desde su base
+/// (`P[0].y`) hasta su tope (`P[2].y`), sus aberturas muescas donde tocan la base o la cabeza, si no huecos.
 fn shear_wall(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &ShearWallData) {
     if pts.len() < 4 {
         return;
@@ -366,7 +366,7 @@ fn shear_wall(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &ShearWallData) {
         return;
     }
     let (ux, uz) = ((pts[1].x - pts[0].x) / l, (pts[1].z - pts[0].z) / l);
-    // ShearWalls.LevelOf / StoreyBase: sills are measured from its storey's base
+    // ShearWalls.LevelOf / StoreyBase: los antepechos se miden desde la base de su piso
     let level = ctx
         .levels
         .iter()
@@ -384,7 +384,7 @@ fn shear_wall(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &ShearWallData) {
             (v.len() >= 4).then(|| [v[0], base + v[1], v[0] + v[2], base + v[1] + v[3]])
         })
         .collect();
-    // Outer: the notches at the base, left to right, and at the head, right to left
+    // Exterior: las muescas en la base, de izquierda a derecha, y en la cabeza, de derecha a izquierda
     let mut bottom: Vec<&[f64; 4]> = holes.iter().filter(|h| h[1] <= y0 + 1e-6 && h[3] < y1 - 1e-6).collect();
     let mut top: Vec<&[f64; 4]> = holes.iter().filter(|h| h[3] >= y1 - 1e-6 && h[1] > y0 + 1e-6).collect();
     bottom.sort_by(|a, b| a[0].total_cmp(&b[0]));
@@ -407,7 +407,7 @@ fn shear_wall(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &ShearWallData) {
         }
         contours.push(vec![p(h[0], h[1]), p(h[2], h[1]), p(h[2], h[3]), p(h[0], h[3])]);
     }
-    // u along, v up: u x v is the normal (-uz, 0, ux); from -t/2 to t/2
+    // u a lo largo, v arriba: u x v es la normal (-uz, 0, ux); de -t/2 a t/2
     let o = DVec3::new(pts[0].x + uz * t / 2.0, 0.0, pts[0].z - ux * t / 2.0);
     g.extrude(
         &contours,
@@ -440,10 +440,10 @@ fn strip_footing(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &StripFootingData) {
     );
 }
 
-// ------------------------------------------------------------------ walls
+// ------------------------------------------------------------------ muros
 
-/// What a wall is made of across, from side B (-n) to side A (+n): (thickness, colour) per layer, and the
-/// thickness of side B's layers (the core is centred on the line).
+/// De qué está hecho un muro a lo ancho, del lado B (-n) al lado A (+n): (espesor, color) por capa, y el espesor de las
+/// capas del lado B (el núcleo está centrado en la línea).
 type Layer = (f64, [f32; 4], u32);
 
 fn wall_layers(ctx: &Ctx, d: &WallData) -> (Vec<Layer>, f64, f64) {
@@ -462,7 +462,7 @@ fn wall_layers(ctx: &Ctx, d: &WallData) -> (Vec<Layer>, f64, f64) {
             })
             .unwrap_or_default()
     };
-    // side B's layers go from the core outward: reversed, they run from the far face in
+    // las capas del lado B van del núcleo hacia afuera: invertidas, corren desde la cara lejana hacia adentro
     let b: Vec<Layer> = side(&t.finish_b).into_iter().rev().collect();
     let b_side: f64 = b.iter().map(|l| l.0).sum();
     let core = t.thickness.max(0.01);
@@ -486,7 +486,7 @@ fn core_colour(ctx: &Ctx, material: &str, kind: &str) -> [f32; 4] {
     }
 }
 
-/// `Walls.ParseOpenings`: "type;from start;sill|..." -> (from, width, sill, height).
+/// `Walls.ParseOpenings`: "tipo;desde el inicio;antepecho|..." -> (desde, ancho, antepecho, alto).
 fn wall_openings(ctx: &Ctx, s: &str) -> Vec<(f64, f64, f64, f64)> {
     if s.is_empty() || s == "none" {
         return vec![];
@@ -502,8 +502,8 @@ fn wall_openings(ctx: &Ctx, s: &str) -> Vec<(f64, f64, f64, f64)> {
         .collect()
 }
 
-/// The frames and glass of a wall's openings (drawing only: Gambas draws none yet). A window: a frame around the
-/// hole in the middle of the core, a glass pane in it; a door: its frame.
+/// Los marcos y vidrios de las aberturas de un muro (sólo dibujo: Gambas todavía no dibuja ninguno). Una ventana: un marco
+/// alrededor del hueco en el medio del núcleo, un vidrio en él; una puerta: su marco.
 fn opening_frames(ctx: &Ctx, g: &mut Geo, d: &WallData, at: &dyn Fn(f64, f64, f64) -> DVec3, core: f64, len: f64) {
     if d.openings.is_empty() || d.openings == "none" {
         return;
@@ -516,12 +516,12 @@ fn opening_frames(ctx: &Ctx, g: &mut Geo, d: &WallData, at: &dyn Fn(f64, f64, f6
         let Some(&(w, h, sill)) = ctx.openings.get(*ty) else { continue };
         let Some(from) = f.get(1).and_then(|x| x.trim().parse::<f64>().ok()) else { continue };
         let sill = f.get(2).and_then(|x| x.trim().parse().ok()).unwrap_or(sill);
-        // one that no longer fits in its wall (shortened) isn't drawn hanging out of it
+        // una que ya no cabe en su muro (acortado) no se dibuja colgando fuera de él
         if from < -1e-6 || from + w > len + 1e-6 {
             continue;
         }
         let (kind, colour) = ctx.opening_looks.get(*ty).cloned().unwrap_or(("window".into(), [0.78, 0.79, 0.8, 1.0]));
-        // a hole (a passage, a niche): the wall's void, nothing in it
+        // un hueco (un paso, un nicho): el vacío del muro, nada en él
         if kind == "hole" {
             continue;
         }
@@ -529,7 +529,7 @@ fn opening_frames(ctx: &Ctx, g: &mut Geo, d: &WallData, at: &dyn Fn(f64, f64, f6
         let fw = 0.05_f64.min(w / 4.0); // the frame's width
         let depth = (core * 0.6).clamp(0.04, 0.12);
         let (n0, n1) = (-depth / 2.0, depth / 2.0);
-        // a box from (sa, ya) to (sb, yb) across n0..n1
+        // una caja desde (sa, ya) hasta (sb, yb) a lo ancho de n0..n1
         let bar = |g: &mut Geo, sa: f64, sb: f64, ya: f64, yb: f64| {
             let o = at(sa, ya, n0);
             g.boxed(o, at(sb, ya, n0) - o, at(sa, ya, n1) - o, at(sa, yb, n0) - o, colour, Some(darker(colour)));
@@ -538,7 +538,7 @@ fn opening_frames(ctx: &Ctx, g: &mut Geo, d: &WallData, at: &dyn Fn(f64, f64, f6
         bar(g, s0, s0 + fw, y0, y1 - fw); // jambs
         bar(g, s1 - fw, s1, y0, y1 - fw);
         if kind == "door" {
-            // the leaf, ajar (30 degrees toward side A), hinged on the start jamb, with its handle
+            // la hoja, entreabierta (30 grados hacia el lado A), con bisagra en la jamba inicial, con su manija
             let o0 = at(0.0, 0.0, 0.0);
             let (u, n) = ((at(1.0, 0.0, 0.0) - o0).normalize(), (at(0.0, 0.0, 1.0) - o0).normalize());
             let (sa, ca) = 30f64.to_radians().sin_cos();
@@ -558,7 +558,7 @@ fn opening_frames(ctx: &Ctx, g: &mut Geo, d: &WallData, at: &dyn Fn(f64, f64, f6
         }
         if kind != "door" {
             bar(g, s0 + fw, s1 - fw, y0, y0 + fw); // sill
-            // the glass: see-through (alpha < 1 goes in the see-through pass)
+            // el vidrio: transparente (alfa < 1 va en el paso transparente)
             let glass = [0.62, 0.78, 0.86, 0.28];
             let (a, b, c, e) = (at(s0 + fw, y0 + fw, 0.0), at(s1 - fw, y0 + fw, 0.0), at(s1 - fw, y1 - fw, 0.0), at(s0 + fw, y1 - fw, 0.0));
             g.quad(a, b, c, e, glass);
@@ -567,8 +567,8 @@ fn opening_frames(ctx: &Ctx, g: &mut Geo, d: &WallData, at: &dyn Fn(f64, f64, f6
     g.tex = tex;
 }
 
-/// A wall's head as drawn (`"head"`: an imported gable, a wall under a sloped roof): (along it from its start,
-/// height over its base) points; empty for a wall whose head is level.
+/// La cabeza de un muro como se dibuja (`"head"`: un hastial importado, un muro bajo un techo inclinado): puntos (a lo largo
+/// desde su inicio, altura sobre su base); vacío para un muro cuya cabeza es horizontal.
 pub fn wall_head(e: &Entity) -> Vec<(f64, f64)> {
     e.extra
         .get("head")
@@ -607,7 +607,7 @@ fn wall(ctx: &Ctx, g: &mut Geo, id: &str, pts: &[DVec3], d: &WallData, head: &[(
         .map(|(from, w, sill, h)| (from, from + w, sill, sill + h))
         .chain(ctx.holes.of_wall(a, b))
         .collect();
-    // a wall that isn't masonry stands on the subfloor of the slabs under it (FloorLayers.WallLift)
+    // un muro que no es de mampostería se apoya en el contrapiso de las losas bajo él (FloorLayers.WallLift)
     let lift = crate::walls::lift(ctx, d, &analysis);
     let grid = crate::walls::Grid::build(&pieces, &holes, lift);
     let (layers, b_side, core_t) = wall_layers(ctx, d);
@@ -631,9 +631,9 @@ fn wall(ctx: &Ctx, g: &mut Geo, id: &str, pts: &[DVec3], d: &WallData, head: &[(
     opening_frames(ctx, g, d, &at, core_t, len);
 }
 
-/// A wall cut under its head: its triangles and edges from `t0` / `l0` kept below the line through the head's points
-/// (its first and last runs go on beyond them), and the cut closed, each layer (`bands`: from, to across, colour,
-/// texture) in its own, where the wall rose above it.
+/// Un muro cortado bajo su cabeza: sus triángulos y aristas de `t0` / `l0` conservados bajo la recta por los puntos de la
+/// cabeza (sus primeros y últimos tramos siguen más allá de ellos), y el corte cerrado, cada capa (`bands`: desde, hasta a lo
+/// ancho, color, textura) en la suya, donde el muro subía por encima.
 fn cut_under_head(
     g: &mut Geo,
     t0: usize,
@@ -647,7 +647,7 @@ fn cut_under_head(
     let u = (at(1.0, 0.0, 0.0) - o).normalize();
     let s_of = |p: DVec3| (p - o).dot(u);
     let y_of = |p: DVec3| p.y - o.y;
-    // each run: from, to along, and its line y = h + k (s - s0)
+    // cada tramo: desde, hasta a lo largo, y su recta y = h + k (s - s0)
     let runs: Vec<(f64, f64, f64, f64, f64)> = head
         .windows(2)
         .enumerate()
@@ -662,7 +662,7 @@ fn cut_under_head(
     if runs.is_empty() {
         return;
     }
-    // a polygon of vertices kept where f <= 0
+    // un polígono de vértices que se conservan donde f <= 0
     fn clip(poly: Vec<crate::Vertex>, f: &dyn Fn(DVec3) -> f64) -> Vec<crate::Vertex> {
         let mut out = Vec::new();
         for i in 0..poly.len() {
@@ -698,7 +698,7 @@ fn cut_under_head(
             let f = |q: DVec3| [lo - s_of(q), s_of(q) - hi, y_of(q) - (h0 + k * (s_of(q) - s0)) - 1e-9];
             let (a, b) = (to_d(l[0].pos), to_d(l[1].pos));
             let (fa, fb) = (f(a), f(b));
-            // the part of the segment where all three are <= 0
+            // la parte del segmento donde los tres son <= 0
             let (mut t_lo, mut t_hi) = (0.0f64, 1.0f64);
             for i in 0..3 {
                 let (x, y) = (fa[i], fb[i]);
@@ -719,7 +719,7 @@ fn cut_under_head(
             }
         }
     }
-    // the cut's top, where the wall rose above the head
+    // el tope del corte, donde el muro subía por encima de la cabeza
     let (n0, n1) = (bands.first().map(|b| b.0).unwrap_or(0.0), bands.last().map(|b| b.1).unwrap_or(0.0));
     let tex = g.tex;
     for &(from, to, h) in pieces {
@@ -728,7 +728,7 @@ fn cut_under_head(
             if b - a <= 1e-6 {
                 continue;
             }
-            // where the head is under the piece's top: y(s) < h
+            // donde la cabeza está bajo el tope de la pieza: y(s) < h
             let y = |s: f64| h0 + k * (s - s0);
             if k.abs() > 1e-12 {
                 let cross = s0 + (h - h0) / k;
@@ -751,8 +751,8 @@ fn cut_under_head(
     }
 }
 
-/// One layer from `lo` to `hi` across (`cadWall.AddLayer`): each solid cell's two faces, and its sides where the
-/// wall doesn't go on.
+/// Una capa de `lo` a `hi` a lo ancho (`cadWall.AddLayer`): las dos caras de cada celda sólida, y sus lados donde el muro
+/// no sigue.
 fn wall_layer(
     g: &mut Geo,
     grid: &crate::walls::Grid,
@@ -787,7 +787,7 @@ fn wall_layer(
     }
 }
 
-/// The wall's outline on both faces and across at its corners (once for the whole thickness).
+/// El contorno del muro en ambas caras y a lo ancho en sus esquinas (una vez para todo el espesor).
 fn wall_edges(
     g: &mut Geo,
     grid: &crate::walls::Grid,
@@ -833,12 +833,12 @@ fn wall_edges(
     }
 }
 
-// ------------------------------------------------------------------ stairs
+// ------------------------------------------------------------------ escaleras
 
 fn stair(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &StairData) {
     let Some(&p0) = pts.first() else { return };
     let colour = ctx.material_colour(&d.material);
-    // as Gambas builds it; the simplified one below only without a height
+    // como la construye Gambas; la simplificada de abajo sólo sin altura
     if crate::stairs::build(g, p0, d, colour) {
         return;
     }
@@ -875,7 +875,7 @@ fn stair(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &StairData) {
             Some(darker(colour)),
         );
     };
-    // the foot is the middle of the first riser
+    // el pie es el medio de la primera contrahuella
     let start = p0 - side * (w / 2.0);
     match d.shape.as_str() {
         "U" | "L" => {
@@ -887,7 +887,7 @@ fn stair(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &StairData) {
             let land_o = DVec3::new(start.x, land_y, start.z) + fwd * (n1 as f64 * tread);
             let gap = d.gap.max(0.0);
             if d.shape == "U" {
-                // the landing across both flights, the second flight back beside the first
+                // el descanso a lo ancho de ambos tramos, el segundo tramo de vuelta junto al primero
                 let land_len = if d.landing > 0.0 { d.landing } else { w };
                 g.boxed(
                     land_o - DVec3::Y * waist,
@@ -899,7 +899,7 @@ fn stair(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &StairData) {
                 );
                 let o2 = land_o + side * (w + gap);
                 for k in 0..(n - n1) {
-                    // going back: each step's box starts at its far edge
+                    // yendo hacia atrás: la caja de cada escalón empieza en su borde lejano
                     step(g, o2 - fwd * tread, -fwd, side, k);
                 }
             } else {
@@ -946,9 +946,9 @@ fn stair(ctx: &Ctx, g: &mut Geo, pts: &[DVec3], d: &StairData) {
     }
 }
 
-// ------------------------------------------------------------------ installations
+// ------------------------------------------------------------------ instalaciones
 
-/// `Plumbing.Heading`: rotation 0 looks to +Z, 90 to +X.
+/// `Plumbing.Heading`: la rotación 0 mira a +Z, 90 a +X.
 fn heading(rotation: f64) -> (DVec3, DVec3) {
     let (s, c) = rotation.to_radians().sin_cos();
     let f = DVec3::new(s, 0.0, c);
@@ -969,7 +969,7 @@ fn pos_or(v: f64, d: f64) -> f64 {
     }
 }
 
-/// `Electrical.KindValues` / `LowCurrent.KindValues`: width, tall, depth.
+/// `Electrical.KindValues` / `LowCurrent.KindValues`: ancho, alto, profundidad.
 fn box_size(kind: &str) -> (f64, f64, f64) {
     match kind {
         "special" | "switch" | "control" | "button" => (0.055, 0.10, 0.05),
@@ -993,7 +993,7 @@ fn elec_box(g: &mut Geo, pts: &[DVec3], d: &ElecBoxData) {
     let (w, t, dp) = (pos_or(d.width, w0), pos_or(d.tall, t0), pos_or(d.depth, d0));
     let system = if d.system.is_empty() { "power" } else { d.system.as_str() };
     let sys = conduit_colour(system);
-    // what shows: a white plate for power's small boxes, a grey door for boards, the system's colour for the rest
+    // lo que se ve: una placa blanca para las cajas chicas de fuerza, una puerta gris para los tableros, el color del sistema para el resto
     let small = matches!(d.kind.as_str(), "outlet" | "special" | "single" | "switch" | "junction" | "light");
     let face = if system == "power" && small {
         [0.96, 0.96, 0.95, 1.0]
@@ -1004,7 +1004,7 @@ fn elec_box(g: &mut Geo, pts: &[DVec3], d: &ElecBoxData) {
     };
     let dark = [0.12, 0.12, 0.13, 1.0];
     if d.side == "bottom" || d.side == "top" {
-        // on a slab: under the ceiling (a light: a round fitting and its bulb) or on the floor
+        // sobre una losa: bajo el cielorraso (una luz: un artefacto redondo y su bombilla) o en el piso
         let down = d.side == "bottom";
         let y = if down { -1.0 } else { 1.0 };
         if d.kind == "light" {
@@ -1018,16 +1018,16 @@ fn elec_box(g: &mut Geo, pts: &[DVec3], d: &ElecBoxData) {
         return;
     }
     let (f, side) = heading(d.rotation);
-    // the box itself is in the wall: what shows is its plate on the face, a little larger
+    // la caja misma está en el muro: lo que se ve es su placa en la cara, un poco mayor
     let (pw, pt, pd) = if small { (w + 0.025, t + 0.025, 0.008) } else { (w, t, dp.min(0.04)) };
     let o = p - side * (pw / 2.0) - DVec3::Y * (pt / 2.0);
     g.boxed(o, side * pw, f * pd, DVec3::Y * pt, face, Some(sys));
-    // its face (local: x across, y up, at the plate's front)
+    // su cara (local: x a lo ancho, y arriba, al frente de la placa)
     let at = |x: f64, y: f64| p + side * x + DVec3::Y * y + f * (pd + 0.001);
     let rect = |g: &mut Geo, x0: f64, x1: f64, y0: f64, y1: f64, c: [f32; 4]| g.quad(at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1), c);
     match d.kind.as_str() {
         "outlet" | "special" | "single" => {
-            // two round pins and the earth (Argentine IRAM: three flat pins in a Y; drawn as three dots)
+            // dos clavijas redondas y la tierra (IRAM argentino: tres clavijas planas en una Y; dibujado como tres puntos)
             for (x, y) in [(-0.009, 0.006), (0.009, 0.006), (0.0, -0.01)] {
                 rect(g, x - 0.0025, x + 0.0025, y - 0.004, y + 0.004, dark);
             }
@@ -1040,7 +1040,7 @@ fn elec_box(g: &mut Geo, pts: &[DVec3], d: &ElecBoxData) {
             g.line(at(-0.014, 0.0), at(0.014, 0.0), [0.6, 0.6, 0.6, 1.0]);
         }
         "main" | "secondary" | "storey" | "meter" => {
-            // a door with its handle; a meter, its window
+            // una puerta con su manija; un medidor, su ventana
             g.polyline(&[at(-pw / 2.0 + 0.015, -pt / 2.0 + 0.015), at(pw / 2.0 - 0.015, -pt / 2.0 + 0.015), at(pw / 2.0 - 0.015, pt / 2.0 - 0.015), at(-pw / 2.0 + 0.015, pt / 2.0 - 0.015)], true, [0.45, 0.46, 0.48, 1.0]);
             rect(g, pw / 2.0 - 0.05, pw / 2.0 - 0.035, -0.03, 0.03, dark);
             if d.kind == "meter" {
@@ -1103,7 +1103,7 @@ fn terrain(g: &mut Geo, pts: &[DVec3]) {
     let colour = [0.55, 0.62, 0.38, 1.0];
     for tri in t.triangles.chunks_exact(3) {
         let (a, b, c) = (pts[tri[0]], pts[tri[1]], pts[tri[2]]);
-        // upward
+        // hacia arriba
         if (b - a).cross(c - a).y >= 0.0 {
             g.tri(a, b, c, colour);
         } else {
@@ -1119,7 +1119,7 @@ fn terrain(g: &mut Geo, pts: &[DVec3]) {
     }
 }
 
-// ------------------------------------------------------------------ drawing entities
+// ------------------------------------------------------------------ entidades de dibujo
 
 fn drawing(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3]) {
     let colour = if e.color > 0 && e.color < 256 {
@@ -1142,7 +1142,7 @@ fn drawing(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3]) {
             }
         }
         "POLYLINE" | "LWPOLYLINE" | "POLYGON" | "RECTANGLE" | "SPLINE" => {
-            // a rectangle is always closed (`cadPolyline.ClosedOf`)
+            // un rectángulo siempre es cerrado (`cadPolyline.ClosedOf`)
             let closed = e.entity == "RECTANGLE" || matches!(e.drawing(), Some(Drawing::Polyline { closed: true }));
             g.polyline(pts, closed, colour)
         }
@@ -1184,7 +1184,7 @@ fn drawing(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3]) {
                 g.line(a, a2, ink);
                 g.line(b, b2, ink);
                 g.line(a2, b2, ink);
-                // the ticks: 45 degrees across the dimension line
+                // las marcas: 45 grados a través de la línea de cota
                 let n = DVec3::new(-u.z, 0.0, u.x);
                 let tick = (u + n).normalize_or_zero() * 0.08;
                 g.line(a2 - tick, a2 + tick, ink);
@@ -1192,7 +1192,7 @@ fn drawing(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3]) {
             }
         }
         "ARC" => {
-            // its center, radius and the start and end angles in its plane (degrees, counterclockwise)
+            // su centro, radio y los ángulos inicial y final en su plano (grados, antihorario)
             if let Some(&c) = pts.first() {
                 let Some(Drawing::Arc { radius: r, start, end }) = e.drawing() else { return };
                 let (a0, mut a1) = (start.to_radians(), end.to_radians());
@@ -1200,7 +1200,7 @@ fn drawing(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3]) {
                     a1 += std::f64::consts::TAU;
                 }
                 let n = e.extrusion.map(DVec3::from).unwrap_or(DVec3::Y).normalize_or(DVec3::Y);
-                // in plan, as a plan pasted from GambasCAD: x right, its y toward -Z
+                // en planta, como una planta pegada desde GambasCAD: x a la derecha, su y hacia -Z
                 let (u, v) = if (n - DVec3::Y).length() < 1e-9 { (DVec3::X, DVec3::NEG_Z) } else { crate::builder::plane_axes(n) };
                 let k = (((a1 - a0) / 0.1).ceil() as usize).max(2);
                 let arc: Vec<DVec3> = (0..=k).map(|i| {
@@ -1222,7 +1222,7 @@ fn drawing(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3]) {
         }
         "MESH" | "POLYFACEMESH" | "PARALLELEPIPED" | "CILINDER" | "SPHERE" | "TORUS" => mesh(ctx, g, e),
         "NURBSSURFACE" => {
-            // its definition tessellated (`cadNurbsSurface.MakePolyLine`): quads, the border and some isolines
+            // su definición teselada (`cadNurbsSurface.MakePolyLine`): cuadriláteros, el borde y algunas isolíneas
             let Some(ns) = e.extra.get("nurbs").and_then(|v| serde_json::from_value::<crate::nurbs::NurbsSurface>(v.clone()).ok()) else { return };
             let colour = [0.78, 0.68, 0.55, 1.0];
             for f in ns.faces() {
@@ -1249,7 +1249,7 @@ fn drawing(ctx: &Ctx, g: &mut Geo, e: &Entity, pts: &[DVec3]) {
     }
 }
 
-/// A dimension's measured points (`P[3]`, `P[4]`), a point of its line (`P[0]`) and its text's center (`P[1]`)
+/// Los puntos medidos de una cota (`P[3]`, `P[4]`), un punto de su línea (`P[0]`) y el centro de su texto (`P[1]`)
 pub fn dimension(e: &Entity, pts: &[DVec3]) -> Option<(DVec3, DVec3, DVec3, DVec3)> {
     if !e.entity.starts_with("DIMENSION") || pts.len() < 5 {
         return None;
@@ -1257,8 +1257,8 @@ pub fn dimension(e: &Entity, pts: &[DVec3]) -> Option<(DVec3, DVec3, DVec3, DVec
     Some((pts[3], pts[4], pts[0], pts[1]))
 }
 
-/// The direction a dimension measures along, in plan: an aligned one along its points, a linear one by its
-/// rotation (0 along X; its y toward -Z)
+/// La dirección a lo largo de la cual mide una cota, en planta: una alineada a lo largo de sus puntos, una lineal por su
+/// rotación (0 a lo largo de X; su y hacia -Z)
 pub fn dim_dir(e: &Entity, a: DVec3, b: DVec3) -> DVec3 {
     if e.entity == "DIMENSION_ALIGNED" {
         return DVec3::new(b.x - a.x, 0.0, b.z - a.z).normalize_or(DVec3::X);
@@ -1270,7 +1270,7 @@ pub fn dim_dir(e: &Entity, a: DVec3, b: DVec3) -> DVec3 {
     DVec3::new(r.cos(), 0.0, -r.sin())
 }
 
-/// What a dimension measures, m
+/// Lo que mide una cota, m
 pub fn dim_value(e: &Entity, a: DVec3, b: DVec3) -> f64 {
     match e.entity.as_str() {
         "DIMENSION_RADIUS" => return (b - a).length(),
@@ -1280,8 +1280,8 @@ pub fn dim_value(e: &Entity, a: DVec3, b: DVec3) -> f64 {
     (b - a).dot(dim_dir(e, a, b)).abs()
 }
 
-/// sumi-e's meshes: `"faces"`, each a flat polygon as x,y,z triplets; a face with a finish (`"face_finishes"`,
-/// by order) shows its outermost coat that has a look (`Coats.FaceTexture`)
+/// Las mallas de sumi-e: `"faces"`, cada una un polígono plano como tríos x,y,z; una cara con acabado (`"face_finishes"`,
+/// por orden) muestra su revestimiento más externo que tiene aspecto (`Coats.FaceTexture`)
 fn mesh(ctx: &Ctx, g: &mut Geo, e: &Entity) {
     let Some(faces) = e.extra.get("faces").and_then(|v| v.as_array()) else {
         return;
@@ -1290,7 +1290,7 @@ fn mesh(ctx: &Ctx, g: &mut Geo, e: &Entity) {
         c if c > 0 && c < 256 => [0.8, 0.75, 0.65, 1.0],
         _ => [0.78, 0.68, 0.55, 1.0],
     };
-    // an imported one's own colour (IFC's styles), see-through when it has an alpha (glass)
+    // el color propio de uno importado (los estilos de IFC), transparente cuando tiene un alfa (vidrio)
     if let Some(c) = e.extra.get("rgb").and_then(|v| v.as_i64()) {
         colour = rgb(c);
         if let Some(a) = e.extra.get("alpha").and_then(|v| v.as_f64()) {
@@ -1311,8 +1311,8 @@ fn mesh(ctx: &Ctx, g: &mut Geo, e: &Entity) {
         }
         let k = faces.iter().position(|x| std::ptr::eq(x, f)).unwrap_or(0);
         let finish = e.extra.get("face_finishes").and_then(|a| a.get(k)).and_then(|v| v.as_str()).unwrap_or("");
-        // `Coats.FaceTexture`: the outermost coat of its finish that has a texture, else the face's own, else the
-        // entity's; its colour is the outermost coat's
+        // `Coats.FaceTexture`: el revestimiento más externo de su acabado que tiene una textura, si no la propia de la cara, si no la
+        // de la entidad; su color es el del revestimiento más externo
         let own = e.extra.get("face_textures").and_then(|a| a.get(k)).and_then(|v| v.as_str()).filter(|t| !t.is_empty());
         let keep = g.tex;
         let fallback = own.and_then(|t| ctx.texture_ids.get(t).copied()).unwrap_or(keep);

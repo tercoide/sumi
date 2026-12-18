@@ -1,9 +1,10 @@
-//! Offset in 3D (`MeshOffset`, Cmd OFFSET). A MESH: its faces are oriented (outward when closed), each face's plane
-//! moves d along its normal and each vertex goes where its faces' moved planes meet (exact up to three distinct
-//! planes, so faces stay flat; more, as a sphere's pole, by least squares). d > 0 grows, d < 0 shrinks; if a face or
-//! an edge turns over it is refused. As a shell both surfaces stay, the inner one turned to face the hollow, and an
-//! open mesh gets a strip at its border joining them. A flat POLYLINE or LINE is offset in its plane, corners mitred;
-//! d > 0 is outward on a closed one and to the left (seen from the plane's normal) on an open one, or toward a point.
+//! Equidistancia en 3D (`MeshOffset`, Cmd OFFSET). Una MESH: sus caras se orientan (hacia afuera cuando es cerrada), el
+//! plano de cada cara se mueve d a lo largo de su normal y cada vértice va donde se encuentran los planos movidos de sus
+//! caras (exacto hasta tres planos distintos, así las caras quedan planas; más, como el polo de una esfera, por mínimos
+//! cuadrados). d > 0 crece, d < 0 encoge; si una cara o una arista se da vuelta se rechaza. Como cáscara se conservan ambas
+//! superficies, la interior vuelta hacia el hueco, y una malla abierta recibe una tira en su borde que las une. Una POLYLINE
+//! o LINE plana se desplaza en su plano, con las esquinas en inglete; d > 0 es hacia afuera en una cerrada y a la izquierda
+//! (vista desde la normal del plano) en una abierta, o hacia un punto.
 
 use glam::DVec3;
 use std::collections::HashMap;
@@ -21,7 +22,7 @@ fn newell_of(ix: &[usize], pos: &[DVec3]) -> Option<DVec3> {
     (n.length() >= 1e-12).then(|| n.normalize())
 }
 
-/// Gauss with partial pivoting; None if singular
+/// Gauss con pivoteo parcial; None si es singular
 fn solve(m0: &[f64], n: usize, b0: &[f64]) -> Option<Vec<f64>> {
     let (mut m, mut b) = (m0.to_vec(), b0.to_vec());
     for i in 0..n {
@@ -59,7 +60,7 @@ fn solve(m0: &[f64], n: usize, b0: &[f64]) -> Option<Vec<f64>> {
     Some(x)
 }
 
-/// How far a vertex moves: d from each distinct plane of its faces
+/// Cuánto se mueve un vértice: d desde cada plano distinto de sus caras
 fn displacement(faces: &[usize], normals: &[DVec3], d: f64) -> Option<DVec3> {
     let mut u: Vec<DVec3> = Vec::new();
     for &f in faces {
@@ -69,7 +70,7 @@ fn displacement(faces: &[usize], normals: &[DVec3], d: f64) -> Option<DVec3> {
         }
     }
     if u.len() <= 3 {
-        // the least-norm solution: sum y_k u_k with (U U^T) y = d
+        // la solución de menor norma: suma y_k u_k con (U U^T) y = d
         let g: Vec<f64> = u.iter().flat_map(|a| u.iter().map(move |b| a.dot(*b))).collect();
         let y = solve(&g, u.len(), &vec![d; u.len()])?;
         return Some(u.iter().zip(&y).fold(DVec3::ZERO, |a, (n, k)| a + *n * *k));
@@ -107,7 +108,7 @@ impl M {
         self.pos.len() - 1
     }
 
-    /// Each piece oriented; an open one judged from the centre of its border, as if closed by a flat fan from there
+    /// Cada pieza orientada; una abierta se juzga desde el centro de su borde, como si se cerrara con un abanico plano desde allí
     fn orient(&mut self) {
         let pair = |a: usize, b: usize| if a < b { (a, b) } else { (b, a) };
         let mut edges: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
@@ -192,7 +193,7 @@ impl M {
     }
 }
 
-/// A MESH offset (or made a shell): its new faces and looks; the strip of a shell takes `strip_look`
+/// Una MESH desplazada (o hecha cáscara): sus caras nuevas y aspectos; la tira de una cáscara toma `strip_look`
 pub fn offset_mesh(faces: &[Vec<DVec3>], looks: &[Look], d: f64, shell: bool, strip_look: &Look) -> Result<(Vec<Vec<DVec3>>, Vec<Look>), String> {
     if d == 0.0 {
         return Err("The distance must not be zero".into());
@@ -257,7 +258,7 @@ pub fn offset_mesh(faces: &[Vec<DVec3>], looks: &[Look], d: f64, shell: bool, st
     if !shell {
         return Ok((m.idx.iter().map(|ix| to_pts(ix, &new)).collect(), m.looks.clone()));
     }
-    // a shell: both surfaces (the inner one turned) and a strip at each open edge
+    // una cáscara: ambas superficies (la interior vuelta) y una tira en cada arista abierta
     let n_old = m.pos.len();
     let mut all = m.pos.clone();
     all.extend(&new);
@@ -300,8 +301,8 @@ fn on_plane(p: &[DVec3], n: DVec3) -> bool {
     p.iter().all(|q| (*q - p[0]).dot(n).abs() <= 1e-6)
 }
 
-/// A curve's plane (`CurvePlane`): its extrusion if its points lie in it (not a LINE's), else its points' (Newell),
-/// else the drawing plane's or a main one that holds it (a straight line)
+/// El plano de una curva (`CurvePlane`): su extrusión si sus puntos yacen en él (no el de una LINE), si no el de sus puntos
+/// (Newell), si no el plano de dibujo o uno principal que la contenga (una recta)
 pub fn curve_plane(p: &[DVec3], extrusion: Option<DVec3>, drawing: DVec3) -> Option<DVec3> {
     let mut n = extrusion.and_then(|e| e.try_normalize()).filter(|n| on_plane(p, *n));
     if n.is_none() && p.len() >= 3 {
@@ -324,7 +325,7 @@ pub fn curve_plane(p: &[DVec3], extrusion: Option<DVec3>, drawing: DVec3) -> Opt
     n
 }
 
-/// A flat curve offset in its plane (corners mitred): the new points
+/// Una curva plana desplazada en su plano (esquinas en inglete): los puntos nuevos
 pub fn offset_curve(p: &[DVec3], closed: bool, plane: DVec3, d: f64, side: Option<DVec3>) -> Result<Vec<DVec3>, String> {
     if d == 0.0 {
         return Err("The distance must not be zero".into());
@@ -353,7 +354,7 @@ pub fn offset_curve(p: &[DVec3], closed: bool, plane: DVec3, d: f64, side: Optio
         d.abs() * if (s - p[best]).dot(w[best]) >= 0.0 { 1.0 } else { -1.0 }
     } else if closed {
         let area: f64 = (0..p.len()).map(|i| (p[i] - p[0]).cross(p[(i + 1) % p.len()] - p[0]).dot(plane)).sum::<f64>() / 2.0;
-        // counterclockwise: the left is inside
+        // antihorario: la izquierda es el interior
         if area > 0.0 { -d } else { d }
     } else {
         d

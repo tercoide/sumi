@@ -1,7 +1,7 @@
-//! Dividing and breaking free LINEs and POLYLINEs (`CurveCut`; those on a face are imprinted). Divide at a point:
-//! two pieces (a closed one opens, starting there). Break between two points: what is between them goes (on a
-//! closed one, the way from p1 to p2 in the order of its points). Points go to the nearest place on the curve.
-//! Each returns the curve's new points and, when there are two pieces, the second one's (all open).
+//! Dividir y cortar LINEs y POLYLINEs libres (`CurveCut`; las que están sobre una cara se estampan). Dividir en un punto:
+//! dos piezas (una cerrada se abre, empezando allí). Cortar entre dos puntos: lo que queda entre ellos se va (en una
+//! cerrada, el camino de p1 a p2 en el orden de sus puntos). Los puntos van al lugar más cercano de la curva.
+//! Cada una devuelve los puntos nuevos de la curva y, cuando hay dos piezas, los de la segunda (todas abiertas).
 
 use glam::DVec3;
 
@@ -59,7 +59,7 @@ pub fn divide_at(a: &[DVec3], closed: bool, p: DVec3) -> Result<(Vec<DVec3>, Opt
         return Err("The point is at an end of the curve".into());
     }
     if closed {
-        // it opens at q: from q round to q
+        // se abre en q: de q dando la vuelta hasta q
         let mut a1 = vec![q];
         for k in 1..=a.len() {
             if k == a.len() && t > 1.0 - 1e-9 {

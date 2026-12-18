@@ -1,7 +1,7 @@
-//! Stairs as Gambas builds them (`Stairs.Pieces`, `FlightProfile`, `cadStair.BuildGeometry`): straight (with a
-//! landing if split), L, U and spiral, concrete waist slabs. Each flight is its profile in its vertical plane
-//! (the steps on top, the waist under them, cut by the floor at the foot or running on under a landing)
-//! extruded across its width; landings and a spiral's wedges are slabs.
+//! Escaleras como las construye Gambas (`Stairs.Pieces`, `FlightProfile`, `cadStair.BuildGeometry`): rectas (con un descanso
+//! si están partidas), en L, en U y en espiral, losas de hormigón con cintura. Cada tramo es su perfil en su plano vertical
+//! (los escalones arriba, la cintura bajo ellos, cortada por el piso al pie o siguiendo bajo un descanso) extruido a lo ancho;
+//! los descansos y las cuñas de una espiral son losas.
 
 use glam::{DVec2, DVec3};
 use sumi_file::data::StairData;
@@ -11,13 +11,13 @@ use crate::builder::{darker, Geo};
 const ARC_STEP: f64 = 0.2618;
 
 pub enum Piece {
-    /// The middle of the foot of its first riser, where it climbs to, where it starts, its risers, what it has
-    /// of landing ahead (0: it reaches a level), whether it starts from a landing
+    /// El medio del pie de su primera contrahuella, adonde sube, donde empieza, sus contrahuellas, cuánto tiene de descanso
+    /// adelante (0: llega a un nivel), si empieza desde un descanso
     Flight { o: DVec2, dir: DVec2, y: f64, n: usize, after: f64, on_landing: bool },
-    /// Corners (x, z), its top, and its parts for the calculation's plates (a U landing has three: under each
-    /// flight and the gap between them)
+    /// Esquinas (x, z), su tope, y sus partes para las placas del cálculo (un descanso en U tiene tres: bajo cada
+    /// tramo y el hueco entre ellos)
     Landing { quad: Vec<DVec2>, y: f64, parts: Vec<Vec<DVec2>> },
-    /// A spiral's step: its outline, its top
+    /// El escalón de una espiral: su contorno, su tope
     Wedge { poly: Vec<DVec2>, y: f64 },
 }
 
@@ -101,7 +101,7 @@ pub fn pieces(p: DVec3, d: &StairData) -> Vec<Piece> {
     }
 }
 
-/// `Stairs.FlightProfile`: the outline (s along from the foot, y) and the triangles of its cap.
+/// `Stairs.FlightProfile`: el contorno (s a lo largo desde el pie, y) y los triángulos de su tapa.
 fn flight_profile(n: usize, tread: f64, riser: f64, waist: f64, y0: f64, after: f64, on_landing: bool) -> (Vec<DVec2>, Vec<[DVec2; 3]>) {
     let p = DVec2::new;
     let m = riser / tread;
@@ -160,7 +160,7 @@ fn flight_profile(n: usize, tread: f64, riser: f64, waist: f64, y0: f64, after: 
     (clean(c), tris)
 }
 
-/// No repeated or aligned points (closed).
+/// Sin puntos repetidos ni alineados (cerrado).
 fn clean(f: Vec<DVec2>) -> Vec<DVec2> {
     let n = f.len();
     let g: Vec<DVec2> = (0..n).filter(|&i| f[i].distance(f[(i + n - 1) % n]) >= 1e-9).map(|i| f[i]).collect();
@@ -175,7 +175,7 @@ fn clean(f: Vec<DVec2>) -> Vec<DVec2> {
         .collect()
 }
 
-/// The stair's concrete (`Stairs.Volume`): each flight's profile across its width, landings and a spiral's wedges.
+/// El hormigón de la escalera (`Stairs.Volume`): el perfil de cada tramo a lo ancho, los descansos y las cuñas de una espiral.
 pub fn volume(p: DVec3, d: &StairData) -> f64 {
     let n = crate::holes::stair_count(d);
     if d.height <= 0.0 || n < 1 {
@@ -197,7 +197,7 @@ pub fn volume(p: DVec3, d: &StairData) -> f64 {
         .sum()
 }
 
-/// The stair's mesh (`cadStair.BuildGeometry`).
+/// La malla de la escalera (`cadStair.BuildGeometry`).
 pub fn build(g: &mut Geo, p: DVec3, d: &StairData, colour: [f32; 4]) -> bool {
     let n = crate::holes::stair_count(d);
     if d.height <= 0.0 || n < 1 {
@@ -211,7 +211,7 @@ pub fn build(g: &mut Geo, p: DVec3, d: &StairData, colour: [f32; 4]) -> bool {
         match piece {
             Piece::Flight { o, dir, y, n, after, on_landing } => {
                 let (c, tris) = flight_profile(n, tread, r, waist, y, after, on_landing);
-                // from one side of its width to the other: o is its middle, (-dz, dx) its right
+                // de un lado de su ancho al otro: o es su medio, (-dz, dx) su derecha
                 let side = DVec2::new(-dir.y, dir.x);
                 let start = o - side * (w / 2.0);
                 let at = |q: DVec2, across: f64| {
@@ -238,8 +238,8 @@ pub fn build(g: &mut Geo, p: DVec3, d: &StairData, colour: [f32; 4]) -> bool {
     true
 }
 
-/// What a stair shows in a plan (`cadStair.PlanEdges`), in x, z: the outlines of its flights, landings and a
-/// spiral's steps, the line of each tread, and the walking line through their middle with its arrow at the top.
+/// Lo que muestra una escalera en una planta (`cadStair.PlanEdges`), en x, z: los contornos de sus tramos, descansos y los
+/// escalones de una espiral, la línea de cada huella, y la línea de marcha por su medio con su flecha arriba.
 #[derive(Default, Debug)]
 pub struct PlanSymbol {
     pub rings: Vec<Vec<DVec2>>,
@@ -269,7 +269,7 @@ pub fn plan_symbol(p: DVec3, d: &StairData) -> PlanSymbol {
                     let f = dir * (k as f64 * t);
                     s.treads.push((a + f, b + f));
                 }
-                // between two flights the line goes through the landing's middle
+                // entre dos tramos la línea pasa por el medio del descanso
                 if let Some((e, pd, l)) = prev {
                     walk.push(e);
                     walk.push(e + pd * (l / 2.0));
@@ -302,7 +302,7 @@ pub fn plan_symbol(p: DVec3, d: &StairData) -> PlanSymbol {
             s.walk.push((c[0], c[1]));
         }
     }
-    // the arrow at its top
+    // la flecha en su tope
     if let Some(&(a, b)) = s.walk.last() {
         let u = (b - a).normalize_or_zero();
         let size = (w / 4.0).min(0.25);
@@ -324,7 +324,7 @@ mod plan_tests {
         let n = crate::holes::stair_count(&d);
         assert_eq!(s.rings.len(), 1);
         assert_eq!(s.treads.len(), n - 2);
-        // the walking line, then the two strokes of its arrow
+        // la línea de marcha, luego los dos trazos de su flecha
         assert_eq!(s.walk.len(), 3);
         let d = StairData { shape: "U".into(), height: 2.8, width: 1.2, ..Default::default() };
         let s = plan_symbol(DVec3::ZERO, &d);

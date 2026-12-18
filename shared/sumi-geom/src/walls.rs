@@ -1,7 +1,7 @@
-//! What limits a wall (`Walls.Analyze`): its head steps down under each beam or slab hanging over it, a column at
-//! an end cuts it at the column's face, and where two walls meet the one that prevails runs on (`JoinCut`,
-//! `Prevails`). The result is its pieces (from, to along the line, height), turned into a `WallGrid` with the
-//! openings' holes, from which each layer's mesh is built (`cadWall.AddLayer`).
+//! Lo que limita a un muro (`Walls.Analyze`): su cabeza baja bajo cada viga o losa que cuelga sobre él, una columna en un
+//! extremo lo corta en la cara de la columna, y donde dos muros se encuentran el que prevalece sigue (`JoinCut`,
+//! `Prevails`). El resultado son sus piezas (desde, hasta a lo largo de la línea, altura), vueltas una `WallGrid` con los
+//! huecos de las aberturas, desde la cual se construye la malla de cada capa (`cadWall.AddLayer`).
 
 use std::collections::HashMap;
 
@@ -16,9 +16,9 @@ pub const TOL: f64 = 0.001;
 
 #[derive(Debug, Clone)]
 enum Kind {
-    /// A beam or a slab, horizontal at `y`: its outline in plan and how far it hangs under its nodes.
+    /// Una viga o una losa, horizontal en `y`: su contorno en planta y cuánto cuelga bajo sus nodos.
     Flat { y: f64, footprint: Vec<DVec2>, depth: f64 },
-    /// A column: its lowest and highest y and its cut in plan, as triangles.
+    /// Una columna: su y más baja y más alta y su corte en planta, como triángulos.
     Column { lo: f64, hi: f64, tris: Vec<[DVec2; 3]> },
     Wall {
         a: DVec3,
@@ -34,14 +34,14 @@ struct Support {
     kind: Kind,
 }
 
-/// The beams, slabs, columns and walls of a Model, indexed by height (`Walls.Candidates`, `IndexCandidates`).
+/// Las vigas, losas, columnas y muros de un Modelo, indexados por altura (`Walls.Candidates`, `IndexCandidates`).
 #[derive(Debug, Default)]
 pub struct Supports {
     list: Vec<Support>,
-    /// mm of height -> places in `list` (beams and slabs at one height, walls by their base)
+    /// mm de altura -> lugares en `list` (vigas y losas a una altura, muros por su base)
     at_height: HashMap<i64, Vec<usize>>,
     columns: Vec<usize>,
-    /// Slab id -> its floor type
+    /// Id de losa -> su tipo de piso
     slab_floors: HashMap<String, String>,
 }
 
@@ -88,7 +88,7 @@ impl Supports {
         s
     }
 
-    /// What is indexed at y (the neighbouring mm too), in the Model's order within each mm.
+    /// Lo que está indexado en y (también los mm vecinos), en el orden del Modelo dentro de cada mm.
     fn at(&self, y: f64) -> Vec<usize> {
         let k0 = key(y);
         let n = (TOL * 1000.0).ceil().max(1.0) as i64;
@@ -161,7 +161,7 @@ fn slab(pts: &[DVec3], d: &SlabData) -> Option<Kind> {
     })
 }
 
-/// The column's cut in plan: its section at its top, as the mesh's top face is (`PlanFill`).
+/// El corte de la columna en planta: su sección en su tope, como lo es la cara superior de la malla (`PlanFill`).
 fn column(ctx: &Ctx, pts: &[DVec3], d: &MemberData) -> Option<Kind> {
     if pts.len() < 2 {
         return None;
@@ -192,7 +192,7 @@ fn column(ctx: &Ctx, pts: &[DVec3], d: &MemberData) -> Option<Kind> {
     })
 }
 
-/// The part of the line p0..p1 inside a convex outline: (t0, t1) from 0 to 1 (`Walls.Clip`).
+/// La parte de la línea p0..p1 dentro de un contorno convexo: (t0, t1) de 0 a 1 (`Walls.Clip`).
 fn clip(p0: DVec2, p1: DVec2, f: &[DVec2]) -> Option<(f64, f64)> {
     let n = f.len();
     if n < 3 {
@@ -206,7 +206,7 @@ fn clip(p0: DVec2, p1: DVec2, f: &[DVec2]) -> Option<(f64, f64)> {
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     for i in 0..n {
         let e = f[(i + 1) % n] - f[i];
-        // inward
+        // hacia adentro
         let nn = if area > 0.0 {
             DVec2::new(-e.y, e.x)
         } else {
@@ -229,7 +229,7 @@ fn clip(p0: DVec2, p1: DVec2, f: &[DVec2]) -> Option<(f64, f64)> {
     (t1 - t0 > 1e-9).then_some((t0, t1))
 }
 
-/// How much of the line, from one end, falls inside those triangles (`Walls.CutFrom`).
+/// Cuánto de la línea, desde un extremo, cae dentro de esos triángulos (`Walls.CutFrom`).
 fn cut_from(p0: DVec2, p1: DVec2, tris: &[[DVec2; 3]], len: f64, from_end: bool) -> f64 {
     let mut done = 0.0;
     let mut grew = true;
@@ -253,7 +253,7 @@ fn cut_from(p0: DVec2, p1: DVec2, tris: &[[DVec2; 3]], len: f64, from_end: bool)
     done
 }
 
-/// The plan distance from (x, z) to a wall's axis; infinite past its ends (`Walls.DistanceToBeam`).
+/// La distancia en planta de (x, z) al eje de un muro; infinita pasados sus extremos (`Walls.DistanceToBeam`).
 fn distance_to_axis(a: DVec3, b: DVec3, x: f64, z: f64) -> f64 {
     let (ux, uz) = (b.x - a.x, b.z - a.z);
     let l = (ux * ux + uz * uz).sqrt();
@@ -268,8 +268,8 @@ fn distance_to_axis(a: DVec3, b: DVec3, x: f64, z: f64) -> f64 {
     ((x - a.x) * uz - (z - a.z) * ux).abs()
 }
 
-/// The level above the wall's base (`Walls.HeadOf`); with none above it, its own height when it has one (a top
-/// storey's gable), else the storey's below's.
+/// El nivel sobre la base del muro (`Walls.HeadOf`); sin ninguno sobre él, su propia altura cuando la tiene (el hastial de un
+/// piso superior), si no la del piso de abajo.
 fn head_of(ctx: &Ctx, base: f64, height: f64) -> f64 {
     let Some(i) = ctx.levels.iter().position(|l| (l.elevation - base).abs() <= TOL) else {
         return base + if height > 0.0 { height } else { 3.0 };
@@ -286,7 +286,7 @@ fn head_of(ctx: &Ctx, base: f64, height: f64) -> f64 {
     base + 3.0
 }
 
-/// Core, side A and side B thicknesses of a wall type.
+/// Espesores del núcleo, lado A y lado B de un tipo de muro.
 pub fn type_thickness(ctx: &Ctx, name: &str) -> Option<(f64, f64, f64)> {
     let t = ctx.wall_types.iter().find(|t| t.name == name)?;
     let side = |finish: &str| -> f64 {
@@ -308,7 +308,7 @@ pub fn total(ctx: &Ctx, name: &str) -> f64 {
     type_thickness(ctx, name).map(|(c, a, b)| c + a + b).unwrap_or(0.0)
 }
 
-/// Whether wall a runs on and wall b is cut (`Walls.Prevails`): the exterior one, else the thicker, else the first drawn.
+/// Si el muro a sigue y el b se corta (`Walls.Prevails`): el exterior, si no el más grueso, si no el primero dibujado.
 pub fn prevails(ctx: &Ctx, a: (&str, &str, bool), b: (&str, &str, bool)) -> bool {
     let (ida, ta, ea) = a;
     let (idb, tb, eb) = b;
@@ -325,10 +325,10 @@ pub fn prevails(ctx: &Ctx, a: (&str, &str, bool), b: (&str, &str, bool)) -> bool
     ida < idb
 }
 
-/// What a wall's pieces and limits are.
+/// Cuáles son las piezas y límites de un muro.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Analysis {
-    /// (from, to along the line, height)
+    /// (desde, hasta a lo largo de la línea, altura)
     pub pieces: Vec<(f64, f64, f64)>,
     pub under: Vec<String>,
     pub over: Vec<String>,
@@ -336,7 +336,7 @@ pub struct Analysis {
     pub end: String,
 }
 
-/// `Walls.Analyze` for the wall `id` from `a` to `b`.
+/// `Walls.Analyze` para el muro `id` de `a` a `b`.
 pub fn analyze(ctx: &Ctx, id: &str, a: DVec3, b: DVec3, d: &WallData) -> Analysis {
     let mut out = Analysis::default();
     let sup = &ctx.supports;
@@ -394,7 +394,7 @@ pub fn analyze(ctx: &Ctx, id: &str, a: DVec3, b: DVec3, d: &WallData) -> Analysi
             Kind::Wall { .. } => {}
         }
     }
-    // a wall at each free end
+    // un muro en cada extremo libre
     for (k, end) in [a, b].into_iter().enumerate() {
         if (k == 0 && !out.start.is_empty()) || (k == 1 && !out.end.is_empty()) {
             continue;
@@ -473,8 +473,8 @@ pub fn analyze(ctx: &Ctx, id: &str, a: DVec3, b: DVec3, d: &WallData) -> Analysi
     out
 }
 
-/// Where a wall starts above its base (`FloorLayers.WallLift`): a wall that isn't masonry stands on the subfloor
-/// of the slabs under it.
+/// Dónde empieza un muro sobre su base (`FloorLayers.WallLift`): un muro que no es de mampostería se apoya en el contrapiso
+/// de las losas bajo él.
 pub fn lift(ctx: &Ctx, d: &WallData, a: &Analysis) -> f64 {
     let Some(t) = ctx.wall_types.iter().find(|t| t.name == d.type_name) else {
         return 0.0;
@@ -489,7 +489,7 @@ pub fn lift(ctx: &Ctx, d: &WallData, a: &Analysis) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// The face of a wall as a grid (`WallGrid`): cuts along (`s`) and up (`y`), and which cells are wall.
+/// La cara de un muro como una grilla (`WallGrid`): cortes a lo largo (`s`) y hacia arriba (`y`), y qué celdas son muro.
 #[derive(Debug, Clone, Default)]
 pub struct Grid {
     pub s: Vec<f64>,
@@ -498,7 +498,7 @@ pub struct Grid {
 }
 
 impl Grid {
-    /// pieces: from, to, height; holes: from, to, bottom, top; from: where it starts (on a subfloor).
+    /// piezas: desde, hasta, altura; huecos: desde, hasta, base, tope; from: donde empieza (sobre un contrapiso).
     pub fn build(pieces: &[(f64, f64, f64)], holes: &[(f64, f64, f64, f64)], from: f64) -> Self {
         let mut s = Vec::new();
         let mut y = vec![from];
@@ -556,7 +556,7 @@ impl Grid {
         self.solid[i as usize + j as usize * self.ns()]
     }
 
-    /// The filled m2.
+    /// Los m2 llenos.
     pub fn area(&self) -> f64 {
         let mut f = 0.0;
         for j in 0..self.ny() {
@@ -596,7 +596,7 @@ mod tests {
         let (t0, t1) = clip(DVec2::new(-1.0, 0.0), DVec2::new(3.0, 0.0), &sq).unwrap();
         assert!((t0 - 0.25).abs() < 1e-12 && (t1 - 0.5).abs() < 1e-12);
         assert!(clip(DVec2::new(-1.0, 2.0), DVec2::new(3.0, 2.0), &sq).is_none());
-        // a 0.3 x 0.3 column at the start of a 4 m line: cut 0.15
+        // una columna de 0,3 x 0,3 al inicio de una línea de 4 m: corte 0,15
         let c = [
             DVec2::new(-0.15, -0.15),
             DVec2::new(0.15, -0.15),

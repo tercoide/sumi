@@ -1,17 +1,17 @@
-//! Survey points for the terrain (`Terrain.ParseCsv`, `ParseAsc`, `FromGrid`, `FromCurves`): each as x, elevation, z
-//! (m, Y up, north toward -Z), the origin [E, N] subtracted.
+//! Puntos de relevamiento para el terreno (`Terrain.ParseCsv`, `ParseAsc`, `FromGrid`, `FromCurves`): cada uno como x, cota, z
+//! (m, Y arriba, norte hacia -Z), con el origen [E, N] restado.
 
 use glam::DVec3;
 
-/// A larger ESRI grid is taken skipping rows and columns alike
+/// Una grilla ESRI mayor se toma salteando filas y columnas por igual
 pub const MAX_GRID_POINTS: usize = 5000;
 
 fn num(s: &str) -> Option<f64> {
     s.trim().parse::<f64>().ok()
 }
 
-/// Rows of points in a column order ENZ (the default), NEZ, PENZ or PNEZ (P: the point's number or name, skipped).
-/// With ";" separating, the comma is decimal. Rows not understood (the titles) are skipped and counted.
+/// Filas de puntos en un orden de columnas ENZ (el predeterminado), NEZ, PENZ o PNEZ (P: el número o nombre del punto, omitido).
+/// Con ";" como separador, la coma es decimal. Las filas no entendidas (los títulos) se omiten y se cuentan.
 pub fn parse_csv(text: &str, order: &str, e0: f64, n0: f64) -> Result<(Vec<DVec3>, usize), String> {
     let order = order.to_uppercase();
     if !["ENZ", "NEZ", "PENZ", "PNEZ"].contains(&order.as_str()) {
@@ -40,8 +40,8 @@ pub fn parse_csv(text: &str, order: &str, e0: f64, n0: f64) -> Result<(Vec<DVec3
     Ok((out, skipped))
 }
 
-/// An ESRI ASCII elevation grid (.asc: ncols, nrows, xllcorner or xllcenter, yllcorner or yllcenter, cellsize,
-/// NODATA_value and the rows from north to south)
+/// Una grilla de cotas ESRI ASCII (.asc: ncols, nrows, xllcorner o xllcenter, yllcorner o yllcenter, cellsize,
+/// NODATA_value y las filas de norte a sur)
 pub fn parse_asc(text: &str, e0: f64, n0: f64) -> Result<Vec<DVec3>, String> {
     let mut head = std::collections::HashMap::new();
     let mut vals = Vec::new();
@@ -86,7 +86,7 @@ pub fn parse_asc(text: &str, e0: f64, n0: f64) -> Result<Vec<DVec3>, String> {
     Ok(out)
 }
 
-/// A grid given in the model: rows along +Z from the origin [x, z], each with its elevations along +X
+/// Una grilla dada en el modelo: filas a lo largo de +Z desde el origen [x, z], cada una con sus cotas a lo largo de +X
 pub fn from_grid(rows: &[Vec<f64>], x0: f64, z0: f64, spacing: f64) -> Result<Vec<DVec3>, String> {
     if spacing <= 0.0 {
         return Err("spacing must be over 0".into());
@@ -94,8 +94,8 @@ pub fn from_grid(rows: &[Vec<f64>], x0: f64, z0: f64, spacing: f64) -> Result<Ve
     Ok(rows.iter().enumerate().flat_map(|(i, r)| r.iter().enumerate().map(move |(j, y)| DVec3::new(x0 + j as f64 * spacing, *y, z0 + i as f64 * spacing))).collect())
 }
 
-/// Points on contour lines (each a chain of points): their vertices and one every `every` m along each segment, at
-/// each point's elevation or, if given, that one
+/// Puntos sobre curvas de nivel (cada una una cadena de puntos): sus vértices y uno cada `every` m a lo largo de cada tramo, a
+/// la cota de cada punto o, si se da, esa
 pub fn from_curves(curves: &[Vec<DVec3>], elevation: Option<f64>, every: f64) -> Vec<DVec3> {
     let every = if every <= 0.0 { 1.0 } else { every };
     let mut out = Vec::new();

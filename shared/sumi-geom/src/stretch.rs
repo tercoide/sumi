@@ -1,19 +1,19 @@
-//! Stretching by a cut plane (`MeshStretch`, Cmd STRETCH): the plane goes through `base`, square to the unit axis a.
-//! With d > 0 everything beyond it (s = (p - base)·a > 0) moves v = d·a and the cut is extruded to fill the gap: each
-//! face the plane crosses is cut there, its part beyond moves, and between them is a parallelogram (always flat).
-//! If v lies in the face's plane the parallelogram is part of the face (a stretched box keeps 6 faces); else it is a
-//! new face. Edges on the plane between a face that moves and one that stays get their own parallelogram. So the
-//! mesh stays closed and every face flat. With d < 0 the strip 0 < s < |d| is removed: what is beyond |d| comes
-//! back |d|, only if the strip is an extrusion along the axis (no vertex inside, the edges crossing it parallel to
-//! the axis). A concave face crossed more than twice that isn't flat as a whole is triangulated first. Polylines
-//! follow the same rule (a stretched circle becomes a slot).
+//! Estirar por un plano de corte (`MeshStretch`, Cmd STRETCH): el plano pasa por `base`, perpendicular al eje unitario a.
+//! Con d > 0 todo lo que está más allá (s = (p - base)·a > 0) se mueve v = d·a y el corte se extruye para llenar el hueco:
+//! cada cara que cruza el plano se corta allí, su parte de más allá se mueve, y entre ellas hay un paralelogramo (siempre plano).
+//! Si v yace en el plano de la cara el paralelogramo es parte de la cara (una caja estirada conserva 6 caras); si no es una
+//! cara nueva. Las aristas sobre el plano entre una cara que se mueve y una que queda tienen su propio paralelogramo. Así la
+//! malla sigue cerrada y toda cara plana. Con d < 0 se quita la franja 0 < s < |d|: lo que está más allá de |d| vuelve
+//! |d|, sólo si la franja es una extrusión a lo largo del eje (ningún vértice adentro, las aristas que la cruzan paralelas al
+//! eje). Una cara cóncava cruzada más de dos veces que no es plana como un todo se triangula primero. Las polilíneas
+//! siguen la misma regla (un círculo estirado pasa a ser una ranura).
 
 use glam::{DVec2, DVec3};
 use std::collections::HashMap;
 
-/// A vertex closer than this to the plane is on it, m
+/// Un vértice más cerca que esto del plano está sobre él, m
 const EPS: f64 = 1e-7;
-/// A face with |n·a| under this contains the axis
+/// Una cara con |n·a| menor que esto contiene el eje
 const PARALLEL: f64 = 1e-6;
 
 pub struct Stretch {
@@ -23,7 +23,7 @@ pub struct Stretch {
     v: DVec3,
     pos: Vec<DVec3>,
     keys: HashMap<(i64, i64, i64), usize>,
-    /// Points made by the cut (removed if they end up in line), in the order made
+    /// Puntos hechos por el corte (se quitan si quedan alineados), en el orden en que se hicieron
     new: Vec<usize>,
     idx: Vec<Vec<usize>>,
     out: Vec<Vec<usize>>,
@@ -43,12 +43,12 @@ impl Stretch {
         (p - self.base).dot(self.axis)
     }
 
-    /// What moves: with d > 0 what is beyond the plane; with d < 0 what is beyond the strip
+    /// Lo que se mueve: con d > 0 lo que está más allá del plano; con d < 0 lo que está más allá de la franja
     pub fn moves(&self, p: DVec3) -> bool {
         if self.dist > 0.0 { self.s(p) > EPS } else { self.s(p) >= -self.dist - EPS }
     }
 
-    /// With d < 0, inside the strip removed
+    /// Con d < 0, dentro de la franja quitada
     pub fn inside(&self, p: DVec3) -> bool {
         self.dist < 0.0 && self.s(p) > EPS && self.s(p) < -self.dist - EPS
     }
@@ -112,7 +112,7 @@ impl Stretch {
         u.cross(w).length() / (fu * fw) < 1e-9 && u.dot(w) < 0.0
     }
 
-    /// d < 0: no vertex in the strip, the edges crossing it parallel to the axis
+    /// d < 0: ningún vértice en la franja, las aristas que la cruzan paralelas al eje
     fn check_strip(&self, faces: &[Vec<usize>], closed: bool) -> Result<(), String> {
         for ix in faces {
             let m = ix.len();
@@ -138,7 +138,7 @@ impl Stretch {
         Ok(())
     }
 
-    /// A polyline's new points, or None if nothing changes
+    /// Los puntos nuevos de una polilínea, o None si nada cambia
     pub fn polyline(&mut self, pts: &[DVec3], closed: bool) -> Result<Option<Vec<DVec3>>, String> {
         let ix: Vec<usize> = pts.iter().map(|p| self.add_pos(*p)).collect();
         let any = pts.iter().any(|p| self.moves(*p));
@@ -185,7 +185,7 @@ impl Stretch {
         Ok(Some(out.iter().map(|&k| self.pos[k]).collect()))
     }
 
-    /// A MESH's faces stretched (their source face, for its look), or None if nothing changes
+    /// Las caras de una MESH estiradas (su cara de origen, para su aspecto), o None si nada cambia
     pub fn mesh(&mut self, faces: &[Vec<DVec3>]) -> Result<Option<(Vec<Vec<DVec3>>, Vec<Option<usize>>)>, String> {
         let mut src_of: Vec<usize> = Vec::new();
         for (fi, f) in faces.iter().enumerate() {
@@ -216,7 +216,7 @@ impl Stretch {
             self.shorten();
         } else {
             if !any {
-                // a face on the plane facing along the axis moves too
+                // una cara sobre el plano mirando a lo largo del eje también se mueve
                 any = (0..self.idx.len()).any(|f| self.idx[f].iter().all(|&i| self.s(self.pos[i]).abs() <= EPS) && self.normal(&self.idx[f]).is_some_and(|n| n.dot(self.axis) > 0.0));
                 if !any {
                     return Ok(None);
@@ -353,7 +353,7 @@ impl Stretch {
             let ix = self.idx[f].clone();
             self.do_face(&ix, true);
         }
-        // an edge on the plane of a face that moves, whose neighbour stays: the parallelogram between them
+        // una arista sobre el plano de una cara que se mueve, cuyo vecino queda: el paralelogramo entre ellos
         for (p, q, moving) in self.moving_edges.clone() {
             let Some(&st) = self.stat.as_ref().unwrap().get(&(q, p)) else { continue };
             let (mq, mp) = (self.moved(q), self.moved(p));
@@ -402,7 +402,7 @@ impl Stretch {
             return;
         }
         if self.normal(ix).is_some_and(|n| n.dot(self.axis).abs() < PARALLEL) {
-            // the axis lies in its plane: one face, with the parallelogram in it
+            // el eje yace en su plano: una cara, con el paralelogramo en ella
             let mut out = Vec::new();
             for j in 0..m {
                 self.walk_edge(ix[j], ix[(j + 1) % m], &mut out);
@@ -492,7 +492,7 @@ impl Stretch {
             self.out_src.push(Some(f));
         }
         self.remove_empty();
-        // faces in one plane again, touching on the cut plane, are joined
+        // las caras otra vez en un plano, tocándose en el plano de corte, se unen
         loop {
             let mut merged = false;
             let mut edge: HashMap<(usize, usize), usize> = HashMap::new();
@@ -527,7 +527,7 @@ impl Stretch {
         self.clean_collinear();
     }
 
-    /// Joins face b to face a along a's edge u -> w (w -> u in b); b is left empty
+    /// Une la cara b a la cara a a lo largo de la arista u -> w de a (w -> u en b); b queda vacía
     fn merge(&mut self, ia: usize, ib: usize, u: usize, w: usize) {
         let (a, b) = (self.out[ia].clone(), self.out[ib].clone());
         let Some(ja) = (0..a.len()).find(|&j| a[j] == u && a[(j + 1) % a.len()] == w) else { return };
@@ -560,7 +560,7 @@ impl Stretch {
         }
     }
 
-    /// Removes the new vertices left in the middle of a straight side in every face that uses them
+    /// Quita los vértices nuevos que quedan en el medio de un lado recto en toda cara que los usa
     fn clean_collinear(&mut self) {
         loop {
             let mut any = false;

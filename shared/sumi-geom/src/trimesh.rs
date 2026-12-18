@@ -1,24 +1,24 @@
-//! Triangle soups made proper solids (`TriMesh.Clean`): vertices welded by position (0.01 mm), triangles without area
-//! dropped, T-junctions split (a vertex in the middle of another triangle's border edge, which MESH faces have where a
-//! face got a point its neighbour didn't), the triangles of each connected piece turned the same way, and each closed
-//! piece outward. Used by the STL export.
+//! Sopas de triángulos hechas sólidos propiamente dichos (`TriMesh.Clean`): vértices soldados por posición (0,01 mm), triángulos
+//! sin área descartados, uniones en T divididas (un vértice en el medio de la arista de borde de otro triángulo, que las
+//! caras MESH tienen donde una cara recibió un punto que su vecina no), los triángulos de cada pieza conexa vueltos del
+//! mismo lado, y cada pieza cerrada hacia afuera. Lo usa la exportación STL.
 
 use std::collections::HashMap;
 
 use glam::DVec3;
 
-/// Vertices closer than this (m) are one.
+/// Vértices más cerca que esto (m) son uno.
 pub const WELD: f64 = 0.00001;
 const MAX_TJUNCTION_WORK: f64 = 4.0e8;
 
-/// The cleaned soup.
+/// La sopa limpia.
 #[derive(Debug, Default)]
 pub struct Cleaned {
     pub tris: Vec<[DVec3; 3]>,
-    /// Every edge has exactly two triangles.
+    /// Cada arista tiene exactamente dos triángulos.
     pub closed: bool,
     pub open_edges: usize,
-    /// For each output triangle, its triangle in the input.
+    /// Para cada triángulo de salida, su triángulo en la entrada.
     pub source: Vec<usize>,
 }
 
@@ -134,7 +134,7 @@ impl Soup {
             };
             let i = list[0];
             let (a, b, c) = (self.tri[t * 3 + i], self.tri[t * 3 + (i + 1) % 3], self.tri[t * 3 + (i + 2) % 3]);
-            // a fan from c: a, m1, ..., mk, b (the triangle's sense)
+            // un abanico desde c: a, m1, ..., mk, b (el sentido del triángulo)
             let mut k = a;
             for &m in &list[1..] {
                 tri.extend([k, m, c]);
@@ -158,7 +158,7 @@ impl Soup {
         a.dot(b.cross(c)) / 6.0
     }
 
-    /// Turns each connected piece the same way as its first triangle, and each closed piece outward.
+    /// Vuelve cada pieza conexa igual que su primer triángulo, y cada pieza cerrada hacia afuera.
     fn orient(&mut self) -> (bool, usize) {
         let edges = self.edges();
         let open = edges.values().filter(|c| c.len() != 2).count();
@@ -191,7 +191,7 @@ impl Soup {
                     if piece[u] != 0 {
                         continue;
                     }
-                    // the neighbour has to go along the edge the other way: b -> a
+                    // el vecino tiene que recorrer la arista al revés: b -> a
                     for j in 0..3 {
                         if self.tri[u * 3 + j] == a && self.tri[u * 3 + (j + 1) % 3] == b {
                             self.flip(u);
@@ -229,7 +229,7 @@ pub fn clean(input: &[[DVec3; 3]]) -> Cleaned {
     Cleaned { tris, closed, open_edges, source: s.src }
 }
 
-/// The volume enclosed by a soup whose triangles face outward (negative if inward).
+/// El volumen encerrado por una sopa cuyos triángulos miran hacia afuera (negativo si hacia adentro).
 pub fn volume(tris: &[[DVec3; 3]]) -> f64 {
     tris.iter().map(|t| t[0].dot(t[1].cross(t[2])) / 6.0).sum()
 }
@@ -242,13 +242,13 @@ mod tests {
         vec![[a, b, c], [a, c, d]]
     }
 
-    /// A unit cube whose faces are mixed in winding, and whose top face is split so a neighbour has a T-junction.
+    /// Un cubo unitario cuyas caras tienen giros mezclados, y cuya cara superior está dividida para que un vecino tenga una unión en T.
     #[test]
     fn a_cube_of_loose_faces_becomes_a_closed_outward_solid() {
         let p = |x: f64, y: f64, z: f64| DVec3::new(x, y, z);
         let mut soup = Vec::new();
         soup.extend(quad(p(0., 0., 0.), p(0., 1., 0.), p(1., 1., 0.), p(1., 0., 0.)));
-        // the top is inward and in two halves: it puts a vertex in the middle of the sides' edges
+        // la superior es hacia adentro y en dos mitades: pone un vértice en el medio de las aristas de los lados
         soup.extend(quad(p(0., 0., 1.), p(0.5, 0., 1.), p(0.5, 1., 1.), p(0., 1., 1.)));
         soup.extend(quad(p(0.5, 0., 1.), p(1., 0., 1.), p(1., 1., 1.), p(0.5, 1., 1.)));
         soup.extend(quad(p(0., 0., 0.), p(1., 0., 0.), p(1., 0., 1.), p(0., 0., 1.)));

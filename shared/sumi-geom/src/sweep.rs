@@ -1,17 +1,17 @@
-//! Solids from a profile (`MeshSweep`): a LINE, POLYLINE, CIRCLE, ARC or SPLINE turned around an axis (`revolve`)
-//! or moved along a path (`sweep`). Both give the faces (turned outward when they close a solid) and whether they
-//! close one; the command makes a MESH of them.
+//! Sólidos desde un perfil (`MeshSweep`): una LINE, POLYLINE, CIRCLE, ARC o SPLINE girada alrededor de un eje (`revolve`)
+//! o movida a lo largo de un camino (`sweep`). Ambos dan las caras (vueltas hacia afuera cuando cierran un sólido) y si
+//! cierran uno; el comando hace una MESH con ellas.
 
 use glam::{DMat3, DVec3};
 use sumi_file::drawing::Drawing;
 use sumi_file::Entity;
 
-/// Vertices closer than this are one (`TriMesh.Weld`, 0.01 mm)
+/// Vértices más cerca que esto son uno (`TriMesh.Weld`, 0,01 mm)
 const WELD: f64 = 0.00001;
-/// The chord's largest distance from the curve (`Config.CurveTolerance`)
+/// La mayor distancia de la cuerda a la curva (`Config.CurveTolerance`)
 const CURVE_TOLERANCE: f64 = 0.001;
 
-/// Steps per turn for a radius (`cadPolyline.Segments`): 12 to 360, the chord within the tolerance
+/// Pasos por vuelta para un radio (`cadPolyline.Segments`): 12 a 360, la cuerda dentro de la tolerancia
 pub fn segments(r: f64) -> usize {
     if r <= 0.0 || CURVE_TOLERANCE >= r {
         return 12;
@@ -19,8 +19,8 @@ pub fn segments(r: f64) -> usize {
     ((std::f64::consts::PI / (1.0 - CURVE_TOLERANCE / r).acos()).ceil() as usize).clamp(12, 360)
 }
 
-/// An arc's points in the plane of `normal` (`cadPolyline.ArcPoints`): angles from the plane's local x toward its
-/// y (`puntos.LocalToGlobal`; with a vertical normal x is +X and y is -Z)
+/// Los puntos de un arco en el plano de `normal` (`cadPolyline.ArcPoints`): ángulos desde la x local del plano hacia su
+/// y (`puntos.LocalToGlobal`; con una normal vertical x es +X e y es -Z)
 pub fn arc_points(c: DVec3, normal: DVec3, r: f64, start: f64, end: f64, full: bool) -> Vec<DVec3> {
     let (ax, ay) = crate::imprint::axes(normal.try_normalize().unwrap_or(DVec3::Y));
     let mut sweep = if full { 360.0 } else { end - start };
@@ -37,14 +37,14 @@ pub fn arc_points(c: DVec3, normal: DVec3, r: f64, start: f64, end: f64, full: b
         .collect()
 }
 
-/// A profile's or a path's points without repeats (`ProfilePoints`, `PathPoints`), and whether it is closed
+/// Los puntos de un perfil o un camino sin repetidos (`ProfilePoints`, `PathPoints`), y si es cerrado
 pub fn profile_points(e: &Entity) -> Result<(Vec<DVec3>, bool), String> {
     let pts: Vec<DVec3> = e.points().map(DVec3::from).collect();
-    // its plane: a plan's circles have none, they lie on the ground
+    // su plano: los círculos de una planta no tienen, yacen en el suelo
     let n = e.extrusion.map(DVec3::from).unwrap_or(DVec3::Y);
     let (mut a, mut closed) = match (e.entity.as_str(), e.drawing()) {
         ("LINE", _) => (pts, false),
-        // a rectangle is always closed (`cadPolyline.ClosedOf`)
+        // un rectángulo siempre es cerrado (`cadPolyline.ClosedOf`)
         ("RECTANGLE", _) => (pts, true),
         (_, Some(Drawing::Polyline { closed })) => (pts, closed),
         (_, Some(Drawing::Circle { radius })) => (arc_points(*pts.first().ok_or("no center")?, n, radius, 0.0, 360.0, true), true),
@@ -78,7 +78,7 @@ fn add_face(faces: &mut Vec<Vec<DVec3>>, pts: &[DVec3]) {
     }
 }
 
-/// The volume the faces enclose: positive when they are turned outward
+/// El volumen que encierran las caras: positivo cuando están vueltas hacia afuera
 pub fn volume(faces: &[Vec<DVec3>]) -> f64 {
     faces.iter().map(|f| (1..f.len().saturating_sub(1)).map(|k| f[0].dot(f[k].cross(f[k + 1]))).sum::<f64>()).sum::<f64>() / 6.0
 }
@@ -91,8 +91,8 @@ fn outward(faces: &mut [Vec<DVec3>]) {
     }
 }
 
-/// The profile turned `angle` degrees (counterclockwise seen from the axis' tip) around the axis through `base`
-/// along `axis`; `n` steps (0: from the curve tolerance). The faces and whether they close a solid.
+/// El perfil girado `angle` grados (antihorario visto desde la punta del eje) alrededor del eje por `base`
+/// a lo largo de `axis`; `n` pasos (0: desde la tolerancia de curva). Las caras y si cierran un sólido.
 pub fn revolve(prof: &[DVec3], closed: bool, base: DVec3, axis: DVec3, angle: f64, n: usize) -> Result<(Vec<Vec<DVec3>>, bool), String> {
     let a = axis.try_normalize().ok_or("The axis has no direction")?;
     if angle == 0.0 {
@@ -167,7 +167,7 @@ pub fn revolve(prof: &[DVec3], closed: bool, base: DVec3, axis: DVec3, angle: f6
     Ok((faces, solid))
 }
 
-/// Newell's normal of a polygon
+/// La normal de Newell de un polígono
 fn newell(p: &[DVec3]) -> DVec3 {
     let mut n = DVec3::ZERO;
     for i in 0..p.len() {
@@ -177,8 +177,8 @@ fn newell(p: &[DVec3]) -> DVec3 {
     n
 }
 
-/// The profile moved along the path; `base` (None: a closed profile's center, an open one's first point) goes to
-/// the path's start and with `align` the profile turns square to the path, cut by the miter planes at its corners
+/// El perfil movido a lo largo del camino; `base` (None: el centro de un perfil cerrado, el primer punto de uno abierto) va a
+/// el inicio del camino y con `align` el perfil gira perpendicular al camino, cortado por los planos de inglete en sus esquinas
 pub fn sweep(prof: &[DVec3], prof_closed: bool, path: &[DVec3], path_closed: bool, base: Option<DVec3>, align: bool) -> Result<(Vec<Vec<DVec3>>, bool), String> {
     let np = path.len();
     if np < 2 {

@@ -1,7 +1,8 @@
-//! Fixtures as Gambas shapes them (`cadPlumbFix.Shape`): low poly, from boxes and cylinders, stretched when the
-//! fixture has other sizes than its kind's. Each part has its own colour here (ceramic, chrome, the units' grilles),
-//! with a few details Gambas doesn't draw (a toilet's seat, a basin's bowl, taps), so close views read as what they
-//! are. P is the middle of what it occupies, on the floor; x along the wall, y up, z to its front.
+//! Artefactos como los forma Gambas (`cadPlumbFix.Shape`): de pocos polígonos, desde cajas y cilindros, estirados cuando el
+//! artefacto tiene otras medidas que las de su clase. Cada parte tiene aquí su propio color (cerámica, cromo, las rejillas
+//! de las unidades), con algunos detalles que Gambas no dibuja (el asiento de un inodoro, la cubeta de una pileta, las
+//! canillas), así las vistas cercanas se leen como lo que son. P es el medio de lo que ocupa, en el piso; x a lo largo del
+//! muro, y arriba, z hacia su frente.
 
 use glam::DVec3;
 use sumi_file::data::PlumbFixData;
@@ -18,7 +19,7 @@ const TANK: [f32; 4] = [0.22, 0.26, 0.30, 1.0];
 const CONCRETE: [f32; 4] = [0.62, 0.62, 0.60, 1.0];
 const STEEL: [f32; 4] = [0.82, 0.83, 0.84, 1.0];
 
-/// `Plumbing.KindValues` / `Hvac.KindValues`: width, depth, height, base (bottom above the floor).
+/// `Plumbing.KindValues` / `Hvac.KindValues`: ancho, profundidad, alto, base (el fondo sobre el piso).
 pub fn kind_values(kind: &str) -> (f64, f64, f64, f64) {
     match kind {
         "bidet" => (0.38, 0.58, 0.4, 0.0),
@@ -66,7 +67,7 @@ fn on_ceiling(kind: &str) -> bool {
     matches!(kind, "cassette" | "ducted" | "diffuser")
 }
 
-/// `Plumbing.BaseOf`: its own lift, a ceiling unit's stored base, else its kind's.
+/// `Plumbing.BaseOf`: su propia elevación, la base guardada de una unidad de cielorraso, si no la de su clase.
 fn base_of(d: &PlumbFixData) -> f64 {
     if d.lift != 0.0 {
         return d.lift;
@@ -77,7 +78,7 @@ fn base_of(d: &PlumbFixData) -> f64 {
     kind_values(&d.kind).3
 }
 
-/// The fixture's frame (`cadPlumbFix.Pt`): local x, y, z (in its kind's sizes) to the world.
+/// El marco del artefacto (`cadPlumbFix.Pt`): x, y, z locales (en las medidas de su clase) al mundo.
 struct Frame {
     o: DVec3,
     u: DVec3,
@@ -97,12 +98,12 @@ impl Frame {
         g.boxed(o, self.at(x1, y0, z0) - o, self.at(x0, y0, z1) - o, self.at(x0, y1, z0) - o, c, Some(darker(c)));
     }
 
-    /// `AddCyl`: standing, from y0 to y1 (smooth sides, capped)
+    /// `AddCyl`: de pie, de y0 a y1 (lados suaves, con tapas)
     fn cyl(&self, g: &mut Geo, cx: f64, cz: f64, y0: f64, y1: f64, r: f64, c: [f32; 4]) {
         self.ellipse_cyl(g, cx, cz, y0, y1, r, r, c);
     }
 
-    /// A standing cylinder of elliptic section (rx along x, rz along z)
+    /// Un cilindro de pie de sección elíptica (rx a lo largo de x, rz a lo largo de z)
     #[allow(clippy::too_many_arguments)]
     fn ellipse_cyl(&self, g: &mut Geo, cx: f64, cz: f64, y0: f64, y1: f64, rx: f64, rz: f64, c: [f32; 4]) {
         let ring = |y: f64| -> Vec<(DVec3, DVec3)> {
@@ -133,7 +134,7 @@ impl Frame {
         }
     }
 
-    /// A flat ellipse at height y, a little over what is under it (a bowl's water, a fan's grille)
+    /// Una elipse plana a la altura y, un poco sobre lo que hay debajo (el agua de una cubeta, la rejilla de un ventilador)
     fn disc(&self, g: &mut Geo, cx: f64, cz: f64, y: f64, rx: f64, rz: f64, c: [f32; 4]) {
         let ctr = self.at(cx, y, cz);
         let pts: Vec<DVec3> = (0..SIDES)
@@ -148,16 +149,16 @@ impl Frame {
         g.polyline(&pts, true, darker(c));
     }
 
-    /// A flat rectangle facing +z (local) at z, from x0..x1, y0..y1 (a grille on a unit's front)
+    /// Un rectángulo plano mirando a +z (local) en z, de x0..x1, y0..y1 (una rejilla en el frente de una unidad)
     #[allow(clippy::too_many_arguments)]
     fn front(&self, g: &mut Geo, x0: f64, x1: f64, y0: f64, y1: f64, z: f64, c: [f32; 4]) {
         g.quad(self.at(x0, y0, z), self.at(x1, y0, z), self.at(x1, y1, z), self.at(x0, y1, z), c);
     }
 }
 
-/// The fixture's mesh (`cadPlumbFix.BuildGeometry` / `Shape`).
-/// A real product model in the fixture's place: its footprint centred on P, its bottom at the fixture's base, its
-/// front (glTF's +Z) facing the fixture's front, at its real size (times `scale`, for files in other units)
+/// La malla del artefacto (`cadPlumbFix.BuildGeometry` / `Shape`).
+/// Un modelo de producto real en el lugar del artefacto: su huella centrada en P, su fondo en la base del artefacto, su
+/// frente (el +Z de glTF) mirando al frente del artefacto, a su tamaño real (por `scale`, para archivos en otras unidades)
 pub fn model(g: &mut Geo, p: DVec3, d: &PlumbFixData, m: &crate::model3d::Model3d, scale: f64) {
     let kind = d.kind.as_str();
     let b = if is_hvac(kind) { base_of(d) } else { kind_values(kind).3 };
@@ -211,7 +212,7 @@ pub fn build(g: &mut Geo, p: DVec3, d: &PlumbFixData) {
             f.cube(g, -0.08, 0.08, h - 0.08, h - 0.04, -t, -t + 0.3, CHROME); // the arm
             f.cyl(g, 0.0, -t + 0.3, h - 0.1, h - 0.06, 0.1, CHROME); // the rose
             f.cube(g, -0.05, 0.05, 1.0, 1.12, -t, -t + 0.05, CHROME); // the mixer
-            // a glass screen on the open side
+            // una pantalla de vidrio del lado abierto
             let glass = [0.75, 0.85, 0.9, 0.25];
             g.quad(f.at(-w, 0.08, t), f.at(w * 0.2, 0.08, t), f.at(w * 0.2, 2.0, t), f.at(-w, 2.0, t), glass);
         }
@@ -240,7 +241,7 @@ pub fn build(g: &mut Geo, p: DVec3, d: &PlumbFixData) {
         }
         "washer" => {
             f.cube(g, -w, w, 0.0, h, -t, t, UNIT);
-            // the door on its front
+            // la puerta en su frente
             let door = |y: f64| f.at(0.0, y, t + 0.005);
             let ctr = door(0.42);
             let pts: Vec<DVec3> = (0..SIDES)
@@ -278,7 +279,7 @@ pub fn build(g: &mut Geo, p: DVec3, d: &PlumbFixData) {
         "network" | "chamber" => f.cube(g, -w, w, b, b + h, -t, t, CONCRETE),
         "condenser" | "chiller" => {
             f.cube(g, -w, w, b, b + h, -t, t, UNIT);
-            // the fan's grille on its front
+            // la rejilla del ventilador en su frente
             let r = (w.min(h / 2.0)) * 0.75;
             let ctr = f.at(-w * 0.25, b + h / 2.0, t + 0.004);
             let pts: Vec<DVec3> = (0..SIDES)
@@ -295,12 +296,12 @@ pub fn build(g: &mut Geo, p: DVec3, d: &PlumbFixData) {
         "split" | "fancoil" | "heatboiler" | "manifold" | "ahu" => {
             f.cube(g, -w, w, b, b + h, -t, t, UNIT);
             if kind == "split" || kind == "fancoil" {
-                // the air outlet under its front
+                // la salida de aire bajo su frente
                 f.front(g, -w + 0.04, w - 0.04, b + 0.03, b + 0.08, t + 0.003, GRILLE);
             }
         }
         "radiator" => {
-            // its columns
+            // sus columnas
             let n = ((2.0 * w) / 0.08).floor().max(1.0) as usize;
             for k in 0..n {
                 let x0 = -w + k as f64 * (2.0 * w / n as f64);
@@ -309,7 +310,7 @@ pub fn build(g: &mut Geo, p: DVec3, d: &PlumbFixData) {
         }
         "cassette" | "diffuser" => {
             f.cube(g, -w, w, b, b + h, -t, t, UNIT);
-            // its face below: the grille and four outlets
+            // su cara abajo: la rejilla y cuatro salidas
             f.cube(g, -w * 0.45, w * 0.45, b - 0.004, b, -t * 0.45, t * 0.45, GRILLE);
         }
         "ducted" => f.cube(g, -w, w, b, b + h, -t, t, STEEL),

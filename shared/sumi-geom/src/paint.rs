@@ -1,25 +1,25 @@
-//! Finishes on a mesh's faces (`Coats.CanPaint`, `DoPaint`): a MESH keeps each face's finish name in `"face_finishes"`
-//! (one per face; the key is left out when no face has one).
+//! Acabados en las caras de una malla (`Coats.CanPaint`, `DoPaint`): una MESH guarda el nombre del acabado de cada cara en
+//! `"face_finishes"` (uno por cara; la clave se omite cuando ninguna cara tiene uno).
 
 use serde_json::{json, Value};
 use sumi_file::Entity;
 
-/// Whether faces of the entity can have a finish: a MESH with faces (`Coats.CanPaint`).
+/// Si las caras de la entidad pueden tener un acabado: una MESH con caras (`Coats.CanPaint`).
 pub fn can_paint(e: &Entity) -> bool {
     e.entity == "MESH" && e.extra.get("faces").and_then(Value::as_array).is_some_and(|f| !f.is_empty())
 }
 
-/// How many faces it has.
+/// Cuántas caras tiene.
 pub fn face_count(e: &Entity) -> usize {
     e.extra.get("faces").and_then(Value::as_array).map_or(0, Vec::len)
 }
 
-/// Each face's finish ("" = none).
+/// El acabado de cada cara ("" = ninguno).
 pub fn finishes_of(e: &Entity) -> Vec<String> {
     (0..face_count(e)).map(|k| e.extra.get("face_finishes").and_then(|a| a.get(k)).and_then(Value::as_str).unwrap_or("").to_string()).collect()
 }
 
-/// The entity with faces `which` given `finish` ("" takes it away); None if nothing changes.
+/// La entidad con las caras `which` con el acabado `finish` ("" lo quita); None si nada cambia.
 pub fn painted(e: &Entity, which: &[usize], finish: &str) -> Option<Entity> {
     let mut names = finishes_of(e);
     for &k in which {
@@ -50,7 +50,7 @@ mod tests {
         assert!(can_paint(&e));
         let p = painted(&e, &[1], "Painted").unwrap();
         assert_eq!(p.extra["face_finishes"], json!(["", "Painted"]));
-        // the same again changes nothing; taking it away leaves no key
+        // lo mismo otra vez no cambia nada; quitarlo no deja clave
         assert!(painted(&p, &[1], "Painted").is_none());
         let q = painted(&p, &[1], "").unwrap();
         assert!(q.extra.get("face_finishes").is_none());

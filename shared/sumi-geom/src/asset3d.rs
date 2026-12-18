@@ -1,9 +1,10 @@
-//! `3DAsset` entities, Gambas sumi-e's `cad3DBlock`: an Asset placed with a whole 4x4 matrix (rotation about any
-//! axis, scale, translation), for models where the same geometry repeats. `sparam[0]` is the Asset's name,
-//! `fparam[0..16]` the matrix in `Matrix4`'s order (by columns: index = column * 4 + row).
+//! Entidades `3DAsset`, el `cad3DBlock` de sumi-e en Gambas: un Asset colocado con una matriz de 4x4 entera (giro sobre
+//! cualquier eje, escala, traslación), para modelos donde se repite la misma geometría. `sparam[0]` es el nombre del
+//! Asset, `fparam[0..16]` la matriz en el orden de `Matrix4` (por columnas: índice = columna * 4 + fila).
 //!
-//! The Asset is a mesh (its `Source` file, `asset_mesh`) or entities (drawn as they are, then moved by the
-//! matrix); a 3DAsset inside an Asset places its own, down to `MAX_DEPTH`, so an Asset that holds itself stops.
+//! El Asset es una malla (su archivo `Source`, `asset_mesh`) o entidades (dibujadas como son, luego movidas por la
+//! matriz); un 3DAsset dentro de un Asset coloca el propio, hasta `MAX_DEPTH`, así que un Asset que se contiene a sí
+//! mismo se detiene.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -19,32 +20,32 @@ use crate::builder::{Geo, Vertex};
 use crate::{Ctx, Item};
 
 pub const GENDER: &str = "3DAsset";
-/// A block of entities placed flat (`cadInsert`): its `"Asset"` at its point, scaled (`fparam` 0 and 1) and turned
-/// (`fparam` 3, degrees) in the XY plane.
+/// Un bloque de entidades colocado plano (`cadInsert`): su `"Asset"` en su punto, escalado (`fparam` 0 y 1) y girado
+/// (`fparam` 3, grados) en el plano XY.
 pub const INSERT: &str = "INSERT";
 
-/// What places an Asset.
+/// Lo que coloca un Asset.
 pub fn is_placed(gender: &str) -> bool {
     gender == GENDER || gender == INSERT
 }
-/// Nested Assets (`cad3DBlock.MaxDepth`).
+/// Assets anidados (`cad3DBlock.MaxDepth`).
 pub const MAX_DEPTH: usize = 16;
-/// Texture ids go up to this (the renderer's `MAX_TEXTURES`); past it a material shows its colour.
+/// Los ids de textura llegan hasta esto (el `MAX_TEXTURES` del renderizador); pasado eso un material muestra su color.
 pub const MAX_TEXTURE_IDS: u32 = 128;
 
-/// Where mesh Assets' files are looked for, and what was read of them (`Asset.Mesh`).
+/// Dónde se buscan los archivos de los Assets de malla, y lo que se leyó de ellos (`Asset.Mesh`).
 #[derive(Debug, Default)]
 pub struct Assets {
-    /// The project's folder (`Asset.FindSource`'s `sProjectDir`).
+    /// La carpeta del proyecto (el `sProjectDir` de `Asset.FindSource`).
     pub project_dir: Option<PathBuf>,
     /// `Config.AssetFolders`.
     pub folders: Vec<PathBuf>,
     meshes: HashMap<String, Arc<AssetMesh>>,
-    /// The mesh Assets whose file wasn't read, and why: drawn as a placeholder box.
+    /// Los Assets de malla cuyo archivo no se leyó, y por qué: dibujados como una caja marcador.
     pub missing: Vec<(String, String)>,
-    /// The design's textures (name -> id), for Assets of entities.
+    /// Las texturas del diseño (nombre -> id), para los Assets de entidades.
     pub textures: HashMap<String, u32>,
-    /// The mesh Assets' own materials drawn, in the order of their ids (after the design's textures).
+    /// Los materiales propios de los Assets de malla dibujados, en el orden de sus ids (tras las texturas del diseño).
     pub own: Vec<MeshMaterial>,
     own_ids: HashMap<String, u32>,
 }
@@ -53,7 +54,7 @@ fn text<'a>(a: &'a Asset, k: &str) -> &'a str {
     a.extra.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
-/// A mesh Asset: it has a `Source` file (`Asset.IsMesh`).
+/// Un Asset de malla: tiene un archivo `Source` (`Asset.IsMesh`).
 pub fn is_mesh(a: &Asset) -> bool {
     !text(a, "Source").is_empty()
 }
@@ -63,7 +64,7 @@ impl Assets {
         Assets { project_dir: project_dir.map(Path::to_path_buf), folders, ..Default::default() }
     }
 
-    /// The mesh of a mesh Asset (`Asset.LoadMesh`): its file found and read, or a placeholder box.
+    /// La malla de un Asset de malla (`Asset.LoadMesh`): su archivo encontrado y leído, o una caja marcador.
     pub fn mesh(&mut self, a: &Asset) -> Arc<AssetMesh> {
         if let Some(m) = self.meshes.get(&a.name) {
             return m.clone();
@@ -81,7 +82,7 @@ impl Assets {
         m
     }
 
-    /// The id of the texture a mesh Asset's material is drawn with (0: past the limit).
+    /// El id de la textura con que se dibuja el material de un Asset de malla (0: pasado el límite).
     pub fn own_id(&mut self, m: &MeshMaterial) -> u32 {
         let key = m.key();
         if let Some(&k) = self.own_ids.get(&key) {
@@ -96,20 +97,20 @@ impl Assets {
         k
     }
 
-    /// The id of each material of a mesh (after `own_id`).
+    /// El id de cada material de una malla (tras `own_id`).
     fn ids_of(&mut self, mesh: &AssetMesh) -> Vec<u32> {
         mesh.materials.iter().map(|m| self.own_id(m)).collect()
     }
 }
 
-/// An INSERT's placement (`GetPartsFromAsset`: scale, turn about Z, move).
+/// La colocación de un INSERT (`GetPartsFromAsset`: escala, giro sobre Z, movimiento).
 fn insert_matrix(e: &Entity) -> DMat4 {
     let scale = |i: usize| e.fparam.as_ref().and_then(|f| f.get(i)).copied().unwrap_or(1.0);
     let at = e.points().next().map_or(DVec3::ZERO, DVec3::from);
     DMat4::from_translation(at) * DMat4::from_rotation_z(e.fparam(3).to_radians()) * DMat4::from_scale(DVec3::new(scale(0), scale(1), 1.0))
 }
 
-/// The 3DAsset's matrix (`GetMatrix`); identity where the entity has no numbers.
+/// La matriz del 3DAsset (`GetMatrix`); la identidad donde la entidad no tiene números.
 pub fn matrix(e: &Entity) -> DMat4 {
     let f = e.fparam.as_deref().unwrap_or(&[]);
     let mut m = DMat4::IDENTITY.to_cols_array();
@@ -119,7 +120,7 @@ pub fn matrix(e: &Entity) -> DMat4 {
     DMat4::from_cols_array(&m)
 }
 
-/// The name of the Asset it places.
+/// El nombre del Asset que coloca.
 pub fn asset_name(e: &Entity) -> &str {
     e.sparam.as_ref().and_then(|s| s.first()).map(String::as_str).unwrap_or("")
 }
@@ -130,7 +131,7 @@ fn flat(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
     [n.x as f32, n.y as f32, n.z as f32]
 }
 
-/// The geometry a 3DAsset draws (`cad3DBlock.DrawAsset`), already placed; empty if its Asset isn't there.
+/// La geometría que dibuja un 3DAsset (`cad3DBlock.DrawAsset`), ya colocada; vacía si su Asset no está.
 pub fn build(p: &Project, e: &Entity, assets: &mut Assets) -> Geo {
     let mut g = Geo::default();
     add(p, e, assets, DMat4::IDENTITY, 0, &mut g);
@@ -161,8 +162,8 @@ fn add(p: &Project, e: &Entity, assets: &mut Assets, outer: DMat4, depth: usize,
                 g.tris.push(Vertex { pos: q[k], normal, color: [c[k][0], c[k][1], c[k][2], 1.0], tex: 0, uv: [0.0; 2] });
             }
         }
-        // the parts with the file's materials, on its UVs (`DrawMesh`: `AddTextureRange`); a see-through one goes
-        // with the glass
+        // las partes con los materiales del archivo, sobre sus UV (`DrawMesh`: `AddTextureRange`); una transparente va
+        // con el vidrio
         for &(first, count, k) in &mesh.mapped {
             let (Some(&id), Some(mat)) = (ids.get(k), mesh.materials.get(k)) else { continue };
             if id == 0 {
@@ -181,7 +182,7 @@ fn add(p: &Project, e: &Entity, assets: &mut Assets, outer: DMat4, depth: usize,
         }
         return;
     }
-    // an Asset of entities: each one as it draws itself, then moved by the matrix
+    // un Asset de entidades: cada una como se dibuja a sí misma, luego movida por la matriz
     let mut ctx = Ctx::with_entities(p, &a.entities);
     ctx.texture_ids = assets.textures.clone();
     let normal_m = m.inverse().transpose();
@@ -201,8 +202,8 @@ fn add(p: &Project, e: &Entity, assets: &mut Assets, outer: DMat4, depth: usize,
     }
 }
 
-/// The geometry of every entity of a Model, its 3DAssets placed (`build_model` and `cad3DBlock`).
-/// `textures`: texture name -> the renderer's id (1..), for the entities' and faces' textures (none: plain colours).
+/// La geometría de cada entidad de un Modelo, con sus 3DAssets colocados (`build_model` y `cad3DBlock`).
+/// `textures`: nombre de textura -> el id del renderizador (1..), para las texturas de entidades y caras (ninguna: colores lisos).
 pub fn build_model(p: &Project, entities: &[Entity], assets: &mut Assets, textures: &std::collections::HashMap<String, u32>) -> Vec<Item> {
     let mut items = crate::build_model_textured(p, entities, textures);
     assets.textures = textures.clone();
@@ -211,7 +212,7 @@ pub fn build_model(p: &Project, entities: &[Entity], assets: &mut Assets, textur
     items
 }
 
-/// The item of entity `i` when it places an Asset and there is something to see.
+/// El elemento de la entidad `i` cuando coloca un Asset y hay algo que ver.
 pub fn item(p: &Project, i: usize, e: &Entity, assets: &mut Assets) -> Option<Item> {
     if !e.visible || !is_placed(&e.entity) {
         return None;
@@ -235,7 +236,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sumi-asset3d-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("tri.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
-        // the matrix by columns: scale 2, moved to (10, 0, 5)
+        // la matriz por columnas: escala 2, movido a (10, 0, 5)
         let m = [2., 0., 0., 0., 0., 2., 0., 0., 0., 0., 2., 0., 10., 0., 5., 1.];
         let p = project(json!({
             "Assets": [
@@ -246,25 +247,25 @@ mod tests {
             ]
         }));
         let e = |name: &str| -> Entity { serde_json::from_value(json!({"entity": "3DAsset", "sparam": [name], "fparam": m, "visible": true})).unwrap() };
-        // found next to the project, by its file's name
+        // encontrado junto al proyecto, por el nombre de su archivo
         let mut assets = Assets::new(Some(&dir), vec![]);
         let g = build(&p, &e("Tri"), &mut assets);
         assert_eq!(g.tris.iter().map(|v| v.pos).collect::<Vec<_>>(), [[10., 0., 5.], [12., 0., 5.], [10., 2., 5.]]);
         assert_eq!(g.tris[0].normal, [0., 0., 1.]);
-        // inside another: both matrices
+        // dentro de otro: ambas matrices
         let g = build(&p, &e("Group"), &mut assets);
         assert_eq!(g.tris[1].pos, [10. + 2. * 12., 0., 5. + 2. * 5.]);
-        // a missing file: the placeholder box, and why
+        // un archivo que falta: la caja marcador, y por qué
         let g = build(&p, &e("Lost"), &mut assets);
         assert_eq!(g.tris.len(), 36);
         assert_eq!(assets.missing.len(), 1);
-        // an Asset that holds itself stops; an unknown one draws nothing
+        // un Asset que se contiene a sí mismo se detiene; uno desconocido no dibuja nada
         assert!(build(&p, &e("Loop"), &mut assets).tris.is_empty());
         assert!(build(&p, &e("Nothing"), &mut assets).tris.is_empty());
     }
 
-    /// `DrawMesh`: the file's materials on its UVs, their ids after the design's textures, each material once
-    /// however many 3DAssets place it.
+    /// `DrawMesh`: los materiales del archivo sobre sus UV, sus ids tras las texturas del diseño, cada material una vez
+    /// sin importar cuántos 3DAssets lo coloquen.
     #[test]
     fn own_materials_after_the_design_textures() {
         let dir = std::env::temp_dir().join(format!("sumi-asset3d-uv-{}", std::process::id()));

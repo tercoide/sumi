@@ -1,18 +1,18 @@
-//! sumi-e's solids as Gambas builds them (`cadParallelepiped`, `cadCilinder`, `cadSphere`, `cadTorus`): once built
-//! each is a plain MESH, its faces flat polygons turned outward. Built in the drawing plane (`Plane`; the ground,
-//! XZ, by default).
+//! Los sólidos de sumi-e como los construye Gambas (`cadParallelepiped`, `cadCilinder`, `cadSphere`, `cadTorus`): una vez
+//! construidos cada uno es una MESH simple, sus caras polígonos planos vueltos hacia afuera. Se construyen en el plano de
+//! dibujo (`Plane`; el suelo, XZ, por omisión).
 
 use glam::DVec3;
 
-/// The drawing plane (`Model.Plane2D`): what solids, circles and revolve's default axis are built in
+/// El plano de dibujo (`Model.Plane2D`): donde se construyen los sólidos, círculos y el eje por omisión de revolución
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Plane {
-    /// The ground, the default
+    /// El suelo, el predeterminado
     #[default]
     XZ,
-    /// Vertical, facing +Z
+    /// Vertical, mirando a +Z
     XY,
-    /// Vertical, facing +X
+    /// Vertical, mirando a +X
     YZ,
 }
 
@@ -38,7 +38,7 @@ impl Plane {
         self.axes()[2]
     }
 
-    /// Its local axes x, y and the normal (`WorkAxes`, `puntos.EjesLocales`)
+    /// Sus ejes locales x, y y la normal (`WorkAxes`, `puntos.EjesLocales`)
     pub fn axes(self) -> [DVec3; 3] {
         match self {
             Plane::XZ => [DVec3::X, DVec3::NEG_Z, DVec3::Y],
@@ -47,7 +47,7 @@ impl Plane {
         }
     }
 
-    /// A point of the plane by its 2D coordinates from c (`glx.XYZ`)
+    /// Un punto del plano por sus coordenadas 2D desde c (`glx.XYZ`)
     pub fn xyz(self, c: DVec3, x: f64, y: f64) -> DVec3 {
         c + match self {
             Plane::XZ => DVec3::new(x, 0.0, -y),
@@ -71,13 +71,13 @@ fn signed_volume(faces: &[Vec<DVec3>]) -> f64 {
     v / 6.0
 }
 
-/// A prism (or frustum, or pyramid) on a flat base: its top's center is the base's plus (dx, dy, dz), scaled by
-/// `top` from its center
+/// Un prisma (o tronco, o pirámide) sobre una base plana: el centro de su tope es el de la base más (dx, dy, dz), escalado por
+/// `top` desde su centro
 pub fn prism(base: &[DVec3], d: DVec3, top: f64) -> Vec<Vec<DVec3>> {
     if base.len() < 3 {
         return vec![];
     }
-    // the base's centre is its box's (`puntos.CenterGravity3dP`)
+    // el centro de la base es el de su caja (`puntos.CenterGravity3dP`)
     let (lo, hi) = base.iter().fold((DVec3::MAX, DVec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
     let cg = (lo + hi) / 2.0;
     let cg2 = cg + d;
@@ -104,7 +104,7 @@ pub fn prism(base: &[DVec3], d: DVec3, top: f64) -> Vec<Vec<DVec3>> {
     faces
 }
 
-/// A cylinder's base circle: as many sides as the radius takes at 0.1 m each, 18 if under 6, at most 64
+/// El círculo base de un cilindro: tantos lados como pida el radio a 0,1 m cada uno, 18 si es menos de 6, como máximo 64
 pub fn cylinder(plane: Plane, c: DVec3, r: f64, d: DVec3, top: f64) -> Vec<Vec<DVec3>> {
     let mut n = (r * 2.0 * std::f64::consts::PI / 0.1) as usize;
     if n < 6 {
@@ -170,8 +170,8 @@ pub fn torus(plane: Plane, c: DVec3, major: f64, tube: f64, segments: usize) -> 
     f
 }
 
-/// A capsule standing on `c` along the plane's normal (`cadCapsule.MakePolyLine`): a cylinder of radius `r` with
-/// half spheres at its ends, `h` from tip to tip (a sphere when `h` is at most `2 r`)
+/// Una cápsula parada sobre `c` a lo largo de la normal del plano (`cadCapsule.MakePolyLine`): un cilindro de radio `r` con
+/// semiesferas en sus extremos, `h` de punta a punta (una esfera cuando `h` es a lo sumo `2 r`)
 pub fn capsule(plane: Plane, c: DVec3, r: f64, h: f64, segments: usize) -> Vec<Vec<DVec3>> {
     if r <= 0.0 {
         return vec![];
@@ -188,7 +188,7 @@ pub fn capsule(plane: Plane, c: DVec3, r: f64, h: f64, segments: usize) -> Vec<V
             let phi = (pi / 2.0) * k as f64 / lat as f64;
             (phi, r + straight + r * phi.cos())
         } else {
-            // a sphere: one equator
+            // una esfera: un ecuador
             if straight <= 0.0 && k == lat + 1 {
                 continue;
             }
@@ -213,8 +213,8 @@ pub fn capsule(plane: Plane, c: DVec3, r: f64, h: f64, segments: usize) -> Vec<V
     f
 }
 
-/// A tube standing on `c` along the plane's normal (`cadTube.MakePolyLine`): outer radius `r`, wall `thickness`,
-/// height `h`; none if the wall isn't thinner than the radius
+/// Un tubo parado sobre `c` a lo largo de la normal del plano (`cadTube.MakePolyLine`): radio exterior `r`, pared `thickness`,
+/// altura `h`; ninguno si la pared no es más delgada que el radio
 pub fn tube(plane: Plane, c: DVec3, r: f64, thickness: f64, h: f64, segments: usize) -> Vec<Vec<DVec3>> {
     let r_in = r - thickness;
     if r <= 0.0 || r_in <= 0.0 || r_in >= r || h <= 0.0 {
@@ -240,10 +240,10 @@ pub fn tube(plane: Plane, c: DVec3, r: f64, thickness: f64, h: f64, segments: us
     f
 }
 
-/// A solid as it is asked for: its values only matter while it is built, then it is a MESH
+/// Un sólido como se pide: sus valores sólo importan mientras se construye, luego es una MESH
 #[derive(Debug, Clone, PartialEq)]
 pub enum Solid {
-    /// A prism on a flat base (its corners), its top's center moved by `offset` and scaled by `top`
+    /// Un prisma sobre una base plana (sus esquinas), el centro de su tope movido por `offset` y escalado por `top`
     Prism { base: Vec<DVec3>, offset: DVec3, top: f64 },
     Cylinder { plane: Plane, center: DVec3, radius: f64, offset: DVec3, top: f64 },
     Sphere { plane: Plane, center: DVec3, radius: f64, segments: usize },
@@ -253,8 +253,8 @@ pub enum Solid {
 }
 
 impl Solid {
-    /// From ADD's entity: its type, points and named values (`dx`, `dy`, `dz`, `topScale`, `radius`, `tube`,
-    /// `segments`; Gambas' names and defaults)
+    /// Desde la entidad de ADD: su tipo, puntos y valores con nombre (`dx`, `dy`, `dz`, `topScale`, `radius`, `tube`,
+    /// `segments`; los nombres y valores por omisión de Gambas)
     pub fn from_json(gender: &str, pts: &[DVec3], props: &serde_json::Map<String, serde_json::Value>, plane: Plane) -> Option<Solid> {
         let f = |k: &str, d: f64| props.get(k).and_then(|v| v.as_f64()).unwrap_or(d);
         let offset = DVec3::new(f("dx", 0.0), f("dy", 1.0), f("dz", 0.0));

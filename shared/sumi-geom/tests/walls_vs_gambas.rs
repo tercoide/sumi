@@ -1,5 +1,5 @@
-//! Each wall's limits (under, over, start, end) as Gambas saved them, against `walls::analyze`. Runs on the
-//! Gambas-saved projects found (the base project, `target/gambas-check/*.designer-proj`, `SUMI_TEST_FILES`).
+//! Los límites de cada muro (bajo, sobre, inicio, fin) como los guardó Gambas, contra `walls::analyze`. Corre sobre los
+//! proyectos guardados por Gambas que encuentre (el proyecto base, `target/gambas-check/*.designer-proj`, `SUMI_TEST_FILES`).
 
 use std::path::PathBuf;
 
@@ -32,7 +32,7 @@ fn wall_limits_match_gambas() {
         let (mut n, mut lifted, mut bad) = (0, 0, Vec::new());
         for e in &m.entities {
             let Some(ElementData::Wall(d)) = e.element() else { continue };
-            // only walls Gambas analysed (with a saved signature)
+            // sólo los muros que analizó Gambas (con una firma guardada)
             if d.sign.is_empty() || !e.visible {
                 continue;
             }
@@ -46,7 +46,7 @@ fn wall_limits_match_gambas() {
             under.sort();
             let mut over = a.over.clone();
             over.sort();
-            // an end exactly at the other wall's face + tolerance: Gambas' float parsing can put it an ulp outside
+            // un extremo justo en la cara del otro muro + tolerancia: la lectura de decimales de Gambas puede ponerlo un ulp afuera
             let borderline = |mine: &str, theirs: &str, end: DVec3| {
                 let other = if mine.is_empty() { theirs } else { mine };
                 let Some(o) = m.entities.iter().find(|x| x.id == other) else { return false };
@@ -59,7 +59,7 @@ fn wall_limits_match_gambas() {
             };
             let ends_ok = (a.start == d.start || borderline(&a.start, &d.start, pts[0]))
                 && (a.end == d.end_at || borderline(&a.end, &d.end_at, pts[1]));
-            // the pieces, as the signature keeps them (5 decimals), unless an end is borderline
+            // las piezas, como las guarda la firma (5 decimales), salvo que un extremo esté en el límite
             let theirs: Vec<f64> = d.sign.split('/').next().unwrap_or("").strip_suffix(d.openings.as_str()).unwrap_or("").split(';')
                 .filter_map(|x| x.parse().ok()).collect();
             let mine: Vec<f64> = a.pieces.iter().flat_map(|p| [p.0, p.1, p.2]).collect();
@@ -69,7 +69,7 @@ fn wall_limits_match_gambas() {
                 bad.push(format!("{}: pieces {mine:?} / {theirs:?}", e.id));
                 continue;
             }
-            // the lift, after the openings in the signature
+            // el levante, tras las aberturas de la firma
             let their_lift: f64 = d.sign.split('/').nth(1).and_then(|x| x.parse().ok()).unwrap_or(0.0);
             let my_lift = walls::lift(&ctx, &d, &a);
             if (my_lift - their_lift).abs() > 1e-5 {

@@ -1,11 +1,11 @@
-//! Missing voids (the user, 2026-11-28): where an installation crosses concrete and the model has no void for it.
-//! In a survey of an existing building the hole is there in reality but missing in the model; in a building modeled
-//! from plans it has to be designed. Each crossing becomes an issue (BCF) pinned there.
+//! Huecos que faltan (el usuario, 2026-11-28): donde una instalación cruza hormigón y el modelo no tiene hueco para ella.
+//! En un relevamiento de un edificio existente el agujero está en la realidad pero falta en el modelo; en un edificio
+//! modelado desde planos hay que diseñarlo. Cada cruce pasa a ser una incidencia (BCF) fijada allí.
 //!
-//! The concrete's meshes already have the voids the model cuts (slab holes for shafts, stairs and lifts, wall and
-//! shear wall openings), so a run that goes through a void meets none of its faces: a crossing is a run meeting the
-//! faces of a concrete element. Electrical conduits are embedded in slabs and walls when they are poured, so they
-//! count only against columns.
+//! Las mallas del hormigón ya tienen los huecos que corta el modelo (agujeros de losa para pozos, escaleras y
+//! ascensores, aberturas de muros y muros de corte), así que un tendido que pasa por un hueco no encuentra ninguna de
+//! sus caras: un cruce es un tendido que encuentra las caras de un elemento de hormigón. Los conductos eléctricos van
+//! embebidos en losas y muros cuando se hormigonan, así que cuentan sólo contra las columnas.
 
 use std::collections::HashMap;
 
@@ -15,38 +15,38 @@ use sumi_file::Entity;
 
 use crate::{Ctx, Item};
 
-/// Room left around what passes (each side, m): typical values, for the user to check.
+/// Holgura alrededor de lo que pasa (cada lado, m): valores típicos, para que el usuario los revise.
 pub const CLEARANCE_PIPE: f64 = 0.025;
 pub const CLEARANCE_LINE: f64 = 0.025;
 pub const CLEARANCE_AIR: f64 = 0.05;
 pub const CLEARANCE_CONDUIT: f64 = 0.02;
-/// Hits on one element farther apart than this along a run are separate penetrations (m)
+/// Los golpes sobre un mismo elemento más separados que esto a lo largo de un tendido son penetraciones distintas (m)
 const PENETRATION_GAP: f64 = 0.8;
 
-/// What crosses: an installation run.
+/// Lo que cruza: un tendido de instalación.
 #[derive(Debug, Clone)]
 pub struct Run {
     pub entity: usize,
     pub id: String,
-    /// pipe, conduit, line (HVAC), air duct, shaft
+    /// cañería, conducto, línea (climatización), conducto de aire, pozo
     pub kind: &'static str,
-    /// Its system (cold, drain, power, refrigerant, supply... a shaft's use)
+    /// Su sistema (fría, desagüe, fuerza, refrigerante, impulsión... el uso de un pozo)
     pub system: String,
-    /// Its axis
+    /// Su eje
     pub path: Vec<DVec3>,
-    /// Across: width and height of what has to pass (m, without the clearance)
+    /// A lo ancho: ancho y alto de lo que tiene que pasar (m, sin la holgura)
     pub size: (f64, f64),
     pub clearance: f64,
-    /// Only against columns (an electrical conduit, embedded elsewhere)
+    /// Sólo contra columnas (un conducto eléctrico, embebido en otros lados)
     pub columns_only: bool,
-    /// A shaft's rotation (degrees, as fixtures': its width along (cos, -sin))
+    /// La rotación de un pozo (grados, como la de los artefactos: su ancho a lo largo de (cos, -sin))
     pub rotation: f64,
 }
 
-/// A crossing without a void.
+/// Un cruce sin hueco.
 #[derive(Debug, Clone)]
 pub struct Crossing {
-    /// The run's entity and the concrete's
+    /// La entidad del tendido y la del hormigón
     pub run: usize,
     pub concrete: usize,
     pub run_id: String,
@@ -55,17 +55,17 @@ pub struct Crossing {
     pub system: String,
     /// SLAB, BEAM, COLUMN, SHEARWALL, FOOTING, STRIPFOOTING, STAIR
     pub concrete_gender: String,
-    /// The middle of where it goes through
+    /// El medio de por dónde atraviesa
     pub at: DVec3,
-    /// The run's direction there
+    /// La dirección del tendido allí
     pub dir: DVec3,
-    /// The void it needs (width, height across the run, m), clearance included
+    /// El hueco que necesita (ancho, alto a lo ancho del tendido, m), con la holgura incluida
     pub void: (f64, f64),
-    /// How much of the run is inside the concrete (m)
+    /// Cuánto del tendido está dentro del hormigón (m)
     pub length: f64,
 }
 
-/// The installation runs of a model.
+/// Los tendidos de instalaciones de un modelo.
 pub fn runs(ents: &[Entity]) -> Vec<Run> {
     let mut out = Vec::new();
     for (k, e) in ents.iter().enumerate() {
@@ -105,7 +105,7 @@ pub fn runs(ents: &[Entity]) -> Vec<Run> {
                 out.push(run("air duct", &d.system, (w, h), CLEARANCE_AIR, false));
             }
             Some(ElementData::Duct(d)) => {
-                // a shaft: its box from its bottom to its top
+                // un pozo: su caja desde su base hasta su tope
                 out.push(Run { rotation: d.rotation, ..run("shaft", &d.usage, (d.width, d.depth), 0.0, false) });
             }
             _ => {}
@@ -114,7 +114,7 @@ pub fn runs(ents: &[Entity]) -> Vec<Run> {
     out
 }
 
-/// Concrete elements: what they are, by entity.
+/// Elementos de hormigón: qué son, por entidad.
 fn concrete(ctx: &Ctx, e: &Entity) -> bool {
     let is_concrete = |m: &str| ctx.materials.get(m).is_none_or(|m| m.category.eq_ignore_ascii_case("concrete"));
     match e.element() {
@@ -128,8 +128,8 @@ fn concrete(ctx: &Ctx, e: &Entity) -> bool {
     }
 }
 
-/// Lines that stand for a run's section along a segment: its axis, and for big ones (air ducts, shafts) its four
-/// edges, so a void smaller than the duct still shows.
+/// Líneas que representan la sección de un tendido a lo largo de un segmento: su eje, y para los grandes (conductos de aire,
+/// pozos) sus cuatro aristas, así un hueco menor que el conducto igual se ve.
 fn lines(r: &Run, a: DVec3, b: DVec3) -> Vec<(DVec3, DVec3)> {
     let mut v = vec![(a, b)];
     let (w, h) = r.size;
@@ -137,17 +137,17 @@ fn lines(r: &Run, a: DVec3, b: DVec3) -> Vec<(DVec3, DVec3)> {
         return v;
     }
     let d = (b - a).normalize_or(DVec3::Y);
-    // across: horizontal and the other one
+    // a lo ancho: horizontal y el otro
     let side = if d.y.abs() > 0.9 { DVec3::X } else { d.cross(DVec3::Y).normalize() };
     let up = side.cross(d).normalize();
     let (side, up) = if r.kind == "shaft" {
-        // a shaft's sides are along its rotation (fixtures' heading)
+        // los lados de un pozo van a lo largo de su rotación (el rumbo de los artefactos)
         let (s, c) = r.rotation.to_radians().sin_cos();
         (DVec3::new(c, 0.0, -s), DVec3::new(s, 0.0, c))
     } else {
         (side, up)
     };
-    // a hair inside the edges, so a void exactly its size lets it through
+    // un pelo adentro de las aristas, así un hueco exactamente de su tamaño lo deja pasar
     let (hw, hh) = (w / 2.0 - 0.005, h / 2.0 - 0.005);
     for (x, y) in [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)] {
         let o = side * x + up * y;
@@ -156,7 +156,7 @@ fn lines(r: &Run, a: DVec3, b: DVec3) -> Vec<(DVec3, DVec3)> {
     v
 }
 
-/// Where a segment meets triangles: the parameters (0..1) along it.
+/// Dónde un segmento encuentra triángulos: los parámetros (0..1) a lo largo de él.
 fn hits(a: DVec3, b: DVec3, tris: &[crate::builder::Vertex]) -> Vec<f64> {
     let d = b - a;
     let mut out = Vec::new();
@@ -171,10 +171,10 @@ fn hits(a: DVec3, b: DVec3, tris: &[crate::builder::Vertex]) -> Vec<f64> {
     out
 }
 
-/// Every crossing of an installation through concrete without a void (`items` by entity: `by_entity`).
+/// Cada cruce de una instalación a través de hormigón sin hueco (`items` por entidad: `by_entity`).
 pub fn check(ctx: &Ctx, ents: &[Entity], items: &[Item], by_entity: &[Option<usize>]) -> Vec<Crossing> {
     let concrete_items: Vec<&Item> = items.iter().filter(|i| !i.geo.tris.is_empty() && concrete(ctx, &ents[i.entity])).collect();
-    // a grid of 4 m cells in plan over the concrete, for big models
+    // una grilla de celdas de 4 m en planta sobre el hormigón, para modelos grandes
     const CELL: f64 = 4.0;
     let cell = |x: f64| (x / CELL).floor() as i64;
     let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
@@ -190,7 +190,7 @@ pub fn check(ctx: &Ctx, ents: &[Entity], items: &[Item], by_entity: &[Option<usi
         if by_entity.get(r.entity).copied().flatten().is_none() {
             continue;
         }
-        // per concrete element: where along the run (m from its start) it meets its faces
+        // por elemento de hormigón: dónde a lo largo del tendido (m desde su inicio) encuentra sus caras
         let mut found: HashMap<usize, Vec<f64>> = HashMap::new();
         let reach = r.size.0.max(r.size.1) / 2.0 + 0.01;
         let mut along = 0.0;
@@ -229,7 +229,7 @@ pub fn check(ctx: &Ctx, ents: &[Entity], items: &[Item], by_entity: &[Option<usi
             }
             along += l;
         }
-        // a point at s m along the run, and its direction there
+        // un punto a s m a lo largo del tendido, y su dirección allí
         let at = |s: f64| -> (DVec3, DVec3) {
             let mut left = s;
             for seg in r.path.windows(2) {
@@ -249,8 +249,8 @@ pub fn check(ctx: &Ctx, ents: &[Entity], items: &[Item], by_entity: &[Option<usi
             let it = concrete_items[k];
             ss.sort_by(f64::total_cmp);
             ss.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
-            // hits close together along the run are one penetration (its faces in and out, an edge it runs along);
-            // farther apart, another one (a pipe going down through a slab and up again elsewhere)
+            // los golpes cercanos entre sí a lo largo del tendido son una penetración (sus caras de entrada y salida, una arista por la que va);
+            // más separados, otra (una cañería que baja por una losa y sube otra vez en otro lado)
             let mut pens: Vec<(f64, f64)> = Vec::new();
             for &x in &ss {
                 match pens.last_mut() {

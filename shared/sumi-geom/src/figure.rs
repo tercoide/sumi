@@ -1,10 +1,11 @@
-//! A person: a skin (a mesh) over a skeleton that a pose bends, and the walk that poses it. A person is an Asset,
-//! a `.person` file with the height and the colours of the skin and clothes; the mesh is made here. The view and
-//! the renders ask this module for its triangles at a moment. Pure numbers: no window, no GPU.
+//! Una persona: una piel (una malla) sobre un esqueleto que una pose dobla, y la caminata que la posa. Una persona es un
+//! Asset, un archivo `.person` con la altura y los colores de la piel y la ropa; la malla se hace aquí. La vista y los
+//! renders piden a este módulo sus triángulos en un momento. Sólo números: sin ventana, sin GPU.
 //!
-//! The figure stands on y = 0, faces +Z when its heading is 0 and has its left side towards +X. A bone turns about
-//! its joint, which sits in its parent's space; a pose is a turn (x, y, z in degrees, about X first) for each bone and
-//! a shift of the root (the hips). Each corner of the skin follows one bone, or two near a joint.
+//! La figura está de pie sobre y = 0, mira a +Z cuando su rumbo es 0 y tiene su lado izquierdo hacia +X. Un hueso gira
+//! sobre su articulación, que está en el espacio de su padre; una pose es un giro (x, y, z en grados, primero sobre X)
+//! para cada hueso y un desplazamiento de la raíz (las caderas). Cada esquina de la piel sigue a un hueso, o a dos cerca
+//! de una articulación.
 
 use std::f64::consts::{PI, TAU};
 use std::path::Path;
@@ -12,16 +13,16 @@ use std::sync::OnceLock;
 
 use glam::{DMat4, DVec3};
 
-/// One bone, at its joint.
+/// Un hueso, en su articulación.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bone {
     pub name: &'static str,
     pub parent: Option<usize>,
-    /// The joint, in the parent's rest space.
+    /// La articulación, en el espacio de reposo del padre.
     pub joint: [f64; 3],
 }
 
-/// The standing height of the person below, meters (what `height` scales).
+/// La altura de pie de la persona de abajo, metros (lo que escala `height`).
 pub const PERSON_HEIGHT: f64 = 1.8;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,7 +30,7 @@ pub struct Skeleton {
     pub bones: Vec<Bone>,
 }
 
-/// The bones' indexes of the person, by what they are.
+/// Los índices de los huesos de la persona, según qué son.
 pub mod bone {
     pub const HIPS: usize = 0;
     pub const TORSO: usize = 1;
@@ -49,19 +50,19 @@ pub mod bone {
 }
 
 impl Skeleton {
-    /// A person of 15 bones: hips, torso, head, two arms of three and two legs of three.
+    /// Una persona de 15 huesos: caderas, torso, cabeza, dos brazos de tres y dos piernas de tres.
     pub fn person() -> Skeleton {
         use bone::*;
         let b = |name, parent, joint: [f64; 3]| Bone { name, parent, joint };
         let mut v = vec![b("hips", None, [0.0, 0.95, 0.0]), b("torso", Some(HIPS), [0.0, 0.05, 0.0]), b("head", Some(TORSO), [0.0, 0.54, 0.0])];
-        // an arm: hangs from the shoulder, the elbow 0.30 down, the wrist 0.27 under it
+        // un brazo: cuelga del hombro, el codo 0,30 más abajo, la muñeca 0,27 bajo él
         for (a, x) in [(ARM_L, 0.215), (ARM_R, -0.215)] {
             debug_assert_eq!(v.len(), a);
             v.push(b("arm", Some(TORSO), [x, 0.47, 0.0]));
             v.push(b("forearm", Some(a), [0.0, -0.28, 0.0]));
             v.push(b("hand", Some(a + 1), [0.0, -0.26, 0.0]));
         }
-        // a leg: the thigh from the hip, the knee 0.45 down, the ankle 0.42 under it, the foot forwards
+        // una pierna: el muslo desde la cadera, la rodilla 0,45 más abajo, el tobillo 0,42 bajo ella, el pie hacia adelante
         for (t, x) in [(THIGH_L, 0.095), (THIGH_R, -0.095)] {
             debug_assert_eq!(v.len(), t);
             v.push(b("thigh", Some(HIPS), [x, 0.0, 0.0]));
@@ -72,23 +73,23 @@ impl Skeleton {
     }
 }
 
-/// A corner of the skin in the rest pose.
+/// Una esquina de la piel en la pose de reposo.
 #[derive(Debug, Clone, Copy)]
 struct Skin {
     pos: DVec3,
     normal: DVec3,
     part: usize,
     bones: [usize; 2],
-    /// How much it follows the second bone.
+    /// Cuánto sigue al segundo hueso.
     weight: f64,
 }
 
-/// A ring round a limb: its centre, half width (x) and half depth (z), and what it follows.
+/// Un anillo alrededor de un miembro: su centro, medio ancho (x) y media profundidad (z), y lo que sigue.
 type Ring = (DVec3, f64, f64, usize, usize, f64);
 
 const SIDES: usize = 14;
 
-/// The skin between consecutive rings, their normals smoothed, closed at both ends. The rings go upwards.
+/// La piel entre anillos consecutivos, sus normales suavizadas, cerrada en ambos extremos. Los anillos van hacia arriba.
 fn tube(out: &mut Vec<Skin>, rings: &[Ring], part: impl Fn(f64) -> usize) {
     let point = |i: usize, k: usize| {
         let (c, rx, rz, ..) = rings[i];
@@ -126,7 +127,7 @@ fn tube(out: &mut Vec<Skin>, rings: &[Ring], part: impl Fn(f64) -> usize) {
     }
 }
 
-/// An egg that follows one bone: centre and half sizes.
+/// Un huevo que sigue a un hueso: centro y medios tamaños.
 fn ball(out: &mut Vec<Skin>, c: [f64; 3], r: [f64; 3], bone: usize, part: usize) {
     const STACKS: usize = 9;
     let (c, r) = (DVec3::from_array(c), DVec3::from_array(r));
@@ -144,14 +145,14 @@ fn ball(out: &mut Vec<Skin>, c: [f64; 3], r: [f64; 3], bone: usize, part: usize)
     }
 }
 
-/// The person's skin in the rest pose, made once.
+/// La piel de la persona en la pose de reposo, hecha una vez.
 fn skin() -> &'static [Skin] {
     static SKIN: OnceLock<Vec<Skin>> = OnceLock::new();
     SKIN.get_or_init(|| {
         use bone::*;
         let mut out = Vec::new();
         let at = |x: f64, y: f64, z: f64| DVec3::new(x, y, z);
-        // the trunk, from the crotch to the neck: trousers below the waist, the shirt over it
+        // el tronco, de la entrepierna al cuello: pantalones bajo la cintura, la camisa encima
         let trunk: [Ring; 11] = [
             (at(0.0, 0.87, 0.0), 0.105, 0.075, HIPS, HIPS, 0.0),
             (at(0.0, 0.93, 0.0), 0.172, 0.108, HIPS, HIPS, 0.0),
@@ -173,7 +174,7 @@ fn skin() -> &'static [Skin] {
         ];
         tube(&mut out, &neck, |_| 0);
         ball(&mut out, [0.0, 1.668, 0.012], [0.088, 0.117, 0.102], HEAD, 0);
-        // hair, eyes and nose: it has a face, so which way it looks is seen
+        // pelo, ojos y nariz: tiene cara, así que se ve hacia dónde mira
         ball(&mut out, [0.0, 1.705, -0.006], [0.096, 0.090, 0.108], HEAD, 3);
         for x in [-0.032, 0.032] {
             ball(&mut out, [x, 1.672, 0.107], [0.012, 0.008, 0.008], HEAD, 3);
@@ -194,7 +195,7 @@ fn skin() -> &'static [Skin] {
                 (at(x * 0.98, 1.49, 0.0), 0.050, 0.052, arm, TORSO, 0.35),
                 (at(x * 0.90, 1.515, 0.0), 0.028, 0.032, arm, TORSO, 0.6),
             ];
-            // a short sleeve
+            // una manga corta
             tube(&mut out, &rings, |y| if y > 1.30 { 1 } else { 0 });
             ball(&mut out, [x, 0.89, 0.004], [0.024, 0.058, 0.038], hand, 0);
         }
@@ -220,10 +221,10 @@ fn skin() -> &'static [Skin] {
     })
 }
 
-/// How the bones are turned, and the root shifted.
+/// Cómo giran los huesos, y la raíz desplazada.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pose {
-    /// Degrees about x, y, z for each bone.
+    /// Grados sobre x, y, z para cada hueso.
     pub turn: Vec<[f64; 3]>,
     pub shift: [f64; 3],
 }
@@ -233,14 +234,14 @@ impl Pose {
         Pose { turn: vec![[0.0; 3]; sk.bones.len()], shift: [0.0; 3] }
     }
 
-    /// The person walking, `phase` in cycles (a cycle is two steps): legs and arms swing against each other, the
-    /// knee bends as the leg goes forward, the body rises and falls twice and sways once.
+    /// La persona caminando, `phase` en ciclos (un ciclo son dos pasos): piernas y brazos se balancean en oposición, la
+    /// rodilla se dobla cuando la pierna va adelante, el cuerpo sube y baja dos veces y se balancea una.
     pub fn walk(sk: &Skeleton, phase: f64) -> Pose {
         use bone::*;
         let mut p = Pose::rest(sk);
         let th = phase * std::f64::consts::TAU;
         let (s, c) = th.sin_cos();
-        // x turns the down-hanging limb backwards when positive: a leg going forward is negative
+        // x gira hacia atrás el miembro que cuelga cuando es positivo: una pierna que va adelante es negativa
         let knee = |c: f64| 45.0 * c.max(0.0);
         p.turn[THIGH_L] = [-30.0 * s, 0.0, 0.0];
         p.turn[THIGH_R] = [30.0 * s, 0.0, 0.0];
@@ -260,7 +261,7 @@ impl Pose {
     }
 }
 
-/// The matrix of each bone, from the figure's own space.
+/// La matriz de cada hueso, desde el espacio propio de la figura.
 pub fn bone_matrices(sk: &Skeleton, pose: &Pose) -> Vec<DMat4> {
     let mut m: Vec<DMat4> = Vec::with_capacity(sk.bones.len());
     for (i, b) in sk.bones.iter().enumerate() {
@@ -278,7 +279,7 @@ pub fn bone_matrices(sk: &Skeleton, pose: &Pose) -> Vec<DMat4> {
     m
 }
 
-/// Triangles of a figure, three vertices each: position, normal and the part of the clothes.
+/// Triángulos de una figura, tres vértices cada uno: posición, normal y la parte de la ropa.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Corner {
     pub pos: [f32; 3],
@@ -286,18 +287,18 @@ pub struct Corner {
     pub part: usize,
 }
 
-/// How many vertices a figure always has (the view patches them in place).
+/// Cuántos vértices tiene siempre una figura (la vista los parchea en su lugar).
 pub fn vertex_count(_sk: &Skeleton) -> usize {
     skin().len()
 }
 
-/// The figure's triangles: its skin following the bones in the pose, then placed (`at` its feet, `heading` degrees
-/// about the vertical, `height` meters for a person's 1.8).
+/// Los triángulos de la figura: su piel siguiendo los huesos en la pose, luego colocada (`at` sus pies, `heading` grados
+/// sobre la vertical, `height` metros para el 1,8 de una persona).
 pub fn mesh(sk: &Skeleton, pose: &Pose, at: [f64; 3], heading: f64, height: f64) -> Vec<Corner> {
     let world = DMat4::from_translation(DVec3::from_array(at))
         * DMat4::from_rotation_y(heading.to_radians())
         * DMat4::from_scale(DVec3::splat(height / PERSON_HEIGHT));
-    // from the rest pose to this one, bone by bone
+    // de la pose de reposo a ésta, hueso por hueso
     let rest = bone_matrices(sk, &Pose::rest(sk));
     let moved: Vec<DMat4> = bone_matrices(sk, pose).iter().zip(&rest).map(|(m, r)| world * *m * r.inverse()).collect();
     skin()
@@ -312,13 +313,13 @@ pub fn mesh(sk: &Skeleton, pose: &Pose, at: [f64; 3], heading: f64, height: f64)
         .collect()
 }
 
-/// A person of the library: a `.person` file.
+/// Una persona de la biblioteca: un archivo `.person`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Person {
     pub name: String,
-    /// Meters.
+    /// Metros.
     pub height: f64,
-    /// Colours (`&HRRGGBB`) of the skin, shirt, trousers, and shoes and hair.
+    /// Colores (`&HRRGGBB`) de la piel, camisa, pantalones, y zapatos y pelo.
     pub skin: i64,
     pub shirt: i64,
     pub trousers: i64,
@@ -331,11 +332,11 @@ impl Default for Person {
     }
 }
 
-/// The files' extension.
+/// La extensión de los archivos.
 pub const PERSON_EXTENSION: &str = "person";
 
 impl Person {
-    /// The colours of the parts of [`Corner::part`], 0 to 1.
+    /// Los colores de las partes de [`Corner::part`], de 0 a 1.
     pub fn part_colours(&self) -> [[f32; 3]; 4] {
         [self.skin, self.shirt, self.trousers, self.shoes].map(|c| crate::asset_mesh::rgb(c as u32))
     }
@@ -368,7 +369,7 @@ impl Person {
         std::fs::write(path, serde_json::to_string_pretty(&c).unwrap_or_default()).map_err(bad)
     }
 
-    /// Writes a new file in `dir` for this person, named after it (" 2", " 3"... if taken); its path.
+    /// Escribe un archivo nuevo en `dir` para esta persona, con su nombre (" 2", " 3"... si está tomado); su ruta.
     pub fn save_new(&mut self, dir: &Path) -> Result<std::path::PathBuf, String> {
         let base: String = self.name.chars().map(|c| if "/\\:*?\"<>|".contains(c) { '_' } else { c }).collect();
         let (mut name, mut file, mut k) = (self.name.clone(), dir.join(format!("{base}.{PERSON_EXTENSION}")), 1);
@@ -383,7 +384,7 @@ impl Person {
     }
 }
 
-/// A walk along points: where the figure is, which way it faces and how far it has gone, `t` seconds after it set out.
+/// Una caminata por puntos: dónde está la figura, hacia dónde mira y qué tanto avanzó, `t` segundos después de salir.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stand {
     pub at: [f64; 3],
@@ -392,8 +393,8 @@ pub struct Stand {
     pub walking: bool,
 }
 
-/// The place after `t` seconds at `speed` m/s along `path`; with `looping` it goes back to the first point and on,
-/// else it stops at the last (no longer walking). A path of fewer than two points is standing still.
+/// El lugar tras `t` segundos a `speed` m/s a lo largo de `path`; con `looping` vuelve al primer punto y sigue, si no se
+/// detiene en el último (ya no camina). Un camino de menos de dos puntos es quedarse quieto.
 pub fn along(path: &[[f64; 3]], speed: f64, looping: bool, t: f64, heading_now: f64) -> Stand {
     let still = |at: [f64; 3]| Stand { at, heading: heading_now, walked: 0.0, walking: false };
     if path.len() < 2 {
@@ -424,7 +425,7 @@ pub fn along(path: &[[f64; 3]], speed: f64, looping: bool, t: f64, heading_now: 
     still(path[0])
 }
 
-/// A walk cycle's length in meters for a figure of `height` (two steps), so the feet don't slide.
+/// El largo de un ciclo de caminata en metros para una figura de `height` (dos pasos), para que los pies no deslicen.
 pub fn cycle_length(height: f64) -> f64 {
     1.55 * height / PERSON_HEIGHT
 }
@@ -461,14 +462,14 @@ mod tests {
     #[test]
     fn the_legs_swing_against_each_other_and_stay_off_the_floor() {
         let sk = Skeleton::person();
-        // a quarter cycle: the left leg is forward
+        // un cuarto de ciclo: la pierna izquierda va adelante
         let ms = bone_matrices(&sk, &Pose::walk(&sk, 0.25));
         let foot = |i: usize| ms[i].transform_point3(DVec3::ZERO);
         assert!(foot(bone::FOOT_L).z > 0.2 && foot(bone::FOOT_R).z < -0.2);
-        // and the other way a half cycle later
+        // y al revés medio ciclo después
         let ms = bone_matrices(&sk, &Pose::walk(&sk, 0.75));
         assert!(ms[bone::FOOT_L].transform_point3(DVec3::ZERO).z < -0.2);
-        // never through the ground, whatever the phase
+        // nunca atraviesa el suelo, sea cual sea la fase
         for k in 0..32 {
             let m = mesh(&sk, &Pose::walk(&sk, k as f64 / 32.0), [0.0; 3], 0.0, PERSON_HEIGHT);
             assert!(ys(&m).0 > -0.05, "phase {k}: {}", ys(&m).0);
@@ -478,7 +479,7 @@ mod tests {
     #[test]
     fn the_heading_turns_the_figure_about_the_vertical() {
         let sk = Skeleton::person();
-        // the nose and eyes are what sticks out in front of the head
+        // la nariz y los ojos son lo que sobresale al frente de la cabeza
         let front = |h: f64| {
             let m = mesh(&sk, &Pose::rest(&sk), [0.0; 3], h, PERSON_HEIGHT);
             m.iter().filter(|c| c.pos[1] > 1.6).fold((0.0f32, 0.0f32), |a, c| (a.0.max(c.pos[0]), a.1.max(c.pos[2])))
@@ -493,7 +494,7 @@ mod tests {
         let rest = mesh(&sk, &Pose::rest(&sk), [0.0; 3], 0.0, PERSON_HEIGHT);
         for k in 0..8 {
             let m = mesh(&sk, &Pose::walk(&sk, k as f64 / 8.0), [0.0; 3], 0.0, PERSON_HEIGHT);
-            // no triangle is torn out: a corner that follows two bones stays between them
+            // ningún triángulo se desgarra: una esquina que sigue a dos huesos queda entre ellos
             for (t, r) in m.chunks_exact(3).zip(rest.chunks_exact(3)) {
                 let edge = |t: &[Corner]| (0..3).map(|i| glam::Vec3::from(t[i].pos).distance(t[(i + 1) % 3].pos.into())).fold(0.0f32, f32::max);
                 assert!(edge(t) < edge(r) * 2.5 + 0.03, "phase {k}: {} from {}", edge(t), edge(r));
@@ -524,15 +525,15 @@ mod tests {
         let s = along(&path, 2.0, false, 7.0, 0.0);
         assert!((s.at[0] - 10.0).abs() < 1e-9 && (s.at[2] - 4.0).abs() < 1e-9);
         assert!(s.heading.abs() < 1e-9);
-        // at the end it stops
+        // al final se detiene
         let s = along(&path, 2.0, false, 100.0, 0.0);
         assert_eq!(s.at, [10.0, 0.0, 10.0]);
         assert!(!s.walking);
-        // looping comes back to the start: a round of 34.14 m and 1 m on
+        // el bucle vuelve al comienzo: una vuelta de 34,14 m y 1 m más
         let round = 20.0 + 200f64.sqrt();
         let s = along(&path, 1.0, true, round + 1.0, 0.0);
         assert!(s.walking && (s.at[0] - 1.0).abs() < 1e-9 && s.at[2].abs() < 1e-9, "{:?}", s.at);
-        // no path: it stands
+        // sin camino: se queda quieto
         assert!(!along(&path[..1], 1.0, true, 5.0, 33.0).walking);
         assert_eq!(along(&[], 1.0, true, 5.0, 33.0).heading, 33.0);
     }

@@ -1,23 +1,23 @@
-//! Rounding an edge of a MESH (`MeshFillet`, Cmd FILLET and CHAMFER): the edge where two flat faces meet becomes a
-//! strip of faces along an arc of radius r tangent to both. Both faces are trimmed to the tangent lines, and at each
-//! end of the edge the end face (at a box's three-face corner) takes the arc instead of the vertex, so the body stays
-//! closed. A convex edge is rounded (material removed), a concave one filled. A corner (a vertex of three faces) is
-//! rounded alike: its three edges whole with the same radius, joined by a triangle of sphere centred r from the three
-//! faces. A chamfer is the same with one flat face instead of the arc.
+//! Redondear una arista de una MESH (`MeshFillet`, Cmd FILLET y CHAMFER): la arista donde se encuentran dos caras planas
+//! pasa a ser una tira de caras a lo largo de un arco de radio r tangente a ambas. Las dos caras se recortan a las rectas
+//! tangentes, y en cada extremo de la arista la cara del extremo (en la esquina de tres caras de una caja) toma el arco
+//! en lugar del vértice, así el cuerpo sigue cerrado. Una arista convexa se redondea (se quita material), una cóncava se
+//! rellena. Una esquina (un vértice de tres caras) se redondea igual: sus tres aristas enteras con el mismo radio, unidas
+//! por un triángulo de esfera centrada a r de las tres caras. Un chaflán es lo mismo con una cara plana en lugar del arco.
 
 use glam::DVec3;
 use std::collections::HashMap;
 
 const MIN_ANGLE: f64 = 1.0;
 const MAX_ANGLE: f64 = 179.0;
-/// How near a given point must be to a vertex (`Config.NodeTolerance`)
+/// Qué tan cerca debe estar un punto dado de un vértice (`Config.NodeTolerance`)
 const NODE_TOLERANCE: f64 = 0.001;
 
 pub struct Fillet {
     pub pos: Vec<DVec3>,
     pub idx: Vec<Vec<usize>>,
     keys: HashMap<(i64, i64, i64), usize>,
-    /// "a,b" (a < b) -> its faces, in the order met
+    /// "a,b" (a < b) -> sus caras, en el orden en que se encuentran
     edges: Vec<((usize, usize), Vec<usize>)>,
     size: &'static str,
 }
@@ -31,7 +31,7 @@ fn pair(a: usize, b: usize) -> (usize, usize) {
 }
 
 impl Fillet {
-    /// Reads a mesh's faces (positions within 0.01 mm are one)
+    /// Lee las caras de una malla (posiciones a menos de 0,01 mm son una)
     pub fn new(faces: &[Vec<DVec3>], chamfer: bool) -> Fillet {
         let mut m = Fillet { pos: Vec::new(), idx: Vec::new(), keys: HashMap::new(), edges: Vec::new(), size: if chamfer { "distance" } else { "radius" } };
         for f in faces {
@@ -117,7 +117,7 @@ impl Fillet {
         ix[(j + 1) % ix.len()]
     }
 
-    /// Orients the piece of face f0: each edge run opposite by its two faces; outward when closed
+    /// Orienta la pieza de la cara f0: cada tramo de aristas opuesto por sus dos caras; hacia afuera cuando es cerrada
     fn orient(&mut self, f0: usize) -> Result<(), String> {
         let mut done = vec![false; self.idx.len()];
         let mut queue = std::collections::VecDeque::from([f0]);
@@ -165,7 +165,7 @@ impl Fillet {
         Ok(())
     }
 
-    /// The face at the end i besides f1 and f2 (None: open there); more than one is an error
+    /// La cara en el extremo i además de f1 y f2 (None: abierto allí); más de una es un error
     fn end_face(&self, i: usize, f1: usize, f2: usize) -> Result<Option<usize>, String> {
         let mut found = None;
         for f in 0..self.idx.len() {
@@ -221,7 +221,7 @@ impl Fillet {
         self.idx[f].splice(j..=j, new.iter().copied());
     }
 
-    /// Rounds (or chamfers: `size` is then the distance) the edge from a to b
+    /// Redondea (o achaflana: `size` es entonces la distancia) la arista de a a b
     pub fn edge_fillet(&mut self, a: DVec3, b: DVec3, size: f64, chamfer: bool) -> Result<(), String> {
         if size <= 0.0 {
             return Err(format!("The {} must be more than 0", self.size));
@@ -258,7 +258,7 @@ impl Fillet {
         let end_b = self.end_face(ib, f1, f2)?;
         let arc_a = self.end_arc(ia, Self::prev_of(&self.idx[f1], ia), Self::next_of(&self.idx[f2], ia), d, n1, u1, u2, t, r, convex, seg)?;
         let arc_b = self.end_arc(ib, Self::next_of(&self.idx[f1], ib), Self::prev_of(&self.idx[f2], ib), d, n1, u1, u2, t, r, convex, seg)?;
-        // the new points are new even where they meet others
+        // los puntos nuevos son nuevos aun donde se encuentran con otros
         let aa: Vec<usize> = arc_a.into_iter().map(|p| { self.pos.push(p); self.pos.len() - 1 }).collect();
         let bb: Vec<usize> = arc_b.into_iter().map(|p| { self.pos.push(p); self.pos.len() - 1 }).collect();
         let n = aa.len() - 1;
@@ -279,7 +279,7 @@ impl Fillet {
         Ok(())
     }
 
-    /// Rounds (or chamfers) the corner at v: its three edges and a sphere (or flat) triangle
+    /// Redondea (o achaflana) la esquina en v: sus tres aristas y un triángulo de esfera (o plano)
     pub fn corner_fillet(&mut self, v: DVec3, size: f64, chamfer: bool) -> Result<(), String> {
         if size <= 0.0 {
             return Err(format!("The {} must be more than 0", self.size));
@@ -376,7 +376,7 @@ impl Fillet {
             }
             arcs.push(arc);
         }
-        // the mesh changed (`ApplyCorner`)
+        // la malla cambió (`ApplyCorner`)
         let n = seg;
         let tan_i: Vec<usize> = tans.iter().map(|p| { self.pos.push(*p); self.pos.len() - 1 }).collect();
         let mut vrows: Vec<Vec<usize>> = Vec::new();
@@ -462,7 +462,7 @@ impl Fillet {
         Ok(())
     }
 
-    /// The edge nearest p between two faces not almost in one plane: [a, b]
+    /// La arista más cercana a p entre dos caras que no están casi en un plano: [a, b]
     pub fn nearest_edge(&self, p: DVec3) -> Option<[DVec3; 2]> {
         let mut best: Option<(f64, [DVec3; 2])> = None;
         for ((a, b), fs) in &self.edges {
@@ -484,7 +484,7 @@ impl Fillet {
         best.map(|b| b.1)
     }
 
-    /// The faces after the change: the first ones in place of the old (their looks kept), the new ones after
+    /// Las caras tras el cambio: las primeras en lugar de las viejas (conservando su aspecto), las nuevas después
     pub fn faces(&self) -> Vec<Vec<DVec3>> {
         self.idx.iter().map(|ix| ix.iter().map(|&k| self.pos[k]).collect()).collect()
     }

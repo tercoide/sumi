@@ -1,7 +1,8 @@
-//! The floors on slabs (`FloorLayers`): a slab's floor type stacks a finish on top and one below. Each layer is
-//! the slab minus what stands on it or goes through it: masonry walls cut every top layer, other walls (frames,
-//! panels) only the layers above the subfloor (screed, membrane, insulation), which run under them; ducts, stairs
-//! and lift shafts cut the layers on both sides (`WallRects`, `Plumbing.FloorRects`, `Pieces`, `Boundary`).
+//! Los pisos sobre las losas (`FloorLayers`): el tipo de piso de una losa apila un acabado arriba y uno abajo. Cada capa es
+//! la losa menos lo que se apoya en ella o la atraviesa: los muros de mampostería cortan toda capa superior, los otros
+//! muros (bastidores, paneles) sólo las capas sobre el contrapiso (mortero, membrana, aislación), que corren bajo ellos; los
+//! conductos, escaleras y pozos de ascensor cortan las capas de ambos lados (`WallRects`, `Plumbing.FloorRects`, `Pieces`,
+//! `Boundary`).
 
 use glam::{DVec2, DVec3};
 use sumi_file::data::SlabData;
@@ -11,15 +12,15 @@ use crate::builder::Geo;
 use crate::walls::TOL;
 use crate::Ctx;
 
-/// What cuts floors: (height, 1 masonry wall / 0 other wall / 2 a void, its four corners x, z).
+/// Lo que corta los pisos: (altura, 1 muro de mampostería / 0 otro muro / 2 un vacío, sus cuatro esquinas x, z).
 #[derive(Debug, Default)]
 pub struct FloorRects {
     pub list: Vec<(f64, u8, Vec<DVec2>)>,
 }
 
 impl FloorRects {
-    /// The walls (in the Model's order), then the ducts at every level they cross, the stairs' footprints at
-    /// their arrival and the lift shafts (out to their walls) at each stop.
+    /// Los muros (en el orden del Modelo), luego los conductos en cada nivel que cruzan, las huellas de las escaleras en
+    /// su llegada y los pozos de ascensor (hasta sus muros) en cada parada.
     pub fn new(ctx: &Ctx, entities: &[Entity]) -> Self {
         let mut list = Vec::new();
         let mut ducts = Vec::new();
@@ -77,13 +78,13 @@ impl FloorRects {
         FloorRects { list }
     }
 
-    /// The rects at height y (`RectsSign`'s order).
+    /// Los rectángulos a la altura y (en el orden de `RectsSign`).
     pub fn at(&self, y: f64) -> impl Iterator<Item = &(f64, u8, Vec<DVec2>)> {
         self.list.iter().filter(move |r| (r.0 - y).abs() <= TOL)
     }
 }
 
-/// `FloorLayers.WallRect`: the band the wall covers, its whole thickness, from its first piece to its last.
+/// `FloorLayers.WallRect`: la banda que cubre el muro, todo su espesor, de su primera pieza a su última.
 pub fn wall_rect(ctx: &Ctx, id: &str, pts: &[DVec3], d: &sumi_file::data::WallData) -> Option<(f64, u8, Vec<DVec2>)> {
     let t = ctx.wall_types.iter().find(|t| t.name == d.type_name)?;
     let (core, side_a, side_b) = crate::walls::type_thickness(ctx, &d.type_name)?;
@@ -102,8 +103,8 @@ pub fn wall_rect(ctx: &Ctx, id: &str, pts: &[DVec3], d: &sumi_file::data::WallDa
     ))
 }
 
-/// A slab's areas for the bill (`FloorLayers.Stats`): its own, what the subfloor covers (less brick walls, ducts,
-/// stairs) and what the finish covers (less every wall).
+/// Las áreas de una losa para el cómputo (`FloorLayers.Stats`): la propia, lo que cubre el contrapiso (menos muros de
+/// ladrillo, conductos, escaleras) y lo que cubre el acabado (menos todos los muros).
 pub fn stats(ctx: &Ctx, quad: &[DVec3]) -> (f64, f64, f64) {
     if quad.len() < 4 {
         return (0.0, 0.0, 0.0);
@@ -134,8 +135,8 @@ pub fn stats(ctx: &Ctx, quad: &[DVec3]) -> (f64, f64, f64) {
     (area2(&q).abs(), sum(&rects(&|f| f != 0)), sum(&rects(&|_| true)))
 }
 
-/// The thickness of a slab's subfloor (`SubfloorOf`): the leading layers of its top finish that are screed,
-/// membrane or insulation.
+/// El espesor del contrapiso de una losa (`SubfloorOf`): las primeras capas de su acabado superior que son mortero,
+/// membrana o aislación.
 pub fn subfloor_of(ctx: &Ctx, floor_type: &str) -> f64 {
     let Some((top, _)) = ctx.floor_types.get(floor_type) else {
         return 0.0;
@@ -163,8 +164,8 @@ pub fn subfloor_count(ctx: &Ctx, names: &[String]) -> usize {
         .unwrap_or(names.len())
 }
 
-/// The floor's layers on a slab (`FloorLayers.AddTo`): its corners, the normal, and where its top and bottom faces
-/// are along it from the corners.
+/// Las capas de piso sobre una losa (`FloorLayers.AddTo`): sus esquinas, la normal, y dónde están sus caras superior e
+/// inferior a lo largo de ella desde las esquinas.
 pub fn add(ctx: &Ctx, g: &mut Geo, quad: &[DVec3], n: DVec3, d: &SlabData, top: f64, bottom: f64) {
     let Some((ftop, fbottom)) = ctx.floor_types.get(&d.floor_type) else {
         return;
@@ -174,7 +175,7 @@ pub fn add(ctx: &Ctx, g: &mut Geo, quad: &[DVec3], n: DVec3, d: &SlabData, top: 
     let flat = |p: DVec3| DVec2::new((p - o).dot(u), (p - o).dot(v));
     let q = ccw(quad[..4].iter().map(|p| flat(*p)).collect());
     let level = quad.iter().all(|p| (p.y - o.y).abs() <= TOL);
-    // RectsFor: only on a level slab, and only those near its box
+    // RectsFor: sólo en una losa a nivel, y sólo los cercanos a su caja
     let (lo, hi) = quad.iter().fold((DVec3::MAX, DVec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
     let rects = |which: &dyn Fn(u8) -> bool| -> Vec<Vec<DVec2>> {
         if !level {
@@ -190,7 +191,7 @@ pub fn add(ctx: &Ctx, g: &mut Geo, quad: &[DVec3], n: DVec3, d: &SlabData, top: 
             .map(|r| ccw(r.2.iter().map(|p| flat(DVec3::new(p.x, o.y, p.y))).collect()))
             .collect()
     };
-    // the subfloor stops at what isn't a framed wall: brick walls, ducts, stairs (`RectsFor` bOnlyBricks skips flag 0)
+    // el contrapiso se detiene en lo que no es un muro con bastidor: muros de ladrillo, conductos, escaleras (`RectsFor` bOnlyBricks omite la marca 0)
     let bricks = rects(&|f| f != 0);
     let every = rects(&|_| true);
     let voids = rects(&|f| f == 2);
@@ -219,7 +220,7 @@ pub fn add(ctx: &Ctx, g: &mut Geo, quad: &[DVec3], n: DVec3, d: &SlabData, top: 
     }
 }
 
-/// One layer from h0 to h1: its pieces' faces and its outline's sides (`AddSolid`).
+/// Una capa de h0 a h1: las caras de sus piezas y los lados de su contorno (`AddSolid`).
 fn solid(g: &mut Geo, q: &[DVec2], rects: &[Vec<DVec2>], h0: f64, h1: f64, c: [f32; 4], at: &dyn Fn(DVec2, f64) -> DVec3) {
     for p in pieces(q, rects) {
         for i in 1..p.len().saturating_sub(1) {
@@ -247,7 +248,7 @@ pub fn ccw(mut p: Vec<DVec2>) -> Vec<DVec2> {
     p
 }
 
-/// What of p is left of a-b (or right of it).
+/// Qué de p queda a la izquierda de a-b (o a su derecha).
 fn clip_half(p: &[DVec2], a: DVec2, b: DVec2, left: bool) -> Vec<DVec2> {
     let mut r = Vec::new();
     let n = p.len();
@@ -270,7 +271,7 @@ fn clip_half(p: &[DVec2], a: DVec2, b: DVec2, left: bool) -> Vec<DVec2> {
     r
 }
 
-/// p (convex) minus the convex q: convex pieces.
+/// p (convexo) menos el convexo q: piezas convexas.
 pub fn subtract(p: &[DVec2], q: &[DVec2]) -> Vec<Vec<DVec2>> {
     let mut a = Vec::new();
     let mut cur = p.to_vec();
@@ -297,7 +298,7 @@ pub fn pieces(q: &[DVec2], rects: &[Vec<DVec2>]) -> Vec<Vec<DVec2>> {
     a
 }
 
-/// The part [t0, t1] of a-b inside a counter-clockwise convex q.
+/// La parte [t0, t1] de a-b dentro de un convexo antihorario q.
 fn in_convex(a: DVec2, b: DVec2, q: &[DVec2]) -> Option<(f64, f64)> {
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     let n = q.len();
@@ -337,7 +338,7 @@ fn without(f: &[(f64, f64)], t0: f64, t1: f64) -> Vec<(f64, f64)> {
     r
 }
 
-/// Whether there is slab just left of the point t of a-b.
+/// Si hay losa justo a la izquierda del punto t de a-b.
 fn has_material(a: DVec2, b: DVec2, t: f64, q: &[DVec2]) -> bool {
     let l = (b - a).length();
     if l <= 0.0 {
@@ -348,7 +349,7 @@ fn has_material(a: DVec2, b: DVec2, t: f64, q: &[DVec2]) -> bool {
     (0..n).all(|i| (q[(i + 1) % n] - q[i]).perp_dot(p - q[i]) > 0.0)
 }
 
-/// The layer's outline, with the material on its left (`Boundary`).
+/// El contorno de la capa, con el material a su izquierda (`Boundary`).
 fn boundary(q: &[DVec2], rects: &[Vec<DVec2>]) -> Vec<(DVec2, DVec2)> {
     let mut r = Vec::new();
     let n = q.len();
@@ -365,7 +366,7 @@ fn boundary(q: &[DVec2], rects: &[Vec<DVec2>]) -> Vec<(DVec2, DVec2)> {
     for (k, x) in rects.iter().enumerate() {
         let m = x.len();
         for i in 0..m {
-            // the other way round: the material is outside the rect
+            // al revés: el material está fuera del rectángulo
             let (a, b) = (x[(i + 1) % m], x[i]);
             let Some((t0, t1)) = in_convex(a, b, q) else { continue };
             let mut spans = vec![(t0, t1)];
@@ -378,7 +379,7 @@ fn boundary(q: &[DVec2], rects: &[Vec<DVec2>]) -> Vec<(DVec2, DVec2)> {
                 }
             }
             for (s0, s1) in spans {
-                // a wall right at the slab's edge has no material on that side
+                // un muro justo en el borde de la losa no tiene material de ese lado
                 if !has_material(a, b, (s0 + s1) / 2.0, q) {
                     continue;
                 }
@@ -401,7 +402,7 @@ mod tests {
             DVec2::new(4.0, 4.0),
             DVec2::new(0.0, 4.0),
         ];
-        // a wall across the middle, 0.2 thick
+        // un muro cruzando por el medio, de 0,2 de espesor
         let w = vec![
             DVec2::new(-1.0, 1.9),
             DVec2::new(5.0, 1.9),
@@ -410,7 +411,7 @@ mod tests {
         ];
         let a: f64 = pieces(&q, std::slice::from_ref(&w)).iter().map(|p| area2(p)).sum();
         assert!((a - (16.0 - 0.8)).abs() < 1e-9, "{a}");
-        // the outline: the slab's sides less the wall, and the wall's two long faces
+        // el contorno: los lados de la losa menos el muro, y las dos caras largas del muro
         let len: f64 = boundary(&q, &[w]).iter().map(|(a, b)| (*b - *a).length()).sum();
         assert!((len - (16.0 - 0.4 + 8.0)).abs() < 1e-9, "{len}");
     }

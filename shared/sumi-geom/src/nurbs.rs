@@ -1,14 +1,14 @@
-//! NURBS surfaces (`NurbsSurface`, the NURBSSURFACE entity's `"nurbs"`) and fitting one to faces of a MESH
-//! (`NurbsFit`, Cmd NURBSFIT): a B-spline (weights 1, uniform clamped knots) of nU x nV control points, degree 3 (less
-//! with few points), as near as it can be to samples of the faces (their vertices, the middle of each side and each
-//! face's centre), parameterized by projecting them on the faces' mean plane, u along the region's longest direction;
-//! a little smoothing between neighbour control points makes it always solvable.
+//! Superficies NURBS (`NurbsSurface`, el `"nurbs"` de la entidad NURBSSURFACE) y ajustar una a caras de una MESH
+//! (`NurbsFit`, Cmd NURBSFIT): una B-spline (pesos 1, nudos uniformes con extremos sujetos) de nU x nV puntos de control,
+//! grado 3 (menos con pocos puntos), lo más cercana que pueda a muestras de las caras (sus vértices, el medio de cada
+//! lado y el centro de cada cara), parametrizada proyectándolas sobre el plano medio de las caras, u a lo largo de la
+//! dirección más larga de la región; un poco de suavizado entre puntos de control vecinos hace que siempre se pueda resolver.
 
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// A tensor-product NURBS surface; the control point (iu, iv) is at `control_points[(iv * count_u + iu) * 3]`
+/// Una superficie NURBS de producto tensorial; el punto de control (iu, iv) está en `control_points[(iv * count_u + iu) * 3]`
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NurbsSurface {
@@ -26,10 +26,10 @@ pub struct NurbsSurface {
     pub degree_u: usize,
     #[serde(rename = "DegreeV")]
     pub degree_v: usize,
-    /// One per control point; empty = all 1
+    /// Uno por punto de control; vacío = todos 1
     #[serde(rename = "Weights")]
     pub weights: Vec<f64>,
-    /// Segments to draw, 0 = automatic
+    /// Segmentos a dibujar, 0 = automático
     #[serde(rename = "SamplesU")]
     pub samples_u: usize,
     #[serde(rename = "SamplesV")]
@@ -38,7 +38,7 @@ pub struct NurbsSurface {
     pub control_points: Vec<f64>,
 }
 
-/// Uniform clamped knots for n points of degree p (`puntos.UniformKnots`)
+/// Nudos uniformes con extremos sujetos para n puntos de grado p (`puntos.UniformKnots`)
 pub fn uniform_knots(n: usize, p: usize) -> Vec<f64> {
     if n <= p {
         return vec![];
@@ -49,7 +49,7 @@ pub fn uniform_knots(n: usize, p: usize) -> Vec<f64> {
     k
 }
 
-/// A point of a B-spline of `d`-valued control points at t (de Boor; `puntos.DeBoor` without weights)
+/// Un punto de una B-spline de puntos de control de `d` valores en t (de Boor; `puntos.DeBoor` sin pesos)
 fn de_boor(t: f64, p: usize, d: usize, pts: &[f64], knots: &[f64]) -> Vec<f64> {
     let n = pts.len() / d;
     if n <= p || knots.len() < n + p + 1 {
@@ -83,7 +83,7 @@ fn de_boor(t: f64, p: usize, d: usize, pts: &[f64], knots: &[f64]) -> Vec<f64> {
 }
 
 impl NurbsSurface {
-    /// The surface on a grid of (nu + 1) x (nv + 1) points, in rows of v (`Tessellate`)
+    /// La superficie en una grilla de (nu + 1) x (nv + 1) puntos, en filas de v (`Tessellate`)
     pub fn tessellate(&self, nu: usize, nv: usize) -> Vec<DVec3> {
         let (cu, cv) = (self.count_u, self.count_v);
         if cu < 2 || cv < 2 || self.control_points.len() < cu * cv * 3 {
@@ -94,7 +94,7 @@ impl NurbsSurface {
         let pv = self.degree_v.min(cv - 1).max(1);
         let ku = if self.knots_u.len() == cu + pu + 1 { self.knots_u.clone() } else { uniform_knots(cu, pu) };
         let kv = if self.knots_v.len() == cv + pv + 1 { self.knots_v.clone() } else { uniform_knots(cv, pv) };
-        // rows in homogeneous coordinates (exact for rational surfaces too)
+        // filas en coordenadas homogéneas (exacto también para superficies racionales)
         let rows: Vec<Vec<f64>> = (0..cv)
             .map(|iv| {
                 (0..cu)
@@ -127,7 +127,7 @@ impl NurbsSurface {
         out
     }
 
-    /// Segments along u (or v) from the longest control polygon that way (8 to 48, about 0.1 m each)
+    /// Segmentos a lo largo de u (o v) desde el polígono de control más largo en ese sentido (8 a 48, unos 0,1 m cada uno)
     pub fn auto_samples(&self, in_u: bool) -> usize {
         let cp = |k: usize| DVec3::new(self.control_points[k], self.control_points[k + 1], self.control_points[k + 2]);
         let (outer, inner) = if in_u { (self.count_v, self.count_u) } else { (self.count_u, self.count_v) };
@@ -145,7 +145,7 @@ impl NurbsSurface {
         ((best / 0.1) as usize).clamp(8, 48)
     }
 
-    /// Its faces for drawing: quads of the tessellated grid
+    /// Sus caras para dibujar: cuadriláteros de la grilla teselada
     pub fn faces(&self) -> Vec<Vec<DVec3>> {
         let nu = if self.samples_u > 0 { self.samples_u } else { self.auto_samples(true) };
         let nv = if self.samples_v > 0 { self.samples_v } else { self.auto_samples(false) };
@@ -164,7 +164,7 @@ impl NurbsSurface {
     }
 }
 
-/// The n B-spline basis functions of degree p at t (Cox-de Boor) with knots k (n + p + 1)
+/// Las n funciones base de B-spline de grado p en t (Cox-de Boor) con nudos k (n + p + 1)
 pub fn basis(k: &[f64], n: usize, p: usize, t: f64) -> Vec<f64> {
     let mut r = vec![0.0; n];
     if t >= k[k.len() - 1] {
@@ -189,7 +189,7 @@ pub fn basis(k: &[f64], n: usize, p: usize, t: f64) -> Vec<f64> {
     r
 }
 
-/// The point at (u, v) of a surface with weights 1
+/// El punto en (u, v) de una superficie con pesos 1
 pub fn evaluate(s: &NurbsSurface, u: f64, v: f64) -> DVec3 {
     let bu = basis(&s.knots_u, s.count_u, s.degree_u, u);
     let bv = basis(&s.knots_v, s.count_v, s.degree_v, v);
@@ -209,7 +209,7 @@ pub fn evaluate(s: &NurbsSurface, u: f64, v: f64) -> DVec3 {
     p
 }
 
-/// +1 or -1 per face, so neighbours (sharing an edge by position) turn alike
+/// +1 o -1 por cara, para que los vecinos (que comparten una arista por posición) giren igual
 fn signs(faces: &[Vec<DVec3>]) -> Vec<f64> {
     let key = |p: DVec3| ((p.x * 1e5).round() as i64, (p.y * 1e5).round() as i64, (p.z * 1e5).round() as i64);
     let keys: Vec<Vec<(i64, i64, i64)>> = faces.iter().map(|f| f.iter().map(|p| key(*p)).collect()).collect();
@@ -245,7 +245,7 @@ fn signs(faces: &[Vec<DVec3>]) -> Vec<f64> {
     sign
 }
 
-/// The fitted surface, its largest and RMS deviation from the samples
+/// La superficie ajustada, su desviación mayor y cuadrática media respecto de las muestras
 pub fn fit(faces: &[Vec<DVec3>], nu: usize, nv: usize, degree: usize) -> Result<(NurbsSurface, f64, f64), String> {
     if nu < 2 || nv < 2 {
         return Err("The density must be at least 2".into());
@@ -295,7 +295,7 @@ pub fn fit(faces: &[Vec<DVec3>], nu: usize, nv: usize, degree: usize) -> Result<
     if normals.iter().any(|p| p.normalize().dot(n) < 0.1) {
         return Err("Some faces are too steep to fit as one patch: pick a region that is seen from one side".into());
     }
-    // in the plane, the longest direction (principal components in 2D) is u
+    // en el plano, la dirección más larga (componentes principales en 2D) es u
     let (ax, ay) = crate::imprint::axes(n);
     let c = samples.iter().fold(DVec3::ZERO, |a, p| a + *p / samples.len() as f64);
     let (mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0);
@@ -305,8 +305,8 @@ pub fn fit(faces: &[Vec<DVec3>], nu: usize, nv: usize, degree: usize) -> Result<
         syy += y * y;
         sxy += x * y;
     }
-    // a symmetric region's cross term is rounding noise: as -0, so the direction doesn't hang on its sign (Gambas'
-    // choice on a quarter turn)
+    // el término cruzado de una región simétrica es ruido de redondeo: como -0, así la dirección no depende de su signo (la
+    // elección de Gambas en un cuarto de vuelta)
     let sxy = if sxy.abs() < 1e-9 * (sxx + syy) { -0.0 } else { sxy };
     let th = (2.0 * sxy).atan2(sxx - syy) / 2.0;
     let pax = ax * th.cos() + ay * th.sin();
@@ -324,7 +324,7 @@ pub fn fit(faces: &[Vec<DVec3>], nu: usize, nv: usize, degree: usize) -> Result<
     for v in &mut vs {
         *v = (*v - y0) / (y1 - y0);
     }
-    // the normal equations
+    // las ecuaciones normales
     let pu = degree.min(nu - 1).max(1);
     let pv = degree.min(nv - 1).max(1);
     let (ku, kv) = (uniform_knots(nu, pu), uniform_knots(nv, pv));
@@ -354,7 +354,7 @@ pub fn fit(faces: &[Vec<DVec3>], nu: usize, nv: usize, degree: usize) -> Result<
             }
         }
     }
-    // smoothing: a little of the difference between neighbours
+    // suavizado: un poco de la diferencia entre vecinos
     let trace: f64 = (0..m).map(|i| a[i * m + i]).sum();
     let lambda = 1e-6 * trace / m as f64 + 1e-12;
     let mut add_pair = |k1: usize, k2: usize| {
@@ -374,7 +374,7 @@ pub fn fit(faces: &[Vec<DVec3>], nu: usize, nv: usize, degree: usize) -> Result<
             }
         }
     }
-    // Gauss with partial pivoting, three right-hand sides
+    // Gauss con pivoteo parcial, tres lados derechos
     for i in 0..m {
         let mut p = i;
         let mut best = a[i * m + i].abs();

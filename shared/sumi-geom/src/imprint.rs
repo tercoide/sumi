@@ -1,24 +1,24 @@
-//! Curves imprinted on the faces of a MESH, and push/pull (`MeshImprint`).
+//! Curvas estampadas en las caras de una MESH, y empujar/tirar (`MeshImprint`).
 //!
-//! A closed curve inside a face leaves the face inside it and the ring around, split in two by two bridges from
-//! vertices of the face, so neighbour faces gain no points on their edges and the mesh stays closed. An open curve
-//! from edge to edge splits the face in two; its ends are added to the neighbour face of each edge they touch, so
-//! there are no T joints. Break removes a piece: the inside (closed), or one side of the line; through, the same
-//! curve is imprinted on the parallel face on the other side, both insides go and the hole gets its walls.
-//! Push/pull moves a face along its outward normal: if every face touching its vertices is square to it (a box's
-//! top) they stretch, else it comes out with new walls (or goes in as a pocket).
+//! Una curva cerrada dentro de una cara deja la cara adentro y el anillo alrededor, dividido en dos por dos puentes desde
+//! vértices de la cara, así las caras vecinas no ganan puntos en sus aristas y la malla sigue cerrada. Una curva abierta de
+//! arista a arista divide la cara en dos; sus extremos se agregan a la cara vecina de cada arista que tocan, así no hay
+//! uniones en T. Cortar quita una pieza: el interior (cerrada), o un lado de la línea; pasante, la misma curva se estampa
+//! en la cara paralela del otro lado, ambos interiores se van y el hueco recibe sus paredes.
+//! Empujar/tirar mueve una cara a lo largo de su normal hacia afuera: si toda cara que toca sus vértices es perpendicular
+//! a ella (la cara superior de una caja) se estiran, si no sale con paredes nuevas (o entra como un nicho).
 //!
-//! The faces keep their look (finish and texture, by index); new faces take the look of the face they came from.
+//! Las caras conservan su aspecto (acabado y textura, por índice); las caras nuevas toman el aspecto de la cara de donde vinieron.
 
 use glam::{DVec2, DVec3};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use sumi_file::Entity;
 
-/// A point closer than this to a face is on it, m
+/// Un punto más cerca que esto de una cara está sobre ella, m
 const TOL: f64 = 1e-4;
 
-/// A face's look: its finish and texture names ("" = none)
+/// El aspecto de una cara: los nombres de su acabado y textura ("" = ninguno)
 pub type Look = (String, String);
 
 pub struct Mesh {
@@ -34,7 +34,7 @@ fn key(p: DVec3) -> (i64, i64, i64) {
     ((p.x * 1e5).round() as i64, (p.y * 1e5).round() as i64, (p.z * 1e5).round() as i64)
 }
 
-/// The local axes of a normal (`puntos.EjesLocales`): x = Y x n (or +X when n is vertical), y = n x x
+/// Los ejes locales de una normal (`puntos.EjesLocales`): x = Y x n (o +X cuando n es vertical), y = n x x
 pub fn axes(n: DVec3) -> (DVec3, DVec3) {
     let n = n.normalize();
     let x = DVec3::new(n.z, 0.0, -n.x);
@@ -42,7 +42,7 @@ pub fn axes(n: DVec3) -> (DVec3, DVec3) {
     (x, n.cross(x))
 }
 
-/// Whether a point is inside a 2D contour (`Earcut.PointInContour`, even-odd)
+/// Si un punto está dentro de un contorno 2D (`Earcut.PointInContour`, par-impar)
 pub fn point_in(c: &[DVec2], p: DVec2) -> bool {
     let mut inside = false;
     let mut j = c.len() - 1;
@@ -87,7 +87,7 @@ fn border_distance(f: &[DVec2], p: DVec2) -> f64 {
     best
 }
 
-/// Whether segments ab and cd cross (touching at an end doesn't count)
+/// Si los segmentos ab y cd se cruzan (tocarse en un extremo no cuenta)
 fn cross2(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> bool {
     let d1 = (d.x - c.x) * (a.y - c.y) - (d.y - c.y) * (a.x - c.x);
     let d2 = (d.x - c.x) * (b.y - c.y) - (d.y - c.y) * (b.x - c.x);
@@ -107,7 +107,7 @@ fn ang180(mut a: f64) -> f64 {
     a
 }
 
-/// Whether a curve lies on a face (its points): in its plane and inside (closed), or from edge to edge (open)
+/// Si una curva yace sobre una cara (sus puntos): en su plano y adentro (cerrada), o de arista a arista (abierta)
 pub fn curve_on_face(face: &[DVec3], curve: &[DVec3], closed: bool) -> bool {
     if face.len() < 3 || curve.len() < 2 {
         return false;
@@ -131,8 +131,8 @@ pub fn curve_on_face(face: &[DVec3], curve: &[DVec3], closed: bool) -> bool {
     true
 }
 
-/// The face nearest a point (`Measure.FaceNear`): the least distance to its plane; between faces as near (a face
-/// divided), one whose plane is the same as the best's wins if the point falls inside it, else the nearer centre
+/// La cara más cercana a un punto (`Measure.FaceNear`): la menor distancia a su plano; entre caras igual de cercanas (una cara
+/// dividida), gana una cuyo plano es el mismo que el mejor si el punto cae adentro, si no el centro más cercano
 pub fn face_near(faces: &[Vec<DVec3>], p: DVec3) -> Option<usize> {
     let (mut best, mut dbest, mut dcbest, mut in_best, mut nbest) = (None, f64::MAX, f64::MAX, false, DVec3::ZERO);
     for (i, f) in faces.iter().enumerate() {
@@ -150,7 +150,7 @@ pub fn face_near(faces: &[Vec<DVec3>], p: DVec3) -> Option<usize> {
         let dc = (p - pc).length();
         let mut inside = false;
         if d <= dbest + 1e-6 {
-            // a ray from 1 m out along the normal, back through the plane
+            // un rayo desde 1 m afuera a lo largo de la normal, de vuelta por el plano
             let (ax, ay) = axes(n);
             let f2: Vec<DVec2> = f.iter().map(|q| DVec2::new(q.dot(ax), q.dot(ay))).collect();
             inside = s + 1.0 >= 0.0 && point_in(&f2, DVec2::new(p.dot(ax), p.dot(ay)));
@@ -173,25 +173,25 @@ pub fn face_near(faces: &[Vec<DVec3>], p: DVec3) -> Option<usize> {
     best
 }
 
-/// The area of a flat 3D polygon (half its Newell normal's length)
+/// El área de un polígono 3D plano (la mitad del largo de su normal de Newell)
 pub fn polygon_area(p: &[DVec3]) -> f64 {
     if p.len() < 3 { 0.0 } else { newell(p).length() / 2.0 }
 }
 
-/// The angle between two planes by their normals, 0 to 90 degrees (`PlanesAngle`: a face's winding isn't reliable)
+/// El ángulo entre dos planos por sus normales, de 0 a 90 grados (`PlanesAngle`: el sentido de giro de una cara no es confiable)
 pub fn planes_angle(a: DVec3, b: DVec3) -> Option<f64> {
     let (a, b) = (a.try_normalize()?, b.try_normalize()?);
     Some(a.dot(b).abs().clamp(0.0, 1.0).acos().to_degrees())
 }
 
-/// A face's normal (Newell), if it has a plane
+/// La normal de una cara (Newell), si tiene un plano
 pub fn face_normal(f: &[DVec3]) -> Option<DVec3> {
     let n = newell(f);
     (n.length() >= 1e-9).then(|| n.normalize())
 }
 
 impl Mesh {
-    /// The mesh of these faces (`Begin`): vertices welded at 0.01 mm
+    /// La malla de estas caras (`Begin`): vértices soldados a 0,01 mm
     pub fn new(faces: &[Vec<DVec3>], looks: &[Look]) -> Mesh {
         let mut m = Mesh { pos: Vec::new(), keys: HashMap::new(), idx: Vec::new(), looks: Vec::new(), dead: Vec::new(), last_curve: Vec::new() };
         for (i, f) in faces.iter().enumerate() {
@@ -205,7 +205,7 @@ impl Mesh {
             while ix.len() > 1 && ix.last() == ix.first() {
                 ix.pop();
             }
-            // a degenerate face stays (not to shift the faces' indices)
+            // una cara degenerada queda (para no correr los índices de las caras)
             m.dead.push(ix.len() < 3);
             m.idx.push(ix);
             m.looks.push(looks.get(i).cloned().unwrap_or_default());
@@ -256,7 +256,7 @@ impl Mesh {
         self.dead.push(false);
     }
 
-    /// The faces left, oriented (outward when closed), with their looks (`Save`)
+    /// Las caras que quedan, orientadas (hacia afuera cuando es cerrada), con sus aspectos (`Save`)
     pub fn faces(&mut self) -> (Vec<Vec<DVec3>>, Vec<Look>) {
         self.orient();
         let mut f = Vec::new();
@@ -276,8 +276,8 @@ impl Mesh {
         }
     }
 
-    /// Imprints a curve on a face: closed [inside, ring 1, ring 2], open [side 1, side 2] (side 1 on the left of
-    /// the curve seen from the face's normal)
+    /// Estampa una curva en una cara: cerrada [interior, anillo 1, anillo 2], abierta [lado 1, lado 2] (lado 1 a la izquierda
+    /// de la curva vista desde la normal de la cara)
     pub fn imprint(&mut self, f: usize, curve: &[DVec3], closed: bool) -> Result<Vec<usize>, String> {
         if f >= self.idx.len() || self.dead[f] {
             return Err("No such face".into());
@@ -309,7 +309,7 @@ impl Mesh {
         let o2 = self.to2d(&outer, ax, ay);
         let mut inner = cidx;
         let mut i2 = self.to2d(&inner, ax, ay);
-        // the inside turns as the face does
+        // el interior gira como la cara
         if area2(&i2).signum() != area2(&o2).signum() {
             inner.reverse();
             i2 = self.to2d(&inner, ax, ay);
@@ -343,7 +343,7 @@ impl Mesh {
             }
             true
         };
-        // the first bridge: the shortest visible pair
+        // el primer puente: el par visible más corto
         let mut best = f64::MAX;
         let (mut i1, mut k1) = (usize::MAX, 0);
         for io in 0..no {
@@ -360,11 +360,11 @@ impl Mesh {
         if i1 == usize::MAX {
             return Err("The curve can't be joined to the face".into());
         }
-        // the second: from the face's vertex most opposite, by angle around the curve's center
+        // el segundo: desde el vértice de la cara más opuesto, por ángulo alrededor del centro de la curva
         let c = i2.iter().fold(DVec2::ZERO, |a, p| a + *p) / ni as f64;
         let ang1 = (o2[i1].y - c.y).atan2(o2[i1].x - c.x);
         let mut order: Vec<(f64, usize)> = (0..no).filter(|&io| io != i1).map(|io| (-ang180((o2[io].y - c.y).atan2(o2[io].x - c.x) - ang1).abs(), io)).collect();
-        // a stable insertion sort, as Gambas' SortBy
+        // un ordenamiento por inserción estable, como el SortBy de Gambas
         for i in 1..order.len() {
             let mut j = i;
             while j > 0 && order[j - 1].0 > order[j].0 {
@@ -472,8 +472,8 @@ impl Mesh {
         Ok(vec![f, self.idx.len() - 1])
     }
 
-    /// The face's vertex where p is: one there, or a new one on the edge it falls on (added also to the other
-    /// faces sharing that edge)
+    /// El vértice de la cara donde está p: uno allí, o uno nuevo en la arista en que cae (agregado también a las otras
+    /// caras que comparten esa arista)
     fn on_border(&mut self, f: usize, p: DVec3) -> Option<usize> {
         let face = self.idx[f].clone();
         if let Some(&k) = face.iter().find(|&&k| (self.pos[k] - p).length() < TOL) {
@@ -509,7 +509,7 @@ impl Mesh {
         None
     }
 
-    /// The hole through: `inner` is the inside of a closed curve just imprinted on `f`
+    /// El hueco pasante: `inner` es el interior de una curva cerrada recién estampada en `f`
     pub fn through(&mut self, f: usize, inner: usize) -> Result<(), String> {
         let cf = self.last_curve.clone();
         self.orient();
@@ -559,12 +559,12 @@ impl Mesh {
         Ok(())
     }
 
-    /// Which of the sides of an open imprint holds p
+    /// Cuál de los lados de una estampa abierta contiene p
     pub fn side_of(&self, sides: &[usize], p: DVec3) -> Option<usize> {
         sides.iter().copied().find(|&i| self.normal(&self.idx[i]).is_some_and(|n| self.inside_face(&self.idx[i], p, n)))
     }
 
-    /// Push or pull a face d meters along its outward normal
+    /// Empuja o tira de una cara d metros a lo largo de su normal hacia afuera
     pub fn push_pull(&mut self, f: usize, d: f64) -> Result<(), String> {
         if d == 0.0 {
             return Err("The distance must not be zero".into());
@@ -639,7 +639,7 @@ impl Mesh {
         Ok(())
     }
 
-    /// Each piece oriented: every edge run opposite by its two faces; outward when closed (`Orient`)
+    /// Cada pieza orientada: cada tramo de aristas opuesto por sus dos caras; hacia afuera cuando es cerrada (`Orient`)
     fn orient(&mut self) {
         let pair = |a: usize, b: usize| if a < b { (a, b) } else { (b, a) };
         let mut edges: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
@@ -708,7 +708,7 @@ impl Mesh {
     }
 }
 
-/// The MESH that holds a curve on one of its faces, and that face
+/// La MESH que contiene una curva en una de sus caras, y esa cara
 pub fn find_face<'a>(meshes: impl Iterator<Item = (usize, &'a [Vec<DVec3>])>, curve: &[DVec3], closed: bool) -> Option<(usize, usize)> {
     for (i, faces) in meshes {
         for (f, face) in faces.iter().enumerate() {
@@ -720,7 +720,7 @@ pub fn find_face<'a>(meshes: impl Iterator<Item = (usize, &'a [Vec<DVec3>])>, cu
     None
 }
 
-/// A MESH's faces and each face's look (finish, texture)
+/// Las caras de una MESH y el aspecto de cada cara (acabado, textura)
 pub fn mesh_of(e: &Entity) -> (Vec<Vec<DVec3>>, Vec<Look>) {
     let faces: Vec<Vec<DVec3>> = e.extra.get("faces").and_then(Value::as_array).map(|a| a.iter().map(|f| f.as_array().map(|q| q.iter().filter_map(Value::as_f64).collect::<Vec<_>>()).unwrap_or_default().chunks_exact(3).map(|c| DVec3::new(c[0], c[1], c[2])).collect()).collect()).unwrap_or_default();
     let name = |k: &str, i: usize| e.extra.get(k).and_then(|a| a.get(i)).and_then(Value::as_str).unwrap_or("").to_string();
@@ -728,7 +728,7 @@ pub fn mesh_of(e: &Entity) -> (Vec<Vec<DVec3>>, Vec<Look>) {
     (faces, looks)
 }
 
-/// The entity with the mesh's faces and looks
+/// La entidad con las caras y aspectos de la malla
 pub fn mesh_with(e: &Entity, m: &mut Mesh) -> Entity {
     let (faces, looks) = m.faces();
     let mut x = e.clone();
@@ -744,7 +744,7 @@ pub fn mesh_with(e: &Entity, m: &mut Mesh) -> Entity {
     x
 }
 
-/// A curve's points (a LINE, or a POLYLINE, or what becomes one) and whether it is closed (`CurvePoints`)
+/// Los puntos de una curva (una LINE, o una POLYLINE, o lo que pasa a serlo) y si es cerrada (`CurvePoints`)
 pub fn curve_points(e: &Entity) -> Option<(Vec<DVec3>, bool)> {
     if e.entity == "LINE" {
         let p: Vec<DVec3> = e.points().take(2).map(DVec3::from).collect();

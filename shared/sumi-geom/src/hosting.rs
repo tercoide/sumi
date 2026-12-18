@@ -1,7 +1,7 @@
-//! Placed mesh Assets (`3DAsset`) attached to what receives them (`Hosting.Sync`): the guest's props keep its `host`
-//! (an id), `hostFace` (a face of a mesh, a triangle of an element's geometry, or -1 for the entity's point) and
-//! `hostFrame`, that face's frame when the guest was last placed ("host;face;16 numbers", by columns). When the
-//! frame changes the guest goes along: new = F1 * F0⁻¹ * own.
+//! Assets de malla colocados (`3DAsset`) unidos a lo que los recibe (`Hosting.Sync`): las propiedades del huésped guardan
+//! su `host` (un id), `hostFace` (una cara de una malla, un triángulo de la geometría de un elemento, o -1 para el punto de
+//! la entidad) y `hostFrame`, el marco de esa cara cuando el huésped se colocó por última vez ("host;face;16 números", por
+//! columnas). Cuando el marco cambia el huésped lo acompaña: nuevo = F1 * F0⁻¹ * propio.
 
 use glam::{DMat4, DVec3};
 use serde_json::Value;
@@ -12,7 +12,7 @@ use crate::{asset3d, Ctx};
 
 const TOL: f64 = 1e-7;
 
-/// The guest's host ("" or "none": free).
+/// El anfitrión del huésped ("" o "none": libre).
 pub fn host_of(e: &Entity) -> &str {
     match e.props.as_ref().and_then(|p| p.get("host")).and_then(Value::as_str) {
         Some("none") | None => "",
@@ -26,13 +26,13 @@ fn host_face(e: &Entity) -> i64 {
 
 enum Frame {
     At(DMat4),
-    /// The face isn't there any more: the guest stays, free
+    /// La cara ya no está: el huésped se queda, libre
     Gone,
-    /// The host has no geometry here to tell: nothing is done
+    /// El anfitrión no tiene geometría aquí para decirlo: no se hace nada
     Unknown,
 }
 
-/// Columns x (towards the second corner), y, z (the normal) and the first corner.
+/// Columnas x (hacia la segunda esquina), y, z (la normal) y la primera esquina.
 fn from_corners(o: DVec3, p1: DVec3, normal: DVec3) -> Frame {
     let z = normal.normalize_or_zero();
     let x = p1 - o;
@@ -43,7 +43,7 @@ fn from_corners(o: DVec3, p1: DVec3, normal: DVec3) -> Frame {
     Frame::At(DMat4::from_cols(x.extend(0.0), z.cross(x).extend(0.0), z.extend(0.0), o.extend(1.0)))
 }
 
-/// `HostFrame`: the frame of face `face` of `h`.
+/// `HostFrame`: el marco de la cara `face` de `h`.
 fn frame(ctx: &Ctx, h: &Entity, face: i64) -> Frame {
     if face < 0 {
         return match h.points().next() {
@@ -59,7 +59,7 @@ fn frame(ctx: &Ctx, h: &Entity, face: i64) -> Frame {
         if c.len() < 3 {
             return Frame::Gone;
         }
-        // Newell's normal
+        // la normal de Newell
         let mut normal = DVec3::ZERO;
         for i in 0..c.len() {
             let (p, q) = (c[i], c[(i + 1) % c.len()]);
@@ -82,7 +82,7 @@ fn text(f: &DMat4, host: &str, face: i64) -> String {
     format!("{host};{face};{}", n.join(","))
 }
 
-/// The saved frame, when it is of that host and face.
+/// El marco guardado, cuando es de ese anfitrión y cara.
 fn saved(e: &Entity, host: &str, face: i64) -> Option<DMat4> {
     let s = e.props.as_ref()?.get("hostFrame")?.as_str()?;
     let mut parts = s.split(';');
@@ -97,8 +97,8 @@ fn set(e: &mut Entity, key: &str, v: Value) {
     e.props.get_or_insert_with(Default::default).insert(key.into(), v);
 }
 
-/// After a transform of `ids`: a guest moved together with its host already is where it goes. Its saved frame is
-/// forgotten, so the next sync takes the new one without moving it again (Gambas moves it twice).
+/// Tras una transformación de `ids`: un huésped movido junto con su anfitrión ya está donde va. Su marco guardado se
+/// olvida, así la próxima sincronización toma el nuevo sin moverlo otra vez (Gambas lo mueve dos veces).
 pub fn moved_together(entities: &mut [Entity], ids: &[String]) {
     for e in entities.iter_mut().filter(|e| e.entity == asset3d::GENDER) {
         let host = host_of(e);
@@ -108,8 +108,8 @@ pub fn moved_together(entities: &mut [Entity], ids: &[String]) {
     }
 }
 
-/// The guests follow their hosts; the indices of those that changed. `opening`: the first time after reading a file,
-/// where a frame from a triangle is only taken (the triangles' order here may not be the writer's).
+/// Los huéspedes siguen a sus anfitriones; los índices de los que cambiaron. `opening`: la primera vez tras leer un archivo,
+/// donde un marco de un triángulo sólo se toma (el orden de los triángulos aquí puede no ser el del escritor).
 pub fn sync(p: &Project, entities: &mut [Entity], opening: bool) -> Vec<usize> {
     if !entities.iter().any(|e| e.entity == asset3d::GENDER && !host_of(e).is_empty()) {
         return Vec::new();
@@ -121,7 +121,7 @@ pub fn sync(p: &Project, entities: &mut [Entity], opening: bool) -> Vec<usize> {
         if e.entity != asset3d::GENDER || host.is_empty() {
             continue;
         }
-        // a deleted host: Undo may bring it back
+        // un anfitrión borrado: Deshacer puede traerlo de vuelta
         let Some(h) = entities.iter().find(|h| h.id == host) else { continue };
         let face = host_face(e);
         let triangle = face >= 0 && h.extra.get("faces").and_then(Value::as_array).is_none_or(|f| f.is_empty());
@@ -157,23 +157,23 @@ pub fn sync(p: &Project, entities: &mut [Entity], opening: bool) -> Vec<usize> {
     found.into_iter().map(|f| f.0).collect()
 }
 
-// ------------------------------------------------------------------------ placing (cadAssets)
+// ------------------------------------------------------------------------ colocar (cadAssets)
 
-/// A place of an Asset by which it is put (`AssetAnchor`): a point, a line or a surface, in the Asset's own
-/// coordinates (metres, Y up), with the role of what receives it. `normal` is the side that touches the host
-/// (a table's base: -Y; a lamp's back: -Z); `up` is a direction in its plane that follows the face's reference.
+/// Un lugar de un Asset por el cual se coloca (`AssetAnchor`): un punto, una línea o una superficie, en las coordenadas
+/// propias del Asset (metros, Y arriba), con el papel de lo que lo recibe. `normal` es el lado que toca al anfitrión (la
+/// base de una mesa: -Y; el dorso de una lámpara: -Z); `up` es una dirección en su plano que sigue la referencia de la cara.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Anchor {
     pub name: String,
-    /// point, line, surface
+    /// punto, línea, superficie
     pub kind: String,
-    /// floor, wall, ceiling, edge, node, any
+    /// piso, muro, cielorraso, arista, nodo, cualquiera
     pub role: String,
     pub p: DVec3,
     pub p2: Option<DVec3>,
     pub normal: DVec3,
     pub up: DVec3,
-    /// A surface's outline, x y z by point
+    /// El contorno de una superficie, x y z por punto
     pub outline: Vec<f64>,
 }
 
@@ -190,7 +190,7 @@ impl Anchor {
         Anchor { name: name.into(), kind: kind.into(), role: role.into(), p, p2: None, normal, up, outline }
     }
 
-    /// The anchors of an Asset that has none of its own, from its box: base, back, top, bottom and origin.
+    /// Los anclajes de un Asset que no tiene propios, desde su caja: base, dorso, tope, fondo y origen.
     pub fn defaults(bx: Option<(DVec3, DVec3)>) -> Vec<Anchor> {
         let (lo, hi) = bx.unwrap_or((DVec3::ZERO, DVec3::ZERO));
         let (cx, cz) = ((lo.x + hi.x) / 2.0, (lo.z + hi.z) / 2.0);
@@ -207,7 +207,7 @@ impl Anchor {
         ]
     }
 
-    /// The anchor used when none is chosen, by what the Asset is for (`AssetInfo.Placement`).
+    /// El anclaje usado cuando no se elige ninguno, según para qué es el Asset (`AssetInfo.Placement`).
     pub fn default_for(placement: &str) -> &'static str {
         match placement {
             "wall" => "back",
@@ -253,7 +253,7 @@ impl Anchor {
     }
 }
 
-/// An Asset's anchors: its own (`"anchors"`), else those of its mesh's box (`Asset.AnchorList`).
+/// Los anclajes de un Asset: los propios (`"anchors"`), si no los de la caja de su malla (`Asset.AnchorList`).
 pub fn anchors_of(a: &sumi_file::model::Asset, assets: &mut asset3d::Assets) -> Vec<Anchor> {
     let own: Vec<Anchor> = a.extra.get("anchors").and_then(Value::as_array).map(|l| l.iter().filter_map(Anchor::from_json).collect()).unwrap_or_default();
     if !own.is_empty() {
@@ -263,7 +263,7 @@ pub fn anchors_of(a: &sumi_file::model::Asset, assets: &mut asset3d::Assets) -> 
     Anchor::defaults(bx)
 }
 
-/// The anchor of that name, else the Asset's default one, `base`, or the first (`Asset.AnchorNamed`).
+/// El anclaje de ese nombre, si no el predeterminado del Asset, `base`, o el primero (`Asset.AnchorNamed`).
 pub fn anchor_named<'a>(list: &'a [Anchor], name: &str, default: &str) -> Option<&'a Anchor> {
     let find = |n: &str| (!n.is_empty()).then(|| list.iter().find(|a| a.name == n)).flatten();
     find(name).or_else(|| find(default)).or_else(|| find("base")).or_else(|| list.first())
@@ -274,8 +274,8 @@ fn any_perpendicular(v: DVec3) -> DVec3 {
     (h - v * h.dot(v)).normalize_or_zero()
 }
 
-/// The reference direction in the plane of normal `n`: the vertical on a wall or a slope, +Z on a floor or a
-/// ceiling; turned `rot` degrees about `n`.
+/// La dirección de referencia en el plano de normal `n`: la vertical en un muro o una pendiente, +Z en un piso o un
+/// cielorraso; girada `rot` grados sobre `n`.
 pub fn reference(n: DVec3, rot: f64) -> DVec3 {
     let b = if n.y.abs() > 0.9 { DVec3::Z } else { DVec3::Y };
     let b = (b - n * b.dot(n)).normalize_or_zero();
@@ -287,7 +287,7 @@ pub fn reference(n: DVec3, rot: f64) -> DVec3 {
     b * c + nb * s
 }
 
-/// Whether a face of normal `n` (out of what receives) serves a role.
+/// Si una cara de normal `n` (hacia afuera de lo que recibe) sirve a un papel.
 pub fn role_fits(role: &str, n: DVec3) -> bool {
     let u = n.normalize_or_zero();
     match role {
@@ -299,8 +299,8 @@ pub fn role_fits(role: &str, n: DVec3) -> bool {
     }
 }
 
-/// The matrix that puts anchor `a` at `p` against a face of normal `n` (the one looking out of what receives),
-/// turned `rot` degrees about `n`, scaled, and mirrored (X negative) if asked.
+/// La matriz que pone el anclaje `a` en `p` contra una cara de normal `n` (la que mira hacia afuera de lo que recibe),
+/// girada `rot` grados sobre `n`, escalada, y reflejada (X negativa) si se pide.
 pub fn place_matrix(a: &Anchor, p: DVec3, n: DVec3, rot: f64, scale: f64, mirror: bool) -> DMat4 {
     let az = (-a.normal).normalize_or_zero();
     let mut ax = (a.up - az * a.up.dot(az)).normalize_or_zero();
@@ -311,7 +311,7 @@ pub fn place_matrix(a: &Anchor, p: DVec3, n: DVec3, rot: f64, scale: f64, mirror
     let tz = n.normalize_or_zero();
     let tx = reference(tz, rot);
     let ty = tz.cross(tx);
-    // R takes ax, ay, az to tx, ty, tz
+    // R lleva ax, ay, az a tx, ty, tz
     let r = glam::DMat3::from_cols(tx, ty, tz) * glam::DMat3::from_cols(ax, ay, az).transpose();
     DMat4::from_translation(p)
         * DMat4::from_mat3(r)
@@ -319,7 +319,7 @@ pub fn place_matrix(a: &Anchor, p: DVec3, n: DVec3, rot: f64, scale: f64, mirror
         * DMat4::from_translation(-a.p)
 }
 
-/// Where an anchor would go with the mouse: the point, the normal, the host ("" free) and its face.
+/// Dónde iría un anclaje con el mouse: el punto, la normal, el anfitrión ("" libre) y su cara.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target {
     pub p: DVec3,
@@ -347,15 +347,15 @@ fn ray_polygon(o: DVec3, d: DVec3, poly: &[DVec3]) -> Option<(f64, DVec3, DVec3)
         return None;
     }
     let q = o + d * t;
-    // inside: the same side of every edge, as seen along the normal
+    // adentro: el mismo lado de cada arista, visto a lo largo de la normal
     let inside = (0..poly.len()).all(|i| n.dot((poly[(i + 1) % poly.len()] - poly[i]).cross(q - poly[i])) >= -1e-9)
         || (0..poly.len()).all(|i| n.dot((poly[(i + 1) % poly.len()] - poly[i]).cross(q - poly[i])) <= 1e-9);
     inside.then_some((t, q, n))
 }
 
-/// Where the ray first touches `e`: (point, normal towards the ray, face): the face of an entity with faces, or the
-/// triangle of what it builds (`tris`: the geometry already built; for the frame to match, in `elements::build`'s
-/// order) (`Hosting.Hit`).
+/// Donde el rayo toca primero a `e`: (punto, normal hacia el rayo, cara): la cara de una entidad con caras, o el triángulo de
+/// lo que construye (`tris`: la geometría ya construida; para que el marco coincida, en el orden de `elements::build`)
+/// (`Hosting.Hit`).
 pub fn hit(e: &Entity, o: DVec3, d: DVec3, tris: &dyn Fn(&Entity) -> Vec<crate::builder::Vertex>) -> Option<(DVec3, DVec3, i64)> {
     let d = d.normalize_or_zero();
     let mut best: Option<(f64, DVec3, DVec3, i64)> = None;
@@ -388,13 +388,13 @@ pub fn hit(e: &Entity, o: DVec3, d: DVec3, tris: &dyn Fn(&Entity) -> Vec<crate::
     Some((q, n, face))
 }
 
-/// The node at `p` (within `tol`).
+/// El nodo en `p` (a menos de `tol`).
 pub fn node_at<'a>(entities: &'a [Entity], p: DVec3, tol: f64) -> Option<&'a Entity> {
     entities.iter().find(|e| e.entity == "NODE" && e.points().next().is_some_and(|q| DVec3::from(q).distance(p) <= tol.max(1e-6)))
 }
 
-/// Where anchor `a` goes with the mouse at `mouse` (the snapped point, or the one on the working plane); `ray` is the
-/// mouse's ray and `hovered` the entity under it (`Hosting.Target`).
+/// Dónde va el anclaje `a` con el mouse en `mouse` (el punto con snap, o el del plano de trabajo); `ray` es el rayo del
+/// mouse y `hovered` la entidad bajo él (`Hosting.Target`).
 #[allow(clippy::too_many_arguments)]
 pub fn target(
     a: &Anchor,
@@ -417,7 +417,7 @@ pub fn target(
         if h.entity != asset3d::GENDER && h.entity != "NODE" {
             if let Some((q, n, face)) = hit(h, o, d, tris) {
                 if role_fits(&a.role, n) {
-                    // the snapped point if it is on the face's plane, else where the ray touches it
+                    // el punto con snap si está en el plano de la cara, si no donde el rayo la toca
                     let p = if (mouse - q).dot(n.normalize_or_zero()).abs() < 1e-6 { mouse } else { q };
                     return Target { p, n, host: h.id.clone(), face };
                 }
@@ -427,7 +427,7 @@ pub fn target(
     free(mouse)
 }
 
-/// The props of a placed, linked 3DAsset (for ADD): `anchor`, and if its host is there, `host`, `hostFace`, `hostFrame`.
+/// Las propiedades de un 3DAsset colocado y enlazado (para ADD): `anchor`, y si su anfitrión está, `host`, `hostFace`, `hostFrame`.
 pub fn link_props(ctx: &Ctx, anchor: &str, host: &str, face: i64, entities: &[Entity]) -> serde_json::Map<String, Value> {
     let mut c = serde_json::Map::new();
     c.insert("anchor".into(), anchor.into());
@@ -448,7 +448,7 @@ mod tests {
 
     fn scene() -> (Project, Vec<Entity>) {
         let p: Project = serde_json::from_value(json!({})).unwrap();
-        // a wall face in the plane x = 0, and an asset on it
+        // una cara de muro en el plano x = 0, y un asset sobre ella
         let host = json!({"entity": "MESH", "id": "10", "faces": [[0, 0, 0, 0, 0, 4, 0, 3, 4, 0, 3, 0]]});
         let own = DMat4::from_translation(DVec3::new(0.0, 1.0, 2.0)).to_cols_array();
         let guest = json!({"entity": "3DAsset", "id": "11", "sparam": ["Lamp"], "pts": [0, 1, 2], "fparam": own,
@@ -471,7 +471,7 @@ mod tests {
     #[test]
     fn the_guest_follows_its_face_and_is_freed_without_it() {
         let (p, mut e) = scene();
-        // newly attached: the frame is taken, nothing moves
+        // recién unido: se toma el marco, nada se mueve
         assert_eq!(sync(&p, &mut e, false), [1]);
         assert_eq!(e[1].pts, [0.0, 1.0, 2.0]);
         assert!(sync(&p, &mut e, false).is_empty());
@@ -519,12 +519,12 @@ mod tests {
     fn the_matrix_puts_the_anchor_on_the_face() {
         let l = Anchor::defaults(Some((DVec3::ZERO, DVec3::new(1.0, 0.5, 0.4))));
         let back = l.iter().find(|a| a.name == "back").unwrap();
-        // the back on a wall that looks to +X: flush, the front out, up stays up
+        // el dorso en un muro que mira a +X: al ras, el frente afuera, arriba sigue arriba
         let m = place_matrix(back, DVec3::new(0.2, 1.5, 2.0), DVec3::X, 0.0, 1.0, false);
         assert!(near(m.transform_point3(DVec3::new(0.5, 0.25, 0.0)), [0.2, 1.5, 2.0]));
         assert!(near(m.transform_point3(DVec3::new(0.5, 0.25, 0.4)), [0.6, 1.5, 2.0]));
         assert!(near(m.transform_point3(DVec3::new(0.5, 0.75, 0.0)), [0.2, 2.0, 2.0]));
-        // the base on the floor, turned 90 and scaled 2
+        // la base en el piso, girada 90 y escalada 2
         let base = l.iter().find(|a| a.name == "base").unwrap();
         let m = place_matrix(base, DVec3::new(3.0, 0.0, 3.0), DVec3::Y, 90.0, 2.0, false);
         assert!(near(m.transform_point3(DVec3::new(0.5, 0.0, 0.2)), [3.0, 0.0, 3.0]));
@@ -536,7 +536,7 @@ mod tests {
     #[test]
     fn the_wall_under_the_mouse_takes_a_wall_anchor() {
         let p: Project = serde_json::from_value(json!({})).unwrap();
-        // a wall of 0.2 x 3 x 4: the ray hits its face at x = 0.2
+        // un muro de 0,2 x 3 x 4: el rayo golpea su cara en x = 0,2
         let b = |x: f64, y: f64, z: f64| [x, y, z];
         let quad = |a: [f64; 3], b2: [f64; 3], c: [f64; 3], d: [f64; 3]| [a, b2, c, d].concat();
         let faces = json!([
@@ -554,10 +554,10 @@ mod tests {
         let t = target(back, &ents, mouse, ray, Some(&ents[0]), 0.01, &none);
         assert_eq!(t.host, "10");
         assert!(near(t.n, [1.0, 0.0, 0.0]) && near(t.p, [0.2, 1.5, 2.0]), "{t:?}");
-        // a floor anchor is not taken by a wall
+        // un anclaje de piso no lo toma un muro
         let base = l.iter().find(|a| a.name == "base").unwrap();
         assert_eq!(target(base, &ents, mouse, ray, Some(&ents[0]), 0.01, &none).host, "");
-        // linked: the props carry the frame, and the guest follows the wall
+        // enlazado: las propiedades llevan el marco, y el huésped sigue al muro
         let props = link_props(&ctx, "back", &t.host, t.face, &ents);
         assert_eq!(props["host"], "10");
         assert!(props["hostFrame"].as_str().unwrap().starts_with("10;1;"));

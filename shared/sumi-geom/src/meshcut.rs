@@ -1,17 +1,17 @@
-//! Cutting by a plane (`MeshCut`, the 3D trim, Cmd CUT): the plane goes through `base` with normal n; s = (p - base)·n.
-//! The side kept is `side` (+1: s > 0, where the normal points; -1: s < 0). No boolean engine: each face of a MESH the
-//! plane crosses is clipped (Sutherland-Hodgman; a concave face crossed more than once is triangulated first), those
-//! on the other side or on the plane go, and the edges left open on the plane are chained into loops that make the
-//! cap (a loop inside another is a hole: a cut tube gives a ring, triangulated). The cap faces the side removed, so a
-//! closed solid stays closed; if the mesh was open and the cut closes no loops, the cap is missing (`open`). Vertices
-//! are joined by position (0.01 mm). A LINE keeps its end on the kept side; a POLYLINE its runs on that side.
+//! Cortar por un plano (`MeshCut`, el recorte 3D, Cmd CUT): el plano pasa por `base` con normal n; s = (p - base)·n. El lado
+//! que se conserva es `side` (+1: s > 0, adonde apunta la normal; -1: s < 0). Sin motor booleano: cada cara de una MESH que
+//! cruza el plano se recorta (Sutherland-Hodgman; una cara cóncava cruzada más de una vez se triangula primero), las del
+//! otro lado o sobre el plano se van, y las aristas que quedan abiertas sobre el plano se encadenan en lazos que forman la
+//! tapa (un lazo dentro de otro es un hueco: un tubo cortado da un anillo, triangulado). La tapa mira al lado quitado, así
+//! un sólido cerrado sigue cerrado; si la malla era abierta y el corte no cierra lazos, falta la tapa (`open`). Los vértices
+//! se unen por posición (0,01 mm). Una LINE conserva su extremo del lado conservado; una POLYLINE sus tramos de ese lado.
 
 use glam::{DVec2, DVec3};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::imprint::{axes, point_in, Look};
 
-/// A vertex closer than this to the plane is on it, m
+/// Un vértice más cerca que esto del plano está sobre él, m
 const EPS: f64 = 1e-7;
 
 pub struct Plane {
@@ -29,7 +29,7 @@ impl Plane {
         (p - self.base).dot(self.n)
     }
 
-    /// s on the side kept: >= -EPS stays
+    /// s en el lado conservado: >= -EPS queda
     fn d(&self, p: DVec3) -> f64 {
         self.s(p) * self.side
     }
@@ -39,7 +39,7 @@ impl Plane {
         a + (b - a) * t
     }
 
-    /// Where points lie: -1 all at s <= 0, +1 all at s >= 0, 0 crossed, 2 all on the plane
+    /// Dónde yacen los puntos: -1 todos en s <= 0, +1 todos en s >= 0, 0 cruzado, 2 todos sobre el plano
     pub fn side_of(&self, pts: &[DVec3]) -> i32 {
         let (mut neg, mut pos) = (false, false);
         for p in pts {
@@ -55,13 +55,13 @@ impl Plane {
         }
     }
 
-    /// A LINE's points with its end on the side removed moved to the plane
+    /// Los puntos de una LINE con su extremo del lado quitado movido al plano
     pub fn cut_line(&self, a: DVec3, b: DVec3) -> [DVec3; 2] {
         let c = self.cut_point(a, b);
         if self.d(a) < 0.0 { [c, b] } else { [a, c] }
     }
 
-    /// A POLYLINE's runs on the side kept (each open)
+    /// Los tramos de una POLYLINE del lado conservado (cada uno abierto)
     pub fn cut_polyline(&self, pts: &[DVec3], closed: bool) -> Vec<Vec<DVec3>> {
         let n = pts.len();
         let start = if closed { (0..n).find(|&i| self.d(pts[i]) < -EPS).unwrap_or(0) } else { 0 };
@@ -144,7 +144,7 @@ impl Cut<'_> {
             self.looks.push(look.clone());
             return;
         }
-        // how many times it leaves the side kept: more than once in a concave face -> triangles
+        // cuántas veces sale del lado conservado: más de una en una cara cóncava -> triángulos
         let mut prev_out = self.d(*ix.last().unwrap()) < -EPS;
         let mut runs = 0;
         for &i in &ix {
@@ -229,7 +229,7 @@ impl Cut<'_> {
                 *count.entry(pair(f[j], f[(j + 1) % f.len()])).or_default() += 1;
             }
         }
-        // the vertices on the plane's border and their neighbours there, in the order met
+        // los vértices en el borde del plano y sus vecinos allí, en el orden en que se encuentran
         let mut next: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         let mut order: Vec<usize> = Vec::new();
         for f in &self.out {
@@ -343,7 +343,7 @@ impl Cut<'_> {
                 }
             }
         }
-        // if a cap face runs a border edge the same way as its neighbour, the mesh's faces turn inward: so does the cap
+        // si una cara de la tapa recorre una arista de borde en el mismo sentido que su vecina, las caras de la malla miran hacia adentro: la tapa también
         let flip = (first..self.out.len()).any(|f| {
             let ix = &self.out[f];
             (0..ix.len()).any(|j| self.border.contains(&(ix[j], ix[(j + 1) % ix.len()])))
@@ -356,8 +356,8 @@ impl Cut<'_> {
     }
 }
 
-/// A MESH's faces cut, keeping the plane's side: the faces left with their looks (the cap takes `cap_look`), and
-/// whether the cap could not close
+/// Las caras de una MESH cortadas, conservando el lado del plano: las caras que quedan con sus aspectos (la tapa toma
+/// `cap_look`), y si la tapa no pudo cerrar
 pub fn cut_mesh(pl: &Plane, faces: &[Vec<DVec3>], looks: &[Look], cap_look: &Look) -> (Vec<Vec<DVec3>>, Vec<Look>, bool) {
     let mut c = Cut { pl, pos: Vec::new(), keys: HashMap::new(), out: Vec::new(), looks: Vec::new(), border: HashSet::new(), open: false };
     for (i, f) in faces.iter().enumerate() {
