@@ -1,35 +1,35 @@
-// sumi-designer's 3D view: lit triangles with their colour, and edge lines. Plans clip at heights.
+// La vista 3D de sumi-designer: triángulos iluminados con su color, y líneas de aristas. Las plantas recortan por alturas.
 
 struct U {
     vp: mat4x4<f32>,
-    // xyz: towards the light (world); w: 1 = textured faces show their texture
+    // xyz: hacia la luz (mundo); w: 1 = las caras con textura muestran su textura
     light: vec4<f32>,
-    // x, y: the heights drawn (plans: base and cut); z: 1 = unlit (plans); w: alpha of the faces (X-ray)
+    // x, y: las alturas dibujadas (plantas: base y corte); z: 1 = sin luz (plantas); w: alfa de las caras (Rayos X)
     clip: vec4<f32>,
-    // rgb mixed in by a: selection and hover
+    // rgb mezclado por a: selección y resaltado
     tint: vec4<f32>,
-    // xyz the eye, w the light it carries (inside views)
+    // xyz el ojo, w la luz que lleva (vistas interiores)
     eye: vec4<f32>,
-    // x the haze's density, y 1 = the sun's shadows, z the time in seconds (what moves: water, fire)
+    // x la densidad de la neblina, y 1 = las sombras del sol, z el tiempo en segundos (lo que se mueve: agua, fuego)
     look: vec4<f32>,
-    // the wind on what sways: where it blows to (x, z), how strong 0 to 1, the gusts
+    // el viento sobre lo que se mece: hacia dónde sopla (x, z), qué tan fuerte de 0 a 1, las ráfagas
     wind: vec4<f32>,
-    // the sun's view-projection (its shadow map)
+    // la vista-proyección del sol (su mapa de sombras)
     shadow_vp: mat4x4<f32>,
-    // the inverse of vp, and the view: width and height in pixels of one view, 1 = two views side by side
+    // la inversa de vp, y la vista: ancho y alto en píxeles de una vista, 1 = dos vistas lado a lado
     inv_vp: mat4x4<f32>,
     view: vec4<f32>,
-    // a plane [n, d]: what is behind it (n . p + d < 0) is cut away (the view in a mirror); zero = none
+    // un plano [n, d]: lo que está detrás (n . p + d < 0) se corta (la vista en un espejo); cero = ninguno
     plane: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: U;
 
-// The scene seen from where the camera was (Gambas' envMap): what shiny surfaces reflect
+// La escena vista desde donde estuvo la cámara (el envMap de Gambas): lo que reflejan las superficies brillantes
 struct ReflU {
-    // xyz where it was taken, w: 1 = there is one
+    // xyz dónde se tomó, w: 1 = hay una
     center: vec4<f32>,
-    // the box of the scene (the capture is moved to it), w: the mip levels
+    // la caja de la escena (la captura se mueve a ella), w: los niveles de mip
     bmin: vec4<f32>,
     bmax: vec4<f32>,
 };
@@ -37,25 +37,25 @@ struct ReflU {
 @group(0) @binding(2) var env_csamp: sampler;
 @group(0) @binding(3) var<uniform> refl: ReflU;
 
-// The flat mirrors: the scene seen in each plane (Gambas' planarMaps)
+// Los espejos planos: la escena vista en cada plano (los planarMaps de Gambas)
 struct MirrorU {
-    // x: how many, y: the mip levels
+    // x: cuántos, y: los niveles de mip
     info: vec4<f32>,
     planes: array<vec4<f32>, 3>,
 };
 @group(0) @binding(6) var planar: texture_2d_array<f32>;
 @group(0) @binding(8) var<uniform> mirrors: MirrorU;
 
-// Textures (Gambas' triplanar placement): one layer each, with its params
+// Texturas (la colocación triplanar de Gambas): una capa cada una, con sus parámetros
 struct TexParams {
-    // 1 / tile size, rotation, offset u, v
+    // 1 / tamaño del mosaico, rotación, desplazamiento u, v
     place: vec4<f32>,
-    // linear RGBA
+    // RGBA lineal
     factor: vec4<f32>,
-    // metallic, roughness, the normal map's scale, 1 = it has a normal map
+    // metálico, rugosidad, la escala del mapa de normales, 1 = tiene un mapa de normales
     pbr: vec4<f32>,
-    // x: 1 = on the vertices' UVs (a mesh Asset's own), y: alpha below it is cut away (0: not cut),
-    // z: the effect (1 water, 2 fire)
+    // x: 1 = sobre las UV de los vértices (el propio de un Asset de malla), y: el alfa por debajo se corta (0: no se corta),
+    // z: el efecto (1 agua, 2 fuego)
     uv: vec4<f32>,
 };
 @group(1) @binding(0) var maps: texture_2d_array<f32>;
@@ -65,8 +65,8 @@ struct TexParams {
 @group(1) @binding(3) var shadow_map: texture_depth_2d;
 @group(1) @binding(4) var shadow_samp: sampler_comparison;
 
-// The shadow map's pass: depth only, from the sun
-// The wind on what is marked to sway (scenepbr.vert's `swayed`): `sway` is how far it moves at full wind, 0 at the foot
+// El paso del mapa de sombras: sólo profundidad, desde el sol
+// El viento sobre lo marcado para mecerse (el `swayed` de scenepbr.vert): `sway` es cuánto se mueve a todo viento, 0 en el pie
 fn swayed(p: vec3<f32>, sway: f32) -> vec3<f32> {
     if (sway <= 0.0 || u.wind.z <= 0.0) {
         return p;
@@ -91,7 +91,7 @@ fn vs_shadow(v: VI) -> @builtin(position) vec4<f32> {
     return u.vp * vec4<f32>(swayed(v.pos, v.n.w * 15.875), 1.0);
 }
 
-// How much of the sun reaches w: 1 lit, 0 in shadow (3 x 3 filtered)
+// Cuánto del sol llega a w: 1 iluminado, 0 en sombra (filtrado de 3 x 3)
 fn sunlit(w: vec3<f32>, n: vec3<f32>) -> f32 {
     let p = u.shadow_vp * vec4<f32>(w + n * 0.02, 1.0);
     let q = p.xyz / p.w;
@@ -146,8 +146,8 @@ fn place(uv: vec2<f32>, p: vec4<f32>) -> vec2<f32> {
     return vec2<f32>(c * q.x - s * q.y, s * q.x + c * q.y) + p.zw;
 }
 
-// The texture seen from the three axes, blended by the normal, or on the vertex's UVs when it is a mesh Asset's
-// own (linear colour, and the map's alpha on UVs)
+// La textura vista desde los tres ejes, mezclada por la normal, o sobre las UV del vértice cuando es la propia de un Asset
+// de malla (color lineal, y el alfa del mapa sobre UV)
 fn triplanar(w: vec3<f32>, n: vec3<f32>, t: u32, uv: vec2<f32>) -> vec4<f32> {
     let k = max(t, 1u) - 1u;
     let p = tex[k].place;
@@ -164,7 +164,7 @@ fn triplanar(w: vec3<f32>, n: vec3<f32>, t: u32, uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>((x * b.x + y * b.y + z * b.z) * f.rgb, 1.0);
 }
 
-// The normal map seen from the three axes (whiteout blend), around the surface normal n
+// El mapa de normales visto desde los tres ejes (mezcla whiteout), alrededor de la normal de la superficie n
 fn triplanar_normal(w: vec3<f32>, n: vec3<f32>, t: u32) -> vec3<f32> {
     let k = max(t, 1u) - 1u;
     let p = tex[k].place;
@@ -177,7 +177,7 @@ fn triplanar_normal(w: vec3<f32>, n: vec3<f32>, t: u32) -> vec3<f32> {
     tx = vec3<f32>(tx.xy * s, tx.z);
     ty = vec3<f32>(ty.xy * s, ty.z);
     tz = vec3<f32>(tz.xy * s, tz.z);
-    // each projection's tangent space laid on the world axes (v runs down the image on the walls)
+    // el espacio tangente de cada proyección puesto sobre los ejes del mundo (v baja por la imagen en las paredes)
     let nx = vec3<f32>(tx.xy + vec2<f32>(n.z, -n.y), abs(tx.z) * n.x);
     let ny = vec3<f32>(ty.xy + n.xz, abs(ty.z) * n.y);
     let nz = vec3<f32>(tz.xy + vec2<f32>(n.x, -n.y), abs(tz.z) * n.z);
@@ -187,7 +187,7 @@ fn triplanar_normal(w: vec3<f32>, n: vec3<f32>, t: u32) -> vec3<f32> {
     return normalize(wx * b.x + wy * b.y + wz * b.z);
 }
 
-// Cook-Torrance (GGX, Smith, Schlick with F0 0.04 for dielectrics): the sun's specular
+// Cook-Torrance (GGX, Smith, Schlick con F0 0,04 para dieléctricos): el especular del sol
 fn specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, metal: f32, rough: f32) -> vec3<f32> {
     let h = normalize(v + l);
     let a = max(rough * rough, 0.002);
@@ -202,8 +202,8 @@ fn specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, metal: f3
     return d * g * f / (4.0 * nv * max(nl, 1e-4)) * nl;
 }
 
-// Value noise on a plane, and the slope (dh/dx, dh/dz) of a pool's surface: a few crossing waves over a slow swell, bent by
-// noise so they don't repeat, and finer than a pixel fades out (Gambas' scenepbr.frag)
+// Ruido de valor sobre un plano, y la pendiente (dh/dx, dh/dz) de la superficie de una pileta: unas pocas olas que se cruzan
+// sobre un oleaje lento, torcidas por el ruido para que no se repitan, y lo más fino que un píxel se desvanece (el scenepbr.frag de Gambas)
 fn w_hash(p: vec2<f32>) -> f32 {
     return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
 }
@@ -231,8 +231,8 @@ fn water_slope(p0: vec2<f32>, t: f32, px: f32) -> vec2<f32> {
 
 @fragment
 fn fs_tri(i: VO) -> @location(0) vec4<f32> {
-    // sampled before any branch (implicit derivatives need uniform control flow)
-    // the size of a pixel on the surface, before any branch (derivatives)
+    // muestreado antes de cualquier rama (las derivadas implícitas necesitan flujo de control uniforme)
+    // el tamaño de un píxel sobre la superficie, antes de cualquier rama (derivadas)
     let px = length(fwidth(i.w.xz));
     let sampled = triplanar(i.w, i.n, i.t, i.uv);
     let textured = sampled.rgb;
@@ -244,24 +244,24 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
     if (any(u.plane.xyz != vec3<f32>(0.0)) && dot(u.plane.xyz, i.w) + u.plane.w < 0.0) {
         discard;
     }
-    // hidden lines: the faces in the background colour (in the tint)
+    // líneas ocultas: las caras en el color de fondo (en el tinte)
     if (u.light.w > 1.5 && u.light.w < 2.5) {
         return vec4<f32>(u.tint.rgb, 1.0);
     }
-    // colours are sRGB: light in linear and write sRGB back
+    // los colores son sRGB: luz en lineal y se escribe sRGB de vuelta
     var c = pow(i.c.rgb, vec3<f32>(2.2));
     if (u.light.w > 0.5 && i.t > 0u) {
         c = textured;
-        // a cut-out (leaves): where its map is clear there is nothing
+        // un recorte (hojas): donde su mapa es transparente no hay nada
         let cut = tex[i.t - 1u].uv.y;
         if (cut > 0.0 && sampled.a < cut) {
             discard;
         }
     }
-    // what a see-through surface shows of its reflection is as opaque as the reflection (glass still reflects)
+    // lo que una superficie transparente muestra de su reflejo es tan opaco como el reflejo (el vidrio igual refleja)
     var shine = vec3<f32>(0.0);
     if (u.clip.z < 0.5) {
-        // winding isn't reliable: the normal turned toward the eye (as Gambas' shaders do)
+        // el sentido de giro no es confiable: la normal se vuelve hacia el ojo (como hacen los shaders de Gambas)
         var n = geo_n;
         let to_eye = u.eye.xyz - i.w;
         let dist = length(to_eye);
@@ -277,7 +277,7 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
         if (dot(geo_n, v) < 0.0) {
             n = -n;
         }
-        // water: what is level moves, and is smooth
+        // agua: lo que está a nivel se mueve, y es lisa
         var effect = 0.0;
         if (pbr_on) {
             effect = tex[i.t - 1u].uv.z;
@@ -287,22 +287,22 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
             n = normalize(vec3<f32>(-w.x, select(-1.0, 1.0, n.y > 0.0), -w.y));
             pbr.y = 0.04;
         }
-        // the sun, fixed in the world (from the north-west, ~50 degrees up)
+        // el sol, fijo en el mundo (desde el noroeste, ~50 grados arriba)
         var sun = max(dot(n, u.light.xyz), 0.0);
         if (u.look.y > 0.5 && sun > 0.0) {
             sun = sun * sunlit(i.w, n);
         }
-        // the sky and the ground: bluish from above, warm from below
+        // el cielo y el suelo: azulado desde arriba, cálido desde abajo
         let hemi = mix(vec3<f32>(0.30, 0.27, 0.24), vec3<f32>(0.58, 0.64, 0.74), n.y * 0.5 + 0.5);
-        // a weaker, cooler fill from the other side (south-east, low): faces in the shade still read as planes
+        // un relleno más débil y frío del otro lado (sudeste, bajo): las caras en sombra todavía se leen como planos
         let fill = max(dot(n, normalize(vec3<f32>(0.55, 0.3, 0.78))), 0.0);
-        // a soft light from the eye, so rooms seen from inside aren't dark
+        // una luz suave desde el ojo, para que las salas vistas desde adentro no queden oscuras
         let head = max(dot(n, v), 0.0) * u.eye.w;
-        // a metal's colour is its reflection, not a diffuse one
+        // el color de un metal es su reflejo, no uno difuso
         let diffuse = c * (1.0 - pbr.x);
         var lit = diffuse * (hemi * 0.7 + vec3<f32>(1.0, 0.95, 0.86) * sun * 1.0 + vec3<f32>(0.55, 0.62, 0.75) * fill * 0.5 + vec3<f32>(head * 0.55));
         if (pbr_on) {
-            // the sun's highlight, and the sky in the reflection (rougher: dimmer and more even)
+            // el brillo del sol, y el cielo en el reflejo (más rugoso: más tenue y parejo)
             var spec = vec3<f32>(0.0);
             if (sun > 0.0) {
                 spec = specular(n, v, u.light.xyz, c, pbr.x, pbr.y) * vec3<f32>(1.0, 0.95, 0.86) * (sun / max(dot(n, u.light.xyz), 1e-4));
@@ -310,14 +310,14 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
             let r = reflect(-v, n);
             var sky = mix(vec3<f32>(0.30, 0.27, 0.24), vec3<f32>(0.58, 0.64, 0.74), r.y * 0.5 + 0.5);
             if (refl.center.w > 0.5) {
-                // the capture, moved to the box of the scene (`reflected`)
+                // la captura, movida a la caja de la escena (`reflected`)
                 let rr = select(r, vec3<f32>(1e-4), abs(r) < vec3<f32>(1e-4));
                 let t = max((refl.bmax.xyz - i.w) / rr, (refl.bmin.xyz - i.w) / rr);
                 let dd = min(min(t.x, t.y), t.z);
                 let dir = i.w + r * max(dd, 0.0) - refl.center.xyz;
                 sky = pow(textureSampleLevel(env_cube, env_csamp, dir, pbr.y * refl.bmin.w).rgb, vec3<f32>(2.2));
             }
-            // a flat mirror: what is on its plane shows the scene reflected in it (water bends it a little)
+            // un espejo plano: lo que está en su plano muestra la escena reflejada en él (el agua la dobla un poco)
             for (var k = 0; k < 3; k++) {
                 if (f32(k) >= mirrors.info.x) {
                     break;
@@ -334,18 +334,18 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
             lit = lit + spec + sky * fres * (1.0 - pbr.y * 0.7);
             shine = max(spec, sky * fres * (1.0 - pbr.y * 0.7));
         }
-        // embers breathe
+        // las brasas respiran
         if (effect > 1.5) {
             let e = w_noise(i.w.xz * 14.0 + u.look.z * 0.6) * 0.6 + w_noise(i.w.xz * 31.0 - u.look.z * 1.1) * 0.4;
             lit = lit + vec3<f32>(1.0, 0.38, 0.08) * (0.35 + 1.3 * e * e);
         }
-        // filmic (ACES fitted): bright faces keep their colour instead of burning white
+        // fílmico (ACES ajustado): las caras brillantes conservan su color en lugar de quemarse a blanco
         lit = clamp((lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
-        // the haze of distance on big projects
+        // la neblina de la distancia en proyectos grandes
         let haze = 1.0 - exp(-dist * u.look.x);
         c = mix(lit, vec3<f32>(0.0, 0.0, 0.0), haze * 0.6);
     }
-    // fog: what is far fades into what is behind it, the sky or the photo down to the horizon
+    // niebla: lo lejano se desvanece en lo que está detrás, el cielo o la foto hasta el horizonte
     if (u.look.w > 0.0 && u.clip.z < 0.5) {
         let fd = i.w - u.eye.xyz;
         var dir = normalize(fd);
@@ -353,7 +353,7 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
         c = mix(env_color(normalize(dir)), c, exp(-u.look.w * length(fd)));
     }
     c = mix(c, pow(u.tint.rgb, vec3<f32>(2.2)), u.tint.a);
-    // the face's own transparency (glass) times the view's (X-ray, see-through)
+    // la transparencia propia de la cara (vidrio) por la de la vista (Rayos X, transparente)
     var alpha = i.c.a;
     if (alpha < 0.999) {
         alpha = max(alpha, max(shine.r, max(shine.g, shine.b)));
@@ -361,11 +361,11 @@ fn fs_tri(i: VO) -> @location(0) vec4<f32> {
     return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), u.clip.w * alpha);
 }
 
-// The depth alone (OpenGL's occlusion): nothing where the scene's faces have nothing
+// Sólo la profundidad (la oclusión de OpenGL): nada donde las caras de la escena no tienen nada
 @fragment
 fn fs_depth(i: VO) {
     let k = max(i.t, 1u) - 1u;
-    // sampled before any branch, as in fs_tri
+    // muestreado antes de cualquier rama, como en fs_tri
     let a = textureSample(maps, samp, i.uv, k).a;
     if (i.w.y < u.clip.x || i.w.y > u.clip.y) {
         discard;
@@ -381,21 +381,21 @@ fn fs_line(i: VO) -> @location(0) vec4<f32> {
         discard;
     }
     var c = i.c.rgb;
-    // on the dark view without faces, dark edges become light (Gambas' wireframe and hidden lines)
+    // en la vista oscura sin caras, las aristas oscuras pasan a claras (el alambre y las líneas ocultas de Gambas)
     if (u.light.w > 1.5 && dot(c, vec3<f32>(0.3, 0.59, 0.11)) < 0.35 && max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)) < 0.15) {
         c = vec3<f32>(0.88, 0.88, 0.88);
     }
-    // see-through (X-ray, the rest around an installation): the edges fade with the faces
+    // transparente (Rayos X, el resto alrededor de una instalación): las aristas se desvanecen con las caras
     let a = select(1.0, min(1.0, u.clip.w * 2.2), u.clip.w < 0.99);
     return vec4<f32>(mix(c, u.tint.rgb, u.tint.a), a);
 }
 
-// ---- ambient occlusion: from the scene's depth, after it is drawn ----
+// ---- oclusión ambiental: desde la profundidad de la escena, después de dibujarla ----
 
 struct AoParams {
-    // P00, P11, P22, P32 of the perspective projection
+    // P00, P11, P22, P32 de la proyección en perspectiva
     proj: vec4<f32>,
-    // strength, radius (m)
+    // fuerza, radio (m)
     look: vec4<f32>,
 };
 
@@ -404,7 +404,7 @@ struct AoParams {
 @group(0) @binding(2) var<uniform> ao: AoParams;
 @group(0) @binding(3) var ao_raw: texture_2d<f32>;
 
-// The depth at pixel q (on OpenGL this and ao_depth's declaration are replaced: see `gl_source`)
+// La profundidad en el píxel q (en OpenGL ésta y la declaración de ao_depth se reemplazan: ver `gl_source`)
 fn depth_at(q: vec2<i32>) -> f32 { return textureLoad(ao_depth, q, 0); }
 
 @vertex
@@ -413,7 +413,7 @@ fn vs_full(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
 }
 
-// The point of the view at pixel q (eye space: x right, y up, looking down -z)
+// El punto de la vista en el píxel q (espacio del ojo: x a la derecha, y arriba, mirando hacia -z)
 fn eye_at(q: vec2<i32>, size: vec2<f32>) -> vec3<f32> {
     let d = depth_at(q);
     let lin = ao.proj.w / (d + ao.proj.z);
@@ -431,7 +431,7 @@ fn fs_ao(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let dims = vec2<i32>(textureDimensions(ao_depth));
     let size = vec2<f32>(dims);
     let p = eye_at(q, size);
-    // the normal from the neighbours (the nearer one each way, so edges don't bleed)
+    // la normal desde los vecinos (el más cercano en cada sentido, para que las aristas no se corran)
     let px = eye_at(min(q + vec2<i32>(1, 0), dims - 1), size);
     let nx = eye_at(max(q - vec2<i32>(1, 0), vec2<i32>(0)), size);
     let py = eye_at(min(q + vec2<i32>(0, 1), dims - 1), size);
@@ -442,8 +442,8 @@ fn fs_ao(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if (dot(n, -p) < 0.0) {
         n = -n;
     }
-    // samples in the hemisphere over the point, turned per pixel (interleaved gradient noise)
-    // a 4 x 4 pattern, which the blur after averages away
+    // muestras en el hemisferio sobre el punto, giradas por píxel (ruido de gradiente intercalado)
+    // un patrón de 4 x 4, que el desenfoque posterior promedia
     let noise = (f32((q.x & 3) * 4 + (q.y & 3)) + 0.5) / 16.0;
     let r = ao.look.y;
     var occ = 0.0;
@@ -454,12 +454,12 @@ fn fs_ao(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         let h = (fk + 0.5) / f32(count);
         let rr = sqrt(1.0 - h * h);
         var dir = vec3<f32>(cos(a) * rr, sin(a) * rr, h);
-        // to the hemisphere around n
+        // al hemisferio alrededor de n
         let t = normalize(select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(n.x) > 0.9) - n * dot(n, select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(n.x) > 0.9)));
         let b = cross(n, t);
         let scale = mix(0.15, 1.0, fract((fk + noise) * 0.618));
         let s = p + (t * dir.x + b * dir.y + n * dir.z) * r * scale;
-        // where it falls on the screen, and what the view has there
+        // dónde cae en la pantalla, y lo que la vista tiene allí
         let ndc = vec2<f32>(s.x * ao.proj.x / -s.z, s.y * ao.proj.y / -s.z);
         let sq = vec2<i32>(i32((ndc.x * 0.5 + 0.5) * size.x), i32((0.5 - ndc.y * 0.5) * size.y));
         if (sq.x < 0 || sq.y < 0 || sq.x >= dims.x || sq.y >= dims.y) {
@@ -470,14 +470,14 @@ fn fs_ao(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             continue;
         }
         let scene = -(ao.proj.w / (sd + ao.proj.z));
-        // occluded: something nearer the eye than the sample, within the radius
+        // ocluido: algo más cerca del ojo que la muestra, dentro del radio
         let range = smoothstep(0.0, 1.0, r / max(abs(p.z - scene), 1e-4));
         occ += select(0.0, 1.0, scene >= s.z + 0.02) * range;
     }
     return vec4<f32>(vec3<f32>(1.0 - occ / f32(count)), 1.0);
 }
 
-// The occlusion averaged over 4 x 4 pixels of about the same depth, laid on the scene
+// La oclusión promediada en 4 x 4 píxeles de más o menos la misma profundidad, puesta sobre la escena
 @fragment
 fn fs_comp(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let q = vec2<i32>(pos.xy);
@@ -504,10 +504,10 @@ fn fs_comp(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(c.rgb * mix(1.0, a, ao.look.x), c.a);
 }
 
-// The flames of a fire (Gambas' fire.frag): light added along the ray through a volume of noise that rises, narrower and
-// thinner toward the top. The squares that face the camera carry the fire's number in `t`.
+// Las llamas de un fuego (el fire.frag de Gambas): luz sumada a lo largo del rayo por un volumen de ruido que sube, más angosto y
+// más fino hacia arriba. Los cuadrados de cara a la cámara llevan el número del fuego en `t`.
 struct Fires {
-    // per fire: (foot x, y, z, radius) and (height, seed, 0, 0)
+    // por fuego: (pie x, y, z, radio) y (altura, semilla, 0, 0)
     d: array<vec4<f32>, 64>,
 };
 @group(2) @binding(0) var<uniform> fires: Fires;
@@ -525,7 +525,7 @@ fn f_noise(p: vec3<f32>) -> f32 {
     return mix(a, b, f.z);
 }
 
-// how much flame there is at p, 0 to 1
+// cuánta llama hay en p, de 0 a 1
 fn flame(p: vec3<f32>, base: vec3<f32>, size: vec2<f32>, time: f32, seed: f32) -> f32 {
     let q = (p - base) / vec3<f32>(size.x, size.y, size.x);
     if (q.y < 0.0 || q.y > 1.0) {
@@ -540,7 +540,7 @@ fn flame(p: vec3<f32>, base: vec3<f32>, size: vec2<f32>, time: f32, seed: f32) -
     return clamp(d * 1.5, 0.0, 1.0) * smoothstep(0.0, 0.05, q.y);
 }
 
-// its light: white yellow at the heart and low, orange, then red where it thins out
+// su luz: blanco amarillento en el corazón y abajo, naranja, luego rojo donde se afina
 fn flame_color(d: f32, y: f32) -> vec3<f32> {
     var c = mix(vec3<f32>(1.0, 0.16, 0.02), vec3<f32>(1.0, 0.55, 0.12), smoothstep(0.1, 0.6, d));
     c = mix(c, vec3<f32>(1.0, 0.85, 0.55), smoothstep(0.6, 1.0, d) * (1.0 - y));
@@ -557,7 +557,7 @@ fn fs_fire(i: VO) -> @location(0) vec4<f32> {
     let time = u.look.z;
     let eye = u.eye.xyz;
     let rd = normalize(i.w - eye);
-    // the ray through the cylinder's sphere: from where it comes in to where it leaves
+    // el rayo por la esfera del cilindro: desde donde entra hasta donde sale
     let center = base + vec3<f32>(0.0, size.y * 0.5, 0.0);
     let reach = length(vec2<f32>(size.x, size.y * 0.5));
     let oc = eye - center;
@@ -590,17 +590,17 @@ fn fs_fire(i: VO) -> @location(0) vec4<f32> {
     return vec4<f32>(pow(sum, vec3<f32>(1.0 / 2.2)), 1.0);
 }
 
-// ---- grass (grass.vert / grass.frag): one even grid of blades over an area, each from its instance number ----
+// ---- pasto (grass.vert / grass.frag): una grilla pareja de briznas sobre un área, cada una desde su número de instancia ----
 struct GrassU {
-    // the corner of the area (x, z) and its size
+    // la esquina del área (x, z) y su tamaño
     area: vec4<f32>,
-    // columns, spacing between blades, the ground's height, the blades' height
+    // columnas, separación entre briznas, la altura del suelo, la altura de las briznas
     grid: vec4<f32>,
-    // the meters over which it thins out at the edge, 1 = something stands on places of the mask
+    // los metros en que se ralea en el borde del área, 1 = algo está parado en lugares de la máscara
     look: vec4<f32>,
-    // x0, z0, 1 / width, 1 / depth of the mask
+    // x0, z0, 1 / ancho, 1 / profundidad de la máscara
     mask_box: vec4<f32>,
-    // the grass colour and the ground's, linear
+    // el color del pasto y el del suelo, lineales
     color: vec4<f32>,
     ground: vec4<f32>,
 };
@@ -681,7 +681,7 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     let yaw = h1 * 6.2832;
     let across = vec2<f32>(cos(yaw), sin(yaw));
     let facing = vec2<f32>(-across.y, across.x);
-    // the waves that run across the field, a slow gust over them, and each blade's own flutter
+    // las ondas que cruzan el campo, una ráfaga lenta sobre ellas, y el aleteo propio de cada brizna
     let wind_dir = u.wind.xy;
     let wind = u.wind.z;
     let time = u.look.z;
@@ -709,7 +709,7 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
 
 @fragment
 fn fs_grass(i: GO) -> @location(0) vec4<f32> {
-    // a little light and dark across each blade, and darker at the root, where it comes out of the ground
+    // un poco de luz y sombra a lo ancho de cada brizna, y más oscuro en la raíz, donde sale del suelo
     let across = 0.8 + 0.4 * (1.0 - abs(i.uv.x - 0.5) * 2.0);
     var base = grass.color.rgb * across * i.shade;
     let root = smoothstep(0.0, 0.7, 1.0 - i.uv.y);
@@ -726,13 +726,13 @@ fn fs_grass(i: GO) -> @location(0) vec4<f32> {
     return vec4<f32>(pow(mix(c, vec3<f32>(0.0), haze * 0.6), vec3<f32>(1.0 / 2.2)), 1.0);
 }
 
-// ---- the environment behind the scene (post.frag's `environment`): a sky, or a 360 degree photo ----
+// ---- el entorno detrás de la escena (el `environment` de post.frag): un cielo, o una foto de 360 grados ----
 struct EnvU {
-    // kind (1 sky, 2 photo), the turn (radians), the span the photo covers (radians), its width / height
+    // tipo (1 cielo, 2 foto), el giro (radianes), el arco que cubre la foto (radianes), su ancho / alto
     a: vec4<f32>,
-    // the horizon's height in the photo (0 = its top), the clouds 0 to 1, the exposure as a factor, 1 = linear colours
+    // la altura del horizonte en la foto (0 = su borde superior), las nubes de 0 a 1, la exposición como factor, 1 = colores lineales
     b: vec4<f32>,
-    // towards the sun, and the night: 0 by day, 0.6 at dusk, 1 at night
+    // hacia el sol, y la noche: 0 de día, 0,6 al atardecer, 1 de noche
     c: vec4<f32>,
 };
 @group(2) @binding(3) var<uniform> env: EnvU;
@@ -797,11 +797,11 @@ fn sky_at(d: vec3<f32>) -> vec3<f32> {
     return mix(dark, vec3<f32>(0.004), smoothstep(0.0, -0.05, d.y));
 }
 
-// What is seen in direction d (linear): the sky, or the photo
+// Lo que se ve en la dirección d (lineal): el cielo, o la foto
 fn env_color(d: vec3<f32>) -> vec3<f32> {
     var c: vec3<f32>;
     if (env.a.x > 1.5) {
-        // the same degrees per pixel both ways; past its edges it goes on mirrored
+        // los mismos grados por píxel en ambos sentidos; pasados sus bordes sigue reflejada
         let span = env.a.z;
         var uv = vec2<f32>((atan2(d.z, d.x) + env.a.y) / span + 0.5, env.b.x - asin(clamp(d.y, -1.0, 1.0)) * env.a.w / span);
         if (span < 6.28) {
@@ -833,7 +833,7 @@ fn fs_env(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(pow(c, vec3<f32>(1.0 / 2.2)), 1.0);
 }
 
-// ---- the capture's mip levels: each the half of the one before ----
+// ---- los niveles de mip de la captura: cada uno la mitad del anterior ----
 @group(0) @binding(4) var bsrc: texture_2d<f32>;
 @group(0) @binding(5) var bsamp: sampler;
 

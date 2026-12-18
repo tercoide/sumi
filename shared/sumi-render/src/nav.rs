@@ -1,23 +1,24 @@
-//! How the suite's Models tabs move the camera (sumi-designer and sumi-e share it).
-//! - Drag: left orbits around the target, Ctrl (Cmd on macOS) + left turns the view where the camera stands,
-//!   any other button pans; walking (a [`Walk`] camera), any drag looks around.
-//! - Wheel: the camera moves toward the cursor or away (what is under the cursor stays under it), 0.2 m a notch,
-//!   Shift 4 notches, so it goes through walls; walking, it walks.
-//! - Keys: arrows fly forward / back and sideways, PageUp / PageDown up and down; W / S held move toward the
-//!   cursor (straight ahead off the view) and back, A / D sideways, 3 m/s; Shift is 3 times faster; not with
-//!   Ctrl or Alt held (those are commands). Walking: arrows or W / S walk, A / D step aside, Left / Right turn.
+//! Cómo las pestañas de Modelos de la suite mueven la cámara (sumi-designer y sumi-e lo comparten).
+//! - Arrastre: el izquierdo orbita alrededor del objetivo, Ctrl (Cmd en macOS) + izquierdo gira la vista donde está la
+//!   cámara, cualquier otro botón desplaza; caminando (una cámara [`Walk`]), cualquier arrastre mira alrededor.
+//! - Rueda: la cámara se mueve hacia el cursor o se aleja (lo que está bajo el cursor sigue bajo él), 0,2 m por muesca,
+//!   Mayús 4 muescas, así atraviesa paredes; caminando, camina.
+//! - Teclas: las flechas vuelan adelante / atrás y de lado, RePág / AvPág arriba y abajo; W / S sostenidas se mueven
+//!   hacia el cursor (derecho adelante fuera de la vista) y hacia atrás, A / D de lado, 3 m/s; Mayús es 3 veces más
+//!   rápido; no con Ctrl o Alt sostenidas (esos son comandos). Caminando: las flechas o W / S caminan, A / D dan un
+//!   paso al costado, Izquierda / Derecha giran.
 
 use glam::{DMat4, DVec3};
 
 use crate::camera::{self, Orbit, Walk};
 
-/// The camera that moves.
+/// La cámara que se mueve.
 pub enum Eye<'a> {
     Orbit(&'a mut Orbit),
     Walk(&'a mut Walk),
 }
 
-/// A point of the view's rectangle in normalized device coordinates (-1..1, y up).
+/// Un punto del rectángulo de la vista en coordenadas de dispositivo normalizadas (-1..1, y arriba).
 pub fn ndc(rect: egui::Rect, pos: egui::Pos2) -> (f64, f64) {
     (
         ((pos.x - rect.left()) / rect.width() * 2.0 - 1.0) as f64,
@@ -25,8 +26,8 @@ pub fn ndc(rect: egui::Rect, pos: egui::Pos2) -> (f64, f64) {
     )
 }
 
-/// Wheel notches in this frame, from the wheel's own events (not the smoothed scroll, which Shift may turn
-/// sideways): a line is one, 40 points one, a page ten.
+/// Muescas de la rueda en este cuadro, de los eventos propios de la rueda (no el desplazamiento suavizado, que Mayús
+/// puede girar de lado): una línea es una, 40 puntos una, una página diez.
 pub fn wheel_notches(events: &[egui::Event]) -> f64 {
     let mut n = 0.0;
     for e in events {
@@ -42,7 +43,7 @@ pub fn wheel_notches(events: &[egui::Event]) -> f64 {
     n
 }
 
-/// A drag on the view (`resp`, the view's response). True if the camera moved.
+/// Un arrastre sobre la vista (`resp`, la respuesta de la vista). Verdadero si la cámara se movió.
 pub fn drag(eye: Eye, ui: &egui::Ui, resp: &egui::Response) -> bool {
     if !resp.dragged() {
         return false;
@@ -62,8 +63,8 @@ pub fn drag(eye: Eye, ui: &egui::Ui, resp: &egui::Response) -> bool {
     true
 }
 
-/// The wheel over the view; `vp` is the view's projection times view, `rect` where it is shown. True if the
-/// camera moved.
+/// La rueda sobre la vista; `vp` es la proyección por la vista, `rect` dónde se muestra. Verdadero si la cámara se
+/// movió.
 pub fn wheel(eye: Eye, ui: &egui::Ui, resp: &egui::Response, rect: egui::Rect, vp: DMat4) -> bool {
     if !resp.hovered() {
         return false;
@@ -92,13 +93,13 @@ pub fn wheel(eye: Eye, ui: &egui::Ui, resp: &egui::Response, rect: egui::Rect, v
     }
 }
 
-/// The keys that move the camera while they are held; call it every frame the view is shown. True if it moved
-/// (ask for another frame: the movement goes on while the key is down).
+/// Las teclas que mueven la cámara mientras se sostienen; llamar cada cuadro en que se muestra la vista. Verdadero si
+/// se movió (pedir otro cuadro: el movimiento sigue mientras la tecla está abajo).
 pub fn keys(eye: Eye, ctx: &egui::Context, rect: egui::Rect, vp: DMat4) -> bool {
     keys_with(eye, ctx, rect, vp, true)
 }
 
-/// As [`keys`]; `letters` false leaves W A S D (and the walk's) alone, for a program that types commands.
+/// Como [`keys`]; `letters` falso deja W A S D (y las del recorrido) en paz, para un programa que escribe comandos.
 pub fn keys_with(eye: Eye, ctx: &egui::Context, rect: egui::Rect, vp: DMat4, letters: bool) -> bool {
     let l = if letters { 1.0 } else { 0.0 };
     let k = |i: &egui::InputState, a: egui::Key, b: egui::Key| (i.key_down(a) as i32 - i.key_down(b) as i32) as f64;

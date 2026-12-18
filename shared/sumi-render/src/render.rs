@@ -1,6 +1,6 @@
-//! The 3D view's GPU side: an offscreen colour (MSAA, resolved into a texture egui shows) and depth target,
-//! one pipeline for triangles and one for lines, and three sets of buffers: what is shown, the selection and the
-//! hovered element (drawn again on top with a tint).
+//! El lado GPU de la vista 3D: un color fuera de pantalla (MSAA, resuelto en una textura que muestra egui) y un destino de
+//! profundidad, un pipeline para triángulos y uno para líneas, y tres juegos de búferes: lo que se muestra, la selección y
+//! el elemento resaltado (dibujado otra vez encima con un tinte).
 
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu;
@@ -9,29 +9,29 @@ use glam::Mat4;
 use sumi_geom::Vertex;
 
 const SAMPLES: u32 = 4;
-// egui shows a native texture as it is: the shader writes sRGB values itself
+// egui muestra una textura nativa tal cual: el shader escribe los valores sRGB él mismo
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// The sun's shadow map, px a side (Gambas: 4096 over the model's bounds)
+/// El mapa de sombras del sol, px por lado (Gambas: 4096 sobre los límites del modelo)
 const SHADOW_SIZE: u32 = 4096;
 
-/// How the 3D view draws faces (`fModels.ViewModes`; plans always shaded).
+/// Cómo dibuja la vista 3D las caras (`fModels.ViewModes`; las plantas siempre sombreadas).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// Each surface with its texture (projected from the three axes, as Gambas' default mode), else its colour
+    /// Cada superficie con su textura (proyectada desde los tres ejes, como el modo por omisión de Gambas), si no su color
     Textured,
-    /// As Textured, without the edges: the surfaces alone, as a rendering
+    /// Como Textured, sin las aristas: las superficies solas, como una representación
     Rendered,
     Shaded,
-    /// Colours and the sun's shadows (Gambas' shadows mode)
+    /// Colores y las sombras del sol (el modo sombras de Gambas)
     Shadows,
-    /// Edges, the faces in the background colour hiding what is behind them
+    /// Aristas, con las caras en el color de fondo ocultando lo que hay detrás
     Hidden,
     Wireframe,
     XRay,
 }
 
-/// The vertex on the GPU: 32 bytes.
+/// El vértice en la GPU: 32 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct GpuVertex {
@@ -43,19 +43,19 @@ pub struct GpuVertex {
 }
 
 impl GpuVertex {
-    /// The face's opacity, 0 to 1.
+    /// La opacidad de la cara, de 0 a 1.
     pub fn set_alpha(&mut self, a: f32) {
         self.c[3] = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
     }
 
-    /// How far the wind moves this vertex (metres at full wind), 0 to about 16: nothing at the foot, more at the top.
+    /// Cuánto mueve el viento este vértice (metros a todo viento), de 0 a unos 16: nada en el pie, más arriba.
     pub fn with_sway(mut self, metres: f32) -> Self {
         self.n[3] = (metres / SWAY_STEP).round().clamp(0.0, 127.0) as i8;
         self
     }
 }
 
-/// Metres per step of a vertex's sway (it is stored in the normal's spare byte, as a snorm).
+/// Metros por paso del vaivén de un vértice (se guarda en el byte libre de la normal, como un snorm).
 const SWAY_STEP: f32 = 0.125;
 
 impl From<&Vertex> for GpuVertex {
@@ -79,30 +79,30 @@ pub struct Uniforms {
     pub light: [f32; 4],
     pub clip: [f32; 4],
     pub tint: [f32; 4],
-    /// The eye (xyz) and how much light it carries (w: the inside views)
+    /// El ojo (xyz) y cuánta luz lleva (w: las vistas interiores)
     pub eye: [f32; 4],
-    /// x: the haze's density (per meter), y: 1 = the sun's shadows, zw: unused
+    /// x: la densidad de la neblina (por metro), y: 1 = las sombras del sol, zw: sin uso
     pub look: [f32; 4],
-    /// The wind on what sways: x, y where it blows to (on the ground plane), z how strong 0 to 1 (0: nothing moves), w the gusts
+    /// El viento sobre lo que se mece: x, y hacia dónde sopla (en el plano del suelo), z qué tan fuerte de 0 a 1 (0: nada se mueve), w las ráfagas
     pub wind: [f32; 4],
-    /// The sun's view-projection (its shadow map)
+    /// La vista-proyección del sol (su mapa de sombras)
     pub shadow_vp: [[f32; 4]; 4],
-    /// The inverse of `vp`, and the view (x, y its pixels, z 1 = two side by side): filled when it is drawn
+    /// La inversa de `vp`, y la vista (x, y sus píxeles, z 1 = dos lado a lado): se llena al dibujar
     pub inv_vp: [[f32; 4]; 4],
     pub view: [f32; 4],
-    /// A plane [n, d]: what is behind it is cut away (the view in a mirror); zero: none
+    /// Un plano [n, d]: lo que está detrás se corta (la vista en un espejo); cero: ninguno
     pub plane: [f32; 4],
 }
 
 impl Uniforms {
-    /// Where the eye is, the light it carries (0 outside, about 0.5 inside) and the haze (0: none).
+    /// Dónde está el ojo, la luz que lleva (0 afuera, cerca de 0,5 adentro) y la neblina (0: ninguna).
     pub fn with_eye(mut self, eye: [f32; 3], headlight: f32, haze: f32) -> Self {
         self.eye = [eye[0], eye[1], eye[2], headlight];
         self.look[0] = haze;
         self
     }
 
-    /// Shades with the sun's shadow map (its view-projection).
+    /// Sombrea con el mapa de sombras del sol (su vista-proyección).
     pub fn with_shadows(mut self, vp: Option<Mat4>) -> Self {
         if let Some(vp) = vp {
             self.look[1] = 1.0;
@@ -111,14 +111,14 @@ impl Uniforms {
         self
     }
 
-    /// Draws the textured faces with their textures.
+    /// Dibuja las caras con textura con sus texturas.
     pub fn with_textures(mut self, on: bool) -> Self {
         self.light[3] = if on { 1.0 } else { 0.0 };
         self
     }
 
-    /// Edges in light colours on the dark view (wireframe), or that and the faces in the background colour
-    /// (`background`: hidden lines).
+    /// Aristas en colores claros sobre la vista oscura (alambre), o eso y las caras en el color de fondo
+    /// (`background`: líneas ocultas).
     pub fn with_lines(mut self, background: Option<[f32; 3]>) -> Self {
         match background {
             Some(b) => {
@@ -141,7 +141,7 @@ impl Uniforms {
         Uniforms {
             vp: vp.to_cols_array_2d(),
             light: [light[0], light[1], light[2], 0.0],
-            // textures: set by `with_textures`
+            // texturas: las fija `with_textures`
             clip: [clip.0, clip.1, if unlit { 1.0 } else { 0.0 }, alpha],
             tint,
             eye: [0.0, 0.0, 0.0, 0.0],
@@ -155,42 +155,42 @@ impl Uniforms {
     }
 }
 
-/// How many textures the view holds at once.
+/// Cuántas texturas tiene la vista a la vez.
 pub const MAX_TEXTURES: usize = 128;
-/// Each texture's size on the GPU (resized to it), with its mipmaps.
+/// El tamaño de cada textura en la GPU (reescalada a él), con sus mipmaps.
 const TEX_SIZE: u32 = 512;
 
-/// One texture's placement and colour factor, as the shader reads it.
+/// La colocación y el factor de color de una textura, como la lee el shader.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
 pub struct TexParams {
-    /// 1 / tile size, rotation (radians), offset u, v
+    /// 1 / tamaño del mosaico, rotación (radianes), desplazamiento u, v
     pub place: [f32; 4],
-    /// Linear RGBA
+    /// RGBA lineal
     pub factor: [f32; 4],
-    /// Metallic, roughness, the normal map's scale, 1 = it has a normal map
+    /// Metálico, rugosidad, la escala del mapa de normales, 1 = tiene un mapa de normales
     pub pbr: [f32; 4],
-    /// x: 1 = laid on the vertices' UVs (a mesh Asset's own material) instead of from the three axes;
-    /// y: alpha below this is cut away (`MASK`), 0 = not cut; zw: unused
+    /// x: 1 = puesta sobre las UV de los vértices (el material propio de un Asset de malla) en lugar de desde los tres ejes;
+    /// y: el alfa por debajo de esto se corta (`MASK`), 0 = no se corta; zw: sin uso
     pub uv: [f32; 4],
 }
 
-/// A texture ready to upload: its colour map (sRGB, any size; none = the factor alone), its normal map (linear,
-/// OpenGL convention) and its params.
+/// Una textura lista para subir: su mapa de color (sRGB, de cualquier tamaño; ninguno = el factor solo), su mapa de normales
+/// (lineal, convención OpenGL) y sus parámetros.
 pub struct TexImage {
     pub rgba: Option<image::RgbaImage>,
     pub normal: Option<image::RgbaImage>,
     pub params: TexParams,
 }
 
-/// A set of triangles and lines on the GPU.
+/// Un conjunto de triángulos y líneas en la GPU.
 #[derive(Default)]
 pub struct Mesh {
     tris: Option<wgpu::Buffer>,
     lines: Option<wgpu::Buffer>,
     n_tris: u32,
     n_lines: u32,
-    /// Changes with each upload
+    /// Cambia con cada subida
     gen: u64,
 }
 
@@ -201,7 +201,7 @@ impl Mesh {
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some(label),
                     contents: bytemuck::cast_slice(data),
-                    // (`patch_tris` writes over parts of the triangles)
+                    // (`patch_tris` escribe sobre partes de los triángulos)
                     usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 })
             })
@@ -213,8 +213,8 @@ impl Mesh {
         self.gen += 1;
     }
 
-    /// Writes new vertices over the triangles from vertex `start` on (the same number as before, e.g. billboards
-    /// turned to face the camera), without sending the rest again.
+    /// Escribe vértices nuevos sobre los triángulos desde el vértice `start` en adelante (la misma cantidad que antes, p. ej.
+    /// carteles girados hacia la cámara), sin enviar el resto otra vez.
     pub fn patch_tris(&mut self, queue: &wgpu::Queue, start: usize, data: &[GpuVertex]) {
         let Some(b) = &self.tris else { return };
         if start + data.len() > self.n_tris as usize {
@@ -231,31 +231,31 @@ struct Target {
     msaa: wgpu::TextureView,
     resolve: wgpu::TextureView,
     depth: wgpu::TextureView,
-    /// What is shown: the scene with its ambient occlusion
+    /// Lo que se muestra: la escena con su oclusión ambiental
     out: wgpu::TextureView,
-    /// Its texture, to read the image back (snapshots)
+    /// Su textura, para leer la imagen de vuelta (capturas)
     out_tex: wgpu::Texture,
-    /// The occlusion before it is blurred
+    /// La oclusión antes de desenfocarla
     ao_tex: wgpu::TextureView,
     ao_group: wgpu::BindGroup,
     comp_group: wgpu::BindGroup,
-    /// The prepass's depth (OpenGL)
+    /// La profundidad del paso previo (OpenGL)
     single: Option<wgpu::TextureView>,
 }
 
-/// The ambient occlusion's parameters: the projection (its x and y scale, and what turns depth into distance) and
-/// how strong it is (0: off, the scene copied as it is).
+/// Los parámetros de la oclusión ambiental: la proyección (su escala en x e y, y lo que convierte profundidad en distancia)
+/// y qué tan fuerte es (0: apagada, la escena copiada tal cual).
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
 pub struct AoParams {
-    /// P00, P11, P22, P32 of a perspective projection
+    /// P00, P11, P22, P32 de una proyección en perspectiva
     pub proj: [f32; 4],
-    /// strength (0..1), radius m, _, _
+    /// fuerza (0..1), radio m, _, _
     pub look: [f32; 4],
 }
 
 pub struct Renderer {
-    /// OpenGL's depth-only pass for the occlusion (`gl_source`); none elsewhere, which reads the view's own depth
+    /// El paso de sólo profundidad de OpenGL para la oclusión (`gl_source`); ninguno en otros lados, que lee la profundidad propia de la vista
     prepass: Option<wgpu::RenderPipeline>,
     ao_pipeline: wgpu::RenderPipeline,
     ao_layout: wgpu::BindGroupLayout,
@@ -265,20 +265,20 @@ pub struct Renderer {
     tri: wgpu::RenderPipeline,
     xray: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
-    /// The flames: squares facing the camera, light added through them (`fs_fire`)
+    /// Las llamas: cuadrados de cara a la cámara, con luz sumada a través de ellos (`fs_fire`)
     fire_pipeline: wgpu::RenderPipeline,
     fire_uniform: wgpu::Buffer,
     fire_group: wgpu::BindGroup,
     fire_verts: Option<wgpu::Buffer>,
     fire_n: u32,
-    /// The grass: blades from their instance number over an area (`vs_grass`)
+    /// El pasto: briznas desde su número de instancia sobre un área (`vs_grass`)
     grass_pipeline: wgpu::RenderPipeline,
     grass_uniform: wgpu::Buffer,
     grass_mask: wgpu::Texture,
     grass_group: wgpu::BindGroup,
     grass_n: u32,
     grass_state: Vec<f32>,
-    /// What is behind the scene: a sky or a 360 degree photo (`fs_env`)
+    /// Lo que hay detrás de la escena: un cielo o una foto de 360 grados (`fs_env`)
     env_pipeline: wgpu::RenderPipeline,
     env_uniform: wgpu::Buffer,
     env_photo: wgpu::Texture,
@@ -289,7 +289,7 @@ pub struct Renderer {
     env_sampler: wgpu::Sampler,
     capture: Capture,
     refl: Option<Reflections>,
-    /// The flat mirrors: planes [n, d] with n . p + d = 0
+    /// Los espejos planos: planos [n, d] con n . p + d = 0
     mirror_planes: Vec<[f32; 4]>,
     refl_gen: u64,
     tex_gen: u64,
@@ -298,22 +298,22 @@ pub struct Renderer {
     shadow_pipeline: wgpu::RenderPipeline,
     shadow_uniform: wgpu::Buffer,
     shadow_group: wgpu::BindGroup,
-    /// The shadow map is drawn again before the next frame (the scene changed)
+    /// El mapa de sombras se dibuja otra vez antes del próximo cuadro (la escena cambió)
     pub shadow_dirty: bool,
-    /// A mesh or texture changed since the last image: draw again even if the camera didn't move
+    /// Una malla o textura cambió desde la última imagen: dibujar otra vez aunque la cámara no se haya movido
     pub fresh: bool,
-    /// The scene's faces without their edges, whatever the mode (a rendering)
+    /// Las caras de la escena sin sus aristas, sea cual sea el modo (una representación)
     pub no_edges: bool,
-    /// The ambient occlusion of the next image (strength 0: none)
+    /// La oclusión ambiental de la próxima imagen (fuerza 0: ninguna)
     pub ao: AoParams,
-    /// What the last image was drawn with (uniforms, size, mode...): the same again reuses it
+    /// Con qué se dibujó la última imagen (uniformes, tamaño, modo...): lo mismo otra vez la reutiliza
     last: Vec<u8>,
     uniforms: [wgpu::Buffer; 4],
     groups: [wgpu::BindGroup; 4],
-    /// The right eye's: uniforms and their groups (VR side by side)
+    /// Los del ojo derecho: uniformes y sus grupos (VR lado a lado)
     uniforms_r: [wgpu::Buffer; 4],
     groups_r: [wgpu::BindGroup; 4],
-    /// Side by side: the uniforms of the right eye; the image is two views, the left one with `u` of `draw`
+    /// Lado a lado: los uniformes del ojo derecho; la imagen son dos vistas, la izquierda con el `u` de `draw`
     pub stereo: Option<[Uniforms; 4]>,
     tex_layout: wgpu::BindGroupLayout,
     tex_group: wgpu::BindGroup,
@@ -321,50 +321,50 @@ pub struct Renderer {
     tex_params: wgpu::Buffer,
     target: Option<Target>,
     pub texture: Option<egui::TextureId>,
-    /// The drawing plane's dot grid and the axes (3D only)
+    /// La grilla de puntos del plano de dibujo y los ejes (sólo 3D)
     pub helpers: Mesh,
     point: wgpu::RenderPipeline,
     pub scene: Mesh,
     pub selected: Mesh,
-    /// What is seen through when one installation is in focus (drawn see-through over the rest)
+    /// Lo que se ve a través cuando una instalación está en foco (dibujado transparente sobre el resto)
     pub ghost: Mesh,
-    /// Glass and whatever has its own transparency: see-through over the scene
+    /// Vidrio y todo lo que tiene transparencia propia: transparente sobre la escena
     pub glass: Mesh,
     pub hovered: Mesh,
 }
 
-/// Layers of a texture array of `n` images. wgpu's OpenGL backend guesses the kind of texture from the count (one
-/// layer: a plain 2D one; six or a multiple, square: cube maps), and the shader then reads black: never those.
+/// Capas de un arreglo de texturas de `n` imágenes. El backend OpenGL de wgpu adivina el tipo de textura por la cuenta (una
+/// capa: una 2D común; seis o un múltiplo, cuadradas: mapas cúbicos), y entonces el shader lee negro: nunca esos.
 fn array_layers(n: usize) -> u32 {
     let n = n.max(2) as u32;
     if n % 6 == 0 { n + 1 } else { n }
 }
 
-/// The shader for OpenGL. wgpu's backend there can't read a multisampled texture (it makes it a plain 2D one) and GLSL
-/// has no `textureLoad` from a depth one: the occlusion reads a depth of its own, one sample, as floats.
+/// El shader para OpenGL. El backend de wgpu allí no puede leer una textura multimuestreada (la hace una 2D común) y GLSL
+/// no tiene `textureLoad` de una de profundidad: la oclusión lee una profundidad propia, una muestra, como flotantes.
 fn gl_source(wgsl: &str) -> String {
     wgsl.replace("var ao_depth: texture_depth_multisampled_2d;", "var ao_depth: texture_2d<f32>;")
         .replace("return textureLoad(ao_depth, q, 0); }", "return textureLoad(ao_depth, q, 0).x; }")
 }
 
-/// The scene's box, for the reflections (`SceneRenderer.EnvBox`): shiny surfaces show what was seen from the camera,
-/// moved to this box.
+/// La caja de la escena, para los reflejos (`SceneRenderer.EnvBox`): las superficies brillantes muestran lo que se vio desde
+/// la cámara, movido a esta caja.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Reflections {
     pub min: [f32; 3],
     pub max: [f32; 3],
 }
 
-/// The flat mirrors at most, the side of their maps and their mip levels (`MAX_MIRRORS`, `PLANAR_LODS`)
+/// A lo sumo cuántos espejos planos, el lado de sus mapas y sus niveles de mip (`MAX_MIRRORS`, `PLANAR_LODS`)
 pub const MIRRORS: usize = 3;
 const PLANAR: u32 = 1024;
 const PLANAR_LODS: u32 = 6;
 
-/// The side of the capture's faces, and its mip levels (the rougher, the blurrier).
+/// El lado de las caras de la captura, y sus niveles de mip (cuanto más rugoso, más borroso).
 const CAPTURE: u32 = 256;
 const CAPTURE_LODS: u32 = 9;
 
-/// The cube the scene is captured in, its faces, and what draws into it.
+/// El cubo en que se captura la escena, sus caras, y lo que dibuja en él.
 #[allow(dead_code)]
 struct Capture {
     cube: wgpu::Texture,
@@ -375,13 +375,13 @@ struct Capture {
     faces: Vec<wgpu::TextureView>,
     uniforms: Vec<wgpu::Buffer>,
     groups: Vec<wgpu::BindGroup>,
-    /// The shiny surfaces' view of it: where, the box
+    /// La vista de ello de las superficies brillantes: dónde, la caja
     buffer: wgpu::Buffer,
     blit: wgpu::RenderPipeline,
-    /// [face][level]: what each level is made from, and where it goes
+    /// [cara][nivel]: de qué se hace cada nivel, y adónde va
     blit_from: Vec<Vec<wgpu::BindGroup>>,
     blit_to: Vec<Vec<wgpu::TextureView>>,
-    /// The mirrors' maps: the scene seen in each plane (a layer each, with mips)
+    /// Los mapas de los espejos: la escena vista en cada plano (una capa cada uno, con mips)
     planar_view: wgpu::TextureView,
     planar_dummy: wgpu::TextureView,
     planar_msaa: wgpu::TextureView,
@@ -398,64 +398,64 @@ struct Capture {
     key: std::cell::RefCell<Vec<u8>>,
 }
 
-/// What is behind a scene (`Environment.EnvKind`): a sky with clouds, or a 360 degree photo.
+/// Lo que hay detrás de una escena (`Environment.EnvKind`): un cielo con nubes, o una foto de 360 grados.
 #[derive(Clone, Debug)]
 pub struct Environment {
-    /// 1 a sky, 2 a photo
+    /// 1 un cielo, 2 una foto
     pub kind: u32,
-    /// Radians the photo is turned
+    /// Radianes que se gira la foto
     pub turn: f32,
-    /// Radians the photo's width covers (2 pi: all around)
+    /// Radianes que cubre el ancho de la foto (2 pi: todo alrededor)
     pub span: f32,
-    /// The photo's width / height
+    /// El ancho / alto de la foto
     pub aspect: f32,
-    /// The height in the photo at eye level, 0 = its top
+    /// La altura en la foto a la altura de los ojos, 0 = su borde superior
     pub horizon: f32,
     pub clouds: f32,
-    /// A factor (2 to the stops)
+    /// Un factor (2 a los pasos de exposición)
     pub exposure: f32,
-    /// The photo's colours are linear (an EXR) and may pass 1
+    /// Los colores de la foto son lineales (un EXR) y pueden pasar de 1
     pub linear: bool,
-    /// Towards the sun
+    /// Hacia el sol
     pub sun: [f32; 3],
-    /// 0 by day, 0.6 at dusk, 1 at night
+    /// 0 de día, 0,6 al atardecer, 1 de noche
     pub night: f32,
-    /// The photo: RGBA as half floats (`PHOTO_SIDE` wide at most), with a number that changes with the picture
+    /// La foto: RGBA como medios flotantes (`PHOTO_SIDE` de ancho como máximo), con un número que cambia con la imagen
     pub photo: Option<(std::sync::Arc<Vec<u16>>, u32, u32, u64)>,
 }
 
-/// The photo's texture: this many pixels wide and half of it high, as most.
+/// La textura de la foto: esta cantidad de píxeles de ancho y la mitad de alto, como máximo.
 pub const PHOTO_SIDE: u32 = 4096;
 
-/// The side of the grass mask (`SceneLook.GRASS_MASK`).
+/// El lado de la máscara del pasto (`SceneLook.GRASS_MASK`).
 pub const GRASS_MASK: u32 = 512;
-/// The most blades a view draws (`SceneRenderer.GRASS_MAX`): over a bigger area they stand further apart.
+/// El máximo de briznas que dibuja una vista (`SceneRenderer.GRASS_MAX`): sobre un área mayor quedan más separadas.
 const GRASS_MAX: f32 = 600_000.0;
 
-/// The grass of a scene: its area, and where nothing grows.
+/// El pasto de una escena: su área, y dónde no crece nada.
 #[derive(Clone, Debug)]
 pub struct Grass {
     /// x0, z0, x1, z1
     pub area: [f32; 4],
     pub ground_y: f32,
-    /// Blades per square meter near the camera
+    /// Briznas por metro cuadrado cerca de la cámara
     pub density: f32,
     pub height: f32,
-    /// Meters over which it thins out at the edge of the area (0: it doesn't)
+    /// Metros en que se ralea en el borde del área (0: no lo hace)
     pub edge_fade: f32,
-    /// Linear colours
+    /// Colores lineales
     pub color: [f32; 3],
     pub ground: [f32; 3],
-    /// Where it doesn't grow: `GRASS_MASK` squared bytes (non-zero = covered) over [x0, z0, x1, z1]
+    /// Dónde no crece: `GRASS_MASK` al cuadrado en bytes (distinto de cero = cubierto) sobre [x0, z0, x1, z1]
     pub mask: Option<(Vec<u8>, [f32; 4])>,
-    /// Another number when the mask is another picture
+    /// Otro número cuando la máscara es otra imagen
     pub mask_id: u32,
 }
 
-/// The most fires a view draws.
+/// El máximo de fuegos que dibuja una vista.
 pub const MAX_FIRES: usize = 32;
 
-/// A fire: where its foot is, the foot's radius, how high the flames go, and a number so two fires don't dance together.
+/// Un fuego: dónde está su pie, el radio del pie, qué altura alcanzan las llamas, y un número para que dos fuegos no bailen juntos.
 #[derive(Clone, Copy, Debug)]
 pub struct Fire {
     pub base: [f32; 3],
@@ -465,7 +465,7 @@ pub struct Fire {
 }
 
 impl Renderer {
-    /// What is behind the scene, or nothing (the background colour). The view is drawn again only if it changed.
+    /// Lo que hay detrás de la escena, o nada (el color de fondo). La vista se dibuja otra vez sólo si cambió.
     pub fn set_environment(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, e: Option<&Environment>) {
         let same = match (&self.env, e) {
             (None, None) => true,
@@ -514,7 +514,7 @@ impl Renderer {
         self.fresh = true;
     }
 
-    /// The box of the scene, if its shiny surfaces are to reflect what is around (the scene seen from the camera).
+    /// La caja de la escena, si sus superficies brillantes han de reflejar lo que las rodea (la escena vista desde la cámara).
     pub fn set_reflections(&mut self, r: Option<Reflections>) {
         if r != self.refl {
             self.refl = r;
@@ -523,7 +523,7 @@ impl Renderer {
         }
     }
 
-    /// The flat mirrors of the scene: planes [nx, ny, nz, d] with n . p + d = 0, the largest first; at most `MIRRORS`.
+    /// Los espejos planos de la escena: planos [nx, ny, nz, d] con n . p + d = 0, el mayor primero; a lo sumo `MIRRORS`.
     pub fn set_mirrors(&mut self, planes: &[[f32; 4]]) {
         let planes = &planes[..planes.len().min(MIRRORS)];
         if planes != self.mirror_planes.as_slice() {
@@ -533,7 +533,7 @@ impl Renderer {
         }
     }
 
-    /// The scene seen in each mirror: from the eye reflected in its plane, cut at it (`DrawMirrors`), with mips.
+    /// La escena vista en cada espejo: desde el ojo reflejado en su plano, cortada en él (`DrawMirrors`), con mips.
     fn draw_mirrors(&self, rs: &egui_wgpu::RenderState, enc: &mut wgpu::CommandEncoder, u0: &Uniforms, background: [f32; 3], draw_env: bool) {
         use glam::{Vec3, Vec4};
         let Some(tris) = &self.scene.tris else { return };
@@ -544,7 +544,7 @@ impl Renderer {
             if side.abs() < 1e-4 {
                 continue;
             }
-            // the reflection in the plane
+            // el reflejo en el plano
             let r = Mat4::from_cols(
                 Vec4::new(1.0 - 2.0 * n.x * n.x, -2.0 * n.x * n.y, -2.0 * n.x * n.z, 0.0),
                 Vec4::new(-2.0 * n.x * n.y, 1.0 - 2.0 * n.y * n.y, -2.0 * n.y * n.z, 0.0),
@@ -612,7 +612,7 @@ impl Renderer {
         }
     }
 
-    /// The scene in the six faces of the cube, from the camera (`DrawCapture`), and its mips.
+    /// La escena en las seis caras del cubo, desde la cámara (`DrawCapture`), y sus mips.
     fn capture(&self, rs: &egui_wgpu::RenderState, enc: &mut wgpu::CommandEncoder, u0: &Uniforms, background: [f32; 3], draw_env: bool) {
         use glam::Vec3;
         let Some(r) = self.refl else { return };
@@ -639,7 +639,7 @@ impl Renderer {
         let Some(tris) = &self.scene.tris else { return };
         let far = radius * 20.0 + 100.0;
         let proj = Mat4::perspective_rh(std::f32::consts::FRAC_PI_2, 1.0, 0.05, far);
-        // each face: where it looks, to its right and up, as a cube map is read
+        // cada cara: adónde mira, su derecha y arriba, como se lee un mapa cúbico
         let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
         let faces = [(x, -z, y), (-x, z, y), (y, x, -z), (-y, x, z), (z, x, y), (-z, -x, y)];
         for (f, (fwd, right, up)) in faces.into_iter().enumerate() {
@@ -684,7 +684,7 @@ impl Renderer {
             pass.set_pipeline(&self.tri);
             pass.set_vertex_buffer(0, tris.slice(..));
             pass.draw(0..self.scene.n_tris, 0..1);
-            // the glass, see-through, and the grass (the flames face the camera: not in a capture)
+            // el vidrio, transparente, y el pasto (las llamas miran a la cámara: no van en una captura)
             if let Some(b) = &self.glass.tris {
                 pass.set_pipeline(&self.xray);
                 pass.set_vertex_buffer(0, b.slice(..));
@@ -696,7 +696,7 @@ impl Renderer {
                 pass.draw(0..7, 0..self.grass_n);
             }
         }
-        // the levels of each face, each the half of the one before
+        // los niveles de cada cara, cada uno la mitad del anterior
         for f in 0..6 {
             for l in 0..(CAPTURE_LODS - 1) as usize {
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -717,7 +717,7 @@ impl Renderer {
         *self.capture.key.borrow_mut() = key;
     }
 
-    /// The grass of the next draws, or none. The view is drawn again only if it changed.
+    /// El pasto de los próximos dibujos, o ninguno. La vista se dibuja otra vez sólo si cambió.
     pub fn set_grass(&mut self, queue: &wgpu::Queue, g: Option<&Grass>) {
         let Some(g) = g else {
             if self.grass_n != 0 {
@@ -763,8 +763,8 @@ impl Renderer {
         self.fresh = true;
     }
 
-    /// The fires of the next draws: a square for each, facing the camera (`right`, `up`: its axes in the world). The view
-    /// is drawn again, as flames move; call it with none to clear them.
+    /// Los fuegos de los próximos dibujos: un cuadrado para cada uno, de cara a la cámara (`right`, `up`: sus ejes en el mundo). La vista
+    /// se dibuja otra vez, pues las llamas se mueven; llamar con ninguno para borrarlos.
     pub fn set_fires(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, fires: &[Fire], right: [f32; 3], up: [f32; 3]) {
         let fires = &fires[..fires.len().min(MAX_FIRES)];
         self.fire_n = (fires.len() * 6) as u32;
@@ -957,7 +957,7 @@ impl Renderer {
                     depth_write_enabled: Some(write),
                     depth_compare: Some(wgpu::CompareFunction::LessEqual),
                     stencil: Default::default(),
-                    // faces a little behind their edges
+                    // las caras un poco detrás de sus aristas
                     bias: wgpu::DepthBiasState {
                         constant: bias,
                         slope_scale: if bias > 0 { 1.0 } else { 0.0 },
@@ -983,7 +983,7 @@ impl Renderer {
             })
         };
         let tri = pipeline(wgpu::PrimitiveTopology::TriangleList, "fs_tri", 2, true);
-        // X-ray: see-through faces that hide nothing
+        // Rayos X: caras transparentes que no ocultan nada
         let xray = pipeline(wgpu::PrimitiveTopology::TriangleList, "fs_tri", 2, false);
         let line = pipeline(wgpu::PrimitiveTopology::LineList, "fs_line", 0, true);
         let point = pipeline(wgpu::PrimitiveTopology::PointList, "fs_line", 0, true);
@@ -1196,7 +1196,7 @@ impl Renderer {
                 cache: None,
             })
         });
-        // the capture of the scene, that the shiny surfaces reflect
+        // la captura de la escena, que reflejan las superficies brillantes
         let cube = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("reflections"),
             size: wgpu::Extent3d { width: CAPTURE, height: CAPTURE, depth_or_array_layers: 6 },
@@ -1232,7 +1232,7 @@ impl Renderer {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        // the flat mirrors' maps
+        // los mapas de los espejos planos
         let planar = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("mirrors"),
             size: wgpu::Extent3d { width: PLANAR, height: PLANAR, depth_or_array_layers: MIRRORS as u32 },
@@ -1306,7 +1306,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        // the sun's shadow map: drawn again only when the scene changes (Gambas' PrepareShadows)
+        // el mapa de sombras del sol: se dibuja otra vez sólo cuando cambia la escena (el PrepareShadows de Gambas)
         let shadow_map = device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("shadow map"),
@@ -1662,7 +1662,7 @@ impl Renderer {
         }
     }
 
-    /// Uploads the textures: texture id k (1..) is `images[k - 1]`.
+    /// Sube las texturas: la textura id k (1..) es `images[k - 1]`.
     pub fn set_textures(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, images: &[TexImage]) {
         self.fresh = true;
         self.tex_gen += 1;
@@ -1684,7 +1684,7 @@ impl Renderer {
         );
     }
 
-    /// The texture array (one layer per image, a white one where there is none) and its bind group.
+    /// El arreglo de texturas (una capa por imagen, una blanca donde no hay) y su grupo de enlace.
     fn texture_group(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
@@ -1695,7 +1695,7 @@ impl Renderer {
         shadow_map: &wgpu::TextureView,
         shadow_sampler: &wgpu::Sampler,
     ) -> wgpu::BindGroup {
-        // the colour maps (sRGB) and the normal maps (linear): one layer per image each
+        // los mapas de color (sRGB) y los de normales (lineales): una capa por imagen cada uno
         let array = |format: wgpu::TextureFormat, pick: &dyn Fn(&TexImage) -> Option<&image::RgbaImage>, blank: [u8; 4]| {
             let layers = array_layers(images.len());
             let mips = TEX_SIZE.ilog2() + 1;
@@ -1830,7 +1830,7 @@ impl Renderer {
         self.target = Some(target);
     }
 
-    /// The last image drawn, read back from the GPU: width, height and RGBA rows top down (BCF snapshots).
+    /// La última imagen dibujada, leída de vuelta de la GPU: ancho, alto y filas RGBA de arriba abajo (capturas BCF).
     pub fn read_image(&self, rs: &egui_wgpu::RenderState) -> Option<(u32, u32, Vec<u8>)> {
         let t = self.target.as_ref()?;
         let [w, h] = t.size;
@@ -1865,14 +1865,14 @@ impl Renderer {
         }
         drop(data);
         buf.unmap();
-        // opaque: the composite may leave alpha below 1
+        // opaco: la composición puede dejar el alfa por debajo de 1
         for a in px.iter_mut().skip(3).step_by(4) {
             *a = 255;
         }
         Some((w, h, px))
     }
 
-    /// Draws the view: `u` for the scene, then the selection and the hovered element with their tints.
+    /// Dibuja la vista: `u` para la escena, luego la selección y el elemento resaltado con sus tintes.
     pub fn draw(
         &mut self,
         rs: &egui_wgpu::RenderState,
@@ -1882,10 +1882,10 @@ impl Renderer {
         u: [Uniforms; 4],
         show_helpers: bool,
     ) {
-        // never bigger than the GPU takes (egui lays out a first frame on a 10000-point screen before it knows the window)
+        // nunca mayor de lo que toma la GPU (egui arma un primer cuadro en una pantalla de 10000 puntos antes de conocer la ventana)
         let max = rs.device.limits().max_texture_dimension_2d;
         let size = [size[0].clamp(1, max), size[1].clamp(1, max)];
-        // nothing changed: the last image stands (a big model costs a whole draw on every mouse move otherwise)
+        // nada cambió: la última imagen se mantiene (si no, un modelo grande cuesta un dibujo entero en cada movimiento del mouse)
         let mut key: Vec<u8> = bytemuck::cast_slice(&u).to_vec();
         key.extend_from_slice(bytemuck::cast_slice(&size));
         key.extend_from_slice(bytemuck::cast_slice(&background));
@@ -1904,7 +1904,7 @@ impl Renderer {
         self.ensure_target(rs, size);
         let Some(t) = &self.target else { return };
         let stereo = self.stereo.is_some();
-        // each view's inverse and size, for what is drawn from the pixels (the background)
+        // la inversa y el tamaño de cada vista, para lo que se dibuja desde los píxeles (el fondo)
         let view_px = [if stereo { size[0] / 2 } else { size[0] } as f32, size[1] as f32, stereo as u8 as f32, 0.0];
         let fill = |mut u: Uniforms| {
             u.inv_vp = Mat4::from_cols_array_2d(&u.vp).inverse().to_cols_array_2d();
@@ -1932,7 +1932,7 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("view"),
             });
-        // the sun's shadow map, when shadows are on and the scene changed
+        // el mapa de sombras del sol, cuando hay sombras y la escena cambió
         if u[0].look[1] > 0.5 && self.shadow_dirty {
             let mut su = u[0];
             su.vp = su.shadow_vp;
@@ -1958,12 +1958,12 @@ impl Renderer {
             drop(pass);
             self.shadow_dirty = false;
         }
-        // what shiny surfaces reflect: the scene seen from the camera, again when it changed or the camera went far
+        // lo que reflejan las superficies brillantes: la escena vista desde la cámara, otra vez cuando cambió o la cámara se alejó mucho
         let shiny = self.refl.is_some() && !matches!(mode, Mode::Wireframe | Mode::Hidden | Mode::XRay) && self.scene.tris.is_some();
         if shiny {
             self.capture(rs, &mut enc, &fill(u[0]), background, draw_env);
         }
-        // the flat mirrors (not in two views side by side)
+        // los espejos planos (no en dos vistas lado a lado)
         let mirrored = shiny && !stereo && !self.mirror_planes.is_empty();
         if mirrored {
             self.draw_mirrors(rs, &mut enc, &fill(u[0]), background, draw_env);
@@ -1984,7 +1984,7 @@ impl Renderer {
             let data = [c.x, c.y, c.z, on as u8 as f32, r.min[0], r.min[1], r.min[2], (CAPTURE_LODS - 1) as f32, r.max[0], r.max[1], r.max[2], 0.0];
             rs.queue.write_buffer(&self.capture.buffer, 0, bytemuck::cast_slice(&data));
         }
-        // without occlusion (plans, line modes) the scene is resolved straight into what is shown
+        // sin oclusión (plantas, modos de líneas) la escena se resuelve directo en lo que se muestra
         let occluded = self.ao.look[0] > 0.0 && !stereo;
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2022,7 +2022,7 @@ impl Renderer {
                     let half = (size[0] / 2) as f32;
                     pass.set_viewport(eye as f32 * half, 0.0, half, size[1] as f32, 0.0, 1.0);
                 }
-                // what is behind, first
+                // lo que hay detrás, primero
                 if draw_env {
                     pass.set_pipeline(&self.env_pipeline);
                     pass.set_bind_group(0, &groups[0], &[]);
@@ -2032,7 +2032,7 @@ impl Renderer {
                 }
                 pass.set_bind_group(1, &self.tex_group, &[]);
                 pass.set_bind_group(2, &self.env_group, &[]);
-                // the grid's dots (in the helpers' triangle buffer, drawn as points) and the axes, under the model
+                // los puntos de la grilla (en el búfer de triángulos de las ayudas, dibujados como puntos) y los ejes, bajo el modelo
                 if show_helpers {
                     pass.set_bind_group(0, &groups[0], &[]);
                     if let Some(b) = &self.helpers.tris {
@@ -2050,11 +2050,11 @@ impl Renderer {
                     .into_iter()
                     .enumerate()
                 {
-                    // uniform sets: 0 scene, 3 ghost, 0 glass, 1 selection, 2 hover
+                    // juegos de uniformes: 0 escena, 3 fantasma, 0 vidrio, 1 selección, 2 resaltado
                     let g = [0, 3, 0, 1, 2][k];
                     pass.set_bind_group(0, &groups[g], &[]);
                     if k == 2 {
-                        // glass: see-through, hiding nothing (wireframe draws none)
+                        // vidrio: transparente, no oculta nada (el alambre no dibuja ninguno)
                         if let (Some(b), true) = (&m.tris, mode != Mode::Wireframe) {
                             pass.set_pipeline(&self.xray);
                             pass.set_vertex_buffer(0, b.slice(..));
@@ -2063,7 +2063,7 @@ impl Renderer {
                         continue;
                     }
                     if k == 1 {
-                        // the rest, see-through: faces that hide nothing, faint edges
+                        // el resto, transparente: caras que no ocultan nada, aristas tenues
                         if let Some(b) = &m.tris {
                             pass.set_pipeline(&self.xray);
                             pass.set_vertex_buffer(0, b.slice(..));
@@ -2076,7 +2076,7 @@ impl Renderer {
                         }
                         continue;
                     }
-                    // the scene's faces as the mode says; the selection and hover always solid
+                    // las caras de la escena como dice el modo; la selección y el resaltado siempre sólidos
                     let faces = if k == 0 || matches!(mode, Mode::Textured | Mode::Rendered | Mode::Shadows) { mode } else { Mode::Shaded };
                     if let (Some(b), true) = (&m.tris, faces != Mode::Wireframe) {
                         pass.set_pipeline(if faces == Mode::XRay {
@@ -2087,7 +2087,7 @@ impl Renderer {
                         pass.set_vertex_buffer(0, b.slice(..));
                         pass.draw(0..m.n_tris, 0..1);
                     }
-                    // without edges, the scene's (what is selected or under the cursor keeps them)
+                    // sin aristas, las de la escena (lo seleccionado o bajo el cursor las conserva)
                     if k == 0 && (mode == Mode::Rendered || self.no_edges) {
                         continue;
                     }
@@ -2097,7 +2097,7 @@ impl Renderer {
                         pass.draw(0..m.n_lines, 0..1);
                     }
                 }
-                // the grass, in the scene's ground (not in the line modes)
+            // el pasto, en el suelo de la escena (no en los modos de líneas)
             if self.grass_n > 0 && !matches!(mode, Mode::Wireframe | Mode::Hidden | Mode::XRay) {
                 pass.set_pipeline(&self.grass_pipeline);
                 pass.set_bind_group(0, &groups[0], &[]);
@@ -2105,7 +2105,7 @@ impl Renderer {
                 pass.set_bind_group(2, &self.grass_group, &[]);
                 pass.draw(0..7, 0..self.grass_n);
             }
-            // the flames, over everything (light added, hidden by what is in front)
+                // las llamas, sobre todo (luz sumada, ocultas por lo que está delante)
                 if let (Some(b), true) = (&self.fire_verts, self.fire_n > 0 && !matches!(mode, Mode::Wireframe | Mode::Hidden)) {
                     pass.set_pipeline(&self.fire_pipeline);
                     pass.set_bind_group(0, &groups[0], &[]);
@@ -2116,7 +2116,7 @@ impl Renderer {
                 }
             }
         }
-        // OpenGL: what writes depth in the view (the scene, the selection, the hover), again, one sample
+        // OpenGL: lo que escribe profundidad en la vista (la escena, la selección, el resaltado), otra vez, una muestra
         if let (true, Some(pipeline), Some(depth)) = (occluded, &self.prepass, &t.single) {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("ao depth"),
@@ -2142,7 +2142,7 @@ impl Renderer {
                 }
             }
         }
-        // the ambient occlusion: computed from the depth, then blurred and laid on the scene into what is shown
+        // la oclusión ambiental: calculada desde la profundidad, luego desenfocada y puesta sobre la escena en lo que se muestra
         rs.queue.write_buffer(&self.ao_uniform, 0, bytemuck::bytes_of(&self.ao));
         for (view, pipeline, group) in [(&t.ao_tex, &self.ao_pipeline, &t.ao_group), (&t.out, &self.comp_pipeline, &t.comp_group)].into_iter().filter(|_| occluded) {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2192,7 +2192,7 @@ mod tests {
     #[test]
     fn triangles_already_sent_can_be_written_over() {
         let instance = wgpu::Instance::default();
-        // a machine without any adapter has nothing to test
+        // una máquina sin ningún adaptador no tiene nada que probar
         let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else { return };
         let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())) else { return };
         let v = GpuVertex::from(&Vertex::default());

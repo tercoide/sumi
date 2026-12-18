@@ -1,13 +1,14 @@
-//! The 3D orbit camera and the plans' top-down camera (+X right, -Z up, as in Gambas' plans).
+//! La cámara orbital 3D y la cámara cenital de las plantas (+X a la derecha, -Z arriba, como en las plantas de Gambas).
 
 use glam::{DMat4, DVec3, Mat4};
 
+// La cámara orbital: gira alrededor de un punto objetivo a cierta distancia, con ángulos de guiñada y cabeceo.
 #[derive(Debug, Clone, Copy)]
 pub struct Orbit {
     pub target: DVec3,
-    /// Around +Y, radians; 0 looks along -Z.
+    /// Alrededor de +Y, radianes; 0 mira a lo largo de -Z.
     pub yaw: f64,
-    /// Above the horizon, radians.
+    /// Sobre el horizonte, radianes.
     pub pitch: f64,
     pub distance: f64,
     pub fov: f64,
@@ -27,6 +28,7 @@ impl Default for Orbit {
 
 impl Orbit {
     pub fn eye(&self) -> DVec3 {
+        // La posición del ojo: sobre una esfera de radio `distance` alrededor del objetivo.
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
         self.target + DVec3::new(sy * cp, sp, cy * cp) * self.distance
@@ -42,7 +44,7 @@ impl Orbit {
         DMat4::perspective_rh(self.fov, aspect, near, far)
     }
 
-    /// Fits the box lo..hi in view, keeping the direction.
+    /// Encuadra la caja lo..hi en la vista, conservando la dirección.
     pub fn fit(&mut self, lo: DVec3, hi: DVec3) {
         self.target = (lo + hi) / 2.0;
         let r = ((hi - lo).length() / 2.0).max(1.0);
@@ -54,7 +56,7 @@ impl Orbit {
         self.pitch = (self.pitch + dy * 0.008).clamp(-1.55, 1.55);
     }
 
-    /// Moves the target with the mouse: `dx`, `dy` in pixels of a view `h` pixels tall.
+    /// Mueve el objetivo con el mouse: `dx`, `dy` en píxeles de una vista de `h` píxeles de alto.
     pub fn pan(&mut self, dx: f64, dy: f64, h: f64) {
         let v = self.view().inverse();
         let right = v.transform_vector3(DVec3::X);
@@ -63,15 +65,15 @@ impl Orbit {
         self.target += (-right * dx + up * dy) * k;
     }
 
-    /// Moves the camera (eye and target together) `meters` along `dir` (back if negative), the way it looks
-    /// staying: along the line through the cursor, what is under the cursor stays under it, as a zoom at the
-    /// cursor in 2D CAD, and the camera can go through what is in front of it.
+    /// Mueve la cámara (ojo y objetivo juntos) `meters` a lo largo de `dir` (hacia atrás si es negativo), de modo que lo
+    /// que está bajo el cursor siga bajo él (a lo largo de la recta por el cursor), como un zoom en el cursor en un CAD
+    /// 2D, y la cámara puede atravesar lo que tiene delante.
     pub fn dolly(&mut self, dir: DVec3, meters: f64) {
         self.target += dir.normalize_or_zero() * meters;
     }
 
-    /// Moves the camera (eye and target together), in meters: `forward` level with the ground where it looks,
-    /// `right` sideways (strafe), `up` vertically. The direction it looks at stays.
+    /// Mueve la cámara (ojo y objetivo juntos), en metros: `forward` a nivel del suelo hacia donde mira, `right` de lado
+    /// (desplazamiento lateral), `up` en vertical. La dirección a la que mira se conserva.
     pub fn fly(&mut self, forward: f64, right: f64, up: f64) {
         let (sy, cy) = self.yaw.sin_cos();
         let f = DVec3::new(-sy, 0.0, -cy);
@@ -79,8 +81,8 @@ impl Orbit {
         self.target += f * forward + r * right + DVec3::Y * up;
     }
 
-    /// Turns the view where it stands (the eye stays, the target goes round it): pixels of drag, as the room
-    /// view's `Walk::look` (drag right looks right, drag down looks down).
+    /// Gira la vista donde está (el ojo se queda, el objetivo gira a su alrededor): píxeles de arrastre, como el `Walk::look`
+    /// de la vista de sala (arrastrar a la derecha mira a la derecha, hacia abajo mira hacia abajo).
     pub fn look(&mut self, dx: f64, dy: f64) {
         let eye = self.eye();
         self.yaw += dx * 0.004;
@@ -90,7 +92,7 @@ impl Orbit {
         self.target = eye - DVec3::new(sy * cp, sp, cy * cp) * self.distance;
     }
 
-    /// Meters per second for `fly`: quicker the further the camera is from what it looks at.
+    /// Metros por segundo para `fly`: más rápido cuanto más lejos está la cámara de lo que mira.
     pub fn fly_speed(&self) -> f64 {
         (self.distance * 0.12).clamp(0.5, 50.0)
     }
@@ -109,7 +111,7 @@ impl Orbit {
     }
 }
 
-/// A plan: looking down, `half` meters from the middle to the top edge.
+/// Una planta: mirando hacia abajo, `half` metros desde el medio hasta el borde superior.
 #[derive(Debug, Clone, Copy)]
 pub struct Plan {
     pub center: DVec3,
@@ -128,7 +130,7 @@ impl Default for Plan {
 impl Plan {
     pub fn view_proj(&self, aspect: f64, ylo: f64, yhi: f64) -> DMat4 {
         let eye = DVec3::new(self.center.x, yhi + 50.0, self.center.z);
-        // up on screen is -Z
+        // arriba en la pantalla es -Z
         let view = DMat4::look_at_rh(eye, DVec3::new(eye.x, ylo, eye.z), DVec3::NEG_Z);
         let h = self.half;
         let w = h * aspect;
@@ -143,7 +145,7 @@ impl Plan {
         self.half = dx.max(dz).max(1.0) * 1.08;
     }
 
-    /// Meters per pixel in a view `h` pixels tall.
+    /// Metros por píxel en una vista de `h` píxeles de alto.
     pub fn scale(&self, h: f64) -> f64 {
         2.0 * self.half / h.max(1.0)
     }
@@ -153,7 +155,7 @@ pub fn to_f32(m: DMat4) -> Mat4 {
     m.as_mat4()
 }
 
-/// The ray under a point of the view (`nx`, `ny` in -1..1, y up) for a view-projection.
+/// El rayo bajo un punto de la vista (`nx`, `ny` en -1..1, y arriba) para una vista-proyección.
 pub fn ray(vp: DMat4, nx: f64, ny: f64) -> (DVec3, DVec3) {
     let inv = vp.inverse();
     let a = inv.project_point3(DVec3::new(nx, ny, 0.0));
@@ -161,19 +163,19 @@ pub fn ray(vp: DMat4, nx: f64, ny: f64) -> (DVec3, DVec3) {
     (a, (b - a).normalize())
 }
 
-/// Seen from inside (`glCamera.Look`, `Walk`): an eye that turns and walks, at eye height in a room.
+/// Visto desde adentro (`glCamera.Look`, `Walk`): un ojo que gira y camina, a la altura de los ojos en una sala.
 #[derive(Debug, Clone, Copy)]
 pub struct Walk {
     pub eye: DVec3,
-    /// Around +Y, radians; 0 looks along -Z
+    /// Alrededor de +Y, radianes; 0 mira a lo largo de -Z
     pub yaw: f64,
-    /// Above the horizon, radians
+    /// Sobre el horizonte, radianes
     pub pitch: f64,
     pub fov: f64,
 }
 
 impl Walk {
-    /// At `eye` looking at `target`.
+    /// En `eye` mirando a `target`.
     pub fn looking(eye: DVec3, target: DVec3) -> Walk {
         let d = (target - eye).normalize_or(DVec3::NEG_Z);
         Walk {
@@ -198,13 +200,13 @@ impl Walk {
         DMat4::perspective_rh(self.fov, aspect, 0.03, extent * 2.0 + 200.0)
     }
 
-    /// Turns the view: pixels of drag.
+    /// Gira la vista: píxeles de arrastre.
     pub fn look(&mut self, dx: f64, dy: f64) {
         self.yaw += dx * 0.004;
         self.pitch = (self.pitch - dy * 0.004).clamp(-1.45, 1.45);
     }
 
-    /// Walks level with the floor: forward and to the right, meters.
+    /// Camina a nivel del suelo: hacia adelante y a la derecha, metros.
     pub fn walk(&mut self, forward: f64, right: f64) {
         let (sy, cy) = self.yaw.sin_cos();
         let f = DVec3::new(-sy, 0.0, -cy);
