@@ -1,4 +1,4 @@
-//! Reads a DXF (or .gcd) and writes it back as DXF:
+//! Lee un DXF (o .gcd) y lo vuelve a escribir como DXF:
 //!   cargo run --release -p s2d-dxf --example roundtrip -- in.dxf out.dxf
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

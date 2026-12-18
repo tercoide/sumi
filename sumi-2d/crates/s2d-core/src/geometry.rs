@@ -426,7 +426,7 @@ pub fn spline_points(sp: &Spline) -> Vec<DVec2> {
     let n = cps.len();
     let knots = &sp.knots;
     if n <= p || knots.len() != n + p + 1 {
-        // no valid curve: the control polygon (or the fit points)
+        // sin curva válida: el polígono de control (o los puntos de ajuste)
         return if n > 1 { cps } else { sp.fit_points.iter().map(|c| c.truncate()).collect() };
     }
     let weights: Vec<f64> = if sp.weights.len() == n { sp.weights.clone() } else { vec![1.0; n] };

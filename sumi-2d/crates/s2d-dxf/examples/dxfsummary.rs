@@ -1,7 +1,7 @@
-//! Prints what the reader took from each DXF, to compare with other readers:
+//! Imprime lo que el lector tomó de cada DXF, para comparar con otros lectores:
 //!   cargo run --release -p s2d-dxf --example dxfsummary -- [--entities] [--warnings] file.dxf ...
-//! One line per file: name, layers, line types, text styles, dimension styles, blocks, entities, seconds.
-//! `--entities` adds the count of each gender in the Model, `--warnings` the reader's warnings.
+//! Una línea por archivo: nombre, capas, tipos de línea, estilos de texto, estilos de cota, bloques, entidades, segundos.
+//! `--entities` agrega la cuenta de cada género en el Modelo, `--warnings` los avisos del lector.
 
 use std::collections::BTreeMap;
 
@@ -51,7 +51,7 @@ fn main() {
     }
 }
 
-/// Each sheet (name, tab order, block, limits) and its viewports (id, rectangle, status, scale, pan), sorted.
+/// Cada hoja (nombre, orden de pestaña, bloque, límites) y sus vistas (id, rectángulo, estado, escala, desplazamiento), ordenadas.
 fn print_sheets(d: &s2d_core::Drawing) {
     let f = |v: f64| format!("{:.6}", v + 0.0);
     let mut lines = Vec::new();

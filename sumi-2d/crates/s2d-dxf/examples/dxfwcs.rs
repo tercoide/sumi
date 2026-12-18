@@ -1,5 +1,5 @@
-//! World points of the entities that may be seen from below, to check the OCS conversion against another reader:
-//! arc and ellipse start / end points, circle centers, LWPOLYLINE vertices, Model only, sorted by handle.
+//! Puntos del mundo de las entidades que pueden verse desde abajo, para verificar la conversión OCS contra otro lector:
+//! puntos inicial / final de arcos y elipses, centros de círculos, vértices de LWPOLYLINE, sólo el Modelo, ordenados por handle.
 //!   cargo run --release -p s2d-dxf --example dxfwcs -- file.dxf
 
 use s2d_core::EntityKind;

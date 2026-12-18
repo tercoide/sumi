@@ -1,7 +1,7 @@
-//! Prints the geometry of each Model entity the reader knows, one line per entity sorted by handle, rounded to
-//! 6 decimals (angles in degrees), to diff with another reader:
+//! Imprime la geometría de cada entidad del Modelo que conoce el lector, una línea por entidad ordenada por handle, redondeada a
+//! 6 decimales (ángulos en grados), para comparar con otro lector:
 //!   cargo run --release -p s2d-dxf --example dxfgeom -- [--blocks] file.dxf|file.gcd
-//! `--blocks`: every block's entities, each line starting with the block's name.
+//! `--blocks`: las entidades de cada bloque, cada línea empezando con el nombre del bloque.
 
 use s2d_core::EntityKind;
 
