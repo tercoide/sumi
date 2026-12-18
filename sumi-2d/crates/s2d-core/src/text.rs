@@ -1,60 +1,61 @@
-//! MTEXT content: paragraphs of runs, each run a stretch of text (or a stacked fraction) with one format.
+//! Contenido de un MTEXT: párrafos de tramos, cada tramo un trozo de texto (o una fracción apilada) con un formato.
 //!
-//! Gambas' `rtext` keeps one record per character, each with the whole format, a paragraph "character" between
-//! paragraphs, and works out the common format afterwards (`FindGeneral`). Here paragraphs are explicit, text
-//! with the same format is one run, and the common format is computed when asked (`general`). The meaning of
-//! every code is Gambas' (`rtext.Load`).
+//! El `rtext` de Gambas guarda un registro por carácter, cada uno con todo el formato, un "carácter" de párrafo
+//! entre párrafos, y calcula el formato común después (`FindGeneral`). Aquí los párrafos son explícitos, el texto
+//! con el mismo formato es un tramo, y el formato común se calcula cuando se pide (`general`). El significado de
+//! cada código es el de Gambas (`rtext.Load`).
 
 use std::f64::consts::PI;
 
-/// The MTEXT's text and its layout data (what the entity has besides its insertion point).
+/// El texto del MTEXT y sus datos de acomodo (lo que la entidad tiene además de su punto de inserción).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RichText {
     pub paragraphs: Vec<Paragraph>,
-    /// Text style name (lower case)
+    /// Nombre del estilo de texto (minúsculas)
     pub style: String,
-    /// Height of the capitals (DXF 40)
+    /// Altura de las mayúsculas (DXF 40)
     pub height: f64,
     pub rotation: f64,
-    /// Where the insertion point is: row 0 top, 1 middle, 2 bottom (the last line's baseline); column 0 left,
-    /// 1 center, 2 right (DXF 71 = row × 3 + column + 1)
+    /// Dónde está el punto de inserción: fila 0 arriba, 1 medio, 2 abajo (la línea base de la última línea);
+    /// columna 0 izquierda, 1 centro, 2 derecha (DXF 71 = fila × 3 + columna + 1)
     pub attach_row: i32,
     pub attach_col: i32,
     pub frame: TextFrame,
-    /// DXF 72: 1 left to right, 3 top to bottom, 5 by style
+    /// DXF 72: 1 de izquierda a derecha, 3 de arriba abajo, 5 según el estilo
     pub draw_direction: i32,
     /// DXF 44
     pub line_spacing: f64,
-    /// DXF 90: 0 none, 1 colour, 2 window colour
+    /// DXF 90: 0 ninguno, 1 color, 2 color de la ventana
     pub background_fill: i32,
     pub background_color: i32,
 }
 
-/// How the text is fitted.
+/// Cómo se ajusta el texto.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TextFrame {
-    /// No box: lines break only at paragraphs
+    /// Sin caja: las líneas se cortan sólo en los párrafos
     Free,
-    /// A box this wide (DXF 41): lines wrap inside it
+    /// Una caja de este ancho (DXF 41): las líneas se parten dentro de ella
     Box { width: f64 },
-    /// A DXF TEXT fitted from the insertion point to `end` by stretching its width (TEXT justification 5)
+    /// Un TEXT de DXF ajustado desde el punto de inserción hasta `end` estirando su ancho (justificación 5 del TEXT)
     Fit { end: glam::DVec3 },
-    /// The same by changing its height (TEXT justification 3)
+    /// Lo mismo cambiando su altura (justificación 3 del TEXT)
     Aligned { end: glam::DVec3 },
 }
 
+// Un párrafo: su formato y sus tramos.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Paragraph {
     pub format: ParagraphFormat,
     pub runs: Vec<Run>,
 }
 
-/// `\p`: the format a paragraph has at its end.
+/// `\p`: el formato que tiene un párrafo al final.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParagraphFormat {
-    /// -1 by the insertion point, 0 left, 1 center, 2 right, 3 justified
+    /// -1 según el punto de inserción, 0 izquierda, 1 centro, 2 derecha, 3 justificado
     pub align: i32,
-    /// Indents, in text heights
+    /// Sangrías, en alturas de texto
     pub indent_first: f64,
     pub indent_left: f64,
     pub indent_right: f64,
@@ -66,6 +67,7 @@ impl Default for ParagraphFormat {
     }
 }
 
+// Un tramo: un trozo de contenido con un solo formato de carácter.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Run {
     pub format: CharFormat,
@@ -74,12 +76,13 @@ pub struct Run {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunContent {
-    /// `\~` (a space that doesn't break the line) is U+00A0
+    /// `\~` (un espacio que no corta la línea) es U+00A0
     Text(String),
-    /// `\S`: a stacked fraction; `kind` is '/', '#' or '^'
+    /// `\S`: una fracción apilada; `kind` es '/', '#' o '^'
     Stack { top: String, bottom: String, kind: char },
 }
 
+// El formato de un carácter o tramo (cada código `\f`, `\H`, `\C`... cambia uno de estos campos).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CharFormat {
     pub bold: bool,
@@ -87,17 +90,17 @@ pub struct CharFormat {
     pub underline: bool,
     pub overline: bool,
     pub strike: bool,
-    /// Colour index; -1 = the entity's
+    /// Índice de color; -1 = el de la entidad
     pub color: i32,
-    /// Height relative to the text's
+    /// Altura relativa a la del texto
     pub size: f64,
-    /// As it comes in `\f`; "" = the style's
+    /// Como viene en `\f`; "" = el del estilo
     pub font: String,
     pub width_factor: f64,
-    /// Radians
+    /// Radianes
     pub oblique: f64,
     pub tracking: f64,
-    /// `\A`: 0 bottom, 1 center, 2 top
+    /// `\A`: 0 abajo, 1 centro, 2 arriba
     pub valign: i32,
 }
 
@@ -120,12 +123,13 @@ impl Default for CharFormat {
     }
 }
 
-/// What all the text has in common (Gambas' `FindGeneral`): what the properties dialog shows for the whole text.
+/// Lo que todo el texto tiene en común (el `FindGeneral` de Gambas): lo que muestra el diálogo de propiedades para
+/// todo el texto.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct General {
-    /// "" if the runs differ
+    /// "" si los tramos difieren
     pub font: String,
-    /// -1 if the runs differ
+    /// -1 si los tramos difieren
     pub color: i32,
     pub bold: bool,
     pub italic: bool,
@@ -134,7 +138,7 @@ pub struct General {
 }
 
 impl RichText {
-    /// An empty text with the DXF defaults.
+    /// Un texto vacío con los valores por defecto de DXF.
     pub fn new() -> RichText {
         RichText {
             paragraphs: vec![Paragraph::default()],
@@ -151,17 +155,19 @@ impl RichText {
         }
     }
 
-    /// Sets the attachment from DXF 71 (1..9; anything else is 1).
+    /// Fija el anclaje desde DXF 71 (1..9; cualquier otro es 1).
     pub fn set_attachment(&mut self, code: i32) {
         let code = if (1..=9).contains(&code) { code } else { 1 };
         self.attach_row = (code - 1) / 3;
         self.attach_col = (code - 1) % 3;
     }
 
+    // El código DXF 71 del anclaje actual.
     pub fn attachment(&self) -> i32 {
         self.attach_row.min(2) * 3 + self.attach_col + 1
     }
 
+    // El formato común de todos los tramos: lo que difiere queda en "" o -1, los estilos se combinan con Y.
     pub fn general(&self) -> General {
         let mut runs = self.paragraphs.iter().flat_map(|p| &p.runs).map(|r| &r.format);
         let Some(first) = runs.next() else { return General { color: -1, ..Default::default() } };
@@ -188,7 +194,7 @@ impl RichText {
         g
     }
 
-    /// The text without codes, paragraphs joined by '\n' (what a search or the assistant reads).
+    /// El texto sin códigos, con los párrafos unidos por '\n' (lo que lee una búsqueda o el asistente).
     pub fn plain(&self) -> String {
         let par = |p: &Paragraph| {
             p.runs
@@ -202,7 +208,7 @@ impl RichText {
         self.paragraphs.iter().map(par).collect::<Vec<_>>().join("\n")
     }
 
-    /// Multiplies every run's width factor and adds to its oblique angle (a DXF TEXT's 41 and 51).
+    /// Multiplica el factor de ancho de cada tramo y suma a su ángulo oblicuo (el 41 y 51 de un TEXT de DXF).
     pub fn scale_chars(&mut self, width_factor: f64, oblique: f64) {
         for r in self.paragraphs.iter_mut().flat_map(|p| p.runs.iter_mut()) {
             r.format.width_factor *= width_factor;
@@ -210,17 +216,17 @@ impl RichText {
         }
     }
 
-    /// Reads an MTEXT string with its format codes. `plain`: a DXF TEXT, which only has `%%` codes. Absolute
-    /// `\H` heights are kept relative to `self.height`, so set it first.
+    /// Lee una cadena de MTEXT con sus códigos de formato. `plain`: un TEXT de DXF, que sólo tiene códigos `%%`. Las
+    /// alturas absolutas `\H` se guardan relativas a `self.height`, así que se fija antes.
     pub fn load(&mut self, text: &str, plain: bool) {
         self.paragraphs = Parser::new(self.height, plain).parse(text);
     }
 }
 
 impl RichText {
-    /// The text with its format codes, for an MTEXT's 1 / 3 (Gambas' `GetDxfMtextCodes`). Each run that isn't
-    /// in the default format goes in braces with the codes that differ; `style_font` names the font when a run
-    /// is bold or italic without one of its own. Reading the result gives this text again.
+    /// El texto con sus códigos de formato, para el 1 / 3 de un MTEXT (el `GetDxfMtextCodes` de Gambas). Cada tramo
+    /// que no está en el formato por defecto va entre llaves con los códigos que difieren; `style_font` nombra la
+    /// fuente cuando un tramo es negrita o cursiva sin una propia. Leer el resultado devuelve este mismo texto.
     pub fn to_codes(&self, style_font: &str) -> String {
         let mut out = String::new();
         let mut par = ParagraphFormat::default();
@@ -228,6 +234,7 @@ impl RichText {
             if n > 0 {
                 out.push_str("\\P");
             }
+            // el formato de párrafo sólo se escribe cuando cambia
             if p.format != par {
                 let f = &p.format;
                 let align = match f.align {
@@ -266,9 +273,8 @@ impl RichText {
     }
 }
 
-/// The codes of what a run's format changes from the default.
-/// One position of the text as the editor sees it (Gambas' `rtext` records): a character, a fraction, or the end
-/// of a paragraph (with that paragraph's format).
+/// Una posición del texto como la ve el editor (los registros de `rtext` de Gambas): un carácter, una fracción, o el
+/// fin de un párrafo (con el formato de ese párrafo).
 #[derive(Debug, Clone, PartialEq)]
 enum Item {
     Char(char, CharFormat),
@@ -276,22 +282,23 @@ enum Item {
     Break(ParagraphFormat),
 }
 
-/// Editing in the drawing (Gambas' `rtext.TypeText`, `TypeParagraph`, `Delete`, `SetGeneral`): positions count the
-/// characters, each fraction as one and each paragraph's end as one; the caret at `i` is before position `i`.
+/// Edición en el dibujo (el `rtext.TypeText`, `TypeParagraph`, `Delete`, `SetGeneral` de Gambas): las posiciones
+/// cuentan los caracteres, cada fracción como uno y el fin de cada párrafo como uno; el cursor en `i` está antes de
+/// la posición `i`.
 impl RichText {
-    /// How many positions: where the caret can go is 0 to this.
+    /// Cuántas posiciones: el cursor puede ir de 0 a esto.
     pub fn count(&self) -> usize {
         let chars: usize = self.paragraphs.iter().flat_map(|p| &p.runs).map(run_len).sum();
         chars + self.paragraphs.len().saturating_sub(1)
     }
 
-    /// Nothing that shows: only spaces, or nothing (an empty text isn't kept).
+    /// Nada que se vea: sólo espacios, o nada (un texto vacío no se guarda).
     pub fn blank(&self) -> bool {
         self.paragraphs.iter().flat_map(|p| &p.runs).all(|r| matches!(&r.content, RunContent::Text(t) if t.trim().is_empty()))
     }
 
-    /// Writes `s` at `i` with the format there (the character before, else the one after, else `typing`);
-    /// returns the position after it.
+    /// Escribe `s` en `i` con el formato de ahí (el del carácter anterior, si no el del siguiente, si no `typing`);
+    /// devuelve la posición siguiente.
     pub fn type_text(&mut self, i: usize, s: &str, typing: &CharFormat) -> usize {
         let (mut items, last) = self.items();
         let i = i.min(items.len());
@@ -303,7 +310,7 @@ impl RichText {
         i + s.chars().count()
     }
 
-    /// A new paragraph at `i`, with the format of the one it is cut from; returns the position after it.
+    /// Un párrafo nuevo en `i`, con el formato de aquel del que se corta; devuelve la posición siguiente.
     pub fn type_paragraph(&mut self, i: usize) -> usize {
         let (mut items, last) = self.items();
         let i = i.min(items.len());
@@ -313,7 +320,7 @@ impl RichText {
         i + 1
     }
 
-    /// Deletes position `i` (a paragraph's end joins it to the next).
+    /// Borra la posición `i` (el fin de un párrafo lo une con el siguiente).
     pub fn delete(&mut self, i: usize) {
         let (mut items, last) = self.items();
         if i < items.len() {
@@ -322,7 +329,7 @@ impl RichText {
         }
     }
 
-    /// Deletes positions `a` to `b` (not including `b`).
+    /// Borra las posiciones `a` a `b` (sin incluir `b`).
     pub fn delete_range(&mut self, a: usize, b: usize) {
         let (mut items, last) = self.items();
         let b = b.min(items.len());
@@ -332,7 +339,7 @@ impl RichText {
         }
     }
 
-    /// The formats of the characters (and fractions) in positions `a` to `b`, paragraph ends left out.
+    /// Los formatos de los caracteres (y fracciones) de las posiciones `a` a `b`, sin los fines de párrafo.
     pub fn range_formats(&self, a: usize, b: usize) -> Vec<CharFormat> {
         let (items, _) = self.items();
         items
@@ -347,7 +354,7 @@ impl RichText {
             .collect()
     }
 
-    /// Changes the format of the characters in positions `a` to `b` (a part of the text, not all of it).
+    /// Cambia el formato de los caracteres de las posiciones `a` a `b` (una parte del texto, no todo).
     pub fn format_range(&mut self, a: usize, b: usize, change: impl Fn(&mut CharFormat)) {
         let (mut items, last) = self.items();
         for (i, x) in items.iter_mut().enumerate() {
@@ -363,8 +370,8 @@ impl RichText {
         self.set_items(items, last);
     }
 
-    /// The text in positions `a` to `b` becomes a stacked fraction: "1/2" (or "1#2", "1^2") has 1 above and 2
-    /// below. Returns the position after it, or None if the text there has no such sign (or has a paragraph).
+    /// El texto de las posiciones `a` a `b` pasa a ser una fracción apilada: "1/2" (o "1#2", "1^2") tiene 1 arriba y 2
+    /// abajo. Devuelve la posición siguiente, o None si el texto de ahí no tiene tal signo (o tiene un párrafo).
     pub fn stack_range(&mut self, a: usize, b: usize) -> Option<usize> {
         let (mut items, last) = self.items();
         let b = b.min(items.len());
@@ -387,8 +394,8 @@ impl RichText {
         Some(a + 1)
     }
 
-    /// Changes the common format, and with it each run's (what the text bar chooses): a run with the old common
-    /// font takes the new one; bold, italic, strike and underline that change change in every run.
+    /// Cambia el formato común, y con él el de cada tramo (lo que elige la barra de texto): un tramo con la fuente
+    /// común anterior toma la nueva; la negrita, cursiva, tachado y subrayado que cambian, cambian en todo tramo.
     pub fn set_general(&mut self, font: &str, bold: bool, italic: bool, strike: bool, underline: bool) {
         let old = self.general();
         for r in self.paragraphs.iter_mut().flat_map(|p| p.runs.iter_mut()) {
@@ -411,7 +418,7 @@ impl RichText {
         }
     }
 
-    /// The positions, and the last paragraph's format (it has no end of its own).
+    /// Las posiciones, y el formato del último párrafo (que no tiene un fin propio).
     fn items(&self) -> (Vec<Item>, ParagraphFormat) {
         let mut out = Vec::new();
         for (n, p) in self.paragraphs.iter().enumerate() {
@@ -429,7 +436,7 @@ impl RichText {
         (out, last)
     }
 
-    /// The paragraphs again from positions: characters of the same format in a row are one run.
+    /// Los párrafos de nuevo a partir de las posiciones: los caracteres seguidos con el mismo formato son un tramo.
     fn set_items(&mut self, items: Vec<Item>, last: ParagraphFormat) {
         let mut pars = Vec::new();
         let mut runs: Vec<Run> = Vec::new();
@@ -448,7 +455,7 @@ impl RichText {
     }
 }
 
-/// A run's positions: its characters, or 1 for a fraction.
+/// Las posiciones de un tramo: sus caracteres, o 1 para una fracción.
 fn run_len(r: &Run) -> usize {
     match &r.content {
         RunContent::Text(t) => t.chars().count(),
@@ -456,8 +463,8 @@ fn run_len(r: &Run) -> usize {
     }
 }
 
-/// The format to write with at `i` (Gambas' `TypingFormat`): the character before, else the first one, else
-/// `typing`.
+/// El formato con que escribir en `i` (el `TypingFormat` de Gambas): el del carácter anterior, si no el del primero,
+/// si no `typing`.
 fn typing_format(items: &[Item], i: usize, typing: &CharFormat) -> CharFormat {
     let fmt = |x: &Item| match x {
         Item::Char(_, f) => Some(f.clone()),
@@ -467,6 +474,7 @@ fn typing_format(items: &[Item], i: usize, typing: &CharFormat) -> CharFormat {
     items[..i].iter().rev().find_map(fmt).or_else(|| items.iter().find_map(fmt)).unwrap_or_else(|| typing.clone())
 }
 
+// Los códigos `\f`, `\C`, `\H`... de lo que un formato cambia respecto del formato por defecto.
 fn format_codes(f: &CharFormat, style_font: &str) -> String {
     let d = CharFormat::default();
     let mut s = String::new();
@@ -504,6 +512,8 @@ fn format_codes(f: &CharFormat, style_font: &str) -> String {
     s
 }
 
+// Escapa los caracteres que en un MTEXT tienen un significado propio (`\`, `{`, `}`, el espacio fijo, y en una
+// fracción también `/`, `#` y `^`).
 fn escape(t: &str, in_stack: bool) -> String {
     let mut out = String::with_capacity(t.len());
     for c in t.chars() {
@@ -522,7 +532,7 @@ fn escape(t: &str, in_stack: bool) -> String {
     out
 }
 
-/// A number as short as it can be written exactly.
+/// Un número escrito lo más corto posible sin perder exactitud.
 fn num(x: f64) -> String {
     format!("{x}")
 }
@@ -533,7 +543,8 @@ impl Default for RichText {
     }
 }
 
-/// The state while reading the codes: the current formats, the text not yet put in a run, and `{ }` levels.
+/// El estado mientras se leen los códigos: los formatos actuales, el texto que aún no está en un tramo, y los
+/// niveles de `{ }`.
 struct Parser {
     height: f64,
     plain: bool,
@@ -559,7 +570,7 @@ impl Parser {
         }
     }
 
-    /// The text read so far becomes a run with the current format (joined to the last one if it is the same).
+    /// El texto leído hasta ahora pasa a ser un tramo con el formato actual (unido al último si es igual).
     fn flush(&mut self) {
         if self.buf.is_empty() {
             return;
@@ -574,12 +585,14 @@ impl Parser {
         self.runs.push(Run { format: self.format.clone(), content: RunContent::Text(text) });
     }
 
+    // Cierra el párrafo actual con su formato.
     fn end_paragraph(&mut self) {
         self.flush();
         let runs = std::mem::take(&mut self.runs);
         self.done.push(Paragraph { format: self.paragraph.clone(), runs });
     }
 
+    // Recorre el texto carácter por carácter: `%%` y `\` abren un código, `{` y `}` guardan y restauran el formato.
     fn parse(mut self, text: &str) -> Vec<Paragraph> {
         let chars: Vec<char> = text.chars().collect();
         let at = |i: usize| chars.get(i).copied().unwrap_or('\0');
@@ -605,7 +618,7 @@ impl Parser {
                 self.buf.push_str("    ");
                 i += 1;
             } else if c == '^' && at(i + 1) == 'I' {
-                // a tab in caret notation
+                // un tabulador en notación de acento circunflejo
                 self.buf.push_str("    ");
                 i += 2;
             } else if c == '\n' {
@@ -622,8 +635,8 @@ impl Parser {
         self.done
     }
 
-    /// `%%d`, `%%p`, `%%c`, `%%%`, `%%u` / `%%o` / `%%k` (toggles), `%%nnn` (a character by its decimal code).
-    /// `i` is just after the `%%`; returns where reading goes on.
+    /// `%%d`, `%%p`, `%%c`, `%%%`, `%%u` / `%%o` / `%%k` (interruptores), `%%nnn` (un carácter por su código decimal).
+    /// `i` queda justo después del `%%`; devuelve dónde sigue la lectura.
     fn percent_code(&mut self, chars: &[char], i: usize) -> usize {
         let Some(&code) = chars.get(i) else {
             self.buf.push_str("%%");
@@ -643,7 +656,7 @@ impl Parser {
                 }
             }
             d if d.is_ascii_digit() => {
-                // up to three digits
+                // hasta tres dígitos
                 let mut end = i + 1;
                 while end < i + 3 && chars.get(end).is_some_and(|c| c.is_ascii_digit()) {
                     end += 1;
@@ -662,11 +675,11 @@ impl Parser {
         i + 1
     }
 
-    /// A code after `\`; `i` is just after the backslash. Returns where reading goes on.
+    /// Un código después de `\`; `i` queda justo después de la barra invertida. Devuelve dónde sigue la lectura.
     fn backslash_code(&mut self, chars: &[char], i: usize) -> usize {
         let Some(&code) = chars.get(i) else { return i };
         match code {
-            // new paragraph (X: in dimensions, N: a new column)
+            // párrafo nuevo (X: en cotas, N: una columna nueva)
             'P' | 'X' | 'N' => self.end_paragraph(),
             '~' => self.buf.push('\u{a0}'),
             '\\' | '{' | '}' => self.buf.push(code),
@@ -689,10 +702,10 @@ impl Parser {
                     return i + 6;
                 }
             }
-            // \M+nXXXX, multibyte: not supported, skipped
+            // \M+nXXXX, multibyte: no se admite, se salta
             'M' => return i + 7,
             _ => {
-                // codes with a value end at the next ';' (without one the code is ignored)
+                // los códigos con valor terminan en el siguiente ';' (sin uno el código se ignora)
                 let Some(semi) = chars[i + 1..].iter().position(|&c| c == ';').map(|p| p + i + 1) else {
                     return i + 1;
                 };
@@ -705,10 +718,11 @@ impl Parser {
         i + 1
     }
 
+    // Un código con valor (`\H`, `\W`, `\C`...): cambia el formato actual.
     fn value_code(&mut self, code: char, arg: &str) {
         let f = &mut self.format;
         match code {
-            // absolute or relative; kept relative to the text's height
+            // absoluta o relativa; se guarda relativa a la altura del texto
             'H' => {
                 f.size = if arg.to_ascii_lowercase().ends_with('x') {
                     relative(arg, f.size)
@@ -722,7 +736,7 @@ impl Parser {
             'A' => f.valign = number(arg, 0.0) as i32,
             'C' => f.color = number(arg, -1.0) as i32,
             'f' | 'F' => {
-                // \fArial|b1|i0|c0|p34;  or  \Fromans;
+                // \fArial|b1|i0|c0|p34;  o  \Fromans;
                 let mut parts = arg.split('|');
                 f.font = parts.next().unwrap_or("").trim().to_string();
                 for p in parts {
@@ -737,12 +751,12 @@ impl Parser {
             'S' => {
                 self.runs.push(Run { format: self.format.clone(), content: stack(arg) });
             }
-            // \c (true colour) and unknown codes: their value is skipped
+            // \c (color verdadero) y los códigos desconocidos: se salta su valor
             _ => {}
         }
     }
 
-    /// `\pxqc;`  `\pi-3,l3,t3;`  `\pxql,i1,l2;` (indents in text heights)
+    /// `\pxqc;`  `\pi-3,l3,t3;`  `\pxql,i1,l2;` (sangrías en alturas de texto)
     fn paragraph_code(&mut self, arg: &str) {
         for item in arg.split(',') {
             let item = item.strip_prefix('x').unwrap_or(item);
@@ -767,7 +781,7 @@ impl Parser {
     }
 }
 
-/// `\S1/2;`  `\S1#4;`  `\S+0.1^ -0.2;` (a `\` escapes the next character)
+/// `\S1/2;`  `\S1#4;`  `\S+0.1^ -0.2;` (una `\` escapa el carácter siguiente)
 fn stack(arg: &str) -> RunContent {
     let chars: Vec<char> = arg.chars().collect();
     let mut i = 0;
@@ -788,11 +802,12 @@ fn stack(arg: &str) -> RunContent {
     RunContent::Stack { top: arg.to_string(), bottom: String::new(), kind: '^' }
 }
 
+// Quita el escape de los signos de fracción.
 fn unescape(s: &str) -> String {
     s.replace("\\/", "/").replace("\\#", "#").replace("\\^", "^")
 }
 
-/// "2" absolute, "0.5x" relative to the current value; zero or negative keeps the current value.
+/// "2" absoluto, "0.5x" relativo al valor actual; cero o negativo conserva el valor actual.
 fn relative(arg: &str, current: f64) -> f64 {
     let f = match arg.strip_suffix(['x', 'X']) {
         Some(factor) => number(factor, 1.0) * current,
@@ -805,6 +820,7 @@ fn relative(arg: &str, current: f64) -> f64 {
     }
 }
 
+// Un número, o el valor por defecto si no se puede leer.
 fn number(s: &str, default: f64) -> f64 {
     s.trim().parse().unwrap_or(default)
 }
@@ -890,18 +906,18 @@ mod tests {
     fn typing_and_deleting() {
         let mut t = load("ab{\\C1;cd}");
         assert_eq!(t.count(), 4);
-        // typed after "c" takes its colour
+        // lo escrito tras "c" toma su color
         let i = t.type_text(3, "X", &CharFormat::default());
         assert_eq!(i, 4);
         assert_eq!(t.to_codes(""), "ab{\\C1;cXd}");
-        // a new paragraph, then joined again
+        // un párrafo nuevo, y luego unidos otra vez
         let i = t.type_paragraph(2);
         assert_eq!((i, t.paragraphs.len(), t.count()), (3, 2, 6));
         assert_eq!(t.plain(), "ab\ncXd");
         t.delete(2);
         assert_eq!(t.plain(), "abcXd");
         assert_eq!(t.paragraphs.len(), 1);
-        // from nothing: the typing format
+        // desde la nada: el formato de escritura
         let mut e = RichText::new();
         assert!(e.blank());
         let bold = CharFormat { bold: true, ..Default::default() };

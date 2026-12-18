@@ -1,15 +1,16 @@
-//! Hatch patterns: GambasCAD's `.pat` files (`patterns`, from its resources), read as `gcd.ImportPAT` reads them,
-//! and laid at a scale and an angle as `cadHatchBuilder.MakePattern` lays them.
+//! Patrones de achurado: los archivos `.pat` de GambasCAD (`patterns`, de sus recursos), leídos como los lee
+//! `gcd.ImportPAT` y puestos a una escala y un ángulo como los pone `cadHatchBuilder.MakePattern`.
 //!
-//! A `.pat` file: `;` comments, `*NAME, description` starts a pattern, then one line family a line:
-//! `angle, base x, base y, offset x, offset y, dash, dash...` (the offset along and across the family's own
-//! direction; dashes > 0 drawn, < 0 gaps, 0 dots).
+//! Un archivo `.pat`: comentarios con `;`, `*NOMBRE, descripción` empieza un patrón, y luego una familia de
+//! líneas por renglón: `ángulo, base x, base y, desplazamiento x, desplazamiento y, trazo, trazo...` (el
+//! desplazamiento a lo largo y a lo ancho de la dirección de la familia; trazos > 0 se dibujan, < 0 son
+//! huecos, 0 son puntos).
 
 use glam::DVec2;
 
 use crate::entity::PatternLine;
 
-/// The files bundled, each with one pattern or more.
+/// Los archivos incluidos en el programa, cada uno con un patrón o más.
 const FILES: &[&str] = &[
     include_str!("../patterns/Acoustic_Ceiling_Tile.pat"),
     include_str!("../patterns/Batt_Insulation_Fill.pat"),
@@ -27,7 +28,7 @@ const FILES: &[&str] = &[
     include_str!("../patterns/Wire_Mesh_Expanded.pat"),
 ];
 
-/// A pattern as its file defines it (angles in degrees).
+/// Un patrón como lo define su archivo (ángulos en grados).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pattern {
     pub name: String,
@@ -35,6 +36,7 @@ pub struct Pattern {
     pub families: Vec<Family>,
 }
 
+/// Una familia de líneas paralelas del patrón: ángulo, punto base, desplazamiento entre líneas y los trazos.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Family {
     pub angle: f64,
@@ -43,30 +45,34 @@ pub struct Family {
     pub dashes: Vec<f64>,
 }
 
-/// Every bundled pattern, in the files' order (names as written).
+/// Todos los patrones incluidos, en el orden de los archivos (los nombres como están escritos).
 pub fn all() -> Vec<Pattern> {
     FILES.iter().flat_map(|f| read(f)).collect()
 }
 
-/// The pattern of this name (any case).
+/// El patrón de este nombre (sin distinguir mayúsculas).
 pub fn find(name: &str) -> Option<Pattern> {
     all().into_iter().find(|p| p.name.eq_ignore_ascii_case(name))
 }
 
-/// The patterns of a `.pat` text. A line that isn't numbers is skipped (Gambas stopped with an error).
+/// Los patrones de un texto `.pat`. Un renglón que no es números se salta (Gambas paraba con un error).
 pub fn read(text: &str) -> Vec<Pattern> {
     let mut out: Vec<Pattern> = Vec::new();
     for line in text.lines() {
         let line = line.trim();
+        // se saltan los renglones vacíos y los comentarios
         if line.is_empty() || line.starts_with(';') {
             continue;
         }
+        // `*NOMBRE, descripción`: empieza un patrón nuevo
         if let Some(head) = line.strip_prefix('*') {
             let (name, description) = head.split_once(',').unwrap_or((head, ""));
             out.push(Pattern { name: name.trim().to_string(), description: description.trim().to_string(), families: Vec::new() });
             continue;
         }
+        // los renglones de antes del primer `*` no pertenecen a ningún patrón
         let Some(p) = out.last_mut() else { continue };
+        // una familia son al menos cinco números; el resto son los trazos
         let v: Option<Vec<f64>> = line.split(',').map(|x| x.trim().parse::<f64>().ok()).collect();
         match v {
             Some(v) if v.len() >= 5 => p.families.push(Family {
@@ -82,14 +88,15 @@ pub fn read(text: &str) -> Vec<Pattern> {
 }
 
 impl Pattern {
-    /// The HATCH's pattern lines at `scale`, turned `angle` degrees (`MakePattern`): each family's angle grows by
-    /// `angle`, its base point turns with the pattern, its offset (along and across the family) turns to the
-    /// family's direction; lengths scale.
+    /// Las líneas del achurado a `scale`, giradas `angle` grados (`MakePattern`): el ángulo de cada familia crece
+    /// en `angle`, su punto base gira con el patrón, su desplazamiento (a lo largo y a lo ancho de la familia)
+    /// gira a la dirección de la familia; las longitudes se escalan.
     pub fn lines(&self, scale: f64, angle: f64) -> Vec<PatternLine> {
         let turn = |v: DVec2, deg: f64| DVec2::from_angle(deg.to_radians()).rotate(v);
         self.families
             .iter()
             .map(|f| {
+                // el ángulo final de la familia: el suyo más el del achurado
                 let a = f.angle + angle;
                 PatternLine {
                     angle: a.to_radians(),
@@ -113,7 +120,8 @@ mod tests {
         assert!(all.iter().all(|p| !p.families.is_empty()));
         let p = find("cross_hatch_fine").unwrap();
         assert_eq!(p.families.len(), 2);
-        // 45° turned 45 more, offset 0.1 across at scale 2: 0.2 across the 90° family, i.e. along -X
+        // 45° girado 45 más, desplazamiento 0.1 a lo ancho a escala 2: 0.2 a lo ancho de la familia de 90°, es decir
+        // a lo largo de -X
         let l = p.lines(2.0, 45.0);
         assert!((l[0].angle - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
         assert!((l[0].offset - DVec2::new(-0.2, 0.0)).length() < 1e-12, "{:?}", l[0].offset);

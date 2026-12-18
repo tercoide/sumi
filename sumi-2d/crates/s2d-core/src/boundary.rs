@@ -1,14 +1,14 @@
-//! The closed area around a point, for a HATCH made by picking points (Gambas' `HatchBoundary`).
+//! El área cerrada alrededor de un punto, para un HATCH hecho eligiendo puntos (el `HatchBoundary` de Gambas).
 //!
-//! The entities that can be a boundary (lines, polylines, arcs, circles, ellipses, splines) become segments, cut
-//! where they cross, and make a plane graph: the nodes are the ends and the crossings, the edges the pieces between
-//! them. Loose branches (that close nothing) are pruned. A ray from the point towards +X finds the nearest edge,
-//! and the face on its left is walked: if it turns counterclockwise it is the boundary around the point; if
-//! clockwise, it is the outside of a group lying inside that face (an island) and the ray goes on to the next edge
-//! of another group. The islands are the other groups inside the boundary: each gives its outside, and the HATCH's
-//! odd-even fill leaves them empty.
+//! Las entidades que pueden ser contorno (líneas, polilíneas, arcos, círculos, elipses, splines) se vuelven
+//! segmentos, cortados donde se cruzan, y forman un grafo plano: los nodos son los extremos y los cruces, las
+//! aristas los trozos entre ellos. Las ramas sueltas (que no cierran nada) se podan. Un rayo desde el punto hacia
+//! +X encuentra la arista más cercana, y se recorre la cara a su izquierda: si gira en sentido antihorario es el
+//! contorno alrededor del punto; si es horario, es el exterior de un grupo que está dentro de esa cara (una isla) y
+//! el rayo sigue hasta la arista siguiente de otro grupo. Las islas son los otros grupos dentro del contorno: cada
+//! una da su exterior, y el relleno par-impar del HATCH las deja vacías.
 //!
-//! The same graph gives the boundaries of selected entities (`outer_loops`): each connected group's outside.
+//! El mismo grafo da los contornos de entidades seleccionadas (`outer_loops`): el exterior de cada grupo conexo.
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,15 +18,15 @@ use crate::curves;
 use crate::geometry;
 use crate::{Entity, EntityKind};
 
-/// Points a full circle is drawn with, as a boundary.
+/// Puntos con que se dibuja un círculo completo, como contorno.
 const CIRCLE_SEGMENTS: f64 = 96.0;
 
-/// Whether an entity can be part of a boundary.
+/// Si una entidad puede ser parte de un contorno.
 pub fn can_bound(k: &EntityKind) -> bool {
     matches!(k, EntityKind::Line(_) | EntityKind::LwPolyline(_) | EntityKind::Arc(_) | EntityKind::Circle(_) | EntityKind::Ellipse(_) | EntityKind::Spline(_))
 }
 
-/// An entity as a polyline (`cadHatch.BorderToXY`), undashed; empty if it can't be a boundary.
+/// Una entidad como polilínea (`cadHatch.BorderToXY`), sin trazos; vacía si no puede ser contorno.
 pub fn outline(e: &Entity) -> Vec<DVec2> {
     match &e.kind {
         EntityKind::Line(l) => vec![l.start.truncate(), l.end.truncate()],
@@ -41,13 +41,14 @@ pub fn outline(e: &Entity) -> Vec<DVec2> {
     }
 }
 
-/// The boundaries of the area around `p`: the first is the outside, the others the islands; each closed (the
-/// last point repeats the first). Empty if `p` isn't enclosed.
+/// Los contornos del área alrededor de `p`: el primero es el exterior, los otros las islas; cada uno cerrado (el
+/// último punto repite el primero). Vacío si `p` no está encerrado.
 pub fn loops_at(entities: &[&Entity], p: DVec2) -> Vec<Vec<DVec2>> {
     let Some(mut g) = Graph::new(entities) else { return vec![] };
     let Some((outer, comp)) = g.face_around(p) else { return vec![] };
     let mut out = vec![outer];
     let mut done = HashSet::from([comp]);
+    // las islas: cada grupo aparte que cae dentro del contorno exterior
     for n in 0..g.adj.len() {
         let c = g.comp[n];
         if g.adj[n].is_empty() || !done.insert(c) {
@@ -63,7 +64,7 @@ pub fn loops_at(entities: &[&Entity], p: DVec2) -> Vec<Vec<DVec2>> {
     out
 }
 
-/// Each connected group's outside, closed (boundaries chosen by selecting their entities).
+/// El exterior de cada grupo conexo, cerrado (contornos elegidos seleccionando sus entidades).
 pub fn outer_loops(entities: &[&Entity]) -> Vec<Vec<DVec2>> {
     let Some(mut g) = Graph::new(entities) else { return vec![] };
     let comps: Vec<usize> = {
@@ -73,7 +74,7 @@ pub fn outer_loops(entities: &[&Entity]) -> Vec<Vec<DVec2>> {
     comps.into_iter().filter_map(|c| g.outer_face(c)).collect()
 }
 
-/// Whether `p` is inside the closed polygon (odd crossings).
+/// Si `p` está dentro del polígono cerrado (número impar de cruces).
 pub fn inside(poly: &[DVec2], p: DVec2) -> bool {
     let mut odd = false;
     for w in poly.windows(2) {
@@ -85,24 +86,25 @@ pub fn inside(poly: &[DVec2], p: DVec2) -> bool {
     odd
 }
 
-/// Area of a closed polygon, positive if it turns counterclockwise.
+/// Área de un polígono cerrado, positiva si gira en sentido antihorario.
 pub fn signed_area(poly: &[DVec2]) -> f64 {
     poly.windows(2).map(|w| w[0].perp_dot(w[1])).sum::<f64>() / 2.0
 }
 
+// El grafo plano: nodos, vecinos de cada nodo, aristas ya recorridas y grupo conexo de cada nodo.
 struct Graph {
     nodes: Vec<DVec2>,
-    /// Each node's neighbours, counterclockwise from +X
+    /// Los vecinos de cada nodo, en sentido antihorario desde +X
     adj: Vec<Vec<usize>>,
-    /// Edge node → neighbour already walked
+    /// Arista nodo → vecino ya recorrida
     used: HashSet<(usize, usize)>,
-    /// Each node's connected group
+    /// El grupo conexo de cada nodo
     comp: Vec<usize>,
 }
 
 impl Graph {
     fn new(entities: &[&Entity]) -> Option<Graph> {
-        // segments
+        // los segmentos de todas las entidades
         let mut segs: Vec<(DVec2, DVec2)> = Vec::new();
         for e in entities {
             for w in outline(e).windows(2) {
@@ -119,11 +121,11 @@ impl Graph {
             lo = lo.min(a.min(*b));
             hi = hi.max(a.max(*b));
         }
-        // tolerance relative to the size of what there is
+        // tolerancia relativa al tamaño de lo que hay
         let tol = ((hi - lo).max_element() * 1e-9).max(1e-12);
         let params = split(&segs, tol);
 
-        // nodes (points within the tolerance are one) and edges
+        // los nodos (los puntos dentro de la tolerancia son uno) y las aristas
         let mut g = Graph { nodes: Vec::new(), adj: Vec::new(), used: HashSet::new(), comp: Vec::new() };
         let cell = tol * 100.0;
         let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
@@ -143,12 +145,14 @@ impl Graph {
                 prev = Some(n);
             }
         }
+        // se podan ramas sueltas, se ordenan los vecinos por ángulo y se marcan los grupos
         g.prune();
         g.sort_by_angle();
         g.components();
         Some(g)
     }
 
+    // El nodo en `p` (el de una celda cercana si hay uno dentro de la tolerancia), o uno nuevo.
     fn node_at(&mut self, p: DVec2, tol: f64, cell: f64, grid: &mut HashMap<(i64, i64), Vec<usize>>) -> usize {
         let (cx, cy) = ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64);
         for ix in cx - 1..=cx + 1 {
@@ -167,7 +171,7 @@ impl Graph {
         self.nodes.len() - 1
     }
 
-    /// Loose branches go: a node with one neighbour can't be on a closed boundary.
+    /// Las ramas sueltas se van: un nodo con un solo vecino no puede estar en un contorno cerrado.
     fn prune(&mut self) {
         let mut stack: Vec<usize> = (0..self.adj.len()).filter(|&n| self.adj[n].len() == 1).collect();
         while let Some(n) = stack.pop() {
@@ -183,6 +187,7 @@ impl Graph {
         }
     }
 
+    // Ordena los vecinos de cada nodo por ángulo, en sentido antihorario.
     fn sort_by_angle(&mut self) {
         for n in 0..self.adj.len() {
             let at = self.nodes[n];
@@ -194,6 +199,7 @@ impl Graph {
         }
     }
 
+    // Marca el grupo conexo de cada nodo (recorrido en profundidad).
     fn components(&mut self) {
         self.comp = vec![usize::MAX; self.adj.len()];
         let mut c = 0;
@@ -215,9 +221,9 @@ impl Graph {
         }
     }
 
-    /// The face around `p` (counterclockwise) and its group.
+    /// La cara alrededor de `p` (antihoraria) y su grupo.
     fn face_around(&mut self, p: DVec2) -> Option<(Vec<DVec2>, usize)> {
-        // the edges the ray y = p.y, x > p.x crosses, each turned so that p is on its left
+        // las aristas que cruza el rayo y = p.y, x > p.x, cada una girada para que p quede a su izquierda
         let mut hits: Vec<(f64, usize, usize)> = Vec::new();
         for a in 0..self.adj.len() {
             for &b in &self.adj[a] {
@@ -233,7 +239,7 @@ impl Graph {
             }
         }
         hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-        // nearest first, past the groups that turned out to be islands
+        // la más cercana primero, saltando los grupos que resultaron ser islas
         let mut skip = HashSet::new();
         for (_, a, b) in hits {
             let c = self.comp[a];
@@ -250,7 +256,7 @@ impl Graph {
         None
     }
 
-    /// A group's outside: its one clockwise face, closed.
+    /// El exterior de un grupo: su única cara horaria, cerrada.
     fn outer_face(&mut self, comp: usize) -> Option<Vec<DVec2>> {
         for n in 0..self.adj.len() {
             if self.comp[n] != comp {
@@ -271,7 +277,8 @@ impl Graph {
         None
     }
 
-    /// Walks the face on the left of the edge a → b; closed. `mark`: the edges walked aren't walked again.
+    /// Recorre la cara a la izquierda de la arista a → b; cerrada. `mark`: las aristas recorridas no se recorren
+    /// otra vez.
     fn trace(&mut self, a: usize, b: usize, mark: bool) -> Option<Vec<DVec2>> {
         let mut face = vec![self.nodes[a]];
         let (mut u, mut v) = (a, b);
@@ -280,7 +287,7 @@ impl Graph {
                 self.used.insert((u, v));
             }
             face.push(self.nodes[v]);
-            // at v, the edge just clockwise from the one coming back from u
+            // en v, la arista justo en sentido horario respecto a la que vuelve a u
             let k = self.adj[v].iter().position(|&x| x == u)?;
             let w = self.adj[v][if k == 0 { self.adj[v].len() - 1 } else { k - 1 }];
             (u, v) = (v, w);
@@ -292,8 +299,8 @@ impl Graph {
     }
 }
 
-/// Where each segment is cut (parameters 0 to 1, with its ends) by the others, and by the ends of those lying on
-/// it. A sweep in X compares only the segments that overlap in X.
+/// Dónde se corta cada segmento (parámetros de 0 a 1, con sus extremos) por los otros, y por los extremos de los que
+/// están sobre él. Un barrido en X compara sólo los segmentos que se superponen en X.
 fn split(segs: &[(DVec2, DVec2)], tol: f64) -> Vec<Vec<f64>> {
     let mut params: Vec<Vec<f64>> = vec![vec![0.0, 1.0]; segs.len()];
     let min_x: Vec<f64> = segs.iter().map(|(a, b)| a.x.min(b.x)).collect();
@@ -308,10 +315,12 @@ fn split(segs: &[(DVec2, DVec2)], tol: f64) -> Vec<Vec<f64>> {
                 break;
             }
             let (b0, b1) = segs[j];
+            // se descartan los que no se superponen en Y
             if b0.y.min(b1.y) > a0.y.max(a1.y) + tol || b0.y.max(b1.y) < a0.y.min(a1.y) - tol {
                 continue;
             }
             let lb = b0.distance(b1);
+            // cruce de dos rectas: parámetros t y u sobre cada segmento
             let d = (a1 - a0).perp_dot(b1 - b0);
             if d.abs() > 1e-12 * la * lb {
                 let t = (b0 - a0).perp_dot(b1 - b0) / d;
@@ -321,7 +330,7 @@ fn split(segs: &[(DVec2, DVec2)], tol: f64) -> Vec<Vec<f64>> {
                     params[j].push(u.clamp(0.0, 1.0));
                 }
             } else if (b0 - a0).perp_dot(a1 - a0).abs() <= tol * la {
-                // parallel on the same line: each is cut at the other's ends
+                // paralelos sobre la misma recta: cada uno se corta en los extremos del otro
                 let mut on = |k: usize, p: DVec2, (s0, s1): (DVec2, DVec2), len: f64| {
                     let t = (p - s0).dot(s1 - s0) / (len * len);
                     if t > 0.0 && t < 1.0 {
@@ -367,7 +376,7 @@ mod tests {
 
     #[test]
     fn a_square_of_lines_that_overshoot_with_a_circle_inside() {
-        // a 10 x 10 square whose sides go past the corners, a loose line, and a circle in it
+        // un cuadrado de 10 x 10 cuyos lados pasan de las esquinas, una línea suelta y un círculo dentro
         let es = [
             line((-2.0, 0.0), (12.0, 0.0)),
             line((10.0, -2.0), (10.0, 12.0)),
@@ -381,13 +390,13 @@ mod tests {
         assert_eq!(loops.len(), 2, "the square and the circle as an island");
         assert!((signed_area(&loops[0]) - 100.0).abs() < 1e-9);
         assert!(signed_area(&loops[1]) < 0.0 && (signed_area(&loops[1]).abs() - std::f64::consts::PI * 4.0).abs() < 0.05);
-        // inside the circle: only the circle
+        // dentro del círculo: sólo el círculo
         let loops = loops_at(&refs, DVec2::new(5.0, 5.0));
         assert_eq!(loops.len(), 1);
         assert!(signed_area(&loops[0]) > 12.0);
-        // outside everything: nothing
+        // fuera de todo: nada
         assert!(loops_at(&refs, DVec2::new(50.0, 5.0)).is_empty());
-        // selected: each group's outside
+        // seleccionado: el exterior de cada grupo
         assert_eq!(outer_loops(&refs).len(), 2);
     }
 }

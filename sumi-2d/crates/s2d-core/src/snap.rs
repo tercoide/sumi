@@ -1,9 +1,11 @@
-//! Object snaps (Gambas' `clsMouseTracking.CheckPOI3D`): the points of interest of what is drawn near the mouse.
+//! Snaps a objetos (el `clsMouseTracking.CheckPOI3D` de Gambas): los puntos de interés de lo dibujado cerca del
+//! ratón.
 //!
-//! The fixed ones (ends, middles, centers, quadrants, a block's or text's insertion point, a point) come from each
-//! entity's own data and are listed once per change of the drawing; intersections, perpendicular feet and the
-//! nearest point are found on the strokes that are drawn, as Gambas does with its paths (arcs to 1/64 of a turn).
-//! The closest point within the tolerance wins; "nearest" only when nothing else is in reach.
+//! Los fijos (extremos, medios, centros, cuadrantes, el punto de inserción de un bloque o texto, un punto) salen de
+//! los datos de cada entidad y se listan una vez por cada cambio del dibujo; las intersecciones, los pies de
+//! perpendicular y el punto más cercano se buscan sobre los trazos dibujados, como hace Gambas con sus trayectos
+//! (arcos a 1/64 de vuelta). Gana el punto más cercano dentro de la tolerancia; "cercano" (nearest) sólo cuando no
+//! hay otro al alcance.
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -13,7 +15,7 @@ use crate::entity::LwVertex;
 use crate::geometry::Shapes;
 use crate::{Drawing, EntityKind};
 
-/// The kinds of snap, as bits for the modes that are on (Gambas' `poi…` constants).
+/// Las clases de snap, como bits para los modos encendidos (las constantes `poi…` de Gambas).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapKind {
     End = 1,
@@ -23,13 +25,14 @@ pub enum SnapKind {
     Intersection = 32,
     Perpendicular = 64,
     Nearest = 128,
-    /// An insertion point (blocks, texts) or a POINT
+    /// Un punto de inserción (bloques, textos) o un POINT
     Node = 256,
-    /// From the tool's last point to a circle or arc
+    /// Desde el último punto de la herramienta hasta un círculo o arco
     Tangent = 512,
 }
 
 impl SnapKind {
+    // todas las clases, en el orden en que aparecen en la barra de estado
     pub const ALL: [SnapKind; 9] = [
         SnapKind::End,
         SnapKind::Mid,
@@ -61,15 +64,17 @@ impl SnapKind {
     }
 }
 
-/// The modes on by default: ends, middles, centers, intersections and insertion points.
+/// Los modos encendidos por defecto: extremos, medios, centros, intersecciones y puntos de inserción.
 pub const DEFAULT_MODES: u32 = 1 | 2 | 16 | 32 | 256;
 
+// Un punto de snap: dónde está y de qué clase es.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SnapPoint {
     pub at: DVec2,
     pub kind: SnapKind,
 }
 
+// Los puntos de un arco o círculo: extremos (si es arco), medio, centro y los cuadrantes que caen en él.
 fn arc_points(out: &mut Vec<SnapPoint>, c: DVec2, r: f64, start: f64, end: f64, ends: bool) {
     let mut e = end;
     while e <= start {
@@ -90,6 +95,7 @@ fn arc_points(out: &mut Vec<SnapPoint>, c: DVec2, r: f64, start: f64, end: f64, 
     }
 }
 
+// Los puntos de una polilínea: vértices, medios de cada tramo y, en los tramos con bulge, el centro del arco.
 fn polyline_points(out: &mut Vec<SnapPoint>, vs: &[LwVertex], closed: bool) {
     let n = vs.len();
     for v in vs {
@@ -102,7 +108,7 @@ fn polyline_points(out: &mut Vec<SnapPoint>, vs: &[LwVertex], closed: bool) {
             out.push(SnapPoint { at: (a.at + b.at) / 2.0, kind: SnapKind::Mid });
             continue;
         }
-        // an arc: its middle is the bulge's height off the chord's middle; its center from the included angle
+        // un arco: su medio está a la altura del bulge sobre el medio de la cuerda; su centro sale del ángulo incluido
         let chord = b.at - a.at;
         let len = chord.length();
         if len == 0.0 {
@@ -111,14 +117,14 @@ fn polyline_points(out: &mut Vec<SnapPoint>, vs: &[LwVertex], closed: bool) {
         let normal = DVec2::new(chord.y, -chord.x) / len;
         let sagitta = a.bulge * len / 2.0;
         out.push(SnapPoint { at: (a.at + b.at) / 2.0 + normal * sagitta, kind: SnapKind::Mid });
-        // the center is a radius back from the arc's middle (radius and sagitta signed as the bulge)
+        // el centro está un radio atrás del medio del arco (radio y flecha con el signo del bulge)
         let theta = 4.0 * a.bulge.atan();
         let r = len / (2.0 * (theta / 2.0).sin());
         out.push(SnapPoint { at: (a.at + b.at) / 2.0 + normal * (sagitta - r), kind: SnapKind::Center });
     }
 }
 
-/// The fixed snap points of a block's entities (a sheet's).
+/// Los puntos de snap fijos de las entidades de un bloque (el de una hoja).
 pub fn points(drw: &Drawing, block: &str) -> Vec<SnapPoint> {
     let mut out = Vec::new();
     let Some(b) = drw.blocks.get(block) else { return out };
@@ -128,16 +134,18 @@ pub fn points(drw: &Drawing, block: &str) -> Vec<SnapPoint> {
     out
 }
 
-/// The fixed snap points of one entity of a sheet, added to `out` (none if it isn't shown)
+/// Los puntos de snap fijos de una entidad de una hoja, agregados a `out` (ninguno si no se muestra)
 pub fn entity_points(drw: &Drawing, e: &crate::Entity, out: &mut Vec<SnapPoint>) {
     {
         if !e.visible || drw.layers.get(&e.layer).is_some_and(|l| !l.visible || l.frozen) {
             return;
         }
+        // se trabaja con la entidad ya vista desde arriba
         let mut e = e.clone();
         e.to_world();
         let p = |v: glam::DVec3| v.truncate();
         let mut push = |at: DVec2, kind: SnapKind| out.push(SnapPoint { at, kind });
+        // cada género ofrece sus puntos según su geometría
         match &e.kind {
             EntityKind::Line(l) => {
                 push(p(l.start), SnapKind::End);
@@ -186,12 +194,14 @@ pub fn entity_points(drw: &Drawing, e: &crate::Entity, out: &mut Vec<SnapPoint>)
     }
 }
 
+// El pie de la perpendicular desde `p` a la recta a-b, y el parámetro t (0 en a, 1 en b).
 fn foot(p: DVec2, a: DVec2, b: DVec2) -> (DVec2, f64) {
     let ab = b - a;
     let t = if ab.length_squared() > 0.0 { (p - a).dot(ab) / ab.length_squared() } else { 0.0 };
     (a + ab * t, t)
 }
 
+// El cruce de los segmentos a-b y c-d, si existe (con una pequeña tolerancia en los extremos).
 fn cross(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> Option<DVec2> {
     let (r, s) = (b - a, d - c);
     let den = r.perp_dot(s);
@@ -203,16 +213,17 @@ fn cross(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> Option<DVec2> {
     ((-1e-9..=1.0 + 1e-9).contains(&t) && (-1e-9..=1.0 + 1e-9).contains(&u)).then(|| a + r * t)
 }
 
-/// The snap point for the mouse at `p`: the closest of the modes that are on within `tolerance` (drawing units).
-/// `from` is the tool's last point, for the perpendicular foot.
+/// El punto de snap para el ratón en `p`: el más cercano de los modos encendidos dentro de `tolerance` (unidades del
+/// dibujo). `from` es el último punto de la herramienta, para el pie de la perpendicular.
 pub fn find(fixed: &[SnapPoint], shapes: &Shapes, p: DVec2, tolerance: f64, modes: u32, from: Option<DVec2>) -> Option<SnapPoint> {
     find_parts(&[(fixed, shapes)], p, tolerance, modes, from)
 }
 
-/// `find` over a drawing kept in parts (each its fixed points and shapes; the caller leaves out those far from
-/// the mouse): what crosses between parts is found as within one.
+/// `find` sobre un dibujo guardado en partes (cada una con sus puntos fijos y formas; quien llama deja fuera las
+/// lejanas al ratón): lo que se cruza entre partes se encuentra como dentro de una.
 pub fn find_parts(parts: &[(&[SnapPoint], &Shapes)], p: DVec2, tolerance: f64, modes: u32, from: Option<DVec2>) -> Option<SnapPoint> {
     let on = |k: SnapKind| modes & k.bit() != 0;
+    // `offer` se queda con el punto más cercano al ratón
     let mut best: Option<(f64, SnapPoint)> = None;
     let offer = |sp: SnapPoint, best: &mut Option<(f64, SnapPoint)>| {
         let d = sp.at.distance(p);
@@ -225,10 +236,10 @@ pub fn find_parts(parts: &[(&[SnapPoint], &Shapes)], p: DVec2, tolerance: f64, m
             offer(*sp, &mut best);
         }
     }
-    // the segments in reach of the mouse
+    // los segmentos al alcance del ratón
     let wants = on(SnapKind::Intersection) || on(SnapKind::Perpendicular) || on(SnapKind::Nearest);
     if wants {
-        // each segment with its stroke (part, index): pieces of one stroke don't cross
+        // cada segmento con su trazo (parte, índice): los tramos de un mismo trazo no se cruzan
         let near: Vec<(DVec2, DVec2, (usize, usize))> = parts
             .iter()
             .enumerate()
@@ -240,7 +251,7 @@ pub fn find_parts(parts: &[(&[SnapPoint], &Shapes)], p: DVec2, tolerance: f64, m
         if on(SnapKind::Intersection) {
             for (i, (a, b, si)) in near.iter().enumerate() {
                 for (c, d, sj) in &near[i + 1..] {
-                    // pieces of one stroke meet at its vertices: those aren't intersections
+                    // los tramos de un trazo se encuentran en sus vértices: eso no son intersecciones
                     if si == sj {
                         continue;
                     }
@@ -250,6 +261,7 @@ pub fn find_parts(parts: &[(&[SnapPoint], &Shapes)], p: DVec2, tolerance: f64, m
                 }
             }
         }
+        // el pie de la perpendicular desde el último punto de la herramienta
         if let (true, Some(f)) = (on(SnapKind::Perpendicular), from) {
             for (a, b, _) in &near {
                 let (q, t) = foot(f, *a, *b);
@@ -258,6 +270,7 @@ pub fn find_parts(parts: &[(&[SnapPoint], &Shapes)], p: DVec2, tolerance: f64, m
                 }
             }
         }
+        // "cercano" sólo si nada más estuvo al alcance
         if best.is_none() && on(SnapKind::Nearest) {
             for (a, b, _) in &near {
                 let (q, t) = foot(p, *a, *b);
@@ -269,6 +282,7 @@ pub fn find_parts(parts: &[(&[SnapPoint], &Shapes)], p: DVec2, tolerance: f64, m
     best.map(|(_, sp)| sp)
 }
 
+// La distancia de `p` al segmento a-b (al extremo más cercano si el pie cae fuera).
 fn foot_distance(p: DVec2, a: DVec2, b: DVec2) -> f64 {
     let (q, t) = foot(p, a, b);
     if t < 0.0 {
@@ -292,7 +306,7 @@ mod tests {
 
     #[test]
     fn bulge_middle_and_center() {
-        // a half circle of radius 1 from (0,0) to (2,0), counterclockwise (bulge 1): below the chord
+        // media circunferencia de radio 1 de (0,0) a (2,0), antihoraria (bulge 1): bajo la cuerda
         let mut out = Vec::new();
         polyline_points(&mut out, &[LwVertex { at: DVec2::ZERO, bulge: 1.0, ..Default::default() }, LwVertex { at: DVec2::new(2.0, 0.0), ..Default::default() }], false);
         let mid = out.iter().find(|s| s.kind == SnapKind::Mid).unwrap().at;
@@ -313,23 +327,26 @@ mod tests {
         let fixed = [SnapPoint { at: DVec2::new(0.1, 0.0), kind: SnapKind::End }];
         let s = find(&fixed, &shapes, DVec2::new(0.1, 0.02), 0.2, all, None).unwrap();
         assert_eq!(s.kind, SnapKind::End);
-        // only nearest on: the foot on the closer line
+        // sólo "cercano" encendido: el pie en la línea más cercana
         let s = find(&[], &shapes, DVec2::new(0.5, 0.05), 0.2, SnapKind::Nearest.bit(), None).unwrap();
         assert_eq!(s.at, DVec2::new(0.5, 0.0));
     }
 }
 
-/// The tangent points from `from` to a circle or arc (center, radius, start and end angles; a whole circle when the
-/// angles are None), as Gambas' `TangentPoint`: none when `from` is inside or on it.
+/// Los puntos de tangencia desde `from` a un círculo o arco (centro, radio, ángulos inicial y final; un círculo
+/// entero cuando los ángulos son None), como el `TangentPoint` de Gambas: ninguno cuando `from` está dentro o sobre él.
 pub fn tangent_points(center: DVec2, radius: f64, range: Option<(f64, f64)>, from: DVec2) -> Vec<DVec2> {
+    // dentro o sobre el círculo no hay tangentes
     let d = from - center;
     let dist = d.length();
     if radius <= 0.0 || dist <= radius * (1.0 + 1e-9) {
         return vec![];
     }
+    // los dos puntos de tangencia: a lo largo de la línea al centro y de lado
     let along = radius * radius / dist / dist;
     let across = radius * (dist * dist - radius * radius).sqrt() / dist / dist;
     [-1.0, 1.0]
+        // en un arco, sólo los que caen dentro de su rango de ángulos
         .into_iter()
         .map(|i| center + d * along + DVec2::new(-d.y, d.x) * (i * across))
         .filter(|q| match range {
@@ -349,14 +366,14 @@ mod tangent_tests {
 
     #[test]
     fn tangent_from_a_point() {
-        // unit circle, from (2,0): the points are at x = 1/2, y = +-sqrt(3)/2
+        // círculo unitario, desde (2,0): los puntos están en x = 1/2, y = +-sqrt(3)/2
         let t = tangent_points(DVec2::ZERO, 1.0, None, DVec2::new(2.0, 0.0));
         assert_eq!(t.len(), 2);
         for q in t {
             assert!((q.x - 0.5).abs() < 1e-9 && (q.y.abs() - 0.75f64.sqrt()).abs() < 1e-9, "{q}");
         }
         assert!(tangent_points(DVec2::ZERO, 1.0, None, DVec2::new(0.5, 0.0)).is_empty());
-        // an arc over the upper half only
+        // un arco sólo sobre la mitad superior
         assert_eq!(tangent_points(DVec2::ZERO, 1.0, Some((0.0, std::f64::consts::PI)), DVec2::new(2.0, 0.0)).len(), 1);
     }
 }

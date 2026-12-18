@@ -1,5 +1,6 @@
-//! A printed page as a PDF file: one page of lines and filled triangles, in colour, with round ends and joints
-//! as Gambas prints them; a viewport's piece is clipped to it. The drawing commands are zlib-packed.
+//! Una página impresa como archivo PDF: una página de líneas y triángulos rellenos, en color, con extremos y
+//! uniones redondos como los imprime Gambas; el trozo de un viewport se recorta a él. Los comandos de dibujo van
+//! comprimidos con zlib.
 
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -8,15 +9,17 @@ use glam::DVec2;
 
 use crate::print::Page;
 
-/// PDF points in a millimetre
+/// Puntos de PDF en un milímetro
 const PT: f64 = 72.0 / 25.4;
 
+// Un número en mm pasado a puntos, con tres decimales y sin ceros sobrantes.
 fn n(x: f64) -> String {
     let s = format!("{:.3}", x * PT);
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s.is_empty() || s == "-" { "0".into() } else { s.to_string() }
 }
 
+// Un color RGB como tres números entre 0 y 1.
 fn rgb(c: [u8; 3]) -> String {
     let f = |v: u8| {
         let s = format!("{:.3}", v as f64 / 255.0);
@@ -26,13 +29,15 @@ fn rgb(c: [u8; 3]) -> String {
     format!("{} {} {}", z(f(c[0])), z(f(c[1])), z(f(c[2])))
 }
 
-/// A picture for the PDF: its size and its RGB pixels, top row first (grays when printing in grays).
+/// Una imagen para el PDF: su tamaño y sus píxeles RGB, la fila de arriba primero (grises al imprimir en grises).
 fn picture(path: &str, color_style: i32) -> Option<(u32, u32, Vec<u8>)> {
+    // las imágenes grandes se achican a 4096 de lado
     let img = image::open(path).ok()?;
     let img = if img.width().max(img.height()) > 4096 { img.thumbnail(4096, 4096) } else { img };
     let rgb = img.to_rgb8();
     let (w, h) = rgb.dimensions();
     let mut data = rgb.into_raw();
+    // en grises, cada píxel se reemplaza por su luminancia
     if color_style == 1 {
         for px in data.chunks_mut(3) {
             let y = (0.299 * px[0] as f64 + 0.587 * px[1] as f64 + 0.114 * px[2] as f64).round() as u8;
@@ -42,21 +47,24 @@ fn picture(path: &str, color_style: i32) -> Option<(u32, u32, Vec<u8>)> {
     Some((w, h, data))
 }
 
-/// The page's drawing commands; `names` gives each picture's XObject name.
+/// Los comandos de dibujo de la página; `names` da el nombre de XObject de cada imagen.
 fn content(page: &Page, names: &std::collections::HashMap<String, String>) -> String {
+    // extremos y uniones redondos (`1 J 1 j`)
     let mut c = String::from("1 J 1 j\n");
     for g in &page.groups {
+        // cada grupo (el Modelo o un viewport) va entre `q` y `Q`, con su recorte
         c.push_str("q\n");
         if let Some((a, b)) = g.clip {
             let (lo, hi) = (a.min(b), a.max(b));
             let _ = writeln!(c, "{} {} {} {} re W n", n(lo.x), n(lo.y), n(hi.x - lo.x), n(hi.y - lo.y));
         }
-        // pictures first: the unit square on the picture's corners
+        // las imágenes primero: el cuadrado unidad puesto sobre las esquinas de la imagen
         for (path, k) in &g.pictures {
             let Some(name) = names.get(path) else { continue };
             let (u, v) = (k[1] - k[0], k[3] - k[0]);
             let _ = writeln!(c, "q {} {} {} {} {} {} cm /{name} Do Q", n(u.x), n(u.y), n(v.x), n(v.y), n(k[0].x), n(k[0].y));
         }
+        // luego los rellenos (sólo se cambia el color cuando cambia) y encima los trazos
         let mut fill_color = String::new();
         for (tris, color) in &g.fills {
             let col = rgb(*color);
@@ -92,15 +100,15 @@ fn content(page: &Page, names: &std::collections::HashMap<String, String>) -> St
     c
 }
 
-/// The PDF file of `page`.
+/// El archivo PDF de `page`.
 pub fn write(page: &Page, title: &str) -> Vec<u8> {
     write_with(page, title, 2)
 }
 
-/// As `write`, pictures in `color_style` (0 black, 1 grays, 2 colour; only grays change them).
+/// Como `write`, con las imágenes en `color_style` (0 negro, 1 grises, 2 color; sólo los grises las cambian).
 pub fn write_with(page: &Page, title: &str, color_style: i32) -> Vec<u8> {
     let size = page.size.max(DVec2::ONE);
-    // the pictures, each file once: objects 6, 7...
+    // las imágenes, cada archivo una vez: objetos 6, 7...
     let mut names = std::collections::HashMap::new();
     let mut pictures = Vec::new();
     for g in &page.groups {
@@ -117,9 +125,10 @@ pub fn write_with(page: &Page, title: &str, color_style: i32) -> Vec<u8> {
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     let _ = z.write_all(content(page, &names).as_bytes());
     let stream = z.finish().unwrap_or_default();
-    // the title as a PDF string: ( ) and \ escaped, only what Latin-1 can carry
+    // el título como cadena de PDF: ( ) y \ con escape, sólo lo que cabe en Latin-1
     let title: String = title.chars().filter(|c| (*c as u32) < 256 && *c >= ' ').map(|c| if matches!(c, '(' | ')' | '\\') { format!("\\{c}") } else { c.to_string() }).collect();
 
+    // los objetos van en orden fijo: 1 catálogo, 2 páginas, 3 página, 4 contenido, 5 información, 6.. imágenes
     let mut out: Vec<u8> = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
     let mut offsets = Vec::new();
     let mut object = |out: &mut Vec<u8>, body: &[u8]| {
@@ -147,6 +156,7 @@ pub fn write_with(page: &Page, title: &str, color_style: i32) -> Vec<u8> {
         body.extend_from_slice(b"\nendstream");
         object(&mut out, &body);
     }
+    // la tabla xref con el desplazamiento de cada objeto, y el trailer
     let xref = out.len();
     let _ = write!(out, "xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1);
     for o in &offsets {
@@ -181,7 +191,7 @@ mod tests {
         assert!(text.starts_with("%PDF-1.4"));
         assert!(text.contains("/MediaBox [0 0 595.276 841.89]"));
         assert!(text.contains("/Title (Test \\(1\\))"));
-        // the xref points at the objects (byte offsets: looked up in the bytes, not in the text)
+        // la xref apunta a los objetos (desplazamientos en bytes: se buscan en los bytes, no en el texto)
         let start: usize = text.rsplit("startxref\n").next().unwrap().lines().next().unwrap().parse().unwrap();
         assert!(pdf[start..].starts_with(b"xref"));
         let entry = String::from_utf8_lossy(&pdf[start..]).lines().nth(3).unwrap()[..10].to_string();

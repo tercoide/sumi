@@ -1,14 +1,14 @@
-//! Entities drawn from below: extrusion (0, 0, −1). GambasCAD is 2D, so on reading they are turned into the
-//! same entity seen from above (extrusion +Z), as Gambas' `DeExtrude` does.
+//! Entidades dibujadas desde abajo: extrusión (0, 0, −1). GambasCAD es 2D, así que al leerlas se convierten en la
+//! misma entidad vista desde arriba (extrusión +Z), como hace el `DeExtrude` de Gambas.
 //!
-//! The DXF keeps some genders in their own coordinate system (OCS: CIRCLE, ARC, LWPOLYLINE, 2D POLYLINE, SOLID,
-//! INSERT, TEXT / ATTRIB / ATTDEF, HATCH); for a −Z extrusion that system has X reversed (the arbitrary axis
-//! algorithm gives OCS (x, y, z) = WCS (−x, y, −z)), so they are mirrored in X. The others (LINE, POINT, 3DFACE,
-//! ELLIPSE, SPLINE, MTEXT, LEADER, MLINE…) already have their points in world coordinates: they stay where they
-//! are, and an ELLIPSE only runs the other way. Gambas mirrored every gender, which moved those to the wrong
-//! side.
+//! El DXF guarda algunos géneros en su propio sistema de coordenadas (OCS: CIRCLE, ARC, LWPOLYLINE, POLYLINE 2D,
+//! SOLID, INSERT, TEXT / ATTRIB / ATTDEF, HATCH); con extrusión −Z ese sistema tiene la X invertida (el algoritmo
+//! del eje arbitrario da OCS (x, y, z) = WCS (−x, y, −z)), así que se espejan en X. Los otros (LINE, POINT,
+//! 3DFACE, ELLIPSE, SPLINE, MTEXT, LEADER, MLINE…) ya tienen sus puntos en coordenadas del mundo: quedan donde
+//! están, y una ELLIPSE sólo corre en el otro sentido. Gambas espejaba todos los géneros, lo que movía a éstos
+//! al lado equivocado.
 //!
-//! Texts keep their rotation, as Gambas keeps them readable instead of mirroring the letters.
+//! Los textos conservan su rotación, pues Gambas los deja legibles en vez de espejar las letras.
 
 use std::f64::consts::PI;
 
@@ -18,18 +18,20 @@ use crate::entity::{HatchEdge, Spline};
 use crate::{Entity, EntityKind};
 
 impl Entity {
-    /// True for an extrusion of (0, 0, −1).
+    /// Verdadero para una extrusión de (0, 0, −1).
     pub fn seen_from_below(&self) -> bool {
         self.extrusion.x.abs() < 1e-12 && self.extrusion.y.abs() < 1e-12 && self.extrusion.z < 0.0
     }
 
-    /// Turns an entity seen from below into the same one seen from above; others are left as they are.
+    /// Convierte una entidad vista desde abajo en la misma vista desde arriba; las otras quedan como están.
     pub fn to_world(&mut self) {
         if !self.seen_from_below() {
             return;
         }
+        // `m` espeja un punto en X; `m2` lo mismo para puntos 2D
         let m = |p: &mut DVec3| p.x = -p.x;
         let m2 = |p: &mut DVec2| p.x = -p.x;
+        // cada género espeja sus puntos y ajusta ángulos y sentidos
         match &mut self.kind {
             EntityKind::Circle(c) => m(&mut c.center),
             EntityKind::Arc(a) => {
@@ -42,7 +44,7 @@ impl Entity {
                     v.bulge = -v.bulge;
                 }
             }
-            // a 3D polyline or a mesh is in world coordinates
+            // una polilínea 3D o una malla está en coordenadas del mundo
             EntityKind::Polyline(p) if p.flags & (8 | 16 | 64) == 0 => {
                 for v in &mut p.vertices {
                     m(&mut v.at);
@@ -71,7 +73,7 @@ impl Entity {
                     }
                 }
                 h.seed_points.iter_mut().for_each(m2);
-                // a solid fill has no pattern to turn
+                // un relleno sólido no tiene patrón que girar
                 if !h.solid {
                     h.angle = PI - h.angle;
                 }
@@ -82,15 +84,16 @@ impl Entity {
                 }
             }
             EntityKind::Ellipse(e) => (e.start_param, e.end_param) = (-e.end_param, -e.start_param),
-            // world coordinates already (a DXF TEXT read as MTEXT was mirrored by the reader)
+            // ya en coordenadas del mundo (un TEXT de DXF leído como MTEXT lo espejó el lector)
             _ => {}
         }
+        // ya está vista desde arriba
         self.extrusion = DVec3::Z;
     }
 }
 
-/// A hatch edge in the mirrored OCS. Clockwise arcs and ellipses are first written counterclockwise (their file
-/// angles are mirrored: the counterclockwise range is −end..−start), then mirrored.
+/// Un borde de achurado en el OCS espejado. Los arcos y elipses en sentido horario se escriben antes en sentido
+/// antihorario (sus ángulos del archivo están espejados: el rango antihorario es −fin..−inicio), y luego se espejan.
 fn mirror_edge(e: &mut HatchEdge) {
     match e {
         HatchEdge::Line { start, end } => {
@@ -124,6 +127,7 @@ fn mirror_edge(e: &mut HatchEdge) {
     }
 }
 
+// Espeja en X los puntos de control, de ajuste y las tangentes de una spline.
 fn mirror_spline(sp: &mut Spline) {
     let m = |p: &mut DVec3| p.x = -p.x;
     sp.control_points.iter_mut().for_each(m);

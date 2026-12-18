@@ -1,9 +1,9 @@
-//! Moving, turning, scaling and mirroring entities (Gambas' `Translate`, `Rotate`, `Scale`, `Mirror` of each
-//! entity class): one similarity applied to every gender's points, vectors, sizes and angles.
+//! Mover, girar, escalar y espejar entidades (los `Translate`, `Rotate`, `Scale`, `Mirror` de cada clase de entidad
+//! de Gambas): una sola similitud aplicada a los puntos, vectores, tamaños y ángulos de cada género.
 //!
-//! Arcs stay counterclockwise (a mirror swaps their ends), texts stay readable after a mirror (AutoCAD's
-//! MIRRTEXT 0: the text moves, its letters don't turn over), blocks inserted mirrored get a negative Y scale.
-//! Entities seen from below are turned to be seen from above first.
+//! Los arcos siguen siendo antihorarios (un espejo intercambia sus extremos), los textos siguen siendo legibles
+//! tras un espejo (el MIRRTEXT 0 de AutoCAD: el texto se mueve, sus letras no se dan vuelta), los bloques insertados
+//! espejados reciben una escala Y negativa. Las entidades vistas desde abajo se giran antes para verlas desde arriba.
 
 use std::f64::consts::{PI, TAU};
 
@@ -12,42 +12,46 @@ use glam::{DAffine2, DVec2, DVec3};
 use crate::entity::{HatchEdge, LwVertex, Spline};
 use crate::{Entity, EntityKind};
 
-/// A similarity of the plane: `p' = m p`, with m a turn, a uniform scale, an optional mirror and a move.
+/// Una similitud del plano: `p' = m p`, con m un giro, una escala uniforme, un espejo opcional y un desplazamiento.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Similarity {
     pub m: DAffine2,
 }
 
 impl Similarity {
+    // Un desplazamiento de `d`.
     pub fn translation(d: DVec2) -> Similarity {
         Similarity { m: DAffine2::from_translation(d) }
     }
 
-    /// Turns `angle` radians counterclockwise about `base`.
+    /// Gira `angle` radianes en sentido antihorario alrededor de `base`.
     pub fn rotation(base: DVec2, angle: f64) -> Similarity {
         Similarity { m: DAffine2::from_translation(base) * DAffine2::from_angle(angle) * DAffine2::from_translation(-base) }
     }
 
+    // Escala por `factor` respecto de `base`.
     pub fn scaling(base: DVec2, factor: f64) -> Similarity {
         Similarity { m: DAffine2::from_translation(base) * DAffine2::from_scale(DVec2::splat(factor)) * DAffine2::from_translation(-base) }
     }
 
-    /// Mirrors about the line through `a` with direction `angle`.
+    /// Espeja respecto de la recta por `a` con dirección `angle`.
     pub fn mirror(a: DVec2, angle: f64) -> Similarity {
         let (s, c) = (2.0 * angle).sin_cos();
         let reflect = DAffine2::from_cols_array(&[c, s, s, -c, 0.0, 0.0]);
         Similarity { m: DAffine2::from_translation(a) * reflect * DAffine2::from_translation(-a) }
     }
 
-    /// The scale factor.
+    /// El factor de escala.
     pub fn factor(&self) -> f64 {
         self.m.matrix2.determinant().abs().sqrt()
     }
 
+    // Si la similitud invierte la orientación (tiene un espejo).
     pub fn mirrors(&self) -> bool {
         self.m.matrix2.determinant() < 0.0
     }
 
+    // Aplica la similitud a un punto 3D (la Z no cambia) o 2D, y a un vector 3D o 2D (sin desplazamiento).
     pub fn point(&self, p: DVec3) -> DVec3 {
         self.m.transform_point2(p.truncate()).extend(p.z)
     }
@@ -64,14 +68,14 @@ impl Similarity {
         self.m.transform_vector2(v)
     }
 
-    /// Where a direction (radians) goes.
+    /// A dónde va una dirección (radianes).
     pub fn angle(&self, a: f64) -> f64 {
         let d = self.m.transform_vector2(DVec2::new(a.cos(), a.sin()));
         d.y.atan2(d.x)
     }
 
-    /// A text's direction after the change: as `angle` without a mirror; with one, the mirrored direction or its
-    /// opposite, the one nearer the text's own (so that it still reads from left to right).
+    /// La dirección de un texto tras el cambio: como `angle` sin espejo; con uno, la dirección espejada o su opuesta,
+    /// la más cercana a la propia del texto (para que se siga leyendo de izquierda a derecha).
     pub fn text_angle(&self, a: f64) -> f64 {
         let t = self.angle(a);
         if !self.mirrors() {
@@ -82,16 +86,18 @@ impl Similarity {
         if near(flipped) < near(t) - 1e-9 { flipped } else { t }
     }
 
-    /// An arc's ends after the change, still counterclockwise.
+    /// Los extremos de un arco tras el cambio, aún antihorarios.
     pub fn arc(&self, start: f64, end: f64) -> (f64, f64) {
         if self.mirrors() { (self.angle(end), self.angle(start)) } else { (self.angle(start), self.angle(end)) }
     }
 }
 
+// Un ángulo normalizado a 0..2π.
 fn norm(a: f64) -> f64 {
     a.rem_euclid(TAU)
 }
 
+// Transforma los vértices de una polilínea: posición, anchos y bulge (que cambia de signo con un espejo).
 fn vertices(vs: &mut [LwVertex], t: &Similarity) {
     let s = t.factor();
     for v in vs {
@@ -104,6 +110,7 @@ fn vertices(vs: &mut [LwVertex], t: &Similarity) {
     }
 }
 
+// Transforma una spline: puntos de control y de ajuste, y tangentes.
 fn spline(sp: &mut Spline, t: &Similarity) {
     for p in sp.control_points.iter_mut().chain(sp.fit_points.iter_mut()) {
         *p = t.point(*p);
@@ -113,9 +120,10 @@ fn spline(sp: &mut Spline, t: &Similarity) {
     }
 }
 
-/// Applies `t` to an entity (its attributes too). A dimension's block is the drawing's: `Drawing::transform` moves it.
+/// Aplica `t` a una entidad (sus atributos también). El bloque de una cota es del dibujo: `Drawing::transform` lo mueve.
 pub fn transform(e: &mut Entity, t: &Similarity) {
     e.to_world();
+    // cada género transforma sus puntos, longitudes y ángulos
     let s = t.factor();
     match &mut e.kind {
         EntityKind::Line(l) => {
@@ -141,7 +149,7 @@ pub fn transform(e: &mut Entity, t: &Similarity) {
             el.center = t.point(el.center);
             el.major_axis = t.vector(el.major_axis);
             if t.mirrors() {
-                // the minor axis turns over: parameter t becomes −t, the ends swap
+                // el eje menor se da vuelta: el parámetro t pasa a −t, los extremos se intercambian
                 let (a, b) = (el.start_param, el.end_param);
                 let whole = (b - a - TAU).abs() < 1e-9 || (a == 0.0 && b == 0.0);
                 if !whole {
@@ -170,6 +178,7 @@ pub fn transform(e: &mut Entity, t: &Similarity) {
             m.at = t.point(m.at);
             m.content.height *= s;
             m.content.rotation = t.text_angle(m.content.rotation);
+            // el marco del texto: su ancho se escala, sus extremos se mueven
             match &mut m.content.frame {
                 crate::text::TextFrame::Box { width } => *width *= s,
                 crate::text::TextFrame::Fit { end } | crate::text::TextFrame::Aligned { end } => *end = t.point(*end),
@@ -195,7 +204,7 @@ pub fn transform(e: &mut Entity, t: &Similarity) {
             }
         }
         EntityKind::Dimension(d) => {
-            // point 12 (index 2) is AutoCAD's clone insertion point, unused
+            // el punto 12 (índice 2) es el punto de inserción del clon de AutoCAD, sin uso
             for (k, p) in d.points.iter_mut().enumerate() {
                 if k != 2 {
                     *p = t.point(*p);
@@ -243,7 +252,7 @@ pub fn transform(e: &mut Entity, t: &Similarity) {
                             *end = t.point2(*end);
                         }
                         HatchEdge::Arc { center, radius, start_angle, end_angle, ccw } => {
-                            // the angles of a clockwise edge are measured clockwise (DXF): turn them to directions
+                            // los ángulos de un borde horario se miden en sentido horario (DXF): se pasan a direcciones
                             let dir = |a: f64, ccw: bool| if ccw { a } else { -a };
                             let (a0, a1) = (t.angle(dir(*start_angle, *ccw)), t.angle(dir(*end_angle, *ccw)));
                             let now_ccw = *ccw != t.mirrors();
@@ -254,7 +263,7 @@ pub fn transform(e: &mut Entity, t: &Similarity) {
                             *ccw = now_ccw;
                         }
                         HatchEdge::Ellipse { center, major_axis, ccw, .. } => {
-                            // parameter t becomes −t in the mirrored frame: the same values, the other way round
+                            // el parámetro t pasa a −t en el marco espejado: los mismos valores, al revés
                             *center = t.point2(*center);
                             *major_axis = t.vector2(*major_axis);
                             if t.mirrors() {
@@ -294,7 +303,7 @@ pub fn transform(e: &mut Entity, t: &Similarity) {
             i.v = t.vector(i.v);
         }
         EntityKind::Viewport(v) => {
-            // a viewport stays upright: its center moves and its size scales; it keeps showing the same Model
+            // un viewport sigue derecho: su centro se mueve y su tamaño se escala; sigue mostrando el mismo Modelo
             let c = (v.min + v.max) / 2.0;
             let half = (v.max - v.min) / 2.0 * s;
             let model_center = (c - v.pan) / v.scale;
@@ -344,7 +353,7 @@ mod tests {
 
     #[test]
     fn a_mirrored_arc_stays_counterclockwise() {
-        // the upper half of a unit circle, mirrored about the Y axis: still the upper half
+        // la mitad superior de un círculo unitario, espejada respecto del eje Y: sigue siendo la mitad superior
         let mut e = ent(EntityKind::Arc(Arc { center: DVec3::new(3.0, 0.0, 0.0), radius: 1.0, start_angle: 0.0, end_angle: PI / 2.0 }));
         transform(&mut e, &Similarity::mirror(DVec2::ZERO, PI / 2.0));
         let EntityKind::Arc(a) = &e.kind else { panic!() };
@@ -365,23 +374,25 @@ mod tests {
     }
 }
 
-/// What Stretch does to an entity.
+/// Lo que hace Stretch con una entidad.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stretched {
     Unchanged,
-    /// All of it moves (a dimension's own block too)
+    /// Se mueve toda (el bloque propio de una cota también)
     Whole,
     Changed(Entity),
 }
 
-/// Stretch (Gambas' `Translate` with only the selected points): the points `caught` by the selection window move
-/// by `d`, the rest stay. Lines, polylines, splines, solids, 3D faces, leaders, MLINEs and an ellipse's center and
-/// axis end move point by point; a hatch moves the boundaries wholly caught; texts, inserts, circles, arcs, points,
-/// images and viewports move whole when their reference point is caught. A dimension moves whole when all its
-/// points are caught, else stays (it can't be rebuilt yet).
+/// Estirar (el `Translate` de Gambas con sólo los puntos elegidos): los puntos `caught` por la ventana de selección
+/// se mueven `d`, los demás se quedan. Las líneas, polilíneas, splines, sólidos, caras 3D, guías, MLINE y el centro y
+/// el extremo del eje de una elipse se mueven punto por punto; un achurado mueve los contornos atrapados por
+/// completo; los textos, inserts, círculos, arcos, puntos, imágenes y viewports se mueven enteros cuando se atrapa su
+/// punto de referencia. Una cota se mueve entera cuando se atrapan todos sus puntos, si no se queda (aún no se
+/// puede reconstruir).
 pub fn stretch(e: &Entity, caught: &dyn Fn(DVec2) -> bool, d: DVec2) -> Stretched {
     let mut out = e.clone();
     let mut moved = false;
+    // `mv` mueve un punto si lo atrapa la ventana y anota que algo se movió
     let mut mv = |p: &mut DVec3| {
         if caught(p.truncate()) {
             *p += d.extend(0.0);
@@ -415,12 +426,13 @@ pub fn stretch(e: &Entity, caught: &dyn Fn(DVec2) -> bool, d: DVec2) -> Stretche
         EntityKind::Leader(l) => l.points.iter_mut().for_each(&mut mv),
         EntityKind::MLine(m) => m.vertices.iter_mut().for_each(|v| mv(&mut v.at)),
         EntityKind::Ellipse(el) => {
-            // the axis' end is a point of its own: it stays where it is if only the center moves
+            // el extremo del eje es un punto propio: se queda donde está si sólo se mueve el centro
             let mut end = el.center + el.major_axis;
             mv(&mut el.center);
             mv(&mut end);
             el.major_axis = end - el.center;
         }
+        // un achurado: cada contorno atrapado entero se mueve; si lo son todos, se mueve todo
         EntityKind::Hatch(h) => {
             let mut any = false;
             let mut all = true;
@@ -447,6 +459,7 @@ pub fn stretch(e: &Entity, caught: &dyn Fn(DVec2) -> bool, d: DVec2) -> Stretche
             let pts: Vec<DVec3> = dim.points.iter().enumerate().filter(|(i, p)| *i == 0 || **p != DVec3::ZERO).map(|(_, p)| *p).collect();
             return if !pts.is_empty() && pts.iter().all(|p| caught(p.truncate())) { Stretched::Whole } else { Stretched::Unchanged };
         }
+        // estos géneros se mueven enteros si se atrapa su punto de referencia
         EntityKind::Point(p) => return whole_if(p.at),
         EntityKind::Circle(c) => return whole_if(c.center),
         EntityKind::Arc(a) => return whole_if(a.center),
@@ -460,7 +473,7 @@ pub fn stretch(e: &Entity, caught: &dyn Fn(DVec2) -> bool, d: DVec2) -> Stretche
     if moved { Stretched::Changed(out) } else { Stretched::Unchanged }
 }
 
-/// A hatch's data but its boundaries, to move one boundary alone.
+/// Los datos de un achurado sin sus contornos, para mover un contorno solo.
 fn h_without_loops(h: &crate::entity::Hatch) -> crate::entity::Hatch {
     crate::entity::Hatch { loops: vec![], ..h.clone() }
 }

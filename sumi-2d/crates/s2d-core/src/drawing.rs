@@ -1,7 +1,7 @@
-//! The drawing: tables, blocks, sheets (Model and paper layouts) and settings.
+//! El dibujo: tablas, bloques, hojas (el Modelo y los papeles) y ajustes.
 //!
-//! Entities live in the block that contains them, in drawing order, found by handle. The Model and each paper
-//! sheet have their own block (`*Model_Space`, `*Paper_Space…`), as in DXF and Gambas.
+//! Las entidades viven en el bloque que las contiene, en orden de dibujo, y se encuentran por handle. El Modelo y
+//! cada hoja de papel tienen su propio bloque (`*Model_Space`, `*Paper_Space…`), como en DXF y Gambas.
 
 use glam::DVec3;
 use indexmap::IndexMap;
@@ -10,40 +10,43 @@ use crate::entity::{Entity, EntityKind};
 use crate::tables::{DimStyle, Layer, LineType, MLineStyle, TextStyle};
 use crate::{Handle, RawRecord};
 
+// El dibujo entero. Es el único dueño de todo lo que contiene.
 #[derive(Debug, Clone, Default)]
 pub struct Drawing {
     pub settings: Settings,
-    /// By name, in file order
+    /// Por nombre, en el orden del archivo
     pub layers: IndexMap<String, Layer>,
     pub line_types: IndexMap<String, LineType>,
     pub text_styles: IndexMap<String, TextStyle>,
     pub dim_styles: IndexMap<String, DimStyle>,
     pub mline_styles: IndexMap<String, MLineStyle>,
-    /// Every block, the sheets' own included, by name
+    /// Todos los bloques, incluidos los propios de las hojas, por nombre
     pub blocks: IndexMap<String, Block>,
-    /// Model first, then the paper sheets in tab order
+    /// Primero el Modelo, luego las hojas de papel en el orden de sus pestañas
     pub sheets: Vec<Sheet>,
-    /// VIEW, UCS, APPID and VPORT records, which the program doesn't use: written back as read
+    /// Los registros VIEW, UCS, APPID y VPORT, que el programa no usa: se escriben como se leyeron
     pub raw_tables: Vec<(String, Vec<RawRecord>)>,
-    /// The next free handle ($HANDSEED)
+    /// El próximo handle libre ($HANDSEED)
     pub next_handle: u64,
-    /// The plot pens: mm for each colour 1..255, 0 the entity's own width; empty when none (`plot_pens`)
+    /// Las plumillas de trazado: mm para cada color 1..255, 0 el ancho propio de la entidad; vacío si no hay
+    /// (`plot_pens`)
     pub plot_pens: Vec<f64>,
-    /// Where the pens came from (an AutoCAD .ctb), shown in their dialog
+    /// De dónde salieron las plumillas (un .ctb de AutoCAD), que se muestra en su diálogo
     pub plot_pens_file: String,
 }
 
 impl Drawing {
-    /// An empty drawing; its handles start where Gambas' do (`HandSeed` = 128 × 128).
+    /// Un dibujo vacío; sus handles empiezan donde los de Gambas (`HandSeed` = 128 × 128).
     pub fn new() -> Drawing {
         Drawing { next_handle: 128 * 128, ..Default::default() }
     }
 
-    /// A new, empty drawing as File › New makes it: layer "0", CONTINUOUS, the standard text and dimension
-    /// styles, and the Model.
+    /// Un dibujo nuevo y vacío como lo hace Archivo › Nuevo: capa "0", CONTINUOUS, los estilos de texto y de cota
+    /// estándar, y el Modelo.
     pub fn blank() -> Drawing {
         use crate::tables::{DimStyle, Layer, LineType, TextStyle};
         let mut d = Drawing::new();
+        // el tipo de línea continuo y la capa 0 (blanca, ancho por defecto)
         let h = d.new_handle();
         d.line_types.insert("CONTINUOUS".into(), LineType { handle: h, name: "CONTINUOUS".into(), description: "Solid line".into(), flags: 0, dashes: vec![], shapes: vec![] });
         let h = d.new_handle();
@@ -51,6 +54,7 @@ impl Drawing {
             "0".into(),
             Layer { handle: h, name: "0".into(), color: 7, line_type: "CONTINUOUS".into(), line_width: crate::lineweights::BY_DEFAULT, visible: true, frozen: false, locked: false, printable: true },
         );
+        // el estilo de texto estándar con la fuente de trazos romans
         let h = d.new_handle();
         d.text_styles.insert(
             "standard".into(),
@@ -70,6 +74,7 @@ impl Drawing {
                 italic: false,
             },
         );
+        // el estilo de cota estándar, el bloque del Modelo y su hoja
         let h = d.new_handle();
         d.dim_styles.insert("standard".into(), DimStyle { handle: h, name: "standard".into(), ..Default::default() });
         let (h, r) = (d.new_handle(), d.new_handle());
@@ -78,14 +83,14 @@ impl Drawing {
         d
     }
 
-    /// A new handle, never used before in this drawing.
+    /// Un handle nuevo, nunca usado antes en este dibujo.
     pub fn new_handle(&mut self) -> Handle {
         self.next_handle += 1;
         Handle(self.next_handle)
     }
 
-    /// A copy of an entity with new handles (its attributes' too). A dimension that has its own block gets a copy
-    /// of it under a new name, returned to be added with the entity.
+    /// Una copia de una entidad con handles nuevos (también los de sus atributos). Una cota que tiene su propio
+    /// bloque recibe una copia de él con otro nombre, que se devuelve para agregarla junto con la entidad.
     pub fn duplicate(&mut self, e: &Entity) -> (Entity, Option<Block>) {
         let mut out = e.clone();
         out.handle = self.new_handle();
@@ -119,7 +124,7 @@ impl Drawing {
         (out, block)
     }
 
-    /// A block name `prefix` + a number no block has yet ("*D12").
+    /// Un nombre de bloque `prefix` + un número que ningún bloque tiene aún ("*D12").
     pub fn anonymous_name(&self, prefix: &str) -> String {
         let n = self
             .blocks
@@ -130,14 +135,14 @@ impl Drawing {
         format!("{prefix}{n}")
     }
 
-    /// Whether some entity, of any block, is on the layer (Gambas won't delete such a layer).
+    /// Si alguna entidad, de cualquier bloque, está en la capa (Gambas no borra una capa así).
     pub fn layer_in_use(&self, name: &str) -> bool {
         self.blocks.values().flat_map(|b| b.entities.values()).any(|e| e.layer == name || attribs(e).iter().any(|a| a.layer == name))
     }
 
-    /// Renames a layer and everything that names it: entities (and their ATTRIBs) of every block, blocks,
-    /// viewports' frozen layers, the current layer. Its place in the table stays. False if `old` isn't a layer
-    /// or `new` already is one.
+    /// Renombra una capa y todo lo que la nombra: las entidades (y sus ATTRIB) de todos los bloques, los bloques,
+    /// las capas congeladas de los viewports, la capa actual. Su lugar en la tabla se mantiene. Falso si `old` no es
+    /// una capa o `new` ya lo es.
     pub fn rename_layer(&mut self, old: &str, new: &str) -> bool {
         if old == new {
             return self.layers.contains_key(old);
@@ -170,7 +175,7 @@ impl Drawing {
     }
 }
 
-/// An insert's ATTRIBs (none for other entities).
+/// Los ATTRIB de un insert (ninguno para las demás entidades).
 fn attribs(e: &Entity) -> &[Entity] {
     match &e.kind {
         EntityKind::Insert(i) | EntityKind::Table(i) => &i.attribs,
@@ -178,50 +183,51 @@ fn attribs(e: &Entity) -> &[Entity] {
     }
 }
 
+// Un bloque: un grupo de entidades con nombre, que se inserta en otros o es el contenido de una hoja.
 #[derive(Debug, Clone, Default)]
 pub struct Block {
-    /// The BLOCK entity's handle
+    /// El handle de la entidad BLOCK
     pub handle: Handle,
-    /// Its BLOCK_RECORD's handle: entities name their block by it (code 330)
+    /// El handle de su BLOCK_RECORD: las entidades nombran su bloque con él (código 330)
     pub record: Handle,
-    /// The LAYOUT of a sheet's block (BLOCK_RECORD code 340)
+    /// El LAYOUT del bloque de una hoja (código 340 del BLOCK_RECORD)
     pub layout: Handle,
     pub name: String,
     pub description: String,
     pub base: DVec3,
-    /// DXF 70: 1 anonymous, 2 has attributes, 4 external reference...
+    /// DXF 70: 1 anónimo, 2 tiene atributos, 4 referencia externa...
     pub flags: i32,
     pub layer: String,
     pub units: i32,
     pub explodable: bool,
     pub scale_uniformly: bool,
-    /// Its entities in drawing order, by handle
+    /// Sus entidades en orden de dibujo, por handle
     pub entities: IndexMap<Handle, Entity>,
 }
 
-/// The Model or a paper sheet (a LAYOUT object).
+/// El Modelo o una hoja de papel (un objeto LAYOUT).
 #[derive(Debug, Clone, Default)]
 pub struct Sheet {
     pub name: String,
-    /// The LAYOUT object's handle
+    /// El handle del objeto LAYOUT
     pub handle: Handle,
     pub is_model: bool,
-    /// Its block (`*Model_Space`, `*Paper_Space`...)
+    /// Su bloque (`*Model_Space`, `*Paper_Space`...)
     pub block: String,
     pub tab_order: i32,
     /// LAYOUT 70
     pub layout_flags: i32,
-    /// Paper size (plot settings 44, 45), in the paper's units
+    /// Tamaño del papel (ajustes de trazado 44, 45), en las unidades del papel
     pub paper_width: f64,
     pub paper_height: f64,
-    /// The LAYOUT limits (the sheet's border), when the file gives a valid box
+    /// Los límites del LAYOUT (el borde de la hoja), cuando el archivo da una caja válida
     pub limits: Option<(glam::DVec2, glam::DVec2)>,
-    /// The plot settings of this sheet (Gambas' `PrintStyle`, the AcDbPlotSettings part), as read; typed in
-    /// phase 4
+    /// Los ajustes de trazado de esta hoja (el `PrintStyle` de Gambas, la parte AcDbPlotSettings), como se leyeron;
+    /// con tipos en la fase 4
     pub plot_settings: RawRecord,
 }
 
-/// Gambas' `DrawingSettings`: what the program uses of the DXF header. Everything else is dropped.
+/// Los `DrawingSettings` de Gambas: lo que el programa usa del encabezado DXF. Todo lo demás se descarta.
 #[derive(Debug, Clone)]
 pub struct Settings {
     /// $INSUNITS
@@ -238,7 +244,7 @@ pub struct Settings {
     pub mline_scale: f64,
     pub mline_justification: i32,
     pub dim_arrow: String,
-    /// The paper sheets' colour style (written as the layouts' `.ctb`)
+    /// El estilo de color de las hojas de papel (se escribe como el `.ctb` de los layouts)
     pub plot_color_style: i32,
     pub current_layer: String,
     pub current_line_type: String,
@@ -250,6 +256,7 @@ pub struct Settings {
     pub guid: String,
 }
 
+// Los valores con que empieza un dibujo nuevo (los de Gambas).
 impl Default for Settings {
     fn default() -> Self {
         Settings {

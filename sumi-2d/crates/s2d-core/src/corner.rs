@@ -1,8 +1,8 @@
-//! Fillet and Chamfer: the corner between two lines, or straight segments of polylines (Gambas' `LineCorner`,
-//! `cadFillet.DoFillet`, `cadChamfer.DoChamfer`).
+//! Empalme (Fillet) y Chaflán (Chamfer): la esquina entre dos líneas, o entre segmentos rectos de polilíneas (el
+//! `LineCorner`, `cadFillet.DoFillet` y `cadChamfer.DoChamfer` de Gambas).
 //!
-//! Each line keeps the side it was picked on; the other end goes to the corner (cut or lengthened). A polyline is
-//! exploded first and the corner is made between its parts.
+//! Cada línea conserva el lado en que se la eligió; el otro extremo va a la esquina (cortado o alargado). Una
+//! polilínea se explota primero y la esquina se hace entre sus partes.
 
 use glam::DVec2;
 
@@ -10,7 +10,7 @@ use crate::curves;
 use crate::entity::{Arc, Line};
 use crate::{Drawing, Entity, EntityKind, Handle};
 
-/// What a corner changes: entities edited in place, deleted, and new ones.
+/// Lo que cambia una esquina: entidades editadas en su lugar, borradas, y nuevas.
 #[derive(Debug, Default)]
 pub struct Edit {
     pub changed: Vec<Entity>,
@@ -18,25 +18,25 @@ pub struct Edit {
     pub added: Vec<Entity>,
 }
 
-/// The corner of two lines: where they cross, and for each, the direction toward the side that stays, how far
-/// its far end is and which end (0 start, 1 end) moves.
+/// La esquina de dos líneas: dónde se cruzan, y para cada una la dirección hacia el lado que se queda, qué tan lejos
+/// está su extremo lejano y cuál extremo (0 inicio, 1 final) se mueve.
 struct Corner {
     x: DVec2,
     u: [DVec2; 2],
     far: [f64; 2],
     moves: [usize; 2],
-    /// Between the two directions, 0 to π
+    /// Entre las dos direcciones, de 0 a π
     angle: f64,
 }
 
 impl Corner {
-    /// Where the corner is cut at `dist` from the crossing, on each line.
+    /// Dónde se corta la esquina a `dist` del cruce, en cada línea.
     fn cut_points(&self, dist: f64) -> [DVec2; 2] {
         [self.x + self.u[0] * dist, self.x + self.u[1] * dist]
     }
 }
 
-/// The straight line picked at `at`: a LINE's ends, or the polyline's nearest segment when it is straight.
+/// La recta elegida en `at`: los extremos de una LINE, o el segmento más cercano de la polilínea si es recto.
 fn line_picked(e: &Entity, at: DVec2) -> Option<(DVec2, DVec2)> {
     match &e.kind {
         EntityKind::Line(l) => Some((l.start.truncate(), l.end.truncate())),
@@ -45,11 +45,12 @@ fn line_picked(e: &Entity, at: DVec2) -> Option<(DVec2, DVec2)> {
     }
 }
 
-/// Whether a click at `at` on `e` picks a line (for the tools' messages).
+/// Si un clic en `at` sobre `e` elige una línea (para los mensajes de las herramientas).
 pub fn picks_a_line(e: &Entity, at: DVec2) -> bool {
     line_picked(e, at).is_some()
 }
 
+// Calcula la esquina de dos líneas elegidas, o dice por qué no se puede (iguales, paralelas, sin largo).
 fn corner(e1: &Entity, pick1: DVec2, e2: &Entity, pick2: DVec2) -> Result<Corner, String> {
     let (Some(l1), Some(l2)) = (line_picked(e1, pick1), line_picked(e2, pick2)) else {
         return Err("Pick a line or a straight segment of a polyline".into());
@@ -72,7 +73,7 @@ fn corner(e1: &Entity, pick1: DVec2, e2: &Entity, pick2: DVec2) -> Result<Corner
     if cross.abs() < 1e-9 {
         return Err("The lines are parallel".into());
     }
-    // the crossing: the first line's start plus t times its direction
+    // el cruce: el inicio de la primera línea más t veces su dirección
     let t = (l2.0 - l1.0).perp_dot(d2) / cross;
     let x = l1.0 + d1 * t;
     let (u1, far1, move1) = side(x, l1, d1, pick1)?;
@@ -80,8 +81,8 @@ fn corner(e1: &Entity, pick1: DVec2, e2: &Entity, pick2: DVec2) -> Result<Corner
     Ok(Corner { x, u: [u1, u2], far: [far1, far2], moves: [move1, move2], angle: u1.dot(u2).clamp(-1.0, 1.0).acos() })
 }
 
-/// The side of the line that stays: the picked point's, or the farther end's if it was picked right at the
-/// crossing. Its direction from the crossing, the distance to the end that stays, and the end that moves.
+/// El lado de la línea que se queda: el del punto elegido, o el del extremo más lejano si se eligió justo en el
+/// cruce. Su dirección desde el cruce, la distancia al extremo que se queda, y el extremo que se mueve.
 fn side(x: DVec2, (a, b): (DVec2, DVec2), d: DVec2, pick: DVec2) -> Result<(DVec2, f64, usize), String> {
     let (t0, t1, tp) = ((a - x).dot(d), (b - x).dot(d), (pick - x).dot(d));
     let mut sign = if tp.abs() > 1e-9 * (1.0 + t0.abs() + t1.abs()) {
@@ -101,7 +102,7 @@ fn side(x: DVec2, (a, b): (DVec2, DVec2), d: DVec2, pick: DVec2) -> Result<(DVec
     Ok((d * sign, far, moves))
 }
 
-/// Where a line of the corner is kept in the edit.
+/// Dónde se guarda una línea de la esquina en la edición.
 #[derive(Clone, Copy)]
 enum Slot {
     Changed(usize),
@@ -116,7 +117,7 @@ impl Edit {
         }
     }
 
-    /// The line to edit for a pick: the LINE itself, or the nearest part of the polyline, exploded (once).
+    /// La línea a editar para un clic: la LINE misma, o la parte más cercana de la polilínea, explotada (una vez).
     fn line_for(&mut self, drw: &mut Drawing, e: &Entity, pick: DVec2) -> Slot {
         let EntityKind::LwPolyline(p) = &e.kind else {
             self.changed.push(e.clone());
@@ -124,7 +125,7 @@ impl Edit {
         };
         let first = self.added.len();
         let start = if self.deleted.contains(&e.handle) {
-            // the second pick on the same polyline: its parts are here already
+            // el segundo clic sobre la misma polilínea: sus partes ya están aquí
             0
         } else {
             self.deleted.push(e.handle);
@@ -136,6 +137,7 @@ impl Edit {
             }
             first
         };
+        // la parte más cercana al clic
         let mut best = (f64::MAX, start);
         for (i, part) in self.added.iter().enumerate().skip(start) {
             let d = curves::distance_to(&part.kind, pick);
@@ -147,7 +149,7 @@ impl Edit {
     }
 }
 
-/// Takes both lines to `dist` from the crossing (cut or lengthened); returns the edit and the first line.
+/// Lleva ambas líneas a `dist` del cruce (cortadas o alargadas); devuelve la edición y la primera línea.
 fn apply(drw: &mut Drawing, c: &Corner, e1: &Entity, pick1: DVec2, e2: &Entity, pick2: DVec2, dist: f64) -> (Edit, Entity) {
     let mut edit = Edit::default();
     let s1 = edit.line_for(drw, e1, pick1);
@@ -163,21 +165,21 @@ fn apply(drw: &mut Drawing, c: &Corner, e1: &Entity, pick1: DVec2, e2: &Entity, 
     (edit, first)
 }
 
-/// Fillet: the two lines joined by an arc of `radius` (0: only taken to their crossing).
+/// Empalme: las dos líneas unidas por un arco de radio `radius` (0: sólo llevadas a su cruce).
 pub fn fillet(drw: &mut Drawing, e1: &Entity, pick1: DVec2, e2: &Entity, pick2: DVec2, radius: f64) -> Result<Edit, String> {
     let c = corner(e1, pick1, e2, pick2)?;
-    // the tangent points are R / tan(angle / 2) from the crossing
+    // los puntos de tangencia están a R / tan(ángulo / 2) del cruce
     let dist = radius / (c.angle / 2.0).tan();
     if dist >= c.far[0] || dist >= c.far[1] {
         return Err("Radius too large for these lines".into());
     }
     let (mut edit, look) = apply(drw, &c, e1, pick1, e2, pick2, dist);
     if radius > 0.0 {
-        // the center is on the bisector, R / sin(angle / 2) from the crossing
+        // el centro está en la bisectriz, a R / sen(ángulo / 2) del cruce
         let cut = c.cut_points(dist);
         let center = c.x + (c.u[0] + c.u[1]).normalize() * radius / (c.angle / 2.0).sin();
         let ang = |p: DVec2| (p - center).y.atan2((p - center).x).rem_euclid(std::f64::consts::TAU);
-        // the short arc (under 180°) between the tangent points, counterclockwise
+        // el arco corto (menos de 180°) entre los puntos de tangencia, en sentido antihorario
         let (mut start, mut end) = (ang(cut[0]), ang(cut[1]));
         if (end - start).rem_euclid(std::f64::consts::TAU) > std::f64::consts::PI {
             std::mem::swap(&mut start, &mut end);
@@ -194,7 +196,7 @@ pub fn fillet(drw: &mut Drawing, e1: &Entity, pick1: DVec2, e2: &Entity, pick2: 
     Ok(edit)
 }
 
-/// Chamfer: the corner cut by a line `dist` from the crossing on each line (0: only taken to their crossing).
+/// Chaflán: la esquina cortada por una línea a `dist` del cruce en cada línea (0: sólo llevadas a su cruce).
 pub fn chamfer(drw: &mut Drawing, e1: &Entity, pick1: DVec2, e2: &Entity, pick2: DVec2, dist: f64) -> Result<Edit, String> {
     let c = corner(e1, pick1, e2, pick2)?;
     if dist >= c.far[0] || dist >= c.far[1] {
@@ -241,7 +243,7 @@ mod tests {
         ent(drw, EntityKind::Line(Line { start: DVec3::new(a.0, a.1, 0.0), end: DVec3::new(b.0, b.1, 0.0) }))
     }
 
-    /// A line's ends, rounded to 1e-9
+    /// Los extremos de una línea, redondeados a 1e-9
     fn ends(e: &Entity) -> (DVec2, DVec2) {
         let EntityKind::Line(l) = &e.kind else { panic!("{e:?}") };
         let r = |p: DVec3| (p.truncate() * 1e9).round() / 1e9;
@@ -251,7 +253,7 @@ mod tests {
     #[test]
     fn fillet_two_lines_that_cross() {
         let mut drw = Drawing::blank();
-        // a horizontal line through x = 5 and a vertical one; the kept sides: left and up
+        // una línea horizontal por x = 5 y una vertical; los lados que quedan: izquierda y arriba
         let h = line(&mut drw, (0.0, 0.0), (10.0, 0.0));
         let v = line(&mut drw, (5.0, -5.0), (5.0, 10.0));
         let edit = fillet(&mut drw, &h, DVec2::new(1.0, 0.0), &v, DVec2::new(5.0, 8.0), 2.0).unwrap();
@@ -260,14 +262,14 @@ mod tests {
         assert_eq!(ends(&edit.changed[1]), (DVec2::new(5.0, 2.0), DVec2::new(5.0, 10.0)));
         let EntityKind::Arc(a) = &edit.added[0].kind else { panic!() };
         assert!(a.center.truncate().distance(DVec2::new(3.0, 2.0)) < 1e-9 && (a.radius - 2.0).abs() < 1e-12);
-        // from the vertical line's tangent point (0°) to the horizontal one's (270°)... the short way: 270° to 0°
+        // desde el punto de tangencia de la vertical (0°) al de la horizontal (270°)... por el camino corto: 270° a 0°
         assert!((a.start_angle - 3.0 * FRAC_PI_2).abs() < 1e-9 && a.end_angle.abs() < 1e-9, "{a:?}");
         assert_eq!((edit.added[0].layer.as_str(), edit.added[0].color), ("walls", 3));
-        // radius 0: only to the crossing; too large: refused
+        // radio 0: sólo hasta el cruce; demasiado grande: se rechaza
         let edit = fillet(&mut drw, &h, DVec2::new(1.0, 0.0), &v, DVec2::new(5.0, 8.0), 0.0).unwrap();
         assert!(edit.added.is_empty() && ends(&edit.changed[0]).1 == DVec2::new(5.0, 0.0));
         assert!(fillet(&mut drw, &h, DVec2::new(1.0, 0.0), &v, DVec2::new(5.0, 8.0), 6.0).is_err());
-        // parallel lines
+        // líneas paralelas
         let p = line(&mut drw, (0.0, 1.0), (10.0, 1.0));
         assert!(fillet(&mut drw, &h, DVec2::ZERO, &p, DVec2::new(0.0, 1.0), 1.0).is_err());
     }
@@ -285,13 +287,13 @@ mod tests {
             }),
         );
         let edit = chamfer(&mut drw, &pl, DVec2::new(2.0, 0.0), &pl, DVec2::new(10.0, 8.0), 3.0).unwrap();
-        // the polyline goes, its two segments come as lines (cut) and the chamfer joins them
+        // la polilínea desaparece, sus dos segmentos vienen como líneas (cortadas) y el chaflán las une
         assert_eq!(edit.deleted, vec![pl.handle]);
         assert_eq!(edit.added.len(), 3);
         assert_eq!(ends(&edit.added[0]), (DVec2::ZERO, DVec2::new(7.0, 0.0)));
         assert_eq!(ends(&edit.added[1]), (DVec2::new(10.0, 3.0), DVec2::new(10.0, 10.0)));
         assert_eq!(ends(&edit.added[2]), (DVec2::new(7.0, 0.0), DVec2::new(10.0, 3.0)));
-        // the same segment twice
+        // el mismo segmento dos veces
         assert!(chamfer(&mut drw, &pl, DVec2::new(2.0, 0.0), &pl, DVec2::new(4.0, 0.0), 1.0).is_err());
     }
 }

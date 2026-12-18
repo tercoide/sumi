@@ -1,6 +1,6 @@
-//! Grips (Gambas' `GripPoints` / `GripEdit` of each entity class): the points a selected entity shows, and what
-//! moving one of them does. Moving a "middle" grip (a line's, a circle's center, a block's insertion point) moves
-//! the whole entity; the others reshape it.
+//! Grips (los `GripPoints` / `GripEdit` de cada clase de entidad de Gambas): los puntos que muestra una entidad
+//! seleccionada, y qué hace moverlos. Mover un grip "del medio" (el de una línea, el centro de un círculo, el punto
+//! de inserción de un bloque) mueve la entidad entera; los otros la deforman.
 
 use std::f64::consts::FRAC_PI_2;
 
@@ -9,27 +9,33 @@ use glam::{DVec2, DVec3};
 use crate::transform::{transform, Similarity};
 use crate::{Entity, EntityKind};
 
+// El ángulo de un vector, en 0..2π.
 fn ang(v: DVec2) -> f64 {
     v.y.atan2(v.x).rem_euclid(std::f64::consts::TAU)
 }
 
-/// The grips of an entity, in world coordinates (none for what can't be edited by grips yet).
+/// Los grips de una entidad, en coordenadas del mundo (ninguno para lo que aún no se edita con grips).
 pub fn grips(e: &Entity) -> Vec<DVec2> {
+    // se trabaja sobre una copia ya vista desde arriba (sin extrusión negativa)
     let mut e = e.clone();
     e.to_world();
     let p = |v: DVec3| v.truncate();
     match &e.kind {
+        // línea: extremo, medio, extremo
         EntityKind::Line(l) => vec![p(l.start), (p(l.start) + p(l.end)) / 2.0, p(l.end)],
         EntityKind::Ray(r) => vec![p(r.base), p(r.through)],
         EntityKind::Point(pt) => vec![p(pt.at)],
+        // círculo: el centro y los cuatro cuadrantes
         EntityKind::Circle(c) => {
             let o = p(c.center);
             let mut g = vec![o];
             g.extend((0..4).map(|k| o + DVec2::from_angle(k as f64 * FRAC_PI_2) * c.radius));
             g
         }
+        // arco: el centro, el inicio, la mitad y el final
         EntityKind::Arc(a) => {
             let o = p(a.center);
+            // el final siempre después del inicio, dando vueltas si hace falta
             let mut end = a.end_angle;
             while end <= a.start_angle {
                 end += std::f64::consts::TAU;
@@ -37,11 +43,13 @@ pub fn grips(e: &Entity) -> Vec<DVec2> {
             let at = |t: f64| o + DVec2::from_angle(t) * a.radius;
             vec![o, at(a.start_angle), at((a.start_angle + end) / 2.0), at(end)]
         }
+        // elipse: el centro, los dos extremos del eje mayor y los dos del menor
         EntityKind::Ellipse(el) => {
             let (o, m) = (p(el.center), p(el.major_axis));
             let minor = DVec2::new(-m.y, m.x) * el.ratio;
             vec![o, o + m, o - m, o + minor, o - minor]
         }
+        // polilíneas, splines, sólidos y caras: un grip por vértice o punto de control
         EntityKind::LwPolyline(l) => l.vertices.iter().map(|v| v.at).collect(),
         EntityKind::Polyline(l) => l.vertices.iter().map(|v| p(v.at)).collect(),
         EntityKind::Spline(s) => s.control_points.iter().map(|c| p(*c)).collect(),
@@ -55,12 +63,12 @@ pub fn grips(e: &Entity) -> Vec<DVec2> {
     }
 }
 
-/// The entity with grip `k` moved to `to`; None when that would make it degenerate (a zero radius...).
+/// La entidad con el grip `k` movido a `to`; None cuando eso la dejaría degenerada (un radio cero...).
 pub fn move_grip(e: &Entity, k: usize, to: DVec2) -> Option<Entity> {
     let from = *grips(e).get(k)?;
     let mut out = e.clone();
     out.to_world();
-    // the grips that move the whole entity: a line's middle, centers, insertion points
+    // los grips que mueven la entidad entera: el medio de una línea, los centros, los puntos de inserción
     let whole = match &out.kind {
         EntityKind::Line(_) => k == 1,
         EntityKind::Circle(_) | EntityKind::Arc(_) | EntityKind::Ellipse(_) => k == 0,
@@ -71,6 +79,7 @@ pub fn move_grip(e: &Entity, k: usize, to: DVec2) -> Option<Entity> {
         transform(&mut out, &Similarity::translation(to - from));
         return Some(out);
     }
+    // los demás grips deforman la entidad
     match &mut out.kind {
         EntityKind::Line(l) => {
             if k == 0 {
@@ -86,9 +95,11 @@ pub fn move_grip(e: &Entity, k: usize, to: DVec2) -> Option<Entity> {
                 r.through = to.extend(r.through.z);
             }
         }
+        // el grip de un círculo cambia su radio
         EntityKind::Circle(c) => c.radius = c.center.truncate().distance(to),
         EntityKind::Arc(a) => {
             let o = a.center.truncate();
+            // arco: 1 el ángulo inicial, 2 el radio (el del medio), 3 el ángulo final
             match k {
                 1 => a.start_angle = ang(to - o),
                 2 => a.radius = o.distance(to),
@@ -99,7 +110,7 @@ pub fn move_grip(e: &Entity, k: usize, to: DVec2) -> Option<Entity> {
             let o = el.center.truncate();
             match k {
                 1 | 2 => {
-                    // the major axis turns and stretches; the minor keeps its length
+                    // el eje mayor gira y se estira; el menor conserva su largo
                     let minor = el.major_axis.truncate().length() * el.ratio;
                     let m = if k == 1 { to - o } else { o - to };
                     if m.length() == 0.0 {
@@ -109,7 +120,7 @@ pub fn move_grip(e: &Entity, k: usize, to: DVec2) -> Option<Entity> {
                     el.ratio = minor / m.length();
                 }
                 _ => {
-                    // the minor axis: its distance to the major axis line
+                    // el eje menor: su distancia a la recta del eje mayor
                     let m = el.major_axis.truncate();
                     let n = DVec2::new(-m.y, m.x).normalize_or_zero();
                     el.ratio = (to - o).dot(n).abs() / m.length();
@@ -125,7 +136,7 @@ pub fn move_grip(e: &Entity, k: usize, to: DVec2) -> Option<Entity> {
             v.at = to.extend(v.at.z);
         }
         EntityKind::Spline(s) => {
-            // a control point moved: the fit points no longer describe the curve (AutoCAD drops them too)
+            // se movió un punto de control: los puntos de ajuste ya no describen la curva (AutoCAD también los quita)
             let c = s.control_points.get_mut(k)?;
             *c = to.extend(c.z);
             s.fit_points.clear();
@@ -142,6 +153,7 @@ pub fn move_grip(e: &Entity, k: usize, to: DVec2) -> Option<Entity> {
         }
         _ => return None,
     }
+    // se rechaza lo degenerado: una línea de largo cero, un radio cero
     let ok = match &out.kind {
         EntityKind::Line(l) => l.start != l.end,
         EntityKind::Circle(c) => c.radius > 0.0,
@@ -179,11 +191,11 @@ mod tests {
         let moved = move_grip(&e, 2, DVec2::new(2.0, 2.0)).unwrap();
         let EntityKind::Line(l) = &moved.kind else { panic!() };
         assert_eq!(l.end, DVec3::new(2.0, 2.0, 0.0));
-        // the middle moves it all
+        // el grip del medio lo mueve todo
         let moved = move_grip(&e, 1, DVec2::new(1.0, 1.0)).unwrap();
         let EntityKind::Line(l) = &moved.kind else { panic!() };
         assert_eq!((l.start, l.end), (DVec3::new(0.0, 1.0, 0.0), DVec3::new(2.0, 1.0, 0.0)));
-        // onto the other end: refused
+        // sobre el otro extremo: se rechaza
         assert!(move_grip(&e, 2, DVec2::ZERO).is_none());
     }
 

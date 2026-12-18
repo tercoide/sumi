@@ -1,12 +1,12 @@
-//! A sheet's drawing kept in small chunks of entities, so that big drawings stay quick to work on:
-//! - an edit rebuilds only the chunks of the entities it touched (their shapes and snap points), not the whole
-//!   drawing;
-//! - the screen uploads only the chunks whose version changed (each chunk its own small vertex buffers);
-//! - a chunk away from the view, the mouse or a selection window is skipped whole (its box).
+//! El dibujo de una hoja guardado en pequeños chunks de entidades, para que los dibujos grandes sigan siendo ágiles:
+//! - una edición reconstruye sólo los chunks de las entidades que tocó (sus formas y sus puntos de snap), no todo el
+//!   dibujo;
+//! - la pantalla sube sólo los chunks cuya versión cambió (cada chunk con sus propios buffers de vértices);
+//! - un chunk lejos de la vista, del ratón o de una ventana de selección se salta entero (por su caja).
 //!
-//! A chunk takes entities in the block's order until it has `CHUNK_VERTICES` vertices or `CHUNK_ENTITIES`
-//! entities, so drawing order is kept. An entity stays in its chunk for good (deleted, it draws nothing there; an
-//! undo brings it back to the same place); new ones go to the last chunk, or a new one when it is full.
+//! Un chunk toma entidades en el orden del bloque hasta tener `CHUNK_VERTICES` vértices o `CHUNK_ENTITIES`
+//! entidades, así se conserva el orden de dibujo. Una entidad se queda en su chunk para siempre (borrada, no dibuja
+//! nada ahí; un deshacer la devuelve al mismo lugar); las nuevas van al último chunk, o a uno nuevo si está lleno.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,22 +17,24 @@ use crate::geometry::{self, Shapes};
 use crate::snap::{self, SnapPoint};
 use crate::{Drawing, Handle};
 
-/// The most vertices a chunk takes (one entity larger than this has a chunk of its own). Small chunks make edits
-/// and zoomed-in views quick at no cost to the whole view: on an Intel HD 4000 with a 20 M vertex drawing
-/// (102 k entities), 4096 / 64 gave 1.7 ms to move an entity and 10 ms a frame at 1/100 of the drawing, against
-/// 10 ms and 54 ms with 65536 / 1024; smaller only made the first upload slower.
+/// Los vértices máximos que toma un chunk (una entidad más grande que esto tiene un chunk propio). Los chunks
+/// pequeños hacen ágiles las ediciones y las vistas con zoom sin costo para la vista completa: en una Intel HD 4000
+/// con un dibujo de 20 M de vértices (102 k entidades), 4096 / 64 dieron 1.7 ms para mover una entidad y 10 ms por
+/// cuadro a 1/100 del dibujo, contra 10 ms y 54 ms con 65536 / 1024; más pequeños sólo retrasaban la primera subida.
 pub const CHUNK_VERTICES: usize = 4_096;
-/// The most entities a chunk takes
+/// Las entidades máximas que toma un chunk
 pub const CHUNK_ENTITIES: usize = 64;
 
-/// Versions are unique across all chunks ever built: a chunk built again never looks like one already uploaded
+/// Las versiones son únicas entre todos los chunks que se hayan armado: un chunk armado de nuevo nunca parece uno ya
+/// subido
 static VERSIONS: AtomicU64 = AtomicU64::new(1);
 
 fn next_version() -> u64 {
     VERSIONS.fetch_add(1, Ordering::Relaxed)
 }
 
-/// The vertices shapes take on the screen
+/// Los vértices que ocupan unas formas en la pantalla
+// dos vértices por segmento de línea, tres por triángulo, uno por punto y seis por imagen
 pub fn vertices(s: &Shapes) -> usize {
     s.strokes.iter().map(|st| st.points.len().saturating_sub(1) * 2).sum::<usize>()
         + s.fills.iter().map(|f| f.triangles.len() * 3).sum::<usize>()
@@ -40,19 +42,20 @@ pub fn vertices(s: &Shapes) -> usize {
         + s.pictures.len() * 6
 }
 
+// Un chunk: sus entidades, lo que dibujan y los puntos de snap que ofrecen.
 #[derive(Debug, Clone)]
 pub struct Chunk {
-    /// Its entities, in the block's order (some may no longer be in the drawing)
+    /// Sus entidades, en el orden del bloque (algunas pueden ya no estar en el dibujo)
     pub handles: Vec<Handle>,
     pub shapes: Shapes,
-    /// Fixed snap points (only for the sheet's own chunks, not for a viewport's with frozen layers)
+    /// Puntos de snap fijos (sólo para los chunks propios de la hoja, no los de un viewport con capas congeladas)
     pub snaps: Vec<SnapPoint>,
-    /// The box around every point drawn (empty: lo > hi)
+    /// La caja alrededor de todo punto dibujado (vacía: lo > hi)
     pub lo: DVec2,
     pub hi: DVec2,
-    /// Its extents for zoom extents: as `geometry::bounds`, leaving out absurd points
+    /// Sus extensiones para el zoom extensión: como `geometry::bounds`, sin los puntos absurdos
     pub extent: Option<(DVec2, DVec2)>,
-    /// Changes whenever it is built
+    /// Cambia cada vez que se arma
     pub version: u64,
 }
 
@@ -61,22 +64,24 @@ impl Chunk {
         Chunk { handles: Vec::new(), shapes: Shapes::default(), snaps: Vec::new(), lo: DVec2::INFINITY, hi: DVec2::NEG_INFINITY, extent: None, version: next_version() }
     }
 
-    /// Whether its box touches the box `lo`-`hi`
+    /// Si su caja toca la caja `lo`-`hi`
     pub fn touches(&self, lo: DVec2, hi: DVec2) -> bool {
         self.lo.x <= hi.x && self.hi.x >= lo.x && self.lo.y <= hi.y && self.hi.y >= lo.y
     }
 
-    /// Whether something of it may be within `d` of `p`
+    /// Si algo suyo puede estar a menos de `d` de `p`
     pub fn near(&self, p: DVec2, d: f64) -> bool {
         self.touches(p - DVec2::splat(d), p + DVec2::splat(d))
     }
 
+    // un chunk se llena por entidades o por vértices, lo que ocurra primero
     fn full(&self) -> bool {
         self.handles.len() >= CHUNK_ENTITIES || vertices(&self.shapes) >= CHUNK_VERTICES
     }
 
-    /// Its box, extents and a new version, from its shapes
+    /// Su caja, extensiones y una versión nueva, a partir de sus formas
     fn finish(&mut self) {
+        // todos los puntos dibujados (trazos, rellenos, puntos e imágenes), sin los que no son números
         let s = &self.shapes;
         let pts = s
             .strokes
@@ -91,6 +96,7 @@ impl Chunk {
         for p in pts {
             lo = lo.min(*p);
             hi = hi.max(*p);
+            // los puntos absurdamente lejanos no cuentan para la extensión
             if p.abs().max_element() < 1e9 {
                 extent = Some(extent.map_or((*p, *p), |(a, b)| (a.min(*p), b.max(*p))));
             }
@@ -100,28 +106,30 @@ impl Chunk {
     }
 }
 
-/// A block (a sheet's) in chunks, optionally without some layers (a viewport's frozen ones)
+/// Un bloque (el de una hoja) en chunks, opcionalmente sin algunas capas (las congeladas de un viewport)
 #[derive(Debug, Clone, Default)]
 pub struct Chunked {
     pub chunks: Vec<Chunk>,
-    /// The chunk of each entity
+    /// El chunk de cada entidad
     of: HashMap<Handle, usize>,
     block: String,
     hidden: Vec<String>,
 }
 
 impl Chunked {
-    /// The block's entities in chunks
+    /// Las entidades del bloque en chunks
     pub fn build(drw: &Drawing, block: &str, hidden: &[String]) -> Chunked {
         let mut out = Chunked { block: block.to_string(), hidden: hidden.to_vec(), ..Default::default() };
         let Some(b) = drw.blocks.get(block) else { return out };
         let mut cur = Chunk::empty();
+        // se recorren las entidades en orden; al llenarse un chunk se cierra y se empieza otro
         for e in b.entities.values() {
             if cur.full() {
                 cur.finish();
                 out.chunks.push(std::mem::replace(&mut cur, Chunk::empty()));
             }
             geometry::entity_shapes_hiding(drw, e, hidden, &mut cur.shapes);
+            // los puntos de snap sólo con todas las capas visibles
             if hidden.is_empty() {
                 snap::entity_points(drw, e, &mut cur.snaps);
             }
@@ -135,15 +143,16 @@ impl Chunked {
         out
     }
 
-    /// These entities changed (added, removed or altered): their chunks are built again.
+    /// Estas entidades cambiaron (agregadas, quitadas o alteradas): sus chunks se arman de nuevo.
     pub fn update(&mut self, drw: &Drawing, changed: &[Handle]) {
         let mut dirty = BTreeSet::new();
         for h in changed {
+            // la entidad ya tiene chunk: se marca para rehacerlo
             if let Some(&i) = self.of.get(h) {
                 dirty.insert(i);
                 continue;
             }
-            // new: at the end, as it is in the block
+            // nueva: al final, como está en el bloque
             if self.chunks.last().is_none_or(|c| c.full()) {
                 self.chunks.push(Chunk::empty());
             }
@@ -152,11 +161,13 @@ impl Chunked {
             self.of.insert(*h, i);
             dirty.insert(i);
         }
+        // cada chunk afectado se rehace una sola vez
         for i in dirty {
             self.rebuild(drw, i);
         }
     }
 
+    // Rehace un chunk: ordena sus entidades como están en el bloque, y vuelve a sacar formas y puntos de snap.
     fn rebuild(&mut self, drw: &Drawing, i: usize) {
         let block = drw.blocks.get(&self.block);
         let c = &mut self.chunks[i];
@@ -176,17 +187,17 @@ impl Chunked {
         c.finish();
     }
 
-    /// The chunk an entity is in
+    /// El chunk en que está una entidad
     pub fn chunk_of(&self, h: &Handle) -> Option<usize> {
         self.of.get(h).copied()
     }
 
-    /// The box around what is drawn (as `geometry::bounds`)
+    /// La caja alrededor de lo dibujado (como `geometry::bounds`)
     pub fn bounds(&self) -> Option<(DVec2, DVec2)> {
         self.chunks.iter().filter_map(|c| c.extent).reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
     }
 
-    /// Everything in one `Shapes` (for small blocks and tests)
+    /// Todo en un solo `Shapes` (para bloques pequeños y pruebas)
     pub fn merged(&self) -> Shapes {
         let mut out = Shapes::default();
         for c in &self.chunks {
@@ -241,7 +252,7 @@ mod tests {
         assert!(merged.strokes.iter().zip(&whole.strokes).all(|(a, b)| a.owner == b.owner && a.points == b.points));
         assert_eq!(c.bounds(), geometry::bounds(&whole.strokes));
         assert_eq!(c.chunks[0].snaps.len(), CHUNK_ENTITIES * 3);
-        // boxes: the first chunk is the first lines, x = 1, 2...
+        // cajas: el primer chunk son las primeras líneas, x = 1, 2...
         assert!(c.chunks[0].near(DVec2::new(10.0, 0.5), 0.1) && !c.chunks[0].near(DVec2::new(900.0, 0.5), 0.1));
     }
 
@@ -250,7 +261,7 @@ mod tests {
         let (mut d, block) = drawing(1000);
         let mut c = Chunked::build(&d, &block, &[]);
         let before: Vec<u64> = c.chunks.iter().map(|k| k.version).collect();
-        // move a line of a chunk in the middle
+        // se mueve una línea de un chunk del medio
         let h = Handle(1000 + 300);
         d.blocks.get_mut(&block).unwrap().entities.insert(h, line(1300, 5000.0));
         c.update(&d, &[h]);
@@ -259,7 +270,7 @@ mod tests {
         let k = 299 / CHUNK_ENTITIES;
         assert_eq!(changed, vec![k]);
         assert_eq!(c.chunks[k].hi.x, 5000.0);
-        // delete it: still in its chunk, drawing nothing; undo brings it back there
+        // se borra: sigue en su chunk sin dibujar nada; el deshacer la devuelve ahí
         let e = d.blocks.get_mut(&block).unwrap().entities.shift_remove(&h).unwrap();
         c.update(&d, &[h]);
         assert!(c.chunks[k].shapes.strokes.iter().all(|s| s.owner != h));
@@ -267,7 +278,7 @@ mod tests {
         c.update(&d, &[h]);
         assert_eq!(c.chunk_of(&h), Some(k));
         assert!(c.chunks[k].shapes.strokes.iter().any(|s| s.owner == h));
-        // a new one goes to the last chunk
+        // una nueva va al último chunk
         let n = Handle(5000);
         d.blocks.get_mut(&block).unwrap().entities.insert(n, line(5000, -3.0));
         c.update(&d, &[n]);

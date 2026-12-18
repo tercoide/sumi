@@ -1,11 +1,12 @@
-//! An MTEXT's strokes (LFF fonts) and filled letters (system TTF / OTF fonts): lines broken at the box, aligned,
-//! each run's letters with its format (Gambas' `rtext.Build`, `Measure`, `DrawRun` and `glx.DrawTextPoly`).
-//! A font name that is one of the LFF fonts draws strokes; else a system font of that name draws filled letters
-//! (Gambas draws those in LFF, except in its own 3D text); else the style's font, else romans.
+//! Los trazos de un MTEXT (fuentes LFF) y las letras rellenas (fuentes TTF / OTF del sistema): las líneas cortadas en
+//! la caja, alineadas, las letras de cada tramo con su formato (el `rtext.Build`, `Measure`, `DrawRun` y
+//! `glx.DrawTextPoly` de Gambas). Un nombre de fuente que es una de las LFF dibuja trazos; si no, una fuente del
+//! sistema con ese nombre dibuja letras rellenas (Gambas las dibuja en LFF, salvo en su propio texto 3D); si no, la
+//! fuente del estilo, si no romans.
 //!
-//! The text is cut into pieces (runs, or words and spaces when the box wraps), measured, broken into lines,
-//! stacked from the top (1.6667 text heights between baselines), aligned by the attachment point and each
-//! paragraph's alignment, then turned and moved to the insertion point.
+//! El texto se corta en piezas (tramos, o palabras y espacios cuando la caja parte líneas), se mide, se parte en
+//! líneas, se apila desde arriba (1.6667 alturas de texto entre líneas base), se alinea por el punto de anclaje y
+//! por la alineación de cada párrafo, y luego se gira y se lleva al punto de inserción.
 
 use glam::DVec2;
 
@@ -14,23 +15,23 @@ use crate::lff::{self, Font, LETTER_SPACING, SCALE, WORD_SPACING};
 use crate::ttf::{self, TtfFont};
 use crate::text::{CharFormat, ParagraphFormat, RichText, RunContent, TextFrame};
 
-/// Between baselines, in line heights (as AutoCAD).
+/// Entre líneas base, en alturas de línea (como AutoCAD).
 const LINE_SPACING: f64 = 1.6667;
-/// Size of a fraction's numbers.
+/// Tamaño de los números de una fracción.
 const STACK_SCALE: f64 = 0.7;
-/// Bold is drawn again this much to the right, in text heights.
+/// La negrita se dibuja otra vez desplazada esto a la derecha, en alturas de texto.
 const BOLD_OFFSET: f64 = 0.04;
-/// Italic adds this oblique, in degrees.
+/// La cursiva agrega esta inclinación, en grados.
 const ITALIC: f64 = 15.0;
 
-/// A font of either kind.
+/// Una fuente de cualquiera de los dos tipos.
 #[derive(Clone, Copy)]
 pub enum FontRef {
     Lff(&'static Font),
     Ttf(&'static TtfFont),
 }
 
-/// What a text draws: strokes, and letters to fill (each letter's contours, a hole inside its outline).
+/// Lo que dibuja un texto: trazos, y letras a rellenar (los contornos de cada letra, con un hueco dentro de su borde).
 #[derive(Debug, Clone, Default)]
 pub struct TextShapes {
     pub strokes: Vec<Vec<DVec2>>,
@@ -43,6 +44,7 @@ impl TextShapes {
     }
 }
 
+// Una fuente por nombre: LFF primero, si no del sistema (se ignoran la carpeta y la extensión).
 fn one_font(name: &str) -> Option<FontRef> {
     let stem = name.trim().rsplit(['/', '\\']).next().unwrap_or("");
     let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s).to_lowercase();
@@ -52,24 +54,26 @@ fn one_font(name: &str) -> Option<FontRef> {
     lff::font(&stem).map(FontRef::Lff).or_else(|| ttf::font(name).map(FontRef::Ttf))
 }
 
-/// The font a name resolves to: an LFF font of that name (path and extension aside), else a system font of that
-/// name, else `default`, else romans.
+/// La fuente a la que se resuelve un nombre: una LFF de ese nombre (sin ruta ni extensión), si no una fuente del
+/// sistema con ese nombre, si no `default`, si no romans.
 pub fn resolve_font(name: &str, default: &str) -> FontRef {
     one_font(name).or_else(|| one_font(default)).unwrap_or_else(|| FontRef::Lff(lff::font("romans").expect("romans is built in")))
 }
 
+// Una pieza del texto ya cortado.
 enum PieceKind {
     Text(String),
     Stack { top: String, bottom: String, kind: char },
-    /// The end of a paragraph, with its format
+    /// El fin de un párrafo, con su formato
     End(ParagraphFormat),
 }
 
+// Una pieza con su formato, su ancho medido y dónde empieza en el texto.
 struct Piece<'a> {
     format: &'a CharFormat,
     kind: PieceKind,
     width: f64,
-    /// Its first position in the text (`RichText::count`'s positions)
+    /// Su primera posición en el texto (las posiciones de `RichText::count`)
     start: usize,
 }
 
@@ -79,7 +83,7 @@ impl Piece<'_> {
     }
 }
 
-/// Text sizes and fonts while laying out.
+/// Tamaños y fuentes mientras se acomoda el texto.
 struct Metrics<'a> {
     height: f64,
     width_scale: f64,
@@ -87,10 +91,12 @@ struct Metrics<'a> {
 }
 
 impl Metrics<'_> {
+    // La altura de un carácter con ese formato.
     fn char_height(&self, f: &CharFormat) -> f64 {
         f.size * self.height
     }
 
+    // La fuente de un formato: la propia, o la del estilo.
     fn font(&self, f: &CharFormat) -> FontRef {
         if f.font.is_empty() {
             resolve_font(self.style_font, "romans")
@@ -99,7 +105,7 @@ impl Metrics<'_> {
         }
     }
 
-    /// How far a string advances (`glx.TextAdvance`), with a space as the word spacing.
+    /// Cuánto avanza una cadena (`glx.TextAdvance`), con un espacio como separación de palabra.
     fn advance(&self, text: &str, h: f64, f: &CharFormat) -> f64 {
         let font = match self.font(f) {
             FontRef::Lff(font) => font,
@@ -121,6 +127,7 @@ impl Metrics<'_> {
         x * h * SCALE * f.width_factor * self.width_scale
     }
 
+    // El ancho de una pieza (la negrita agrega un poco; una fracción, el mayor de sus dos números).
     fn measure(&self, p: &Piece) -> f64 {
         let h = self.char_height(p.format);
         match &p.kind {
@@ -137,7 +144,8 @@ impl Metrics<'_> {
         }
     }
 
-    /// A string's strokes with its baseline start at `at` (`glx.DrawTextPoly`): scaled, sheared for the oblique.
+    /// Los trazos de una cadena con el inicio de su línea base en `at` (`glx.DrawTextPoly`): escalada, inclinada por
+    /// el oblicuo.
     fn glyphs(&self, text: &str, h: f64, f: &CharFormat, at: DVec2, out: &mut TextShapes) {
         let oblique = f.oblique.to_degrees() + if f.italic { ITALIC } else { 0.0 };
         let shear = oblique.to_radians().sin();
@@ -145,7 +153,7 @@ impl Metrics<'_> {
         let font = match self.font(f) {
             FontRef::Lff(font) => font,
             FontRef::Ttf(font) => {
-                // filled letters: "H" heights scaled to the text height
+                // letras rellenas: alturas "H" escaladas a la altura del texto
                 let sx = h * f.width_factor * self.width_scale;
                 let mut x = 0.0;
                 for c in text.chars() {
@@ -173,6 +181,7 @@ impl Metrics<'_> {
                 return;
             }
         };
+        // fuente de trazos: cada glifo con su escala, su inclinación y, si es negrita, repetido
         let (sx, sy) = (h * SCALE * f.width_factor * self.width_scale, h * SCALE);
         let out = &mut out.strokes;
         let mut x = 0.0;
@@ -200,7 +209,8 @@ impl Metrics<'_> {
     }
 }
 
-/// The pieces of the text: each run, cut into words and spaces when lines may break, and each paragraph's end.
+/// Las piezas del texto: cada tramo, cortado en palabras y espacios cuando las líneas pueden partirse, y el fin de
+/// cada párrafo.
 fn pieces(t: &RichText, words: bool) -> Vec<Piece<'_>> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -242,11 +252,11 @@ fn pieces(t: &RichText, words: bool) -> Vec<Piece<'_>> {
     out
 }
 
-/// One laid-out line: which pieces, its width and height, whether it starts or ends its paragraph.
+/// Una línea ya acomodada: qué piezas, su ancho y alto, y si empieza o termina su párrafo.
 struct Line {
     from: usize,
     to: usize,
-    /// Where it ends with its trailing spaces (and its paragraph's end, on a paragraph's last line)
+    /// Dónde termina con sus espacios finales (y el fin de su párrafo, en la última línea de un párrafo)
     end: usize,
     par: usize,
     first: bool,
@@ -255,15 +265,15 @@ struct Line {
     height: f64,
 }
 
-/// Where a caret is in the MTEXT's own frame: its foot (on the baseline) and the line's height.
+/// Dónde está un cursor en el marco propio del MTEXT: su pie (en la línea base) y la altura de la línea.
 type CaretAt = Option<(DVec2, f64)>;
 
-/// The text's strokes in the MTEXT's own frame, before turning; the first line's width; where the caret at
-/// position `caret` is.
+/// Los trazos del texto en el marco propio del MTEXT, antes de girarlos; el ancho de la primera línea; dónde está el
+/// cursor en la posición `caret`.
 fn build(t: &RichText, m: &Metrics, box_width: f64, attach_col: i32, caret: Option<usize>) -> (TextShapes, f64, CaretAt) {
     let wrap = box_width > 0.0;
     let mut ps = pieces(t, wrap);
-    // the text of each piece as it was (a broken line's leading spaces are emptied), for the caret
+    // el texto de cada pieza como era (los espacios iniciales de una línea partida se vacían), para el cursor
     let texts: Vec<String> = ps.iter().map(|p| if let PieceKind::Text(s) = &p.kind { s.clone() } else { String::new() }).collect();
     for p in ps.iter_mut() {
         p.width = m.measure(p);
@@ -274,7 +284,7 @@ fn build(t: &RichText, m: &Metrics, box_width: f64, attach_col: i32, caret: Opti
         _ => ParagraphFormat::default(),
     };
 
-    // lines
+    // líneas
     let mut lines: Vec<Line> = Vec::new();
     let (mut from, mut w, mut first) = (0, 0.0, true);
     for i in 0..ps.len() {
@@ -285,12 +295,13 @@ fn build(t: &RichText, m: &Metrics, box_width: f64, attach_col: i32, caret: Opti
             first = true;
             continue;
         }
-        // a broken line doesn't start with spaces
+        // una línea partida no empieza con espacios
         if w == 0.0 && !first && ps[i].is_space() {
             ps[i].kind = PieceKind::Text(String::new());
             ps[i].width = 0.0;
             continue;
         }
+        // si la pieza ya no cabe en lo que queda de la caja, se parte la línea aquí
         if wrap && w > 0.0 && !ps[i].is_space() {
             let pf = par_format(i, &ps);
             let avail = box_width - (pf.indent_left + pf.indent_right + if first { pf.indent_first } else { 0.0 }) * t.height;
@@ -303,7 +314,7 @@ fn build(t: &RichText, m: &Metrics, box_width: f64, attach_col: i32, caret: Opti
         }
         w += ps[i].width;
     }
-    // widths and heights without trailing spaces
+    // anchos y alturas sin los espacios finales; y la línea base de cada línea, bajando desde arriba
     let mut bases = Vec::new();
     for (n, l) in lines.iter_mut().enumerate() {
         while l.to > l.from && ps[l.to - 1].is_space() {
@@ -317,6 +328,7 @@ fn build(t: &RichText, m: &Metrics, box_width: f64, attach_col: i32, caret: Opti
         let base = if n == 0 { -l.height } else { bases[n - 1] - l.height * LINE_SPACING };
         bases.push(base);
     }
+    // la altura total, el ancho de la caja y dónde queda la esquina según el anclaje
     let total = -bases.last().copied().unwrap_or(0.0);
     let box_w = if wrap {
         box_width
@@ -336,6 +348,7 @@ fn build(t: &RichText, m: &Metrics, box_width: f64, attach_col: i32, caret: Opti
         _ => total,
     };
 
+    // se dibuja cada línea: alineada, con sus piezas una tras otra
     let mut out = TextShapes::default();
     let mut caret_at = None;
     for (n, l) in lines.iter().enumerate() {
@@ -356,6 +369,7 @@ fn build(t: &RichText, m: &Metrics, box_width: f64, attach_col: i32, caret: Opti
             }
             _ => {}
         }
+        // si el cursor cae en esta pieza, se anota su posición
         for (k, p) in ps.iter().enumerate().take(l.end).skip(l.from) {
             if let (Some(c), None) = (caret, caret_at) {
                 let len = if let PieceKind::Text(_) = p.kind { texts[k].chars().count() } else { 1 };
@@ -377,11 +391,12 @@ fn build(t: &RichText, m: &Metrics, box_width: f64, attach_col: i32, caret: Opti
     (out, lines.first().map_or(0.0, |l| l.width), caret_at)
 }
 
-/// One piece with its baseline at `base` (`DrawRun`).
+/// Una pieza con su línea base en `base` (`DrawRun`).
 fn draw_piece(p: &Piece, m: &Metrics, x: f64, base: f64, line_h: f64, out: &mut TextShapes) {
     let f = p.format;
     let h = m.char_height(f);
     let mut y = base;
+    // la alineación vertical de un tramo más pequeño que la línea
     if h < line_h {
         match f.valign {
             1 => y += (line_h - h) / 2.0,
@@ -396,6 +411,7 @@ fn draw_piece(p: &Piece, m: &Metrics, x: f64, base: f64, line_h: f64, out: &mut 
                 m.glyphs(t, h, f, DVec2::new(x, y), out);
             }
         }
+        // una fracción: '#' en diagonal, '/' con barra horizontal, '^' sin barra (tolerancias)
         PieceKind::Stack { top, bottom, kind } => {
             let hs = h * STACK_SCALE;
             let (wt, wb) = (m.advance(top, hs, f), m.advance(bottom, hs, f));
@@ -418,6 +434,7 @@ fn draw_piece(p: &Piece, m: &Metrics, x: f64, base: f64, line_h: f64, out: &mut 
             }
         }
     }
+    // subrayado, sobrerrayado y tachado
     let line = |yy: f64| vec![DVec2::new(x, yy), DVec2::new(x + p.width, yy)];
     if f.underline {
         out.strokes.push(line(y - h * 0.2));
@@ -430,18 +447,20 @@ fn draw_piece(p: &Piece, m: &Metrics, x: f64, base: f64, line_h: f64, out: &mut 
     }
 }
 
-/// What the MTEXT draws, in world coordinates. `style_font` is its text style's font (file name or font name).
+/// Lo que dibuja el MTEXT, en coordenadas del mundo. `style_font` es la fuente de su estilo de texto (nombre de
+/// archivo o de fuente).
 pub fn mtext_shapes(mt: &MText, style_font: &str) -> TextShapes {
     layout(mt, style_font, None).0
 }
 
-/// Where the caret before position `caret` is drawn: a segment from below the baseline to the line's top, in
-/// world coordinates (Gambas' `rtext.Caret`).
+/// Dónde se dibuja el cursor antes de la posición `caret`: un segmento desde bajo la línea base hasta lo alto de la
+/// línea, en coordenadas del mundo (el `rtext.Caret` de Gambas).
 pub fn mtext_caret(mt: &MText, style_font: &str, caret: usize) -> Option<[DVec2; 2]> {
     let (_, at) = layout(mt, style_font, Some(caret));
     at
 }
 
+// Acomoda el MTEXT: lo arma en su marco propio y lo gira y lleva a su lugar en el mundo.
 fn layout(mt: &MText, style_font: &str, caret: Option<usize>) -> (TextShapes, Option<[DVec2; 2]>) {
     let t = &mt.content;
     let at = mt.at.truncate();
@@ -449,13 +468,14 @@ fn layout(mt: &MText, style_font: &str, caret: Option<usize>) -> (TextShapes, Op
     let (box_width, col, mut angle) = match t.frame {
         TextFrame::Box { width } => (width, t.attach_col, t.rotation),
         TextFrame::Free => (0.0, t.attach_col, t.rotation),
-        // Fit and Aligned go from the insertion point to `end`, from the left
+        // Ajustado y Alineado van desde el punto de inserción hasta `end`, desde la izquierda
         TextFrame::Fit { end } | TextFrame::Aligned { end } => {
             let d = end.truncate() - at;
             (0.0, 0, if d.length() > 0.0 { d.y.atan2(d.x) } else { t.rotation })
         }
     };
     let (mut shapes, first_width, mut caret_at) = build(t, &m, box_width, col, caret);
+    // Ajustado cambia el ancho de las letras y Alineado la altura, para que la primera línea llegue a `end`
     if let TextFrame::Fit { end } | TextFrame::Aligned { end } = t.frame {
         let dist = (end.truncate() - at).length();
         if dist > 0.0 && first_width > 0.0 {
@@ -468,6 +488,7 @@ fn layout(mt: &MText, style_font: &str, caret: Option<usize>) -> (TextShapes, Op
     } else if angle.is_nan() {
         angle = 0.0;
     }
+    // del marco del texto al mundo: giro y desplazamiento
     let (s, c) = angle.sin_cos();
     let world = |p: DVec2| at + DVec2::new(p.x * c - p.y * s, p.x * s + p.y * c);
     for p in shapes.points_mut() {
@@ -500,11 +521,11 @@ mod tests {
 
     #[test]
     fn letters_sit_on_the_baseline_of_the_attachment() {
-        // bottom left: the last baseline at the insertion point, capitals 2 high
+        // abajo a la izquierda: la última línea base en el punto de inserción, mayúsculas de 2 de alto
         let (lo, hi) = bounds(&strokes_of(&mtext("HI", 7), "romans"));
         assert!(lo.y.abs() < 1e-9 && (hi.y - 2.0).abs() < 0.05, "{lo} {hi}");
         assert!(lo.x >= 0.0);
-        // top right: everything below and to the left of it (romans' capitals are 9 units, 1.0125 heights)
+        // arriba a la derecha: todo debajo y a la izquierda de él (las mayúsculas de romans son 9 unidades, 1.0125 alturas)
         let (_, hi) = bounds(&strokes_of(&mtext("HI", 3), "romans"));
         assert!(hi.x <= 1e-9 && hi.y <= 0.03, "{hi}");
     }
@@ -513,7 +534,7 @@ mod tests {
     fn paragraphs_stack_downwards() {
         let one = bounds(&strokes_of(&mtext("H", 1), "romans"));
         let two = bounds(&strokes_of(&mtext("H\\PH", 1), "romans"));
-        // the second line's baseline 1.6667 heights below the first
+        // la línea base de la segunda línea 1.6667 alturas bajo la primera
         assert!((one.0.y - two.0.y - 2.0 * LINE_SPACING).abs() < 1e-6, "{one:?} {two:?}");
     }
 
@@ -530,16 +551,16 @@ mod tests {
     fn the_caret_follows_the_text() {
         let m = mtext("ab\\Pcd", 1);
         let c = |i| mtext_caret(&m, "romans", i).unwrap();
-        // before "a": at the insertion point's left, on the first line
+        // antes de "a": a la izquierda del punto de inserción, en la primera línea
         let [foot, _] = c(0);
         assert!(foot.x.abs() < 1e-9);
-        // after "b" (the paragraph's end) further right, on the same line
+        // tras "b" (el fin del párrafo) más a la derecha, en la misma línea
         let [end, _] = c(2);
         assert!(end.x > 0.5 && (end.y - foot.y).abs() < 1e-9);
-        // "c" starts the next line, lower
+        // "c" empieza la línea siguiente, más abajo
         let [next, _] = c(3);
         assert!(next.x.abs() < 1e-9 && next.y < foot.y - 2.0);
-        // the end of the text
+        // el fin del texto
         assert!(c(5)[0].x > 0.5);
         assert!(mtext_caret(&m, "romans", 6).is_none());
     }

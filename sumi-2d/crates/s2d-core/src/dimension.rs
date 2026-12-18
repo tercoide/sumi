@@ -1,13 +1,14 @@
-//! Building a DIMENSION's block: its lines, markers and text from its points and its dimension style (Gambas'
-//! `cadDimension` and each kind's `MakeBlock`: `cadDIMENSION_LINEAR.MakeLinear`, `cadDIMENSION_RADIUS.MakeRadial`,
-//! `cadDIMENSION_ANG3PT.MakeAngular`, `cadDIMENSION_ORDINATE.MakeBlock`).
+//! Armar el bloque de una DIMENSION: sus líneas, marcadores y texto a partir de sus puntos y de su estilo de cota (el
+//! `cadDimension` de Gambas y el `MakeBlock` de cada tipo: `cadDIMENSION_LINEAR.MakeLinear`,
+//! `cadDIMENSION_RADIUS.MakeRadial`, `cadDIMENSION_ANG3PT.MakeAngular`, `cadDIMENSION_ORDINATE.MakeBlock`).
 //!
-//! The points are the DXF's (`points[k]` is code 10 + k): linear and aligned 13, 14 the measured points, 10 on the
-//! dimension line; radius 10 the center, 15 on the curve; diameter 15 and 10 opposite on the curve; angular and arc
-//! length 15 the vertex, 13 and 14 on the sides, 10 where the arc goes; ordinate 10 the origin, 13 the point, 14 the
-//! leader's end; 11 is always the text's center. The block is in world coordinates. Building also sets the measure,
-//! the text's center (11) and, for linear ones, 10 on the end of extension line 2, as the DXF has them.
-//! LARGE_RADIAL_DIMENSION isn't built (it keeps the block of its file; Gambas has no tool for it either).
+//! Los puntos son los del DXF (`points[k]` es el código 10 + k): lineal y alineada 13, 14 los puntos medidos, 10 en
+//! la línea de cota; radio 10 el centro, 15 en la curva; diámetro 15 y 10 opuestos en la curva; angular y longitud
+//! de arco 15 el vértice, 13 y 14 en los lados, 10 por dónde va el arco; ordenada 10 el origen, 13 el punto, 14 el
+//! extremo de la guía; el 11 es siempre el centro del texto. El bloque está en coordenadas del mundo. Al armarlo
+//! también se fijan la medida, el centro del texto (11) y, en las lineales, el 10 en el extremo de la línea de
+//! extensión 2, como los tiene el DXF.
+//! LARGE_RADIAL_DIMENSION no se arma (conserva el bloque de su archivo; Gambas tampoco tiene herramienta para ella).
 
 use glam::{DVec2, DVec3};
 use std::f64::consts::{PI, TAU};
@@ -18,7 +19,7 @@ use crate::tables::DimStyle;
 use crate::text::RichText;
 use crate::{geometry, text_layout, Drawing, Entity, EntityKind, Handle};
 
-/// Which style colour and width a part takes.
+/// Qué color y ancho de estilo toma una parte.
 #[derive(Clone, Copy)]
 enum Part {
     DimLine,
@@ -26,7 +27,7 @@ enum Part {
     Text,
 }
 
-/// The style of a dimension: its DIMSTYLE with the dimension's own overrides.
+/// El estilo de una cota: su DIMSTYLE con las sobrescrituras propias de la cota.
 pub fn style_of(drw: &Drawing, d: &Dimension) -> DimStyle {
     let mut st = drw.dim_styles.get(&d.style).or_else(|| drw.dim_styles.get(&d.style.to_lowercase())).cloned().unwrap_or_else(|| DimStyle { name: "standard".into(), ..Default::default() });
     for (name, value) in &d.overrides {
@@ -35,7 +36,7 @@ pub fn style_of(drw: &Drawing, d: &Dimension) -> DimStyle {
     st
 }
 
-/// A new dimension of this kind and style, its points all at the origin.
+/// Una cota nueva de este tipo y estilo, con todos sus puntos en el origen.
 pub fn new_dimension(kind: DimensionKind, style: &str) -> Dimension {
     Dimension {
         kind,
@@ -60,18 +61,18 @@ pub fn new_dimension(kind: DimensionKind, style: &str) -> Dimension {
     }
 }
 
-/// How many dimensions, in any block, use the style.
+/// Cuántas cotas, en cualquier bloque, usan el estilo.
 pub fn style_users(drw: &Drawing, style: &str) -> usize {
     drw.blocks.values().flat_map(|b| b.entities.values()).filter(|e| matches!(&e.kind, EntityKind::Dimension(d) if d.style == style)).count()
 }
 
-/// Whether this kind can be built here.
+/// Si este tipo se puede armar aquí.
 pub fn can_build(d: &Dimension) -> bool {
     d.kind != DimensionKind::LargeRadial
 }
 
-/// The parts of the dimension `e` (handles not given yet), and the dimension with its measure and text point
-/// set. None for what isn't built.
+/// Las partes de la cota `e` (aún sin handles), y la cota con su medida y su punto de texto fijados. None para lo que
+/// no se arma.
 pub fn build(drw: &Drawing, e: &Entity) -> Option<(Dimension, Vec<Entity>)> {
     let EntityKind::Dimension(d) = &e.kind else { return None };
     if !can_build(d) {
@@ -95,8 +96,8 @@ pub fn build(drw: &Drawing, e: &Entity) -> Option<(Dimension, Vec<Entity>)> {
     Some((b.d, b.parts))
 }
 
-/// Builds the dimension into a new anonymous block (`*D<n>`), which it then names; returns the block to add with
-/// it. None (and `e` unchanged) for what isn't built.
+/// Arma la cota en un bloque anónimo nuevo (`*D<n>`), al que luego da nombre; devuelve el bloque que se agrega con
+/// ella. None (y `e` sin cambios) para lo que no se arma.
 pub fn new_block(drw: &mut Drawing, e: &mut Entity) -> Option<Block> {
     let (mut d, parts) = build(drw, e)?;
     let mut block = Block { name: drw.anonymous_name("*D"), flags: 1, layer: e.layer.clone(), explodable: true, ..Default::default() };
@@ -113,10 +114,10 @@ pub fn new_block(drw: &mut Drawing, e: &mut Entity) -> Option<Block> {
     Some(block)
 }
 
-/// Straight pieces a leader's curve is drawn with, between two of its points (`CurveSteps`).
+/// Tramos rectos con que se dibuja la curva de una guía, entre dos de sus puntos (`CurveSteps`).
 const CURVE_STEPS: usize = 12;
 
-/// A leader's path: its points, or through them as a curve (Catmull-Rom, as Gambas' `PathPoints`).
+/// El trayecto de una guía: sus puntos, o una curva por ellos (Catmull-Rom, como el `PathPoints` de Gambas).
 fn leader_path(points: &[DVec3], curved: bool) -> Vec<DVec2> {
     let p: Vec<DVec2> = points.iter().map(|q| q.truncate()).collect();
     let n = p.len();
@@ -135,9 +136,9 @@ fn leader_path(points: &[DVec3], curved: bool) -> Vec<DVec2> {
     out
 }
 
-/// What a LEADER or MULTILEADER is drawn with, as entities in world coordinates (Gambas' `MakePolyLine` of
-/// `cadLeader` and `cadMULTILEADER`): the lines of its path, the arrow at its first point and, for a MULTILEADER,
-/// the landing (dogleg) and the text. Colours and widths are ByBlock: they take the leader's.
+/// Con qué se dibuja una LEADER o MULTILEADER, como entidades en coordenadas del mundo (el `MakePolyLine` de
+/// `cadLeader` y `cadMULTILEADER` de Gambas): las líneas de su trayecto, la flecha en su primer punto y, en una
+/// MULTILEADER, el descanso (dogleg) y el texto. Los colores y anchos son PorBloque: toman los de la guía.
 pub fn leader_parts(drw: &Drawing, e: &Entity) -> Vec<Entity> {
     let (style_name, curved) = match &e.kind {
         EntityKind::Leader(l) => (l.style.clone(), l.spline),
@@ -146,7 +147,7 @@ pub fn leader_parts(drw: &Drawing, e: &Entity) -> Vec<Entity> {
     };
     let d = new_dimension(DimensionKind::Linear, &style_name);
     let mut st = style_of(drw, &d);
-    // the parts take the leader's colour and width
+    // las partes toman el color y el ancho de la guía
     st.dimclrd = 0;
     st.dimclrt = 0;
     st.dimlwd = crate::lineweights::BY_BLOCK;
@@ -171,7 +172,7 @@ pub fn leader_parts(drw: &Drawing, e: &Entity) -> Vec<Entity> {
                     let mut pts = line.clone();
                     pts.push(br.connection);
                     let path = leader_path(&pts, m.leader_type == 2);
-                    // leader type 0: invisible lines
+                    // tipo de guía 0: líneas invisibles
                     if m.leader_type != 0 && path.len() >= 2 {
                         b.poly(&path);
                         if m.arrow_size > 0.0 {
@@ -196,6 +197,7 @@ pub fn leader_parts(drw: &Drawing, e: &Entity) -> Vec<Entity> {
     b.parts
 }
 
+// El armador: lleva el estilo, la cota que se construye y las partes (entidades) que va produciendo.
 struct Builder<'a> {
     drw: &'a Drawing,
     st: DimStyle,
@@ -205,16 +207,18 @@ struct Builder<'a> {
     parts: Vec<Entity>,
 }
 
-/// atan2 as Gambas' `Ang(x, y)`.
+/// atan2 como el `Ang(x, y)` de Gambas.
 fn ang(v: DVec2) -> f64 {
     v.y.atan2(v.x)
 }
 
 impl Builder<'_> {
+    // La escala global de las cotas (DIMSCALE; si no es positiva, 1).
     fn scale(&self) -> f64 {
         if self.st.dimscale <= 0.0 { 1.0 } else { self.st.dimscale }
     }
 
+    // El punto `k` de la cota en 2D, y su asignación.
     fn pt(&self, k: usize) -> DVec2 {
         self.d.points[k].truncate()
     }
@@ -224,12 +228,14 @@ impl Builder<'_> {
         self.d.points[k].y = p.y;
     }
 
+    // Un punto 2D a la elevación de la cota.
     fn at(&self, p: DVec2) -> DVec3 {
         p.extend(self.z)
     }
 
-    // ---------------------------------------------------------------- parts
+    // ---------------------------------------------------------------- partes
 
+    // Agrega una parte con el color y ancho que el estilo da a su clase.
     fn add(&mut self, kind: EntityKind, part: Part) {
         let (color, line_width) = match part {
             Part::DimLine => (self.st.dimclrd, self.st.dimlwd),
@@ -250,21 +256,22 @@ impl Builder<'_> {
         });
     }
 
+    // Una línea (no se agrega si sus extremos coinciden).
     fn line(&mut self, a: DVec2, b: DVec2, part: Part) {
         if a != b {
             self.add(EntityKind::Line(Line { start: self.at(a), end: self.at(b) }), part);
         }
     }
 
-    /// A filled triangle or quadrilateral, its corners in order round it.
+    /// Un triángulo o cuadrilátero relleno, con sus esquinas en orden alrededor.
     fn solid(&mut self, pts: &[DVec2]) {
         let c = |i: usize| self.at(pts[i.min(pts.len() - 1)]);
-        // DXF order: the 3rd and 4th corners cross over
+        // orden DXF: la 3.ª y la 4.ª esquina se cruzan
         let corners = if pts.len() >= 4 { [c(0), c(1), c(3), c(2)] } else { [c(0), c(1), c(2), c(2)] };
         self.add(EntityKind::Solid(Solid { corners }), Part::DimLine);
     }
 
-    /// Counterclockwise, angles in degrees.
+    /// Antihorario, ángulos en grados.
     fn arc(&mut self, c: DVec2, r: f64, start: f64, mut end: f64) {
         if r <= 0.0 {
             return;
@@ -275,13 +282,14 @@ impl Builder<'_> {
         self.add(EntityKind::Arc(Arc { center: self.at(c), radius: r, start_angle: start.to_radians(), end_angle: end.to_radians() }), Part::DimLine);
     }
 
+    // Un círculo.
     fn circle(&mut self, c: DVec2, r: f64) {
         if r > 0.0 {
             self.add(EntityKind::Circle(Circle { center: self.at(c), radius: r }), Part::DimLine);
         }
     }
 
-    /// A filled circle, with triangles.
+    /// Un círculo relleno, con triángulos.
     fn disc(&mut self, c: DVec2, r: f64) {
         if r <= 0.0 {
             return;
@@ -292,7 +300,7 @@ impl Builder<'_> {
         }
     }
 
-    /// The text centred (attachment 5) at `at`, turned `angle` radians.
+    /// El texto centrado (anclaje 5) en `at`, girado `angle` radianes.
     fn text(&mut self, s: &str, at: DVec2, angle: f64) {
         if s.is_empty() {
             return;
@@ -303,7 +311,7 @@ impl Builder<'_> {
         self.add(EntityKind::MText(MText { at: self.at(at), content }), Part::Text);
     }
 
-    /// An extension line from the measured point `p` to `d` on the dimension line.
+    /// Una línea de extensión desde el punto medido `p` hasta `d` en la línea de cota.
     fn ext_line(&mut self, p: DVec2, d: DVec2) {
         let len = p.distance(d);
         let (exo, exe) = (self.st.dimexo * self.scale(), self.st.dimexe * self.scale());
@@ -314,12 +322,12 @@ impl Builder<'_> {
         self.line(p + v * exo, d + v * exe, Part::ExtLine);
     }
 
-    /// The marker of end 1 or 2 (`DimStyle.Marker`).
+    /// El marcador del extremo 1 o 2 (`DimStyle.Marker`).
     fn marker_name(&self, end: i32) -> String {
         self.st.marker(end)
     }
 
-    /// A marker with its tip at `at`, pointing to `dir` (radians).
+    /// Un marcador con su punta en `at`, apuntando a `dir` (radianes).
     fn marker(&mut self, name: &str, at: DVec2, dir: f64) {
         let upper = name.to_uppercase();
         if upper == "_NONE" {
@@ -329,6 +337,7 @@ impl Builder<'_> {
         if s <= 0.0 {
             return;
         }
+        // `local` pasa puntos del marco del marcador (punta en el origen, apuntando a -X, tamaño 1) al dibujo
         let local = |pts: &[f64]| -> Vec<DVec2> { pts.chunks(2).map(|q| at + DVec2::from_angle(dir).rotate(DVec2::new(q[0], q[1])) * s).collect() };
         let arrow = [0.0, 0.0, -1.0, 1.0 / 6.0, -1.0, -1.0 / 6.0];
         match upper.as_str() {
@@ -352,11 +361,11 @@ impl Builder<'_> {
             "_BOXFILLED" => self.solid(&local(&[-0.25, -0.25, 0.25, -0.25, 0.25, 0.25, -0.25, 0.25])),
             "_BOXBLANK" => self.poly(&local(&[-0.25, -0.25, 0.25, -0.25, 0.25, 0.25, -0.25, 0.25, -0.25, -0.25])),
             "_INTEGRAL" => {
-                // a soft S across the line
+                // una S suave cruzando la línea
                 let pts: Vec<f64> = (0..=8).flat_map(|i| [0.12 * (TAU * i as f64 / 8.0).sin(), -0.5 + i as f64 / 8.0]).collect();
                 self.poly(&local(&pts))
             }
-            // a block of the user's
+            // un bloque del usuario
             _ if self.drw.blocks.contains_key(name) => {
                 let insert = Insert {
                     block: name.to_string(),
@@ -375,19 +384,20 @@ impl Builder<'_> {
         }
     }
 
+    // Una polilínea con las líneas de cota.
     fn poly(&mut self, pts: &[DVec2]) {
         for w in pts.windows(2) {
             self.line(w[0], w[1], Part::DimLine);
         }
     }
 
-    // ---------------------------------------------------------------- text
+    // ---------------------------------------------------------------- texto
 
     fn text_height(&self) -> f64 {
         self.st.dimtxt * self.scale()
     }
 
-    /// How wide the text is at the dimension's text height, in its style's font.
+    /// Qué tan ancho es el texto a la altura de texto de la cota, en la fuente de su estilo.
     fn text_width(&self, s: &str) -> f64 {
         if s.is_empty() {
             return 0.0;
@@ -401,14 +411,14 @@ impl Builder<'_> {
         if hi < lo { 0.0 } else { hi - lo }
     }
 
-    /// A linear measure's text: factor, rounding, decimals, prefix and suffix, override.
+    /// El texto de una medida lineal: factor, redondeo, decimales, prefijo y sufijo, sobrescritura.
     fn linear_text(&self, value: f64, prefix: &str) -> String {
         let st = &self.st;
         let mut v = value * st.dimlfac;
         if st.dimrnd > 0.0 {
             v = (v / st.dimrnd).round() * st.dimrnd;
         }
-        // DIMLUNIT 6, "as the desktop": a point here
+        // DIMLUNIT 6, "como el escritorio": un punto aquí
         let sep = if st.dimlunit == 6 { '.' as i32 } else { st.dimdsep };
         let mut s = format!("{prefix}{}", format_number(v, st.dimdec, st.dimzin, sep));
         if st.dimpost.contains("<>") {
@@ -419,14 +429,15 @@ impl Builder<'_> {
         self.apply_override(s)
     }
 
-    /// An angle's text, in degrees.
+    /// El texto de un ángulo, en grados.
     fn angular_text(&self, degrees: f64) -> String {
         let st = &self.st;
-        // DIMAZIN: 1 leading zeros, 2 trailing ones (4 and 8 in linear ones)
+        // DIMAZIN: 1 ceros iniciales, 2 finales (4 y 8 en las lineales)
         let zin = if st.dimazin & 1 != 0 { 4 } else { 0 } + if st.dimazin & 2 != 0 { 8 } else { 0 };
         self.apply_override(format!("{}°", format_number(degrees, st.dimadec, zin, st.dimdsep)))
     }
 
+    // Aplica el texto escrito por el usuario: "" la medida, " " sin texto, otro con "<>" por la medida.
     fn apply_override(&self, measure: String) -> String {
         match self.d.text_override.as_str() {
             "" => measure,
@@ -435,11 +446,11 @@ impl Builder<'_> {
         }
     }
 
-    // ---------------------------------------------------------------- dimension line
+    // ---------------------------------------------------------------- línea de cota
 
-    /// The straight dimension line between `p1` and `p2` (on the extension lines), its markers and the text.
-    /// `out` points away from the measured points (for DIMTAD = 2); zero: the line's left. Returns the text's
-    /// center.
+    /// La línea de cota recta entre `p1` y `p2` (sobre las líneas de extensión), sus marcadores y el texto. `out`
+    /// apunta alejándose de los puntos medidos (para DIMTAD = 2); cero: la izquierda de la línea. Devuelve el centro
+    /// del texto.
     fn dim_line(&mut self, p1: DVec2, p2: DVec2, text: &str, out: DVec2) -> DVec2 {
         let st = self.st.clone();
         let s = self.scale();
@@ -453,7 +464,7 @@ impl Builder<'_> {
         let (mk1, mk2) = (self.marker_name(1), self.marker_name(2));
         let tick = is_tick(&mk1) || is_tick(&mk2);
 
-        // what fits between the extension lines
+        // qué cabe entre las líneas de extensión
         let mut arrows_out = !tick && len < asz * 2.2;
         let mut text_out = st.dimtix == 0 && len < tw + gap * 2.0 + if tick || arrows_out { 0.0 } else { asz * 2.0 };
         if st.dimatfit == 0 && (text_out || arrows_out) && !tick {
@@ -461,7 +472,7 @@ impl Builder<'_> {
             arrows_out = true;
         }
 
-        // the text's angle
+        // el ángulo del texto
         let inside = !text_out;
         let mut ta = readable_angle(ang(u));
         if (inside && st.dimtih == 1) || (!inside && st.dimtoh == 1) {
@@ -471,7 +482,7 @@ impl Builder<'_> {
         let tc = if self.d.user_text_position {
             self.pt(1)
         } else {
-            // along the line
+            // a lo largo de la línea
             let t = if text_out {
                 len + tw / 2.0 + gap + if arrows_out { asz * 2.0 } else { asz }
             } else if st.dimjust == 1 {
@@ -482,7 +493,7 @@ impl Builder<'_> {
                 len / 2.0
             };
             let c = p1 + u * t;
-            // and above it
+            // y encima de ella
             match st.dimtad {
                 0 => c + up * st.dimtvp * th,
                 2 => c + out * (th / 2.0 + gap),
@@ -491,15 +502,15 @@ impl Builder<'_> {
             }
         };
 
-        // where the text is from the line
+        // dónde está el texto respecto de la línea
         let t = (tc - p1).dot(u);
         let dist = (tc - p1).perp_dot(u).abs();
         let on_line = !text.is_empty() && dist < th / 2.0 + gap / 2.0;
-        // half the text, measured along the line
+        // la mitad del texto, medida a lo largo de la línea
         let rel = ta - ang(u);
         let hw = (rel.cos().abs() * tw + rel.sin().abs() * th) / 2.0 + gap;
 
-        // the pieces of the line, as distances along it
+        // los trozos de la línea, como distancias a lo largo de ella
         let dle = if tick { st.dimdle * s } else { 0.0 };
         let mut segs: Vec<[f64; 2]> = Vec::new();
         if arrows_out {
@@ -511,7 +522,7 @@ impl Builder<'_> {
         } else {
             segs.push([-dle, len + dle]);
         }
-        // a text outside, by the line: the line goes on to it
+        // un texto afuera, junto a la línea: la línea sigue hasta él
         if !text.is_empty() && dist < th + gap * 2.0 {
             if t > len {
                 segs.push(if on_line { [len, t - hw] } else { [len, t + hw - gap] });
@@ -519,7 +530,7 @@ impl Builder<'_> {
                 segs.push(if on_line { [t + hw, 0.0] } else { [t - hw + gap, 0.0] });
             }
         }
-        // the text's gap and the halves suppressed
+        // el hueco del texto y las mitades suprimidas
         if on_line {
             segs = cut_segments(&segs, t - hw, t + hw);
         }
@@ -534,7 +545,7 @@ impl Builder<'_> {
             self.line(p1 + u * a, p1 + u * b, Part::DimLine);
         }
 
-        // markers
+        // marcadores
         if !(arrows_out && st.dimsoxd == 1) {
             if st.dimsd1 == 0 {
                 self.marker(&mk1, p1, if arrows_out { ang(u) } else { ang(-u) });
@@ -547,7 +558,7 @@ impl Builder<'_> {
         tc
     }
 
-    /// A text with a leader from `p`, for radii, diameters and texts moved away (`AddLeaderText`).
+    /// Un texto con una guía desde `p`, para radios, diámetros y textos movidos (`AddLeaderText`).
     fn leader_text(&mut self, p: DVec2, text: &str, tc: DVec2, inside: bool) {
         let st = self.st.clone();
         let th = self.text_height();
@@ -558,14 +569,14 @@ impl Builder<'_> {
             ta = readable_angle(ang(tc - p));
         }
         if st.dimtad == 0 {
-            // the leader reaches the text's edge
+            // la guía llega al borde del texto
             let side = tc.distance(p);
             if side > tw / 2.0 + gap {
                 let a = tc - (tc - p) / side * (tw / 2.0 + gap);
                 self.line(p, a, Part::DimLine);
             }
         } else {
-            // the leader goes under the text and underlines it
+            // la guía va bajo el texto y lo subraya
             let dir = DVec2::from_angle(ta);
             let a = tc + DVec2::new(ta.sin(), -ta.cos()) * (th / 2.0 + gap);
             let side = if (a - p).dot(dir) > 0.0 { -1.0 } else { 1.0 };
@@ -575,7 +586,7 @@ impl Builder<'_> {
         self.text(text, tc, ta);
     }
 
-    /// The center mark of radii and diameters (DIMCEN; negative: center lines too).
+    /// La marca de centro de radios y diámetros (DIMCEN; negativa: también líneas de centro).
     fn center_mark(&mut self, c: DVec2, r: f64) {
         let m = self.st.dimcen * self.scale();
         if m == 0.0 {
@@ -591,18 +602,18 @@ impl Builder<'_> {
         }
     }
 
-    // ---------------------------------------------------------------- kinds
+    // ---------------------------------------------------------------- tipos
 
-    /// Linear and aligned: the dimension line through 10 at `angle` (`MakeLinear`).
+    /// Lineal y alineada: la línea de cota por 10 en `angle` (`MakeLinear`).
     fn linear(&mut self, angle: f64) {
         let u = DVec2::from_angle(angle);
         let (p0, p3, p4) = (self.pt(0), self.pt(3), self.pt(4));
-        // the measured points on the dimension line
+        // los puntos medidos sobre la línea de cota
         let (t1, t2) = ((p3 - p0).dot(u), (p4 - p0).dot(u));
         let (d1, d2) = (p0 + u * t1, p0 + u * t2);
         let measure = (t2 - t1).abs();
         self.d.measure = measure * self.st.dimlfac;
-        // which side of the measured points the line is on
+        // de qué lado de los puntos medidos está la línea
         let mut v = u.perp();
         if (p0 - p3).dot(v) < 0.0 {
             v = -v;
@@ -615,12 +626,12 @@ impl Builder<'_> {
         }
         let text = self.linear_text(measure, "");
         let tc = self.dim_line(d1, d2, &text, v);
-        // as the DXF has it, 10 at the end of extension line 2
+        // como lo tiene el DXF, el 10 en el extremo de la línea de extensión 2
         self.set_pt(0, d2);
         self.set_pt(1, tc);
     }
 
-    /// Radius (from the center `c`) and diameter (across it) to `p` on the curve (`MakeRadial`).
+    /// Radio (desde el centro `c`) y diámetro (a través de él) hasta `p` en la curva (`MakeRadial`).
     fn radial(&mut self, c: DVec2, p: DVec2, diameter: bool) {
         let st = self.st.clone();
         let r = c.distance(p);
@@ -658,7 +669,7 @@ impl Builder<'_> {
             }
         };
         if inside {
-            // the line with the text where it is (Gambas' `AddDimLineAt`); a radius has no marker at the center
+            // la línea con el texto donde está (el `AddDimLineAt` de Gambas); un radio no tiene marcador en el centro
             let user = self.d.user_text_position;
             self.set_pt(1, tc);
             self.d.user_text_position = true;
@@ -683,7 +694,7 @@ impl Builder<'_> {
         self.set_pt(1, tc);
     }
 
-    /// Angles and arc lengths: the arc centred on the vertex 15 through 10 (`MakeAngular`).
+    /// Ángulos y longitudes de arco: el arco centrado en el vértice 15 por 10 (`MakeAngular`).
     fn angular(&mut self, arc_length: bool) {
         let st = self.st.clone();
         let v = self.pt(5);
@@ -694,7 +705,7 @@ impl Builder<'_> {
         let a1 = ang(self.pt(3) - v);
         let a2 = ang(self.pt(4) - v);
         let loc = ang(self.pt(0) - v);
-        // the side of the angle the arc is on
+        // el lado del ángulo en que está el arco
         let (start, end) = if angle_in_sweep(loc, a1, a2) { (a1, a2) } else { (a2, a1) };
         let sweep = (end - start).rem_euclid(TAU);
         let r1 = self.pt(3).distance(v);
@@ -712,7 +723,7 @@ impl Builder<'_> {
         let gap = st.dimgap * self.scale();
         let asz = st.dimasz * self.scale();
         let tick = is_tick(&self.marker_name(1)) || is_tick(&self.marker_name(2));
-        // extension lines, on the sides
+        // líneas de extensión, en los lados
         if st.dimse1 == 0 {
             self.radial_ext(v, a1, self.pt(3).distance(v), r);
         }
@@ -720,7 +731,7 @@ impl Builder<'_> {
             self.radial_ext(v, a2, self.pt(4).distance(v), r);
         }
         let arrows_out = !tick && sweep * r < asz * 2.2;
-        // the text
+        // el texto
         let am = start + sweep / 2.0;
         let (tc, mut ta) = if self.d.user_text_position {
             let tc = self.pt(1);
@@ -736,7 +747,7 @@ impl Builder<'_> {
         if st.dimtih != 0 {
             ta = 0.0;
         }
-        // a text on the arc cuts it
+        // un texto sobre el arco lo corta
         let on_arc = (tc.distance(v) - r).abs() < th / 2.0 + gap / 2.0 && angle_in_sweep(ang(tc - v), start, end);
         if on_arc && !text.is_empty() {
             let half = (tw / 2.0 + gap) / r;
@@ -750,7 +761,7 @@ impl Builder<'_> {
         } else if sweep > 0.0 {
             self.arc(v, r, start.to_degrees(), (start + sweep).to_degrees());
         }
-        // markers, tangent to the arc
+        // marcadores, tangentes al arco
         let (m1, m2) = (self.marker_name(1), self.marker_name(2));
         let (ps, pe) = (v + r * DVec2::from_angle(start), v + r * DVec2::from_angle(end));
         if arrows_out {
@@ -767,7 +778,7 @@ impl Builder<'_> {
         self.set_pt(1, tc);
     }
 
-    /// The extension line on a side: from the measured point to the arc.
+    /// La línea de extensión de un lado: del punto medido hasta el arco.
     fn radial_ext(&mut self, v: DVec2, angle: f64, r_point: f64, r_arc: f64) {
         let (exo, exe) = (self.st.dimexo * self.scale(), self.st.dimexe * self.scale());
         let d = DVec2::from_angle(angle);
@@ -778,7 +789,7 @@ impl Builder<'_> {
         }
     }
 
-    /// Ordinate: X (a vertical leader) or Y of 13 from the origin 10, the leader to 14.
+    /// Ordenada: X (una guía vertical) o Y de 13 desde el origen 10, la guía hasta 14.
     fn ordinate(&mut self) {
         let st = self.st.clone();
         let (p0, p3, p4) = (self.pt(0), self.pt(3), self.pt(4));
@@ -790,7 +801,7 @@ impl Builder<'_> {
         let k = st.dimasz * self.scale();
         let tw = self.text_width(&text);
         let gap = st.dimgap * self.scale();
-        // a: along the leader, b: across it; worked in the leader's own axes, then put back
+        // a: a lo largo de la guía, b: a través de ella; se trabaja en los ejes propios de la guía y luego se devuelve
         let along = |p: DVec2| if x { p.y } else { p.x };
         let across = |p: DVec2| if x { p.x } else { p.y };
         let put = |a: f64, b: f64| if x { DVec2::new(b, a) } else { DVec2::new(a, b) };
@@ -802,7 +813,7 @@ impl Builder<'_> {
         if (across(p4) - across(p3)).abs() < 1e-9 {
             self.line(put(a, across(p3)), p4, Part::ExtLine);
         } else {
-            // with a jog
+            // con un quiebre
             let mut b = along(p4) - sgn * k * 2.0;
             if (b - a) * sgn < 0.0 {
                 b = a;
@@ -824,13 +835,13 @@ impl Builder<'_> {
     }
 }
 
-/// Ticks make the dimension line go on DIMDLE past the extension lines.
+/// Las marcas oblicuas hacen que la línea de cota siga DIMDLE más allá de las líneas de extensión.
 fn is_tick(name: &str) -> bool {
     matches!(name.to_uppercase().as_str(), "_OBLIQUE" | "_ARCHTICK" | "_INTEGRAL")
 }
 
-/// A number with the style's decimals and zero suppression (DIMZIN 4: the leading zero, 8: trailing ones), the
-/// decimal separator a character code (0: a point). Not by the system's language.
+/// Un número con los decimales del estilo y la supresión de ceros (DIMZIN 4: el cero inicial, 8: los finales), el
+/// separador decimal un código de carácter (0: un punto). No depende del idioma del sistema.
 pub fn format_number(value: f64, decimals: i32, zero_suppress: i32, separator: i32) -> String {
     let dec = decimals.clamp(0, 8) as u32;
     let pow = 10u64.pow(dec);
@@ -856,7 +867,7 @@ pub fn format_number(value: f64, decimals: i32, zero_suppress: i32, separator: i
     if negative { format!("-{int}") } else { int }
 }
 
-/// A text's angle that reads well: -90° to 90° (radians).
+/// Un ángulo de texto que se lee bien: -90° a 90° (radianes).
 fn readable_angle(a: f64) -> f64 {
     let mut a = a % TAU;
     if a < 0.0 {
@@ -871,7 +882,7 @@ fn readable_angle(a: f64) -> f64 {
     a
 }
 
-/// Takes [t0, t1] out of the pieces.
+/// Quita [t0, t1] de los trozos.
 fn cut_segments(segs: &[[f64; 2]], t0: f64, t1: f64) -> Vec<[f64; 2]> {
     let mut out = Vec::new();
     for s in segs {
@@ -890,7 +901,7 @@ fn cut_segments(segs: &[[f64; 2]], t0: f64, t1: f64) -> Vec<[f64; 2]> {
     out
 }
 
-/// Whether `a` is in the counterclockwise sweep from `a0` to `a1`.
+/// Si `a` está en el barrido antihorario de `a0` a `a1`.
 fn angle_in_sweep(a: f64, a0: f64, a1: f64) -> bool {
     (a - a0).rem_euclid(TAU) <= (a1 - a0).rem_euclid(TAU)
 }
@@ -955,7 +966,7 @@ mod tests {
     #[test]
     fn a_linear_dimension() {
         let mut drw = Drawing::blank();
-        // horizontal, 30 long, the line 10 above
+        // horizontal, de 30 de largo, la línea 10 arriba
         let mut e = dim(DimensionKind::Linear, &[(3, (0.0, 0.0)), (4, (30.0, 5.0)), (0, (12.0, 15.0))]);
         let block = new_block(&mut drw, &mut e).unwrap();
         let EntityKind::Dimension(d) = &e.kind else { panic!() };
@@ -964,11 +975,11 @@ mod tests {
         assert_eq!(d.points[0].truncate(), DVec2::new(30.0, 15.0));
         let parts: Vec<Entity> = block.entities.values().cloned().collect();
         assert_eq!(texts(&parts), ["30"]);
-        // two extension lines, the line in two (the text cuts it? no: above it), two filled arrows
+        // dos líneas de extensión, la línea en dos (¿el texto la corta? no: está encima), dos flechas rellenas
         let lines = parts.iter().filter(|p| matches!(p.kind, EntityKind::Line(_))).count();
         let solids = parts.iter().filter(|p| matches!(p.kind, EntityKind::Solid(_))).count();
         assert_eq!((lines, solids), (3, 2));
-        // the text above the middle of the line
+        // el texto sobre el medio de la línea
         assert!((d.points[1].x - 15.0).abs() < 1e-9 && d.points[1].y > 15.0);
     }
 

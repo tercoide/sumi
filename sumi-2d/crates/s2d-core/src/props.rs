@@ -1,6 +1,6 @@
-//! The properties table's rows of an entity and how a value typed there changes it (Gambas' `fProps` with
-//! `Cmd.DoSet`). The common ones (layer, colour, line type, width) are the panel's own; these are what depends
-//! on the gender: points, centre, radius, angles, text, height, rotation, scales, attributes.
+//! Las filas de la tabla de propiedades de una entidad y cómo la cambia un valor escrito allí (el `fProps` de Gambas
+//! con `Cmd.DoSet`). Las comunes (capa, color, tipo de línea, ancho) son del panel; éstas son las que dependen del
+//! género: puntos, centro, radio, ángulos, texto, altura, rotación, escalas, atributos.
 
 use glam::{DVec2, DVec3};
 
@@ -8,7 +8,7 @@ use crate::blocks;
 use crate::transform::{self, Similarity};
 use crate::{Drawing, Entity, EntityKind};
 
-/// One row: its key (what is edited), what people read, the value as shown, and whether it can be edited.
+/// Una fila: su clave (lo que se edita), lo que lee la gente, el valor como se muestra, y si se puede editar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub key: String,
@@ -17,19 +17,19 @@ pub struct Row {
     pub editable: bool,
 }
 
-/// A number as the table shows it: up to 4 decimals, no trailing zeros.
+/// Un número como lo muestra la tabla: hasta 4 decimales, sin ceros al final.
 pub fn number(x: f64) -> String {
     let s = format!("{x:.4}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.to_string() }
 }
 
-/// A point as "x, y".
+/// Un punto como "x, y".
 pub fn point(p: DVec2) -> String {
     format!("{}, {}", number(p.x), number(p.y))
 }
 
-/// Reads "x, y" (or "x y", "x;y"); a decimal comma is taken when the parts are split otherwise.
+/// Lee "x, y" (o "x y", "x;y"); se toma una coma decimal cuando las partes se separan de otro modo.
 pub fn parse_point(s: &str) -> Result<DVec2, String> {
     let parts: Vec<&str> = if s.contains(';') { s.split(';').collect() } else if s.contains(',') && !s.contains(' ') && s.matches(',').count() == 1 { s.split(',').collect() } else if s.contains(',') { s.split(',').collect() } else { s.split_whitespace().collect() };
     let nums: Vec<f64> = parts.iter().filter(|p| !p.trim().is_empty()).map(|p| parse_number(p)).collect::<Result<_, _>>()?;
@@ -39,16 +39,17 @@ pub fn parse_point(s: &str) -> Result<DVec2, String> {
     }
 }
 
-/// A number with a point or a comma.
+/// Un número con punto o con coma.
 pub fn parse_number(s: &str) -> Result<f64, String> {
     s.trim().replace(',', ".").parse::<f64>().map_err(|_| format!("{} is not a number", s.trim()))
 }
 
+// Arma una fila de la tabla.
 fn row(key: &str, label: &str, value: String, editable: bool) -> Row {
     Row { key: key.into(), label: label.into(), value, editable }
 }
 
-/// The rows of an entity besides the common ones (`FillProperties`).
+/// Las filas de una entidad además de las comunes (`FillProperties`).
 pub fn rows(drw: &Drawing, e: &Entity) -> Vec<Row> {
     let mut v = Vec::new();
     match &e.kind {
@@ -58,7 +59,7 @@ pub fn rows(drw: &Drawing, e: &Entity) -> Vec<Row> {
             v.push(row("length", "Length", number(l.start.distance(l.end)), false));
         }
         EntityKind::LwPolyline(p) => {
-            // Gambas shows all the points in one row; here one row a vertex, the first 100
+            // Gambas muestra todos los puntos en una fila; aquí una fila por vértice, los primeros 100
             for (i, vx) in p.vertices.iter().enumerate().take(100) {
                 v.push(row(&format!("point {i}"), &format!("Point {}", i + 1), point(vx.at), true));
             }
@@ -110,20 +111,21 @@ pub fn rows(drw: &Drawing, e: &Entity) -> Vec<Row> {
     v
 }
 
-/// Turns an entity `degrees` about `base` (`RotateAtBase`).
+/// Gira una entidad `degrees` alrededor de `base` (`RotateAtBase`).
 fn rotate_at(e: &mut Entity, base: DVec2, degrees: f64) {
     if degrees != 0.0 {
         transform::transform(e, &Similarity::rotation(base, degrees.to_radians()));
     }
 }
 
-/// Puts the value typed in row `key` into `e`; entities without that row don't change (`DoSet`).
+/// Pone el valor escrito en la fila `key` dentro de `e`; las entidades sin esa fila no cambian (`DoSet`).
 pub fn set(drw: &Drawing, e: &mut Entity, key: &str, value: &str) -> Result<(), String> {
     let num = || parse_number(value);
     let positive = |what: &str| -> Result<f64, String> {
         let x = parse_number(value)?;
         if x > 0.0 { Ok(x) } else { Err(format!("The {what} must be greater than 0")) }
     };
+    // las filas "point N": un vértice o extremo
     if let Some(i) = key.strip_prefix("point ").and_then(|n| n.parse::<usize>().ok()) {
         let p = parse_point(value)?;
         match &mut e.kind {
@@ -153,7 +155,7 @@ pub fn set(drw: &Drawing, e: &mut Entity, key: &str, value: &str) -> Result<(), 
         return Ok(());
     }
     match key {
-        // the centre or base point moves the entity there
+        // el centro o el punto base mueven la entidad hasta ahí
         "center" | "base point" => {
             let p = parse_point(value)?;
             let from = match &e.kind {
@@ -166,6 +168,7 @@ pub fn set(drw: &Drawing, e: &mut Entity, key: &str, value: &str) -> Result<(), 
             };
             transform::transform(e, &Similarity::translation(p - from));
         }
+        // el radio, los ángulos, el texto y la altura
         "radius" => {
             let r = positive("radius")?;
             match &mut e.kind {
@@ -195,6 +198,7 @@ pub fn set(drw: &Drawing, e: &mut Entity, key: &str, value: &str) -> Result<(), 
                 m.content.height = h;
             }
         }
+        // la rotación se aplica como un giro alrededor del punto base, por la diferencia con la actual
         "rotation" => {
             let deg = num()?;
             match &e.kind {
@@ -215,7 +219,7 @@ pub fn set(drw: &Drawing, e: &mut Entity, key: &str, value: &str) -> Result<(), 
                 return Err("The scale can't be 0".into());
             }
             if let EntityKind::Insert(i) = &e.kind {
-                // in the block's own axes; its ATTRIBs go along
+                // en los ejes propios del bloque; sus ATTRIB van con él
                 let base = drw.blocks.get(&i.block).map_or(DVec2::ZERO, |b| b.base.truncate());
                 let old = blocks::insert_matrix(base, i.at.truncate(), i.scale.truncate(), i.rotation);
                 let mut scale = i.scale;
@@ -285,7 +289,7 @@ mod tests {
         let EntityKind::Arc(x) = &a.kind else { panic!() };
         assert!((x.end_angle - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
         assert_eq!(x.center, DVec3::new(10.0, 0.0, 0.0));
-        // what an arc lacks leaves it as it is
+        // lo que le falta a un arco lo deja como está
         set(&drw, &mut a, "height", "3").unwrap();
 
         let mut i = ent(EntityKind::Insert(blocks::new_insert("B", DVec2::new(1.0, 1.0), 1.0, 0.0, false)));

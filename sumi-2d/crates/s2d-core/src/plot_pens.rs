@@ -1,17 +1,18 @@
-//! Plot pens (Gambas' `PlotPens`): a width in mm for each CAD colour 1..255, used on paper sheets instead of the
-//! entities' own widths; 0 = the entity's. Read from the .gcd or from an AutoCAD colour plot style table (.ctb).
+//! Plumillas de trazado (las `PlotPens` de Gambas): un ancho en mm para cada color CAD 1..255, usado en las hojas
+//! de papel en lugar de los anchos propios de las entidades; 0 = el de la entidad. Se leen del .gcd o de una
+//! tabla de estilos de trazado por color de AutoCAD (.ctb).
 //!
-//! A .ctb: 48 bytes of header ("PIAFILEVERSION_2.0,CTBVER1,compress\r\npmzlibcodec"), 12 bytes (adler32,
-//! length unpacked, length packed) and zlib-packed text:
-//!   plot_style{ 0{ ... lineweight=8 ... } 1{ ... } ... }     style N is colour N+1
-//!   custom_lineweight_table{ 0=0.00 1=0.05 ... }             lineweight is an index in this table
+//! Un .ctb: 48 bytes de encabezado ("PIAFILEVERSION_2.0,CTBVER1,compress\r\npmzlibcodec"), 12 bytes (adler32,
+//! largo sin comprimir, largo comprimido) y texto comprimido con zlib:
+//!   plot_style{ 0{ ... lineweight=8 ... } 1{ ... } ... }     el estilo N es el color N+1
+//!   custom_lineweight_table{ 0=0.00 1=0.05 ... }             lineweight es un índice de esta tabla
 
 use std::io::Read;
 
-/// A style's lineweight that means "the object's own"
+/// El lineweight de un estilo que significa "el propio del objeto"
 const OBJECT_LINEWEIGHT: i32 = 255;
 
-/// The pen of a colour (1..255) in `pens`, 0 when it has none.
+/// La plumilla de un color (1..255) en `pens`; 0 si no tiene.
 pub fn pen(pens: &[f64], color: i32) -> f64 {
     if (1..=255).contains(&color) {
         pens.get(color as usize).copied().unwrap_or(0.0)
@@ -20,22 +21,25 @@ pub fn pen(pens: &[f64], color: i32) -> f64 {
     }
 }
 
-/// Whether any pen is set (`HasPens`).
+/// Si alguna plumilla está puesta (`HasPens`).
 pub fn has_pens(pens: &[f64]) -> bool {
     pens.iter().any(|f| *f > 0.0)
 }
 
-/// The 256 widths of a .ctb file (`LoadCtb`).
+/// Los 256 anchos de un archivo .ctb (`LoadCtb`).
 pub fn load_ctb(data: &[u8]) -> Result<Vec<f64>, String> {
     if !data.starts_with(b"PIAFILEVERSION_") {
         return Err("Not an AutoCAD plot style file".into());
     }
+    // los 60 primeros bytes deben decir que es un .ctb (por color) y no un .stb (por nombre)
     let head = &data[..data.len().min(60)];
     if !head.windows(6).any(|w| w == b"CTBVER") {
         return Err("Only color dependent plot styles (.ctb) are supported".into());
     }
+    // el texto descomprimido
     let text = inflate(data).ok_or("Could not decompress the file")?;
 
+    // se recorre el texto renglón por renglón: `nombre{` abre, `}` cierra, `clave=valor` asigna
     let mut table: Vec<f64> = Vec::new();
     let mut style_weight = [-1i32; 256];
     let mut style: i32 = -1;
@@ -47,7 +51,7 @@ pub fn load_ctb(data: &[u8]) -> Result<Vec<f64>, String> {
             continue;
         }
         if line == "}" {
-            // closes a style or a section
+            // cierra un estilo o una sección
             if style >= 0 {
                 style = -1;
             } else {
@@ -55,6 +59,7 @@ pub fn load_ctb(data: &[u8]) -> Result<Vec<f64>, String> {
             }
             continue;
         }
+        // `clave{`: abre un estilo numerado (dentro de plot_style) o una sección
         if let Some(key) = line.strip_suffix('{') {
             if section == "plot_style" && digits(key) {
                 style = key.parse().unwrap_or(-1);
@@ -63,6 +68,7 @@ pub fn load_ctb(data: &[u8]) -> Result<Vec<f64>, String> {
             }
             continue;
         }
+        // `clave=valor`: un ancho de la tabla, o el lineweight de un estilo
         let Some((key, value)) = line.split_once('=') else { continue };
         if section == "custom_lineweight_table" && digits(key) {
             if let Ok(v) = value.trim().parse::<f64>() {
@@ -78,6 +84,7 @@ pub fn load_ctb(data: &[u8]) -> Result<Vec<f64>, String> {
             }
         }
     }
+    // el ancho de cada color: el índice que dice su estilo, buscado en la tabla (en mm)
     let mut pens = vec![0.0; 256];
     for i in 0..255 {
         let w = style_weight[i];
@@ -91,8 +98,8 @@ pub fn load_ctb(data: &[u8]) -> Result<Vec<f64>, String> {
     Ok(pens)
 }
 
-/// The text of a .ctb / .stb: the zlib data starts after 60 bytes; some programs (ezdxf on 64 bits) write a
-/// longer header, so failing that the start of the zlib data is looked for.
+/// El texto de un .ctb / .stb: los datos zlib empiezan tras 60 bytes; algunos programas (ezdxf en 64 bits) escriben
+/// un encabezado más largo, así que si falla se busca el comienzo de los datos zlib.
 fn inflate(data: &[u8]) -> Option<String> {
     let unpack = |from: usize| -> Option<String> {
         let mut out = String::new();
@@ -102,6 +109,7 @@ fn inflate(data: &[u8]) -> Option<String> {
     if let Some(t) = unpack(60) {
         return Some(t);
     }
+    // se prueba cada posición que parezca la cabecera de zlib (0x78 y un segundo byte válido)
     (48..data.len().min(200)).filter(|&i| data[i] == 0x78 && matches!(data.get(i + 1), Some(0x9C | 0xDA | 0x01 | 0x5E))).find_map(unpack)
 }
 

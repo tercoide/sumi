@@ -1,4 +1,5 @@
-// IMAGEs: a picture laid on its quad. Positions as in lines.wgsl (two f32 each, the view's center too).
+// IMAGEs: una imagen puesta sobre su cuadrilátero. Las posiciones como en lines.wgsl (dos f32 cada una, el centro
+// de la vista también).
 struct View {
     center_hi: vec2<f32>,
     center_lo: vec2<f32>,
@@ -11,11 +12,13 @@ struct View {
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var picture_sampler: sampler;
 
+// El vértice lleva la posición y la coordenada de textura (uv).
 struct Out {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
 };
 
+// Coloca el vértice como en lines.wgsl y le pasa la coordenada de textura.
 @vertex
 fn vs(@location(0) hi: vec2<f32>, @location(1) lo: vec2<f32>, @location(2) uv: vec2<f32>) -> Out {
     var o: Out;
@@ -25,6 +28,7 @@ fn vs(@location(0) hi: vec2<f32>, @location(1) lo: vec2<f32>, @location(2) uv: v
     return o;
 }
 
+// El fragmento toma el color de la imagen y lo pinta opaco.
 @fragment
 fn fs(i: Out) -> @location(0) vec4<f32> {
     let c = textureSample(picture, picture_sampler, i.uv);

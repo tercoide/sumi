@@ -1,9 +1,9 @@
-//! System fonts (TTF, OTF): each letter's outline, flattened, in units of the font's "H" height, as Gambas'
-//! `TTFGlyphs` (which lets Cairo flatten them); texts fill them.
+//! Fuentes del sistema (TTF, OTF): el contorno de cada letra, aplanado, en unidades de la altura "H" de la fuente,
+//! como los `TTFGlyphs` de Gambas (que deja a Cairo aplanarlos); los textos los rellenan.
 //!
-//! A font is looked for by file name in the system's font folders ("arial.ttf", "Arial"), then by family name;
-//! the usual Windows fonts fall back to their metric twins (Arial → Liberation Sans...). Fonts and letters are read
-//! once and kept for the whole run.
+//! Una fuente se busca por nombre de archivo en las carpetas de fuentes del sistema ("arial.ttf", "Arial"), y si no
+//! por nombre de familia; las fuentes usuales de Windows caen a sus gemelas métricas (Arial → Liberation Sans...).
+//! Las fuentes y las letras se leen una sola vez y se guardan durante toda la ejecución.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -11,16 +11,17 @@ use std::sync::{Mutex, OnceLock};
 
 use glam::DVec2;
 
-/// A letter: its closed contours and how far it advances, in "H" heights.
+/// Una letra: sus contornos cerrados y cuánto avanza, en alturas "H".
 #[derive(Debug, Clone, Default)]
 pub struct Glyph {
     pub contours: Vec<Vec<DVec2>>,
     pub advance: f64,
 }
 
+// Una fuente ya abierta: sus tablas, la altura "H" y las letras ya aplanadas (caché).
 pub struct TtfFont {
     face: ttf_parser::Face<'static>,
-    /// Font units in an "H" height
+    /// Unidades de la fuente en una altura "H"
     cap: f64,
     glyphs: Mutex<HashMap<char, &'static Glyph>>,
 }
@@ -31,7 +32,7 @@ impl std::fmt::Debug for TtfFont {
     }
 }
 
-/// Windows fonts that Linux has under another name with the same metrics.
+/// Fuentes de Windows que Linux tiene con otro nombre y las mismas métricas.
 const TWINS: [(&str, &str); 8] = [
     ("arial", "liberationsans-regular"),
     ("arialbd", "liberationsans-bold"),
@@ -43,6 +44,7 @@ const TWINS: [(&str, &str); 8] = [
     ("arialn", "liberationsansnarrow-regular"),
 ];
 
+// Las carpetas donde se buscan fuentes: las del sistema, las del usuario y las de Windows.
 fn font_dirs() -> Vec<PathBuf> {
     let mut dirs = vec![
         PathBuf::from("/usr/share/fonts"),
@@ -63,11 +65,12 @@ fn font_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// Every font file of the system, by lowercase file name without extension.
+/// Todos los archivos de fuente del sistema, por nombre de archivo en minúsculas y sin extensión.
 fn files() -> &'static HashMap<String, PathBuf> {
     static FILES: OnceLock<HashMap<String, PathBuf>> = OnceLock::new();
     FILES.get_or_init(|| {
         let mut out = HashMap::new();
+        // se recorren las carpetas con una pila, con un tope de archivos para no colgarse en árboles enormes
         let mut stack = font_dirs();
         let mut seen = 0;
         while let Some(dir) = stack.pop() {
@@ -91,7 +94,8 @@ fn files() -> &'static HashMap<String, PathBuf> {
     })
 }
 
-/// Family names of the system's fonts (lowercase, spaces removed) → file, read only when a name isn't a file.
+/// Nombres de familia de las fuentes del sistema (minúsculas, sin espacios) → archivo; se leen sólo cuando un nombre
+/// no es un archivo.
 fn families() -> &'static HashMap<String, PathBuf> {
     static FAMILIES: OnceLock<HashMap<String, PathBuf>> = OnceLock::new();
     FAMILIES.get_or_init(|| {
@@ -111,20 +115,23 @@ fn families() -> &'static HashMap<String, PathBuf> {
     })
 }
 
+// Un nombre normalizado para comparar: sin espacios, guiones ni mayúsculas.
 fn key(name: &str) -> String {
     name.chars().filter(|c| !c.is_whitespace() && *c != '-' && *c != '_').collect::<String>().to_lowercase()
 }
 
-/// The file of a font name ("arial.ttf", "Arial", "C:\Windows\Fonts\arial.ttf").
+/// El archivo de un nombre de fuente ("arial.ttf", "Arial", "C:\Windows\Fonts\arial.ttf").
 fn find(name: &str) -> Option<PathBuf> {
     let name = name.trim();
     if name.is_empty() {
         return None;
     }
+    // una ruta que existe se usa tal cual
     let path = Path::new(name);
     if path.is_file() {
         return Some(path.to_path_buf());
     }
+    // si no, el nombre de archivo sin carpeta ni extensión; luego su gemela métrica; por último la familia
     let stem = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s).to_lowercase();
     if let Some(p) = files().get(&stem) {
@@ -138,8 +145,9 @@ fn find(name: &str) -> Option<PathBuf> {
     families().get(&key(&stem)).cloned()
 }
 
-/// The system font of that name, read the first time (None when there is none).
+/// La fuente del sistema de ese nombre, leída la primera vez (None si no hay).
 pub fn font(name: &str) -> Option<&'static TtfFont> {
+    // caché de fuentes por nombre; también se recuerda que una no existe
     static FONTS: OnceLock<Mutex<HashMap<String, Option<&'static TtfFont>>>> = OnceLock::new();
     let fonts = FONTS.get_or_init(Default::default);
     let k = name.trim().to_lowercase();
@@ -151,10 +159,11 @@ pub fn font(name: &str) -> Option<&'static TtfFont> {
     loaded
 }
 
+// Abre un archivo de fuente. Se "filtra" (Box::leak) a propósito: la fuente vive hasta que termina el programa.
 fn load(path: &Path) -> Option<&'static TtfFont> {
     let data: &'static [u8] = Box::leak(std::fs::read(path).ok()?.into_boxed_slice());
     let face = ttf_parser::Face::parse(data, 0).ok()?;
-    // the "H" height: from the table, else the H's box, else 70 % of the em
+    // la altura "H": de la tabla, si no del cuadro de la H, si no el 70 % del em
     let cap = face
         .capital_height()
         .filter(|h| *h > 0)
@@ -165,13 +174,14 @@ fn load(path: &Path) -> Option<&'static TtfFont> {
     Some(Box::leak(Box::new(TtfFont { face, cap, glyphs: Mutex::new(HashMap::new()) })))
 }
 
-/// Flattens an outline: curves in a few straight pieces (enough at text sizes; Gambas' are at 200 pixels).
+/// Aplana un contorno: las curvas en pocos tramos rectos (basta a tamaños de texto; los de Gambas son a 200 píxeles).
 struct Flatten {
     contours: Vec<Vec<DVec2>>,
     cur: Vec<DVec2>,
     scale: f64,
 }
 
+// Tramos rectos por cada curva.
 const CURVE_STEPS: usize = 8;
 
 impl Flatten {
@@ -194,6 +204,7 @@ impl Flatten {
     }
 }
 
+// ttf_parser nos va diciendo el contorno: cada orden agrega puntos al contorno actual.
 impl ttf_parser::OutlineBuilder for Flatten {
     fn move_to(&mut self, x: f32, y: f32) {
         self.end();
@@ -206,6 +217,7 @@ impl ttf_parser::OutlineBuilder for Flatten {
         self.cur.push(p);
     }
 
+    // una curva cuadrática de Bézier en CURVE_STEPS tramos
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
         let (a, b, c) = (self.last(), self.p(x1, y1), self.p(x, y));
         for i in 1..=CURVE_STEPS {
@@ -215,6 +227,7 @@ impl ttf_parser::OutlineBuilder for Flatten {
         }
     }
 
+    // una curva cúbica de Bézier en CURVE_STEPS tramos
     fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
         let (a, b, c, d) = (self.last(), self.p(x1, y1), self.p(x2, y2), self.p(x, y));
         for i in 1..=CURVE_STEPS {
@@ -230,8 +243,9 @@ impl ttf_parser::OutlineBuilder for Flatten {
 }
 
 impl TtfFont {
-    /// A letter (a missing one is the font's "missing" glyph, as Cairo draws it).
+    /// Una letra (una que falta es el glifo "faltante" de la fuente, como la dibuja Cairo).
     pub fn glyph(&self, c: char) -> &'static Glyph {
+        // si ya está aplanada, se devuelve la guardada
         if let Some(g) = self.glyphs.lock().ok().and_then(|m| m.get(&c).copied()) {
             return g;
         }
@@ -254,14 +268,14 @@ mod tests {
 
     #[test]
     fn letters_are_one_h_high() {
-        // any font of the system will do; a machine without fonts has nothing to test
+        // sirve cualquier fuente del sistema; una máquina sin fuentes no tiene qué probar
         let Some(name) = files().keys().find(|k| k.contains("dejavusans") || k.contains("liberationsans")).cloned() else { return };
         let f = font(&name).expect("readable");
         let h = f.glyph('H');
         let top = h.contours.iter().flatten().map(|p| p.y).fold(f64::MIN, f64::max);
         assert!((top - 1.0).abs() < 0.02, "{top}");
         assert!(h.advance > 0.3 && h.advance < 1.5);
-        // an O is two contours (outside and the hole)
+        // una O son dos contornos (el de afuera y el hueco)
         assert_eq!(f.glyph('O').contours.len(), 2);
     }
 }

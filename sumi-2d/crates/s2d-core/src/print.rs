@@ -1,6 +1,7 @@
-//! What a print puts on the page (Gambas' `fPrint.PrintModel`, `PrintSheet` and `PaintPlot`): the Model scaled
-//! onto a sheet of paper, or a paper sheet 1:1 with the Model seen through its viewports. Everything is in
-//! millimetres of the page, y upwards from its lower left corner; `pdf` writes it and the preview paints it.
+//! Lo que una impresión pone en la página (el `fPrint.PrintModel`, `PrintSheet` y `PaintPlot` de Gambas): el Modelo
+//! escalado sobre una hoja de papel, o una hoja de papel 1:1 con el Modelo visto a través de sus viewports. Todo
+//! está en milímetros de la página, con la y hacia arriba desde su esquina inferior izquierda; `pdf` lo escribe y
+//! la vista previa lo pinta.
 
 use glam::DVec2;
 
@@ -8,37 +9,37 @@ use crate::entity::Viewport;
 use crate::geometry::{self, Shapes};
 use crate::{color, Drawing, EntityKind, Handle};
 
-/// What part of the Model is printed.
+/// Qué parte del Modelo se imprime.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Area {
-    /// All the drawing (its extents)
+    /// Todo el dibujo (sus extensiones)
     All,
-    /// A window of the drawing: the view on screen, or one picked
+    /// Una ventana del dibujo: la vista en pantalla, o una elegida
     Window(DVec2, DVec2),
 }
 
-/// Where the printed area goes on the page when it isn't fitted.
+/// Dónde va el área impresa en la página cuando no se ajusta.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Placing {
     Center,
     TopLeft,
-    /// mm from the page's left and top edges to the area's left and top
+    /// mm desde los bordes izquierdo y superior de la página hasta los del área
     Custom(f64, f64),
 }
 
-/// Gambas' `PrintStyle`, what a Model print uses of it.
+/// El `PrintStyle` de Gambas, lo que usa de él una impresión del Modelo.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrintStyle {
-    /// Page size in mm, as it is printed (landscape: wider than high)
+    /// Tamaño de la página en mm, tal como se imprime (apaisada: más ancha que alta)
     pub paper: DVec2,
-    /// Fit the area to the page (Gambas' `PrintScale = -1`); else `paper_units` mm of paper for
-    /// `drawing_units` units of the drawing
+    /// Ajustar el área a la página (el `PrintScale = -1` de Gambas); si no, `paper_units` mm de papel por
+    /// `drawing_units` unidades del dibujo
     pub fit: bool,
     pub paper_units: f64,
     pub drawing_units: f64,
     pub area: Area,
     pub placing: Placing,
-    /// 0 black, 1 grays, 2 colour (the drawing's `plot_color_style`)
+    /// 0 negro, 1 grises, 2 color (el `plot_color_style` del dibujo)
     pub color_style: i32,
 }
 
@@ -48,7 +49,7 @@ impl Default for PrintStyle {
     }
 }
 
-/// A line on the page.
+/// Una línea en la página.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PageStroke {
     pub points: Vec<DVec2>,
@@ -57,17 +58,18 @@ pub struct PageStroke {
     pub width: f64,
 }
 
-/// What is drawn inside one clip rectangle (a viewport), or on the whole page.
+/// Lo que se dibuja dentro de un rectángulo de recorte (un viewport), o en toda la página.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Group {
     pub clip: Option<(DVec2, DVec2)>,
     pub fills: Vec<(Vec<[DVec2; 3]>, [u8; 3])>,
     pub strokes: Vec<PageStroke>,
-    /// IMAGEs: each picture's file and its corners on the page (mm), printed under the rest as Gambas does
+    /// IMAGEs: el archivo de cada imagen y sus esquinas en la página (mm), impresas debajo de lo demás como hace
+    /// Gambas
     pub pictures: Vec<(String, [DVec2; 4])>,
 }
 
-/// A printed page.
+/// Una página impresa.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Page {
     /// mm
@@ -75,8 +77,8 @@ pub struct Page {
     pub groups: Vec<Group>,
 }
 
-/// Millimetres in a unit of the drawing (`DrawingSettings.MMPerUnit`): by $INSUNITS; unitless drawings are
-/// taken as metres, as Gambas does.
+/// Milímetros en una unidad del dibujo (`DrawingSettings.MMPerUnit`): según $INSUNITS; los dibujos sin unidades se
+/// toman como metros, como hace Gambas.
 pub fn mm_per_unit(units: i32) -> f64 {
     match units {
         1 => 25.4,
@@ -88,8 +90,8 @@ pub fn mm_per_unit(units: i32) -> f64 {
     }
 }
 
-/// The colour a CAD colour prints with (`PlotColor`): black in black and white; whites print black; grays no
-/// lighter than 153.
+/// El color con que se imprime un color CAD (`PlotColor`): negro en blanco y negro; los blancos se imprimen negros;
+/// los grises no más claros que 153.
 pub fn plot_color(rgb: [u8; 3], style: i32) -> [u8; 3] {
     if style == 0 {
         return [0; 3];
@@ -105,24 +107,25 @@ pub fn plot_color(rgb: [u8; 3], style: i32) -> [u8; 3] {
     rgb
 }
 
-/// The layers that don't print (off, frozen or not to plot) besides `more`.
+/// Las capas que no se imprimen (apagadas, congeladas o sin trazar) además de `more`.
 fn not_printed(drw: &Drawing, more: &[String]) -> Vec<String> {
     let mut v: Vec<String> = drw.layers.values().filter(|l| !l.printable).map(|l| l.name.clone()).collect();
     v.extend(more.iter().cloned());
     v
 }
 
-/// Shapes placed by `to_page` into a group: widths are the pens' when they have one, else the entities'
-/// (at least 0.05 mm, `UnitsFromMM`); POINTs are round dots.
+/// Formas puestas por `to_page` en un grupo: los anchos son los de las plumillas cuando hay una, si no los de las
+/// entidades (al menos 0.05 mm, `UnitsFromMM`); los POINT son puntos redondos.
 fn place(shapes: &Shapes, to_page: impl Fn(DVec2) -> DVec2, style: i32, clip: Option<(DVec2, DVec2)>, skip: &[Handle]) -> Group {
     let mut g = Group { clip, ..Default::default() };
-    // what lies wholly outside the clip is left out (a viewport shows a piece of the whole Model)
+    // lo que queda por completo fuera del recorte se omite (un viewport muestra un trozo de todo el Modelo)
     let (c_lo, c_hi) = clip.map_or((DVec2::splat(f64::MIN), DVec2::splat(f64::MAX)), |(a, b)| (a.min(b), a.max(b)));
     let inside = |pts: &[DVec2]| {
         let lo = pts.iter().fold(DVec2::splat(f64::MAX), |a, p| a.min(*p));
         let hi = pts.iter().fold(DVec2::splat(f64::MIN), |a, p| a.max(*p));
         hi.x >= c_lo.x && lo.x <= c_hi.x && hi.y >= c_lo.y && lo.y <= c_hi.y
     };
+    // las imágenes, los rellenos, los trazos y los puntos, cada uno pasado a la página
     for p in shapes.pictures.iter().filter(|p| !skip.contains(&p.owner)) {
         let corners = p.corners.map(&to_page);
         if inside(&corners) {
@@ -152,10 +155,11 @@ fn place(shapes: &Shapes, to_page: impl Fn(DVec2) -> DVec2, style: i32, clip: Op
     g
 }
 
-/// The Model on a sheet of paper (`PrintModel`). None when there is nothing to print.
+/// El Modelo sobre una hoja de papel (`PrintModel`). None cuando no hay nada que imprimir.
 pub fn model_page(drw: &Drawing, ps: &PrintStyle) -> Option<Page> {
     let model = drw.sheets.iter().find(|s| s.is_model)?.block.clone();
     let shapes = geometry::shapes_hiding(drw, &model, &not_printed(drw, &[]));
+    // el área: todo el dibujo (sus extensiones) o la ventana
     let (lo, hi) = match ps.area {
         Area::All => {
             let mut all = shapes.strokes.clone();
@@ -169,12 +173,13 @@ pub fn model_page(drw: &Drawing, ps: &PrintStyle) -> Option<Page> {
         return None;
     }
     let page = ps.paper;
-    // mm of paper a unit of the drawing, and where the area's lower left corner goes
+    // mm de papel por unidad del dibujo, y dónde va la esquina inferior izquierda del área
     let (k, at) = if ps.fit {
-        // centred, at 85 % of what fills the page, as Gambas
+        // centrado, al 85 % de lo que llena la página, como Gambas
         let k = (page.x / span.x).min(page.y / span.y) * 0.85;
         (k, page / 2.0 - span * k / 2.0)
     } else {
+        // a escala: la dada, convertida a mm por la unidad del dibujo
         let k = ps.paper_units / ps.drawing_units.max(1e-12) * mm_per_unit(drw.settings.units);
         let at = match ps.placing {
             Placing::Center => page / 2.0 - span * k / 2.0,
@@ -184,14 +189,15 @@ pub fn model_page(drw: &Drawing, ps: &PrintStyle) -> Option<Page> {
         (k, at)
     };
     let to_page = |p: DVec2| at + (p - lo) * k;
-    // a window prints only what falls in it
+    // una ventana imprime sólo lo que cae en ella
     let clip = matches!(ps.area, Area::Window(..)).then(|| (to_page(lo), to_page(hi)));
     Some(Page { size: page, groups: vec![place(&shapes, to_page, ps.color_style, clip, &[])] })
 }
 
-/// A paper sheet 1:1 (`PrintSheet`, `DrawPaperSheet`): the sheet's box fills the page, the Model shows through
-/// each viewport that is on (clipped to it, without the layers frozen there), then the sheet's own entities.
-/// `mm_per_unit`: millimetres in a unit of the sheet; `frame`: the viewport that is the sheet itself (not drawn).
+/// Una hoja de papel 1:1 (`PrintSheet`, `DrawPaperSheet`): el cuadro de la hoja llena la página, el Modelo se ve a
+/// través de cada viewport encendido (recortado a él y sin las capas congeladas ahí), y luego las entidades propias
+/// de la hoja. `mm_per_unit`: milímetros en una unidad de la hoja; `frame`: el viewport que es la hoja misma (no se
+/// dibuja).
 pub fn sheet_page(drw: &Drawing, sheet: usize, sheet_box: (DVec2, DVec2), mm_per_unit: f64, frame: Option<Handle>, color_style: i32) -> Option<Page> {
     let s = drw.sheets.get(sheet)?;
     let model = drw.sheets.iter().find(|s| s.is_model)?.block.clone();
@@ -206,18 +212,19 @@ pub fn sheet_page(drw: &Drawing, sheet: usize, sheet_box: (DVec2, DVec2), mm_per
             continue;
         }
         let shapes = geometry::shapes_hiding(drw, &model, &not_printed(drw, &vp.frozen_layers));
-        // paper = Model × scale + pan
+        // papel = Modelo × escala + desplazamiento
         let (scale, pan) = (vp.scale, vp.pan);
         let clip = (to_page(vp.min.min(vp.max)), to_page(vp.min.max(vp.max)));
         page.groups.push(place(&shapes, |p| to_page(p * scale + pan), color_style, Some(clip), &[]));
     }
+    // por último lo que la hoja dibuja por sí misma
     let own = geometry::shapes_hiding(drw, &s.block, &not_printed(drw, &[]));
     let skip: Vec<Handle> = frame.into_iter().collect();
     page.groups.push(place(&own, to_page, color_style, None, &skip));
     Some(page)
 }
 
-/// The colour of a CAD colour index as printed (for tests and callers without shapes).
+/// El color de un índice de color CAD tal como se imprime (para pruebas y quienes no tienen formas).
 pub fn plot_color_of(index: i32, style: i32) -> [u8; 3] {
     plot_color(color::rgb(index), style)
 }
@@ -262,25 +269,25 @@ mod tests {
     fn model_fitted_scaled_and_placed() {
         let mut drw = drawing_with_line();
         let mut ps = PrintStyle { paper: DVec2::new(200.0, 200.0), ..Default::default() };
-        // fitted: 85 % of the page, centred
+        // ajustado: 85 % de la página, centrado
         let page = model_page(&drw, &ps).unwrap();
         let s = &page.groups[0].strokes[0];
         assert!((s.points[0] - DVec2::new(15.0, 57.5)).length() < 1e-9, "{:?}", s.points);
         assert!((s.points[1] - DVec2::new(185.0, 142.5)).length() < 1e-9);
         assert_eq!((s.width, s.rgb), (0.5, [0, 0, 0]));
-        // 1:2, top left
+        // 1:2, arriba a la izquierda
         ps.fit = false;
         ps.drawing_units = 2.0;
         ps.placing = Placing::TopLeft;
         let s = &model_page(&drw, &ps).unwrap().groups[0].strokes[0];
         assert!((s.points[0] - DVec2::new(0.0, 175.0)).length() < 1e-9, "{:?}", s.points);
         assert!((s.points[1] - DVec2::new(50.0, 200.0)).length() < 1e-9);
-        // a pen for red
+        // una plumilla para el rojo
         drw.plot_pens = vec![0.0; 256];
         drw.plot_pens[1] = 0.7;
         let s = &model_page(&drw, &ps).unwrap().groups[0].strokes[0];
         assert_eq!(s.width, 0.7);
-        // a layer that doesn't print
+        // una capa que no se imprime
         drw.layers.get_mut("0").unwrap().printable = false;
         assert!(model_page(&drw, &ps).is_none());
     }

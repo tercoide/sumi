@@ -1,8 +1,9 @@
-//! The DXF tables: layers, line types, text styles, dimension styles, multiline styles.
-//! The tables the program doesn't use (VIEW, UCS, APPID, VPORT) are kept raw in `Drawing`.
+//! Las tablas del DXF: capas, tipos de línea, estilos de texto, estilos de cota, estilos de multilínea.
+//! Las tablas que el programa no usa (VIEW, UCS, APPID, VPORT) se guardan en bruto en `Drawing`.
 
 use crate::Handle;
 
+// Una capa. `visible` falso es "apagada"; congelada y bloqueada son aparte.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layer {
     pub handle: Handle,
@@ -10,26 +11,27 @@ pub struct Layer {
     pub color: i32,
     pub line_type: String,
     pub line_width: i32,
-    /// Off (a negative colour in DXF)
+    /// Apagada (un color negativo en DXF)
     pub visible: bool,
     pub frozen: bool,
     pub locked: bool,
     pub printable: bool,
 }
 
+// Un tipo de línea: la secuencia de trazos y huecos (con textos o formas opcionales dentro).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LineType {
     pub handle: Handle,
     pub name: String,
     pub description: String,
     pub flags: i32,
-    /// Dashes: > 0 drawn, < 0 gap, 0 a dot; empty = continuous
+    /// Trazos: > 0 se dibuja, < 0 hueco, 0 un punto; vacío = continua
     pub dashes: Vec<f64>,
-    /// Text or shape in a dash, per dash (None = plain)
+    /// Texto o forma dentro de un trazo, por trazo (None = simple)
     pub shapes: Vec<Option<LineTypeShape>>,
 }
 
-/// A text or shape drawn inside a line type's dash (DXF 74, 75, 340, 46, 50, 44, 45, 9).
+/// Un texto o forma dibujado dentro del trazo de un tipo de línea (DXF 74, 75, 340, 46, 50, 44, 45, 9).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LineTypeShape {
     pub kind: i32,
@@ -42,28 +44,30 @@ pub struct LineTypeShape {
     pub offset_y: f64,
 }
 
+// Un estilo de texto: la fuente y cómo se estira o inclina.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextStyle {
     pub handle: Handle,
     pub name: String,
-    /// Font file (DXF 3) and big font (4)
+    /// Archivo de la fuente (DXF 3) y fuente grande (4)
     pub font_file: String,
     pub big_font: String,
-    /// The font family to use (XDATA or found from the file)
+    /// La familia de fuente a usar (XDATA o hallada a partir del archivo)
     pub font_name: String,
-    /// 0 = not fixed
+    /// 0 = no fija
     pub fixed_height: f64,
     pub last_height: f64,
     pub width_factor: f64,
     pub oblique: f64,
     pub flags: i32,
-    /// DXF 71: 2 backward, 4 upside down
+    /// DXF 71: 2 al revés (de atrás hacia adelante), 4 boca abajo
     pub generation: i32,
     pub bold: bool,
     pub italic: bool,
 }
 
-/// A value of a dimension variable, for access by name or DXF code (overrides, the dialog, the files).
+/// El valor de una variable de cota, para acceder por nombre o por código DXF (sobrescrituras, el diálogo, los
+/// archivos).
 #[derive(Debug, Clone, PartialEq)]
 pub enum DimValue {
     Int(i32),
@@ -71,11 +75,11 @@ pub enum DimValue {
     Text(String),
 }
 
-/// Declares the dimension variables once: the field, its DXF code and its default (GambasCAD's, ISO).
-/// Flags stay `i32` as in Gambas (0 / 1).
+/// Declara una sola vez las variables de cota: el campo, su código DXF y su valor por defecto (los de GambasCAD, ISO).
+/// Los indicadores siguen siendo `i32` como en Gambas (0 / 1).
 macro_rules! dim_vars {
     ($($field:ident : $ty:ident = $default:expr, $code:expr;)*) => {
-        /// A dimension style: the DIMxxx variables GambasCAD uses, named as in DXF (lowercase).
+        /// Un estilo de cota: las variables DIMxxx que usa GambasCAD, con el nombre de DXF (en minúsculas).
         #[derive(Debug, Clone, PartialEq)]
         pub struct DimStyle {
             pub handle: Handle,
@@ -91,9 +95,10 @@ macro_rules! dim_vars {
         }
 
         impl DimStyle {
-            /// The variables in the order they are written to the DIMSTYLE table: (name, DXF code).
+            /// Las variables en el orden en que se escriben en la tabla DIMSTYLE: (nombre, código DXF).
             pub const VARS: &'static [(&'static str, i32)] = &[$((stringify!($field), $code),)*];
 
+            /// El valor de una variable por su nombre (None si no existe).
             pub fn get(&self, name: &str) -> Option<DimValue> {
                 match name.to_ascii_lowercase().as_str() {
                     $(stringify!($field) => Some(dim_vars!(@get $ty self.$field)),)*
@@ -101,8 +106,8 @@ macro_rules! dim_vars {
                 }
             }
 
-            /// Sets a variable from its text (as it comes in a file). False if the name is unknown or the
-            /// value doesn't parse.
+            /// Fija una variable desde su texto (como llega en un archivo). Falso si el nombre se desconoce o el
+            /// valor no se puede leer.
             pub fn set_text(&mut self, name: &str, value: &str) -> bool {
                 match name.to_ascii_lowercase().as_str() {
                     $(stringify!($field) => dim_vars!(@set $ty self.$field, value),)*
@@ -120,12 +125,13 @@ macro_rules! dim_vars {
     (@get int $f:expr) => { DimValue::Int($f) };
     (@get float $f:expr) => { DimValue::Float($f) };
     (@get text $f:expr) => { DimValue::Text($f.clone()) };
-    // integers come as "1" or "1.0" (Gambas: CInt(CFloat(...)))
+    // los enteros llegan como "1" o "1.0" (Gambas: CInt(CFloat(...)))
     (@set int $f:expr, $v:expr) => { match $v.trim().parse::<f64>() { Ok(x) => { $f = x as i32; true } Err(_) => false } };
     (@set float $f:expr, $v:expr) => { match $v.trim().parse::<f64>() { Ok(x) => { $f = x; true } Err(_) => false } };
     (@set text $f:expr, $v:expr) => { { $f = $v.to_string(); true } };
 }
 
+// Las variables de cota con su tipo, valor por defecto y código DXF.
 dim_vars! {
     dimpost: text = "", 3;
     dimapost: text = "", 4;
@@ -191,13 +197,13 @@ dim_vars! {
     dimatfit: int = 3, 289;
     dimlwd: int = -2, 371;
     dimlwe: int = -2, 372;
-    // code 0: in the file by a handle (340, 341), not by a plain code
+    // código 0: en el archivo van por un handle (340, 341), no por un código simple
     dimtxsty: text = "standard", 0;
     dimldrblk: text = "", 0;
 }
 
 impl DimStyle {
-    /// The variable's name for a DXF code ("" if GambasCAD doesn't use it).
+    /// El nombre de la variable de un código DXF ("" si GambasCAD no la usa).
     pub fn var_for_code(code: i32) -> &'static str {
         if code == 0 {
             return "";
@@ -205,8 +211,9 @@ impl DimStyle {
         Self::VARS.iter().find(|(_, c)| *c == code).map_or("", |(n, _)| n)
     }
 
-    /// What a style read from a DXF has where the record leaves a code out: the DXF reference values (acad.dwt,
-    /// inches), not GambasCAD's ISO ones. ODA and AutoCAD don't write the values equal to these (`SetDxfDefaults`).
+    /// Lo que tiene un estilo leído de un DXF donde el registro omite un código: los valores de referencia del DXF
+    /// (acad.dwt, pulgadas), no los ISO de GambasCAD. ODA y AutoCAD no escriben los valores iguales a éstos
+    /// (`SetDxfDefaults`).
     pub fn set_dxf_defaults(&mut self) {
         self.dimasz = 0.18;
         self.dimcen = 0.09;
@@ -223,7 +230,8 @@ impl DimStyle {
         self.dimzin = 0;
     }
 
-    /// The variables that differ from `base`, as text, to keep as a dimension's overrides (`Differences`).
+    /// Las variables que difieren de `base`, como texto, para guardarlas como sobrescrituras de una cota
+    /// (`Differences`).
     pub fn differences(&self, base: &DimStyle) -> Vec<(String, String)> {
         Self::VARS
             .iter()
@@ -241,7 +249,8 @@ impl DimStyle {
             .collect()
     }
 
-    /// The markers a style can choose, with their names for people (`MarkerList`); "" is the closed filled one.
+    /// Los marcadores que un estilo puede elegir, con sus nombres para la gente (`MarkerList`); "" es el cerrado
+    /// relleno.
     pub const MARKERS: [(&'static str, &'static str); 16] = [
         ("", "Closed filled"),
         ("_CLOSEDBLANK", "Closed blank"),
@@ -261,7 +270,7 @@ impl DimStyle {
         ("_NONE", "None"),
     ];
 
-    /// The marker of end 1 or 2 (`Marker`): ticks when DIMTSZ > 0, else DIMBLK, or DIMBLK1 / DIMBLK2.
+    /// El marcador del extremo 1 o 2 (`Marker`): marcas oblicuas cuando DIMTSZ > 0, si no DIMBLK, o DIMBLK1 / DIMBLK2.
     pub fn marker(&self, end: i32) -> String {
         if self.dimtsz > 0.0 {
             return "_OBLIQUE".into();
@@ -272,7 +281,8 @@ impl DimStyle {
         self.dimblk.clone()
     }
 
-    /// Arrow names in upper case, "" for the closed filled one; a user block keeps its name (`NormalizeMarker`).
+    /// Nombres de flechas en mayúsculas, "" para la cerrada rellena; un bloque del usuario conserva su nombre
+    /// (`NormalizeMarker`).
     pub fn normalize_marker(name: &str) -> String {
         let upper = name.trim().to_uppercase();
         if upper == "_CLOSEDFILLED" || upper == "CLOSEDFILLED" {
@@ -281,7 +291,7 @@ impl DimStyle {
         if upper.starts_with('_') {
             return upper;
         }
-        // GambasCAD's old names
+        // los nombres viejos de GambasCAD
         if upper == "OBLIQUE" {
             return "_OBLIQUE".into();
         }
@@ -289,6 +299,7 @@ impl DimStyle {
     }
 }
 
+// Un estilo de multilínea: sus líneas (elementos) con su desplazamiento, color y tipo, y cómo se rematan.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MLineStyle {
     pub handle: Handle,
@@ -308,6 +319,7 @@ pub struct MLineStyle {
     pub elements: Vec<MLineElement>,
 }
 
+// Una línea de un estilo de multilínea.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MLineElement {
     pub offset: f64,

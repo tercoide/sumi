@@ -1,18 +1,18 @@
-//! The geometry of the curves for the tools that cut, break and copy in parallel (Trim, Break, Divide, Offset), as
-//! Gambas' `Curves` module.
+//! La geometría de las curvas para las herramientas que cortan, quiebran y copian en paralelo (Trim, Break, Divide,
+//! Offset), como el módulo `Curves` de Gambas.
 //!
-//! Edges: what cuts is seen as a list of pieces (`Piece`): straight segments and counterclockwise arcs. Ellipses
-//! and splines go as many straight segments.
+//! Bordes: lo que corta se ve como una lista de piezas (`Piece`): segmentos rectos y arcos antihorarios. Las elipses
+//! y las splines van como muchos segmentos rectos.
 //!
-//! Each curve that is cut has a parameter that grows along it (`range`):
-//! - LINE: 0 to 1
-//! - ARC: radians from its start angle, 0 to its sweep
-//! - CIRCLE: radians from the X axis, 0 to 2π, closed
-//! - ELLIPSE: the parametric angle from the start, 0 to the sweep; closed if it is whole
-//! - LWPOLYLINE: the segment's number plus the fraction inside it, 0 to the segments; closed if it is
-//! - SPLINE: the knots' parameter, from knot p to knot n
+//! Cada curva que se corta tiene un parámetro que crece a lo largo de ella (`range`):
+//! - LINE: de 0 a 1
+//! - ARC: radianes desde su ángulo inicial, de 0 a su barrido
+//! - CIRCLE: radianes desde el eje X, de 0 a 2π, cerrada
+//! - ELLIPSE: el ángulo paramétrico desde el inicio, de 0 al barrido; cerrada si es entera
+//! - LWPOLYLINE: el número del segmento más la fracción dentro de él, de 0 a los segmentos; cerrada si lo es
+//! - SPLINE: el parámetro de los nudos, del nudo p al nudo n
 //!
-//! In the closed ones a part can go past the end: `part(e, a, b)` with b beyond the end goes on from the start.
+//! En las cerradas una parte puede pasar del final: `part(e, a, b)` con b más allá del final sigue desde el inicio.
 
 use std::f64::consts::TAU;
 
@@ -22,20 +22,20 @@ use crate::entity::{Arc, Ellipse, LwPolyline, LwVertex, Spline};
 use crate::{geometry, Drawing, Entity, EntityKind};
 
 const EPS: f64 = 1e-9;
-/// The segments ellipses and splines are looked at with
+/// Los segmentos con que se miran las elipses y splines
 const CURVE_SAMPLES: usize = 360;
-/// A bulge this small is straight (the same limit it is drawn with)
+/// Un bulge así de pequeño es recto (el mismo límite con que se dibuja)
 pub const MIN_BULGE: f64 = 0.001;
 
-/// One piece of an edge.
+/// Una pieza de un borde.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Piece {
     Line(DVec2, DVec2),
-    /// Counterclockwise from `start` (radians) for `sweep` (0 < sweep <= 2π)
+    /// Antihoraria desde `start` (radianes) durante `sweep` (0 < sweep <= 2π)
     Arc { center: DVec2, radius: f64, start: f64, sweep: f64 },
 }
 
-/// Where a curve's parameter goes: from `start` to `end`; `closed` curves go round.
+/// Hasta dónde llega el parámetro de una curva: de `start` a `end`; las curvas `closed` dan la vuelta.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Range {
     pub start: f64,
@@ -48,17 +48,18 @@ impl Range {
         self.end - self.start
     }
 
-    /// How close two parameters must be to be the same
+    /// Qué tan cerca deben estar dos parámetros para ser el mismo
     pub fn tolerance(&self) -> f64 {
         EPS * self.length().abs().max(1.0)
     }
 }
 
-/// The curves these tools can cut, break and follow.
+/// Las curvas que estas herramientas pueden cortar, quebrar y seguir.
 pub fn can_cut(k: &EntityKind) -> bool {
     matches!(k, EntityKind::Line(_) | EntityKind::Arc(_) | EntityKind::Circle(_) | EntityKind::Ellipse(_) | EntityKind::LwPolyline(_) | EntityKind::Spline(_))
 }
 
+// El rango del parámetro de una curva (`open` es un rango abierto de 0 a `end`).
 pub fn range(k: &EntityKind) -> Range {
     let open = |end: f64| Range { start: 0.0, end, closed: false };
     match k {
@@ -86,7 +87,7 @@ pub fn range(k: &EntityKind) -> Range {
     }
 }
 
-/// The point of the curve at parameter `t`.
+/// El punto de la curva en el parámetro `t`.
 pub fn point_at(k: &EntityKind, t: f64) -> DVec2 {
     match k {
         EntityKind::Line(l) => l.start.truncate() + (l.end - l.start).truncate() * t,
@@ -102,7 +103,7 @@ pub fn point_at(k: &EntityKind, t: f64) -> DVec2 {
     }
 }
 
-/// The parameter of the curve's point nearest to `p`.
+/// El parámetro del punto de la curva más cercano a `p`.
 pub fn param_at(k: &EntityKind, p: DVec2) -> f64 {
     match k {
         EntityKind::Line(l) => {
@@ -120,13 +121,13 @@ pub fn param_at(k: &EntityKind, p: DVec2) -> f64 {
         EntityKind::Ellipse(e) => {
             let f = ellipse_data(e);
             let d = p - f.center;
-            // in the ellipse's axes, scaled to a circle of radius 1
+            // en los ejes de la elipse, escalados a un círculo de radio 1
             let a = norm_2pi(ang(DVec2::new(d.dot(f.u) / f.a, f.u.perp_dot(d) / f.b)) - f.start);
             if f.sweep >= TAU - EPS { a } else { clamp_angle(a, f.sweep) }
         }
         EntityKind::LwPolyline(pl) => Poly::of(pl).param_at(p),
         EntityKind::Spline(sp) => {
-            // the nearest sample, then a search by thirds in the spans beside it
+            // la muestra más cercana, y luego una búsqueda por tercios en los tramos a su lado
             let r = range(k);
             let n = CURVE_SAMPLES as f64;
             let dist = |t: f64| spline_point(sp, t).distance_squared(p);
@@ -153,8 +154,8 @@ pub fn param_at(k: &EntityKind, p: DVec2) -> f64 {
     }
 }
 
-/// The part of the curve from parameter `a` to `b` (in closed ones b may go past the end and on from the start).
-/// None if the part has no length.
+/// La parte de la curva del parámetro `a` al `b` (en las cerradas b puede pasar del final y seguir desde el inicio).
+/// None si la parte no tiene largo.
 pub fn part(k: &EntityKind, a: f64, b: f64) -> Option<EntityKind> {
     let r = range(k);
     if b - a <= r.tolerance() {
@@ -200,8 +201,8 @@ pub fn part(k: &EntityKind, a: f64, b: f64) -> Option<EntityKind> {
     })
 }
 
-/// The parameters, sorted and without repeats, where the edges cut `target` (an edge doesn't cut itself: leave it out
-/// of `edges`).
+/// Los parámetros, ordenados y sin repetir, donde los bordes cortan a `target` (un borde no se corta a sí mismo:
+/// déjalo fuera de `edges`).
 pub fn crossings(drw: &Drawing, target: &Entity, edges: &[&Entity]) -> Vec<f64> {
     let mine = pieces(drw, target);
     let bounds = pieces_bounds(&mine);
@@ -228,14 +229,15 @@ pub fn crossings(drw: &Drawing, target: &Entity, edges: &[&Entity]) -> Vec<f64> 
     params
 }
 
-/// What remains of the curve when what lies between the cuts on each side of parameter `p` is trimmed: a list of
-/// [a, b] (empty if the whole curve goes). None if there is nothing to trim (no cut, or only one in a closed curve).
+/// Lo que queda de la curva cuando se recorta lo que está entre los cortes a cada lado del parámetro `p`: una lista
+/// de [a, b] (vacía si se va toda la curva). None si no hay nada que recortar (ningún corte, o sólo uno en una curva
+/// cerrada).
 pub fn trim_ranges(k: &EntityKind, cuts: &[f64], p: f64) -> Option<Vec<[f64; 2]>> {
     let r = range(k);
     let l = r.length();
     let tol = r.tolerance();
     if r.closed {
-        // closed: two cuts are needed; the arc from the next cut to the one before remains, going round
+        // cerrada: hacen falta dos cortes; queda el arco desde el corte siguiente hasta el anterior, dando la vuelta
         if cuts.len() < 2 {
             return None;
         }
@@ -262,7 +264,7 @@ pub fn trim_ranges(k: &EntityKind, cuts: &[f64], p: f64) -> Option<Vec<[f64; 2]>
             cut_b = true;
         }
     }
-    // a cut right at an end works too: the part on that side goes whole
+    // un corte justo en un extremo también sirve: la parte de ese lado se va entera
     if !cut_a && !cut_b {
         for &f in cuts {
             cut_a |= (f - r.start).abs() <= tol;
@@ -282,8 +284,8 @@ pub fn trim_ranges(k: &EntityKind, cuts: &[f64], p: f64) -> Option<Vec<[f64; 2]>
     Some(keep)
 }
 
-/// The parts that remain (`keep`, from `trim_ranges`): the first takes the entity's place, the rest are new
-/// entities (with handles of their own, from `drw`). Empty when nothing has length.
+/// Las partes que quedan (`keep`, de `trim_ranges`): la primera ocupa el lugar de la entidad, las demás son entidades
+/// nuevas (con handles propios, de `drw`). Vacío cuando nada tiene largo.
 pub fn apply_ranges(drw: &mut Drawing, e: &Entity, keep: &[[f64; 2]]) -> Vec<Entity> {
     let mut out = Vec::new();
     for r in keep {
@@ -299,7 +301,7 @@ pub fn apply_ranges(drw: &mut Drawing, e: &Entity, keep: &[[f64; 2]]) -> Vec<Ent
     out
 }
 
-/// A copy of the curve parallel to it at distance `d`, on the side of `p`. The error says why not.
+/// Una copia de la curva paralela a ella a distancia `d`, del lado de `p`. El error dice por qué no.
 pub fn offset(k: &EntityKind, d: f64, p: DVec2) -> Result<EntityKind, String> {
     if d <= 0.0 {
         return Err("The distance must be greater than zero".into());
@@ -340,7 +342,7 @@ pub fn offset(k: &EntityKind, d: f64, p: DVec2) -> Result<EntityKind, String> {
             k
         }
         EntityKind::Ellipse(e) => {
-            // both half axes grow (or shrink) as much: it passes at the right distance through the four vertices
+            // ambos semiejes crecen (o se achican) lo mismo: pasa a la distancia justa por los cuatro vértices
             let f = ellipse_data(e);
             let q = p - f.center;
             let (x, y) = (q.dot(f.u) / f.a, f.u.perp_dot(q) / f.b);
@@ -363,8 +365,8 @@ pub fn offset(k: &EntityKind, d: f64, p: DVec2) -> Result<EntityKind, String> {
     })
 }
 
-/// A polyline's parts as loose lines and arcs (`PolylineParts.Explode`), with the segment each comes from;
-/// segments of no length are left out.
+/// Las partes de una polilínea como líneas y arcos sueltos (`PolylineParts.Explode`), con el segmento del que sale
+/// cada una; los segmentos sin largo se omiten.
 pub fn polyline_parts(p: &LwPolyline) -> Vec<(usize, EntityKind)> {
     let poly = Poly::of(p);
     let z = p.elevation;
@@ -383,7 +385,7 @@ pub fn polyline_parts(p: &LwPolyline) -> Vec<(usize, EntityKind)> {
     out
 }
 
-/// The polyline's segment nearest to `x` (`PolylineParts.SegmentAt`), and its ends when it is straight.
+/// El segmento de la polilínea más cercano a `x` (`PolylineParts.SegmentAt`), y sus extremos cuando es recto.
 pub fn segment_at(p: &LwPolyline, x: DVec2) -> (usize, Option<(DVec2, DVec2)>) {
     let poly = Poly::of(p);
     let mut best = (f64::MAX, 0);
@@ -398,14 +400,14 @@ pub fn segment_at(p: &LwPolyline, x: DVec2) -> (usize, Option<(DVec2, DVec2)>) {
     (i, straight)
 }
 
-/// The distance from `x` to a line's or an arc's points.
+/// La distancia de `x` a los puntos de una línea o un arco.
 pub fn distance_to(k: &EntityKind, x: DVec2) -> f64 {
     point_at(k, param_at(k, x)).distance(x)
 }
 
-// ================================================ PIECES AND CROSSINGS ================================================
+// ================================================ PIEZAS E INTERSECCIONES ================================================
 
-/// The exact pieces (segments and arcs) of an edge; empty if the entity doesn't cut.
+/// Las piezas exactas (segmentos y arcos) de un borde; vacío si la entidad no corta.
 pub fn pieces(drw: &Drawing, e: &Entity) -> Vec<Piece> {
     let mut out = Vec::new();
     match &e.kind {
@@ -441,7 +443,7 @@ pub fn pieces(drw: &Drawing, e: &Entity) -> Vec<Piece> {
             }
         }
         EntityKind::Solid(_) | EntityKind::Face3d(_) | EntityKind::MLine(_) => {
-            // their outline (or their elements) as straight segments
+            // su contorno (o sus elementos) como segmentos rectos
             for s in geometry::entity_shapes(drw, e).strokes {
                 for w in s.points.windows(2) {
                     out.push(Piece::Line(w[0], w[1]));
@@ -453,7 +455,7 @@ pub fn pieces(drw: &Drawing, e: &Entity) -> Vec<Piece> {
     out
 }
 
-/// The points where two pieces cross.
+/// Los puntos donde se cruzan dos piezas.
 pub fn intersect(p1: &Piece, p2: &Piece) -> Vec<DVec2> {
     match (p1, p2) {
         (Piece::Line(a, b), Piece::Line(c, d)) => line_line(*a, *b, *c, *d).into_iter().collect(),
@@ -465,7 +467,7 @@ pub fn intersect(p1: &Piece, p2: &Piece) -> Vec<DVec2> {
 fn line_line(a1: DVec2, a2: DVec2, b1: DVec2, b2: DVec2) -> Option<DVec2> {
     let (d1, d2) = (a2 - a1, b2 - b1);
     let den = d1.perp_dot(d2);
-    // parallel
+    // paralelas
     if den.abs() <= EPS * (d1.x.abs() + d1.y.abs()) * (d2.x.abs() + d2.y.abs()) {
         return None;
     }
@@ -478,6 +480,7 @@ fn line_line(a1: DVec2, a2: DVec2, b1: DVec2, b2: DVec2) -> Option<DVec2> {
     Some(a1 + d1 * t)
 }
 
+// Una recta (segmento a-b) con un arco: resuelve la ecuación cuadrática de la recta contra el círculo.
 fn line_arc(a: DVec2, b: DVec2, arc: &Piece) -> Vec<DVec2> {
     let Piece::Arc { center, radius, .. } = *arc else { return vec![] };
     let d = b - a;
@@ -502,7 +505,7 @@ fn line_arc(a: DVec2, b: DVec2, arc: &Piece) -> Vec<DVec2> {
                 res.insert(0, x);
             }
         }
-        // tangent: one point only
+        // tangente: un solo punto
         if disc == 0.0 {
             break;
         }
@@ -513,7 +516,7 @@ fn line_arc(a: DVec2, b: DVec2, arc: &Piece) -> Vec<DVec2> {
 fn arc_arc(a: &Piece, b: &Piece) -> Vec<DVec2> {
     let (Piece::Arc { center: ca, radius: ra, .. }, Piece::Arc { center: cb, radius: rb, .. }) = (*a, *b) else { return vec![] };
     let d = ca.distance(cb);
-    // concentric
+    // concéntricos
     if d == 0.0 || d > ra + rb + EPS * d || d < (ra - rb).abs() - EPS * d {
         return vec![];
     }
@@ -533,7 +536,7 @@ fn arc_arc(a: &Piece, b: &Piece) -> Vec<DVec2> {
     res
 }
 
-/// The point (which is on the circle) falls inside the arc's sweep.
+/// El punto (que está sobre el círculo) cae dentro del barrido del arco.
 fn on_arc(arc: &Piece, x: DVec2) -> bool {
     let Piece::Arc { center, start, sweep, .. } = *arc else { return false };
     if sweep >= TAU - EPS {
@@ -543,6 +546,7 @@ fn on_arc(arc: &Piece, x: DVec2) -> bool {
     a <= sweep + EPS || a >= TAU - EPS
 }
 
+// La caja que envuelve las piezas (None si no hay ninguna).
 fn pieces_bounds(pieces: &[Piece]) -> Option<(DVec2, DVec2)> {
     let mut b: Option<(DVec2, DVec2)> = None;
     let mut add = |lo: DVec2, hi: DVec2| b = Some(b.map_or((lo, hi), |(a, c)| (a.min(lo), c.max(hi))));
@@ -555,19 +559,19 @@ fn pieces_bounds(pieces: &[Piece]) -> Option<(DVec2, DVec2)> {
     b
 }
 
-/// The two boxes touch (without a box, they are tried anyway).
+/// Las dos cajas se tocan (sin caja, se prueban igual).
 fn overlap(a: Option<(DVec2, DVec2)>, b: Option<(DVec2, DVec2)>) -> bool {
     let (Some((a0, a1)), Some((b0, b1))) = (a, b) else { return true };
     !(a0.x > b1.x + 1e-6 || b0.x > a1.x + 1e-6 || a0.y > b1.y + 1e-6 || b0.y > a1.y + 1e-6)
 }
 
-// ======================================================== ARCS ========================================================
+// ======================================================== ARCOS ========================================================
 
 #[derive(Debug, Clone, Copy)]
 struct ArcData {
     center: DVec2,
     radius: f64,
-    /// Radians, counterclockwise
+    /// Radianes, antihorario
     start: f64,
     sweep: f64,
 }
@@ -576,7 +580,7 @@ fn arc_data(a: &Arc) -> ArcData {
     ArcData { center: a.center.truncate(), radius: a.radius, start: norm_2pi(a.start_angle), sweep: sweep_of(a.start_angle, a.end_angle) }
 }
 
-/// The counterclockwise sweep from a0 to a1, more than 0 and up to 2π.
+/// El barrido antihorario de a0 a a1, mayor que 0 y hasta 2π.
 fn sweep_of(a0: f64, a1: f64) -> f64 {
     let s = norm_2pi(a1 - a0);
     if s <= 1e-12 { TAU } else { s }
@@ -587,12 +591,12 @@ fn norm_2pi(a: f64) -> f64 {
     if a >= TAU { 0.0 } else { a }
 }
 
-/// Gambas' `Ang`: the vector's angle, -π to π.
+/// El `Ang` de Gambas: el ángulo del vector, de -π a π.
 fn ang(v: DVec2) -> f64 {
     v.y.atan2(v.x)
 }
 
-/// An angle (from the start) outside the sweep goes to the nearest end.
+/// Un ángulo (desde el inicio) fuera del barrido va al extremo más cercano.
 fn clamp_angle(a: f64, sweep: f64) -> f64 {
     if a <= sweep {
         a
@@ -603,16 +607,16 @@ fn clamp_angle(a: f64, sweep: f64) -> f64 {
     }
 }
 
-// ====================================================== ELLIPSES ======================================================
+// ====================================================== ELIPSES ======================================================
 
 struct EllipseData {
     center: DVec2,
-    /// Half axes
+    /// Semiejes
     a: f64,
     b: f64,
-    /// The start's parametric angle (radians)
+    /// El ángulo paramétrico del inicio (radianes)
     start: f64,
-    /// The major axis' direction (unit)
+    /// La dirección del eje mayor (unitaria)
     u: DVec2,
     sweep: f64,
 }
@@ -630,12 +634,12 @@ fn ellipse_data(e: &Ellipse) -> EllipseData {
     EllipseData { center: e.center.truncate(), a, b: a * e.ratio, start: e.start_param, u, sweep: sweep_of(e.start_param, e.end_param) }
 }
 
-// ===================================================== POLYLINES =====================================================
+// ===================================================== POLILÍNEAS =====================================================
 
-/// A polyline as Gambas keeps it: a closed one repeats its first point at the end.
+/// Una polilínea como la guarda Gambas: una cerrada repite su primer punto al final.
 struct Poly {
     pts: Vec<DVec2>,
-    /// The bulge of the segment starting at each point
+    /// El bulge del segmento que empieza en cada punto
     bulges: Vec<f64>,
     closed: bool,
 }
@@ -649,7 +653,7 @@ impl Poly {
             pts.push(pts[0]);
             bulges.push(0.0);
         } else if pts.len() >= 4 && pts[0] == pts[pts.len() - 1] {
-            // without the flag but with the last point on the first (old rectangles were made so)
+            // sin la marca pero con el último punto sobre el primero (los rectángulos viejos se hacían así)
             closed = true;
         }
         if let Some(b) = bulges.last_mut() {
@@ -662,13 +666,13 @@ impl Poly {
         self.pts.len().saturating_sub(1)
     }
 
-    /// The bulge of segment i (0 if it is straight).
+    /// El bulge del segmento i (0 si es recto).
     fn bulge(&self, i: usize) -> f64 {
         let b = self.bulges.get(i).copied().unwrap_or(0.0);
         if b.abs() <= MIN_BULGE { 0.0 } else { b }
     }
 
-    /// The arc of segment i, counterclockwise; None if it is straight.
+    /// El arco del segmento i, antihorario; None si es recto.
     fn segment_arc(&self, i: usize) -> Option<ArcData> {
         let b = self.bulge(i);
         let (p, q) = (self.pts[i], self.pts[i + 1]);
@@ -677,14 +681,14 @@ impl Poly {
         }
         let c = arc_center(p, q, b);
         let (mut a0, mut a1) = (ang(p - c), ang(q - c));
-        // clockwise: the arc goes from the end to the start
+        // horario: el arco va del final al inicio
         if b < 0.0 {
             std::mem::swap(&mut a0, &mut a1);
         }
         Some(ArcData { center: c, radius: p.distance(q) * (1.0 + b * b) / (4.0 * b.abs()), start: norm_2pi(a0), sweep: sweep_of(a0, a1) })
     }
 
-    /// The point at the fraction u (0 to 1) of segment i, going from point i to point i + 1.
+    /// El punto en la fracción u (0 a 1) del segmento i, yendo del punto i al i + 1.
     fn segment_point(&self, i: usize, u: f64) -> DVec2 {
         let b = self.bulge(i);
         let (p, q) = (self.pts[i], self.pts[i + 1]);
@@ -693,12 +697,12 @@ impl Poly {
         }
         let c = arc_center(p, q, b);
         let r = c.distance(p);
-        // signed angle: counterclockwise positive
+        // ángulo con signo: positivo antihorario
         let th = 4.0 * b.atan();
         c + DVec2::from_angle(ang(p - c) + th * u) * r
     }
 
-    /// The fraction (0 to 1) of segment i nearest to x.
+    /// La fracción (0 a 1) del segmento i más cercana a x.
     fn segment_param(&self, i: usize, x: DVec2) -> f64 {
         let (p, q) = (self.pts[i], self.pts[i + 1]);
         let d = q - p;
@@ -737,8 +741,8 @@ impl Poly {
         best.1
     }
 
-    /// The part between parameters a and b (in closed ones b may go past the end), open; split arcs take the
-    /// bulge of their piece.
+    /// La parte entre los parámetros a y b (en las cerradas b puede pasar del final), abierta; los arcos partidos
+    /// toman el bulge de su pedazo.
     fn part(&self, p: &LwPolyline, a: f64, b: f64) -> LwPolyline {
         let n = self.segments().max(1);
         let mut vertices = Vec::new();
@@ -747,7 +751,7 @@ impl Poly {
             let i = cur.floor();
             let end = b.min(i + 1.0);
             let b0 = self.bulge(i as usize % n);
-            // bulge = tan(angle / 4)
+            // bulge = tan(ángulo / 4)
             let bulge = if b0 != 0.0 { (b0.atan() * (end - cur)).tan() } else { 0.0 };
             vertices.push(LwVertex { at: self.point_at(cur), bulge, ..Default::default() });
             cur = end;
@@ -756,7 +760,7 @@ impl Poly {
         LwPolyline { vertices, closed: false, elevation: p.elevation, constant_width: p.constant_width }
     }
 
-    /// 1 if x is on the polyline's left (going along its vertices), -1 if on its right.
+    /// 1 si x está a la izquierda de la polilínea (yendo por sus vértices), -1 si a la derecha.
     fn side(&self, x: DVec2) -> f64 {
         let n = self.segments();
         if n == 0 {
@@ -765,15 +769,15 @@ impl Poly {
         let t = self.param_at(x);
         let i = (t.floor().max(0.0) as usize).min(n - 1);
         let u = t - i as f64;
-        // the tangent there, by difference
+        // la tangente allí, por diferencia
         let tangent = self.segment_point(i, (u + 1e-4).min(1.0)) - self.segment_point(i, (u - 1e-4).max(0.0));
         if tangent.perp_dot(x - self.segment_point(i, u)) >= 0.0 { 1.0 } else { -1.0 }
     }
 
-    /// The parallel polyline at distance s (positive on the left). Straight segments that follow each other join
-    /// where they cross; arcs change radius and keep their bulge (the angle doesn't change).
+    /// La polilínea paralela a distancia s (positiva a la izquierda). Los segmentos rectos que se siguen se unen donde
+    /// se cruzan; los arcos cambian de radio y conservan su bulge (el ángulo no cambia).
     fn offset(&self, p: &LwPolyline, s: f64) -> Result<LwPolyline, String> {
-        // segments of no length don't count
+        // los segmentos sin largo no cuentan
         let segs: Vec<usize> = (0..self.segments()).filter(|&i| self.pts[i] != self.pts[i + 1]).collect();
         let n = segs.len();
         if n == 0 {
@@ -790,7 +794,7 @@ impl Poly {
             } else {
                 let c = arc_center(a, q, b);
                 let r = c.distance(a);
-                // going counterclockwise the left is toward the center
+                // yendo antihorario la izquierda está hacia el centro
                 let r2 = if b > 0.0 { r - s } else { r + s };
                 if r2 <= 0.0 {
                     return Err("The distance is larger than the radius of an arc".into());
@@ -800,7 +804,7 @@ impl Poly {
             }
             bulges.push(b);
         }
-        // corners: two straight segments are cut where their parallels cross
+        // esquinas: dos segmentos rectos se cortan donde se cruzan sus paralelas
         for j in 0..n {
             if j == n - 1 && !self.closed {
                 break;
@@ -816,7 +820,7 @@ impl Poly {
         let mut vertices = Vec::new();
         for j in 0..n {
             vertices.push(LwVertex { at: starts[j], bulge: bulges[j], ..Default::default() });
-            // if the next segment doesn't start where this one ends (after an arc), a straight one joins them
+            // si el segmento siguiente no empieza donde termina éste (tras un arco), uno recto los une
             if j < n - 1 || self.closed {
                 if ends[j].distance(starts[(j + 1) % n]) > 1e-9 {
                     vertices.push(LwVertex { at: ends[j], ..Default::default() });
@@ -830,15 +834,15 @@ impl Poly {
     }
 }
 
-/// The center of the arc from p to q with bulge b: on the chord's perpendicular bisector, on the left when it goes
-/// counterclockwise (b > 0).
+/// El centro del arco de p a q con bulge b: sobre la mediatriz de la cuerda, a la izquierda cuando va antihorario
+/// (b > 0).
 fn arc_center(p: DVec2, q: DVec2, b: f64) -> DVec2 {
     let d = q - p;
     let f = (1.0 - b * b) / (4.0 * b);
     (p + q) / 2.0 + DVec2::new(-d.y, d.x) * f
 }
 
-/// Where the (endless) lines a1-a2 and b1-b2 cross; None if parallel.
+/// Dónde se cruzan las rectas (infinitas) a1-a2 y b1-b2; None si son paralelas.
 fn line_cross(a1: DVec2, a2: DVec2, b1: DVec2, b2: DVec2) -> Option<DVec2> {
     let (d1, d2) = (a2 - a1, b2 - b1);
     let den = d1.perp_dot(d2);
@@ -851,7 +855,7 @@ fn line_cross(a1: DVec2, a2: DVec2, b1: DVec2, b2: DVec2) -> Option<DVec2> {
 
 // ====================================================== SPLINES ======================================================
 
-/// Its knots, or uniform clamped ones when it has none that fit (Gambas' `UniformKnots`).
+/// Sus nudos, o nudos uniformes con extremos fijos cuando no tiene unos que sirvan (el `UniformKnots` de Gambas).
 fn knots(sp: &Spline) -> Vec<f64> {
     let n = sp.control_points.len();
     let p = sp.degree.max(1) as usize;
@@ -867,11 +871,12 @@ fn knots(sp: &Spline) -> Vec<f64> {
     k
 }
 
+// Los pesos, si hay uno por punto de control (si no, la spline es no racional).
 fn weights(sp: &Spline) -> Option<&[f64]> {
     (sp.weights.len() == sp.control_points.len()).then_some(&sp.weights[..])
 }
 
-/// The point at t, by de Boor's algorithm.
+/// El punto en t, por el algoritmo de de Boor.
 fn spline_point(sp: &Spline, t: f64) -> DVec2 {
     let p = sp.degree.max(1) as usize;
     let n = sp.control_points.len();
@@ -903,9 +908,9 @@ fn spline_point(sp: &Spline, t: f64) -> DVec2 {
     (if w != 0.0 { q / w } else { q }).truncate()
 }
 
-/// The part of the spline from a to b, split by knot insertion (the curve doesn't change). Its fit points and
-/// tangents go (they aren't this curve's any more); so do the closed and periodic flags (a deliberate difference:
-/// Gambas keeps them).
+/// La parte de la spline de a a b, partida por inserción de nudos (la curva no cambia). Se van sus puntos de ajuste y
+/// tangentes (ya no son de esta curva); también las marcas de cerrada y periódica (una diferencia a propósito:
+/// Gambas las conserva).
 fn spline_part(sp: &Spline, a: f64, b: f64) -> Spline {
     let mut out = sp.clone();
     out.knots = knots(sp);
@@ -924,8 +929,8 @@ fn spline_part(sp: &Spline, a: f64, b: f64) -> Spline {
     out
 }
 
-/// Splits the spline at t: (before, after). t is inserted until it is there p times (Boehm's algorithm, in
-/// homogeneous coordinates if it has weights).
+/// Parte la spline en t: (antes, después). Se inserta t hasta que esté p veces (algoritmo de Boehm, en coordenadas
+/// homogéneas si tiene pesos).
 fn spline_split(sp: &Spline, t: f64) -> (Spline, Spline) {
     let p = sp.degree.max(1) as usize;
     let mut u = knots(sp);
@@ -940,7 +945,7 @@ fn spline_split(sp: &Spline, t: f64) -> (Spline, Spline) {
         .collect();
     let s = u.iter().filter(|&&x| (x - t).abs() <= 1e-12).count();
     for _ in s..p {
-        // the span k: u[k] <= t < u[k + 1] (the last if t is a repeated knot)
+        // el tramo k: u[k] <= t < u[k + 1] (el último si t es un nudo repetido)
         let mut k = p;
         while k + 1 < n && u[k + 1] <= t {
             k += 1;
@@ -960,7 +965,7 @@ fn spline_split(sp: &Spline, t: f64) -> (Spline, Spline) {
         pw = q;
         n += 1;
     }
-    // now t is there p times: the left takes the points up to f - 1 and the right from f - 1
+    // ahora t está p veces: la izquierda toma los puntos hasta f - 1 y la derecha desde f - 1
     let f = u.iter().position(|&x| x >= t - 1e-12).unwrap_or(u.len()).max(1);
     let from_homogeneous = |s: &mut Spline, range: std::ops::RangeInclusive<usize>| {
         s.control_points = range.clone().map(|i| if pw[i].1 != 0.0 { pw[i].0 / pw[i].1 } else { pw[i].0 }).collect();
@@ -975,13 +980,13 @@ fn spline_split(sp: &Spline, t: f64) -> (Spline, Spline) {
     (left, right)
 }
 
-/// The parallel spline, as a polyline: points of the curve moved along its normal.
+/// La spline paralela, como polilínea: puntos de la curva movidos a lo largo de su normal.
 fn offset_spline(k: &EntityKind, sp: &Spline, d: f64, x: DVec2) -> Result<LwPolyline, String> {
     let r = range(k);
     let n = 200;
     let h = r.length() / n as f64 / 10.0;
     let tangent = |t: f64| spline_point(sp, (t + h).min(r.end)) - spline_point(sp, (t - h).max(r.start));
-    // the side: by the tangent at the point nearest to the click
+    // el lado: por la tangente en el punto más cercano al clic
     let t = param_at(k, x);
     let cross = tangent(t).perp_dot(x - spline_point(sp, t));
     let side = if cross == 0.0 { 1.0 } else { cross.signum() };
@@ -1047,7 +1052,7 @@ mod tests {
         let cuts = crossings(&drw, &target, &[&c1, &c2, &target]);
         assert_eq!(cuts.len(), 3);
         assert!((cuts[0] - 0.3).abs() < 1e-12 && (cuts[1] - 0.6).abs() < 1e-12 && (cuts[2] - 0.8).abs() < 1e-12);
-        // clicked at x = 4.5: 3 to 6 goes
+        // clic en x = 4.5: se va de 3 a 6
         let keep = trim_ranges(&target.kind, &cuts, 0.45).unwrap();
         let parts = apply_ranges(&mut drw, &target, &keep);
         assert_eq!(parts.len(), 2);
@@ -1055,10 +1060,10 @@ mod tests {
         assert_ne!(parts[1].handle, target.handle);
         let EntityKind::Line(l) = &parts[1].kind else { panic!() };
         assert!(near(l.start.truncate(), (6.0, 0.0)) && near(l.end.truncate(), (10.0, 0.0)));
-        // clicked at the end beyond the circle: only 8 to 10 goes
+        // clic en el extremo más allá del círculo: se va sólo de 8 a 10
         let keep = trim_ranges(&target.kind, &cuts, 0.9).unwrap();
         assert_eq!(keep, vec![[0.0, 0.8]]);
-        // nothing cuts there
+        // nada corta allí
         assert!(trim_ranges(&target.kind, &[], 0.5).is_none());
     }
 
@@ -1066,7 +1071,7 @@ mod tests {
     fn a_circle_needs_two_cuts_and_keeps_the_far_side() {
         let c = EntityKind::Circle(Circle { center: DVec3::ZERO, radius: 2.0 });
         assert!(trim_ranges(&c, &[1.0], 0.5).is_none());
-        // cuts at 0 and π/2, clicked at π/4: the arc from π/2 round to 2π stays
+        // cortes en 0 y π/2, clic en π/4: queda el arco de π/2 dando la vuelta hasta 2π
         let keep = trim_ranges(&c, &[0.0, PI / 2.0], PI / 4.0).unwrap();
         let Some(EntityKind::Arc(a)) = part(&c, keep[0][0], keep[0][1]) else { panic!() };
         assert!((a.start_angle - PI / 2.0).abs() < 1e-12 && a.end_angle.abs() < 1e-12, "{a:?}");
@@ -1074,27 +1079,27 @@ mod tests {
 
     #[test]
     fn polylines_part_offset_and_follow_their_arcs() {
-        // a square 0..10 with a half circle bulging out on its right side
+        // un cuadrado 0..10 con medio círculo abultado en su lado derecho
         let sq = poly(&[(0.0, 0.0, 0.0), (10.0, 0.0, 1.0), (10.0, 10.0, 0.0), (0.0, 10.0, 0.0)], true);
         assert_eq!(range(&sq), Range { start: 0.0, end: 4.0, closed: true });
-        // the half circle's middle: center (10, 5), radius 5, at its right
+        // el medio del medio círculo: centro (10, 5), radio 5, a su derecha
         assert!(near(point_at(&sq, 1.5), (15.0, 5.0)));
         assert!((param_at(&sq, DVec2::new(16.0, 5.0)) - 1.5).abs() < 1e-9);
-        // a part that goes past the end: from the left side's middle round to the bottom's middle
+        // una parte que pasa del final: del medio del lado izquierdo dando la vuelta hasta el medio del inferior
         let Some(EntityKind::LwPolyline(p)) = part(&sq, 3.5, 4.5) else { panic!() };
         assert_eq!(p.vertices.len(), 3);
         assert!(near(p.vertices[0].at, (0.0, 5.0)) && near(p.vertices[1].at, (0.0, 0.0)) && near(p.vertices[2].at, (5.0, 0.0)));
-        // half of the arc: a quarter circle, bulge tan(π/8)
+        // la mitad del arco: un cuarto de círculo, bulge tan(π/8)
         let Some(EntityKind::LwPolyline(p)) = part(&sq, 1.0, 1.5) else { panic!() };
         assert!((p.vertices[0].bulge - (PI / 8.0).tan()).abs() < 1e-12);
-        // offset 1 inward (the square goes counterclockwise: inside is its left)
+        // offset 1 hacia adentro (el cuadrado va antihorario: adentro es su izquierda)
         let Ok(EntityKind::LwPolyline(o)) = offset(&sq, 1.0, DVec2::new(5.0, 5.0)) else { panic!() };
         assert!(o.closed);
         assert!(near(o.vertices[0].at, (1.0, 1.0)), "{:?}", o.vertices);
-        // the arc: radius 4, from (10, 1) round to (10, 9): the bottom side ends where the arc starts
+        // el arco: radio 4, de (10, 1) dando la vuelta hasta (10, 9): el lado inferior termina donde empieza el arco
         assert!(o.vertices.iter().any(|v| near(v.at, (10.0, 1.0)) && v.bulge == 1.0));
         assert!(o.vertices.iter().any(|v| near(v.at, (1.0, 9.0))));
-        // too far into the arc
+        // demasiado adentro del arco
         assert!(offset(&sq, 6.0, DVec2::new(5.0, 5.0)).is_err());
     }
 
@@ -1109,7 +1114,7 @@ mod tests {
         let e = EntityKind::Ellipse(Ellipse { center: DVec3::ZERO, major_axis: DVec3::new(0.0, 4.0, 0.0), ratio: 0.5, start_param: 0.0, end_param: TAU });
         let Ok(EntityKind::Ellipse(o)) = offset(&e, 1.0, DVec2::new(10.0, 0.0)) else { panic!() };
         assert!((o.major_axis.y - 5.0).abs() < 1e-12 && (o.ratio - 3.0 / 5.0).abs() < 1e-12);
-        // the ellipse's parameter: the end of its minor axis on +X side is at t = 3π/2 (the major axis is +Y)
+        // el parámetro de la elipse: el extremo de su eje menor del lado +X está en t = 3π/2 (el eje mayor es +Y)
         assert!((param_at(&e, DVec2::new(2.0, 0.0)) - 1.5 * PI).abs() < 1e-9);
     }
 
@@ -1138,7 +1143,7 @@ mod tests {
             let t = 0.3 + 0.05 * i as f64;
             assert!(point_at(&pk, t).distance(point_at(&k, t)) < 1e-9, "at {t}");
         }
-        // the point nearest to one on the curve is that one
+        // el punto más cercano a uno de la curva es ese mismo
         let p = point_at(&k, 0.62);
         assert!((param_at(&k, p) - 0.62).abs() < 1e-6);
     }

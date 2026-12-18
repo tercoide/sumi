@@ -1,7 +1,8 @@
-//! The AutoCAD colour index (ACI) as GambasCAD shows it (`main.InitColors`): 0..255, then 256 ByLayer, 257
-//! ByBlock and 258, as the palette entries Gambas keeps for them.
+//! El índice de color de AutoCAD (ACI) como lo muestra GambasCAD (`main.InitColors`): 0..255, luego 256 PorCapa,
+//! 257 PorBloque y 258, como las entradas de paleta que Gambas guarda para ellos.
 
-/// RGB of each colour index.
+/// El RGB de cada índice de color. Los primeros 10 son los básicos; del 10 al 249 se repiten en grupos de 10
+/// (tono, y luego variantes más claras y más oscuras); del 250 al 255 son los grises.
 pub const PALETTE: [[u8; 3]; 259] = [
     [0, 0, 0], [255, 0, 0], [255, 255, 0], [0, 255, 0], [0, 255, 255], [0, 0, 255],
     [255, 0, 255], [255, 255, 255], [128, 128, 128], [192, 192, 192], [255, 0, 0], [255, 127, 127],
@@ -49,7 +50,7 @@ pub const PALETTE: [[u8; 3]; 259] = [
     [255, 255, 255],
 ];
 
-/// The colour of an index; out of range is white.
+/// El color de un índice; fuera de rango es blanco.
 pub fn rgb(index: i32) -> [u8; 3] {
     usize::try_from(index).ok().and_then(|i| PALETTE.get(i)).copied().unwrap_or([255, 255, 255])
 }

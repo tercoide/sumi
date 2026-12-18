@@ -1,4 +1,4 @@
-//! Making and inserting blocks (Gambas' `FBlocks.CreateBlock`, `cadBlocks`, `cadInsert.AddAttribs`).
+//! Hacer e insertar bloques (el `FBlocks.CreateBlock`, `cadBlocks` y `cadInsert.AddAttribs` de Gambas).
 
 use glam::{DAffine2, DVec2, DVec3};
 
@@ -7,21 +7,21 @@ use crate::entity::Insert;
 use crate::transform::{self, Similarity};
 use crate::{explode, geometry, Drawing, Entity, EntityKind};
 
-/// The blocks people insert: not the sheets' blocks, nor anonymous (`*`) or internal (`_`) ones
+/// Los bloques que la gente inserta: no los de las hojas, ni los anónimos (`*`) ni los internos (`_`)
 /// (`fBlocks2.ListedBlocks`).
 pub fn insertable(drw: &Drawing) -> Vec<String> {
     let sheets: Vec<&str> = drw.sheets.iter().map(|s| s.block.as_str()).collect();
     drw.blocks.keys().filter(|n| !n.starts_with('*') && !n.starts_with('_') && !sheets.contains(&n.as_str())).cloned().collect()
 }
 
-/// The box of what a block draws, in its own coordinates.
+/// La caja de lo que dibuja un bloque, en sus propias coordenadas.
 pub fn local_bounds(drw: &Drawing, name: &str) -> Option<(DVec2, DVec2)> {
     geometry::bounds(&geometry::shapes(drw, name).strokes)
 }
 
-/// Where a block is held while it is placed (`GrabPoint`): its base point, unless that is far from what it
-/// draws (blocks from AutoCAD can have it kilometres away), then the middle of its contents. Far: outside the
-/// contents' box grown by twice its larger side each way.
+/// Por dónde se sujeta un bloque mientras se coloca (`GrabPoint`): su punto base, salvo que esté lejos de lo que
+/// dibuja (los bloques de AutoCAD pueden tenerlo a kilómetros), entonces el medio de su contenido. Lejos: fuera de
+/// la caja del contenido agrandada dos veces su lado mayor hacia cada lado.
 pub fn grab_point(drw: &Drawing, name: &str) -> DVec2 {
     let base = drw.blocks.get(name).map_or(DVec2::ZERO, |b| b.base.truncate());
     let Some((lo, hi)) = local_bounds(drw, name) else { return base };
@@ -30,22 +30,22 @@ pub fn grab_point(drw: &Drawing, name: &str) -> DVec2 {
     if base.x >= lo.x && base.x <= hi.x && base.y >= lo.y && base.y <= hi.y { base } else { (lo + hi) / 2.0 }
 }
 
-/// What places a block's contents in the drawing: base point to `at`, scaled (X negative: mirrored), turned
-/// `rotation` radians.
+/// Lo que coloca el contenido de un bloque en el dibujo: el punto base a `at`, escalado (X negativa: espejado),
+/// girado `rotation` radianes.
 pub fn insert_matrix(base: DVec2, at: DVec2, scale: DVec2, rotation: f64) -> DAffine2 {
     DAffine2::from_translation(at) * DAffine2::from_angle(rotation) * DAffine2::from_scale(scale) * DAffine2::from_translation(-base)
 }
 
-/// The insertion point that leaves the block's grab point under `mouse` (`PlaceInsert`).
+/// El punto de inserción que deja el punto de sujeción del bloque bajo `mouse` (`PlaceInsert`).
 pub fn insertion_point(drw: &Drawing, name: &str, mouse: DVec2, scale: DVec2, rotation: f64) -> DVec2 {
     let base = drw.blocks.get(name).map_or(DVec2::ZERO, |b| b.base.truncate());
     let grab = grab_point(drw, name);
-    // the grab point as the insert would place it with `at` at the origin
+    // el punto de sujeción como lo colocaría el insert con `at` en el origen
     let m = insert_matrix(base, DVec2::ZERO, scale, rotation);
     mouse - m.transform_point2(grab)
 }
 
-/// An INSERT of the block (no ATTRIBs yet).
+/// Un INSERT del bloque (todavía sin ATTRIBs).
 pub fn new_insert(name: &str, at: DVec2, scale: f64, rotation: f64, mirror: bool) -> Insert {
     let sx = if mirror { -scale } else { scale };
     Insert {
@@ -61,14 +61,14 @@ pub fn new_insert(name: &str, at: DVec2, scale: f64, rotation: f64, mirror: bool
     }
 }
 
-/// The ATTDEFs of a block that ask for a value: not the constant ones (`BlockAttdefs`).
+/// Los ATTDEF de un bloque que piden un valor: no los constantes (`BlockAttdefs`).
 pub fn attdefs(drw: &Drawing, name: &str) -> Vec<Entity> {
     let Some(b) = drw.blocks.get(name) else { return vec![] };
     b.entities.values().filter(|e| matches!(&e.kind, EntityKind::Attdef(a) if a.flags & 2 == 0)).cloned().collect()
 }
 
-/// An ATTRIB for each ATTDEF with its value, placed as the block's other parts; on layer 0 they take the
-/// insert's (`AddAttribs`). Handles are the caller's to give.
+/// Un ATTRIB por cada ATTDEF con su valor, colocado como las demás partes del bloque; los de capa 0 toman la del
+/// insert (`AddAttribs`). Los handles los da quien llama.
 pub fn make_attribs(drw: &Drawing, insert: &Entity, attdefs: &[Entity], values: &[String]) -> Vec<Entity> {
     let EntityKind::Insert(i) = &insert.kind else { return vec![] };
     let base = drw.blocks.get(&i.block).map_or(DVec2::ZERO, |b| b.base.truncate());
@@ -94,8 +94,8 @@ pub fn make_attribs(drw: &Drawing, insert: &Entity, attdefs: &[Entity], values: 
         .collect()
 }
 
-/// Where the block is inserted: a sheet's or another block's name; None when nothing uses it
-/// (`RemoveBlock`'s check).
+/// Dónde se inserta el bloque: el nombre de una hoja o de otro bloque; None cuando nada lo usa (la comprobación
+/// de `RemoveBlock`).
 pub fn used_in(drw: &Drawing, name: &str) -> Option<String> {
     drw.blocks
         .iter()
@@ -104,17 +104,18 @@ pub fn used_in(drw: &Drawing, name: &str) -> Option<String> {
         .map(|(n, _)| drw.sheets.iter().find(|s| &s.block == n).map_or(n.clone(), |s| s.name.clone()))
 }
 
-/// What the block creator keeps of the entities.
+/// Lo que el creador de bloques conserva de las entidades.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MakeOptions {
-    /// Their layer, line type and colour; else layer 0, ByBlock colour, the first line type (Gambas' "Include
-    /// layer, line and colors")
+    /// Su capa, tipo de línea y color; si no, capa 0, color PorBloque, el primer tipo de línea (el "Include layer,
+    /// line and colors" de Gambas)
     pub include_data: bool,
-    /// Inserts exploded into their parts
+    /// Los inserts explotados en sus partes
     pub explode: bool,
 }
 
-/// A new block of copies of `entities`, `base` its insertion point (`CreateBlock`). The drawing's entities stay.
+/// Un bloque nuevo de copias de `entities`, con `base` como su punto de inserción (`CreateBlock`). Las entidades
+/// del dibujo se quedan.
 pub fn make_block(drw: &mut Drawing, name: &str, entities: &[Entity], base: DVec2, opts: MakeOptions) -> Result<Block, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -126,6 +127,7 @@ pub fn make_block(drw: &mut Drawing, name: &str, entities: &[Entity], base: DVec
     if entities.is_empty() {
         return Err("The block has no entities".into());
     }
+    // las copias, y los bloques propios (de cotas) que traen consigo
     let mut parts = Vec::new();
     let mut new_blocks = Vec::new();
     for e in entities {
@@ -140,6 +142,7 @@ pub fn make_block(drw: &mut Drawing, name: &str, entities: &[Entity], base: DVec
         parts.push(copy);
         new_blocks.extend(own);
     }
+    // las copias se mueven para que el punto base quede en el origen del bloque
     let first_line_type = drw.line_types.keys().next().cloned().unwrap_or_else(|| "CONTINUOUS".into());
     let t = Similarity::translation(-base);
     let mut block = Block { name: name.to_string(), layer: "0".into(), explodable: true, scale_uniformly: false, ..Default::default() };
@@ -155,7 +158,7 @@ pub fn make_block(drw: &mut Drawing, name: &str, entities: &[Entity], base: DVec
         transform::transform(&mut p, &t);
         block.entities.insert(p.handle, p);
     }
-    // the own blocks of copied dimensions move with them
+    // los bloques propios de las cotas copiadas se mueven con ellas
     for mut b in new_blocks {
         for x in b.entities.values_mut() {
             transform::transform(x, &t);
@@ -205,15 +208,15 @@ mod tests {
         drw.blocks.insert(blk.name.clone(), blk);
         assert!(insertable(&drw).contains(&"Corner".to_string()));
         assert_eq!(grab_point(&drw, "Corner"), DVec2::ZERO);
-        // placed turned 90°, the grab point under the mouse
+        // colocado girado 90°, el punto de sujeción bajo el ratón
         let at = insertion_point(&drw, "Corner", DVec2::new(5.0, 5.0), DVec2::ONE, std::f64::consts::FRAC_PI_2);
         assert!((at - DVec2::new(5.0, 5.0)).length() < 1e-12);
-        // a base far away: held by the middle of its contents
+        // una base lejana: se sujeta por el medio de su contenido
         drw.blocks.get_mut("Corner").unwrap().base = DVec3::new(1000.0, 0.0, 0.0);
         assert!((grab_point(&drw, "Corner") - DVec2::new(5.0, 2.5)).length() < 1e-9);
         drw.blocks.get_mut("Corner").unwrap().base = DVec3::ZERO;
 
-        // an ATTDEF that asks, and a constant one
+        // un ATTDEF que pregunta, y uno constante
         let att = |flags: i32, tag: &str| Attribute {
             at: DVec3::new(1.0, 0.0, 0.0),
             align_at: None,
@@ -242,7 +245,7 @@ mod tests {
         let attribs = make_attribs(&drw, &ins, &defs, &["Kitchen".to_string()]);
         let EntityKind::Attrib(a) = &attribs[0].kind else { panic!() };
         assert_eq!((a.text.as_str(), a.at, a.height, attribs[0].layer.as_str()), ("Kitchen", DVec3::new(102.0, 0.0, 0.0), 4.0, "Walls"));
-        // in use
+        // en uso
         assert_eq!(used_in(&drw, "Corner"), None);
         let model = drw.sheets[0].block.clone();
         drw.blocks.get_mut(&model).unwrap().entities.insert(ins.handle, ins);

@@ -1,11 +1,12 @@
-//! Paper sheets made and changed by the sheet dialog (Gambas' `fSheet`): a new sheet with its paper size, and a
-//! sheet's name and paper size changed.
+//! Las hojas de papel que crea y cambia el diálogo de hoja (el `fSheet` de Gambas): una hoja nueva con su tamaño
+//! de papel, y el nombre y tamaño de papel de una hoja cambiados.
 
 use glam::DVec2;
 
 use crate::{Block, Drawing, EntityKind, Sheet};
 
-/// The plot settings (LAYOUT's AcDbPlotSettings codes) a sheet has when its file gave none: A3, `w` × `h` mm.
+/// Los ajustes de trazado (códigos AcDbPlotSettings del LAYOUT) que tiene una hoja cuando su archivo no dio
+/// ninguno: A3, `w` × `h` mm.
 pub fn default_plot_settings(w: f64, h: f64, model: bool) -> crate::RawRecord {
     let mut rec: crate::RawRecord = [(1, ""), (2, ""), (4, "A3"), (6, ""), (40, "7.5"), (41, "20"), (42, "7.5"), (43, "20")].iter().map(|(c, v)| (*c, v.to_string())).collect();
     rec.push((44, w.to_string()));
@@ -15,12 +16,12 @@ pub fn default_plot_settings(w: f64, h: f64, model: bool) -> crate::RawRecord {
     rec
 }
 
-/// A code's value in a record ("" when it isn't there).
+/// El valor de un código en un registro ("" si no está).
 pub fn code(rec: &crate::RawRecord, c: i32) -> &str {
     rec.iter().find(|(k, _)| *k == c).map_or("", |(_, v)| v.as_str())
 }
 
-/// Sets a code's value, adding it when it isn't there.
+/// Fija el valor de un código, agregándolo si no está.
 pub fn set_code(rec: &mut crate::RawRecord, c: i32, value: String) {
     match rec.iter_mut().find(|(k, _)| *k == c) {
         Some(x) => x.1 = value,
@@ -28,12 +29,12 @@ pub fn set_code(rec: &mut crate::RawRecord, c: i32, value: String) {
     }
 }
 
-/// Whether a sheet (other than `except`) already has this name, case ignored (`SheetNameUsed`).
+/// Si otra hoja (distinta de `except`) ya tiene este nombre, sin distinguir mayúsculas (`SheetNameUsed`).
 pub fn name_used(drw: &Drawing, name: &str, except: Option<usize>) -> bool {
     drw.sheets.iter().enumerate().any(|(i, s)| Some(i) != except && s.name.eq_ignore_ascii_case(name))
 }
 
-/// Why a name can't be a paper sheet's, if it can't (`btnSave_Click`).
+/// Por qué un nombre no puede ser el de una hoja de papel, si no puede (`btnSave_Click`).
 pub fn check_name(drw: &Drawing, name: &str, except: Option<usize>) -> Result<(), String> {
     if name.trim().is_empty() {
         return Err("The sheet needs a name".into());
@@ -47,13 +48,14 @@ pub fn check_name(drw: &Drawing, name: &str, except: Option<usize>) -> Result<()
     Ok(())
 }
 
-/// The name a new sheet takes: the one written, else "Name (2)"..., or "SheetN" when none was written
-/// (`btnCreate_Click`).
+/// El nombre que toma una hoja nueva: el escrito, o si está usado "Nombre (2)"..., o "HojaN" cuando no se
+/// escribió ninguno (`btnCreate_Click`).
 pub fn free_name(drw: &Drawing, written: &str) -> String {
     let written = written.trim();
     let count = drw.sheets.len();
     let mut name = if written.is_empty() { format!("Sheet{count}") } else { written.to_string() };
     let mut i = 1;
+    // mientras el nombre choque con una hoja, un bloque o "Model", se prueba el siguiente
     while name_used(drw, &name, None) || drw.blocks.contains_key(&name) || name.to_ascii_lowercase().starts_with("model") {
         i += 1;
         name = if written.is_empty() { format!("Sheet{}", count + i - 1) } else { format!("{written} ({i})") };
@@ -61,8 +63,9 @@ pub fn free_name(drw: &Drawing, written: &str) -> String {
     name
 }
 
-/// Puts a paper size (mm) in the plot settings read from the file, so the DXF says the same (44, 45; no
-/// rotation, 73 = 0, as Gambas: width and height are the sheet's as seen; the paper's name in 4).
+/// Pone un tamaño de papel (mm) en los ajustes de trazado que vinieron del archivo, para que el DXF diga lo
+/// mismo (44, 45; sin rotación, 73 = 0, como Gambas: ancho y alto son los de la hoja tal como se ve; el nombre
+/// del papel en 4).
 fn set_plot_paper(s: &mut Sheet, w: f64, h: f64, paper_name: &str) {
     if s.plot_settings.is_empty() {
         return;
@@ -78,8 +81,9 @@ fn set_plot_paper(s: &mut Sheet, w: f64, h: f64, paper_name: &str) {
     }
 }
 
-/// A new paper sheet after the others, with an empty block of its own; gives its index.
+/// Una hoja de papel nueva después de las otras, con un bloque vacío propio; da su índice.
 pub fn new_sheet(drw: &mut Drawing, name: &str, w: f64, h: f64) -> usize {
+    // el bloque se llama *Paper_Space0, 1, 2...: el primer nombre libre
     let mut n = 0;
     let block = loop {
         let b = format!("*Paper_Space{n}");
@@ -88,6 +92,7 @@ pub fn new_sheet(drw: &mut Drawing, name: &str, w: f64, h: f64) -> usize {
         }
         n += 1;
     };
+    // la hoja nueva va al final en el orden de las pestañas
     let tab_order = drw.sheets.iter().map(|s| s.tab_order).max().unwrap_or(0) + 1;
     let (bh, rec, layout) = (drw.new_handle(), drw.new_handle(), drw.new_handle());
     drw.blocks.insert(block.clone(), Block { handle: bh, record: rec, layout, name: block.clone(), layer: "0".into(), ..Default::default() });
@@ -106,9 +111,10 @@ pub fn new_sheet(drw: &mut Drawing, name: &str, w: f64, h: f64) -> usize {
     drw.sheets.len() - 1
 }
 
-/// Changes a sheet's name and paper size (`btnSave_Click`); its border keeps its corner and takes the new size
-/// (in the paper's units: inches when the plot settings say so).
+/// Cambia el nombre y el tamaño de papel de una hoja (`btnSave_Click`); su borde conserva su esquina y toma el
+/// nuevo tamaño (en las unidades del papel: pulgadas cuando los ajustes de trazado lo dicen).
 pub fn change_sheet(drw: &mut Drawing, index: usize, name: &str, w: f64, h: f64, paper_name: &str) -> Result<(), String> {
+    // renombrar con otras mayúsculas a sí misma se permite; a otra hoja, no
     let name = name.trim();
     if !drw.sheets[index].name.eq_ignore_ascii_case(name) {
         check_name(drw, name, Some(index))?;
@@ -122,14 +128,14 @@ pub fn change_sheet(drw: &mut Drawing, index: usize, name: &str, w: f64, h: f64,
     s.name = name.to_string();
     s.paper_width = w;
     s.paper_height = h;
-    // plot settings 72: 0 inches, 1 mm (Gambas' PlotUnits)
+    // ajustes de trazado 72: 0 pulgadas, 1 mm (el PlotUnits de Gambas)
     let inches = s.plot_settings.iter().any(|(c, v)| *c == 72 && v.trim() == "0");
     let k = if inches { 1.0 / 25.4 } else { 1.0 };
     if let Some((lo, _)) = s.limits {
         s.limits = Some((lo, lo + DVec2::new(w, h) * k));
     }
     set_plot_paper(s, w, h, paper_name);
-    // the paper's own viewport (id 1), when the file has one, takes the new border
+    // el viewport propio del papel (id 1), cuando el archivo tiene uno, toma el borde nuevo
     let (lo, hi) = s.limits.unwrap_or((DVec2::ZERO, DVec2::new(w, h) * k));
     let block = s.block.clone();
     if let Some(b) = drw.blocks.get_mut(&block) {
@@ -165,13 +171,13 @@ mod tests {
         assert_eq!(drw.sheets[j].block, "*Paper_Space1");
         assert!(drw.sheets[j].tab_order > drw.sheets[i].tab_order);
 
-        // renaming to itself with other capitals is allowed, to another sheet's name isn't
+        // renombrar a sí misma con otras mayúsculas se permite, al nombre de otra hoja no
         change_sheet(&mut drw, i, "PLAN", 594.0, 420.0, "A2").unwrap();
         assert_eq!(drw.sheets[i].limits, Some((DVec2::ZERO, DVec2::new(594.0, 420.0))));
         assert!(change_sheet(&mut drw, j, "plan", 1.0, 1.0, "").is_err());
         assert!(change_sheet(&mut drw, j, "B", 0.0, 1.0, "").is_err());
 
-        // the file's plot settings follow
+        // los ajustes de trazado del archivo siguen al cambio
         drw.sheets[j].plot_settings = vec![(4, "A4".into()), (44, "210".into()), (45, "297".into()), (72, "1".into()), (73, "1".into())];
         change_sheet(&mut drw, j, "B", 297.0, 210.0, "A4").unwrap();
         assert_eq!(drw.sheets[j].plot_settings[1].1, "297");

@@ -1,5 +1,6 @@
-//! The block library (Gambas' `BlockLibrary`): a folder of DXF files, one block each, in folders by family and
-//! subfamily. A file's Model becomes a block of the drawing; a block is saved as a drawing of its own.
+//! La biblioteca de bloques (la `BlockLibrary` de Gambas): una carpeta de archivos DXF, uno por bloque, en carpetas
+//! por familia y subfamilia. El Modelo de un archivo se vuelve un bloque del dibujo; un bloque se guarda como un
+//! dibujo propio.
 
 use std::path::{Path, PathBuf};
 
@@ -7,10 +8,10 @@ use crate::drawing::Block;
 use crate::transform::{self, Similarity};
 use crate::{explode, Drawing, Entity, EntityKind};
 
-/// The characters a name can't have, as a file or folder name.
+/// Los caracteres que un nombre no puede tener como nombre de archivo o carpeta.
 const BAD: [char; 9] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
 
-/// `name` with what a file name can't have replaced by "_" (`SafeName`).
+/// `name` con lo que un nombre de archivo no puede tener cambiado por "_" (`SafeName`).
 pub fn safe_name(name: &str) -> String {
     let s: String = name.chars().map(|c| if BAD.contains(&c) { '_' } else { c }).collect();
     match s.strip_prefix('.') {
@@ -19,12 +20,12 @@ pub fn safe_name(name: &str) -> String {
     }
 }
 
-/// A name that can be a file or folder name as it is (`IsValidName`).
+/// Un nombre que puede ser nombre de archivo o carpeta tal como está (`IsValidName`).
 pub fn is_valid_name(name: &str) -> bool {
     !name.trim().is_empty() && safe_name(name) == name
 }
 
-/// `name`, or `name1`, `name2`... the first the drawing has no block with (`FreeName`).
+/// `name`, o `name1`, `name2`... el primero con el que el dibujo no tiene un bloque (`FreeName`).
 pub fn free_name(drw: &Drawing, name: &str) -> String {
     let mut i = 0;
     let mut out = name.to_string();
@@ -35,12 +36,12 @@ pub fn free_name(drw: &Drawing, name: &str) -> String {
     out
 }
 
-/// Whether a file can be a block (`IsBlockFile`): a DXF or an SVG.
+/// Si un archivo puede ser un bloque (`IsBlockFile`): un DXF o un SVG.
 pub fn is_block_file(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dxf") || e.eq_ignore_ascii_case("svg"))
 }
 
-/// The folders in `dir`, sorted (`Folders`).
+/// Las carpetas de `dir`, ordenadas (`Folders`).
 pub fn folders(dir: &Path) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(dir)
         .map(|r| r.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().to_string()).collect())
@@ -49,7 +50,7 @@ pub fn folders(dir: &Path) -> Vec<String> {
     v
 }
 
-/// The block files in `dir`, and in its folders too with `deep` (`Files`).
+/// Los archivos de bloque de `dir`, y también los de sus carpetas con `deep` (`Files`).
 pub fn files(dir: &Path, deep: bool) -> Vec<PathBuf> {
     let mut out = Vec::new();
     collect(dir, deep, &mut out);
@@ -57,6 +58,7 @@ pub fn files(dir: &Path, deep: bool) -> Vec<PathBuf> {
     out
 }
 
+// Junta los archivos de bloque de una carpeta, bajando a las subcarpetas si `deep`.
 fn collect(dir: &Path, deep: bool, out: &mut Vec<PathBuf>) {
     let Ok(read) = std::fs::read_dir(dir) else { return };
     for e in read.flatten() {
@@ -71,7 +73,7 @@ fn collect(dir: &Path, deep: bool, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The library's files whose name has `text` (any case), at most `max` (`Search`).
+/// Los archivos de la biblioteca cuyo nombre tiene `text` (sin distinguir mayúsculas), a lo sumo `max` (`Search`).
 pub fn search(root: &Path, text: &str, max: usize) -> Vec<PathBuf> {
     let text = text.to_lowercase();
     let mut v: Vec<PathBuf> =
@@ -80,7 +82,7 @@ pub fn search(root: &Path, text: &str, max: usize) -> Vec<PathBuf> {
     v
 }
 
-/// The blocks an entity uses: an insert's, a table's, a dimension's.
+/// Los bloques que usa una entidad: el de un insert, el de una tabla, el de una cota.
 fn block_of(e: &Entity) -> Option<&str> {
     match &e.kind {
         EntityKind::Insert(i) | EntityKind::Table(i) => Some(&i.block),
@@ -89,6 +91,7 @@ fn block_of(e: &Entity) -> Option<&str> {
     }
 }
 
+// Cambia el nombre del bloque que usa una entidad.
 fn set_block_of(e: &mut Entity, name: &str) {
     match &mut e.kind {
         EntityKind::Insert(i) | EntityKind::Table(i) => i.block = name.to_string(),
@@ -97,7 +100,7 @@ fn set_block_of(e: &mut Entity, name: &str) {
     }
 }
 
-/// The text style an entity names, if any.
+/// El estilo de texto que nombra una entidad, si alguno.
 fn text_style_of(e: &Entity) -> Option<&str> {
     match &e.kind {
         EntityKind::MText(m) => Some(&m.content.style),
@@ -106,7 +109,7 @@ fn text_style_of(e: &Entity) -> Option<&str> {
     }
 }
 
-/// The dimension style an entity names, if any.
+/// El estilo de cota que nombra una entidad, si alguno.
 fn dim_style_of(e: &Entity) -> Option<&str> {
     match &e.kind {
         EntityKind::Dimension(d) => Some(&d.style),
@@ -115,8 +118,8 @@ fn dim_style_of(e: &Entity) -> Option<&str> {
     }
 }
 
-/// Copies into `to` the line type, text style and dimension style `e` names, from `from`, when `to` lacks them
-/// (`AdoptStyles`, `AddToFile`). A layer `to` lacks becomes layer 0, or is copied with `copy_layers`.
+/// Copia a `to` el tipo de línea, el estilo de texto y el estilo de cota que `e` nombra, desde `from`, cuando `to` no
+/// los tiene (`AdoptStyles`, `AddToFile`). Una capa que `to` no tiene pasa a la capa 0, o se copia con `copy_layers`.
 fn adopt(to: &mut Drawing, from: &Drawing, e: &mut Entity, copy_layers: bool) {
     let lt = e.line_type.clone();
     if !to.line_types.contains_key(&lt) {
@@ -128,6 +131,7 @@ fn adopt(to: &mut Drawing, from: &Drawing, e: &mut Entity, copy_layers: bool) {
             e.line_type = "BYLAYER".into();
         }
     }
+    // el estilo de texto
     if let Some(s) = text_style_of(e).map(str::to_string) {
         if !to.text_styles.contains_key(&s) {
             if let Some(t) = from.text_styles.get(&s) {
@@ -137,6 +141,7 @@ fn adopt(to: &mut Drawing, from: &Drawing, e: &mut Entity, copy_layers: bool) {
             }
         }
     }
+    // el estilo de cota
     if let Some(s) = dim_style_of(e).map(str::to_string) {
         if !to.dim_styles.contains_key(&s) {
             if let Some(t) = from.dim_styles.get(&s) {
@@ -146,6 +151,7 @@ fn adopt(to: &mut Drawing, from: &Drawing, e: &mut Entity, copy_layers: bool) {
             }
         }
     }
+    // la capa: se copia con su tipo de línea, o la entidad pasa a la capa 0
     if !to.layers.contains_key(&e.layer) {
         match (copy_layers, from.layers.get(&e.layer)) {
             (true, Some(l)) => {
@@ -165,18 +171,19 @@ fn adopt(to: &mut Drawing, from: &Drawing, e: &mut Entity, copy_layers: bool) {
     }
 }
 
-/// Copies block `name` of `from` into `to` with its nested blocks, unless `to` has a named block by that name
-/// already (then that one is used). Anonymous blocks (`*D`...) get a free name. Returns the name in `to`.
+/// Copia el bloque `name` de `from` a `to` con sus bloques anidados, salvo que `to` ya tenga un bloque con nombre
+/// igual (entonces se usa ése). Los bloques anónimos (`*D`...) reciben un nombre libre. Devuelve el nombre en `to`.
 fn copy_block(to: &mut Drawing, from: &Drawing, name: &str, depth: usize) -> Option<String> {
     let b = from.blocks.get(name)?;
     if !name.starts_with('*') && to.blocks.contains_key(name) {
         return Some(name.to_string());
     }
+    // un tope de profundidad contra bloques que se contienen a sí mismos
     if depth > 32 {
         return None;
     }
     let new_name = if name.starts_with('*') { to.anonymous_name(&name[..name.len().min(2)]) } else { name.to_string() };
-    // reserve the name before the nested ones are copied
+    // se reserva el nombre antes de copiar los anidados
     let mut copy = Block { name: new_name.clone(), base: b.base, flags: b.flags, layer: "0".into(), explodable: b.explodable, ..Default::default() };
     copy.handle = to.new_handle();
     copy.record = to.new_handle();
@@ -202,8 +209,8 @@ fn copy_block(to: &mut Drawing, from: &Drawing, name: &str, depth: usize) -> Opt
     Some(new_name)
 }
 
-/// Adds the Model of `file` (a drawing read from the library) to `drw` as block `name` (`AddBlock`): its entities
-/// on layer 0, their styles and blocks brought along. Not undoable, as in Gambas.
+/// Agrega el Modelo de `file` (un dibujo leído de la biblioteca) a `drw` como bloque `name` (`AddBlock`): sus
+/// entidades en la capa 0, con sus estilos y bloques traídos. No se puede deshacer, como en Gambas.
 pub fn add_block(drw: &mut Drawing, file: &Drawing, name: &str) -> Result<(), String> {
     let model = file.sheets.iter().find(|s| s.is_model).map(|s| s.block.clone()).ok_or("The file has no Model")?;
     let entities: Vec<Entity> = file.blocks.get(&model).map(|b| b.entities.values().cloned().collect()).unwrap_or_default();
@@ -240,9 +247,8 @@ pub fn add_block(drw: &mut Drawing, file: &Drawing, name: &str) -> Result<(), St
     Ok(())
 }
 
-/// A drawing of its own with block `name` in its Model (`SaveBlock`): inserts in it exploded into their parts,
-/// what is hidden left out, moved so that its base point is the origin, with the layers, line types and styles
-/// it uses.
+/// Un dibujo propio con el bloque `name` en su Modelo (`SaveBlock`): los inserts de él explotados en sus partes, lo
+/// oculto omitido, movido para que su punto base sea el origen, con las capas, tipos de línea y estilos que usa.
 pub fn block_drawing(drw: &Drawing, name: &str) -> Result<Drawing, String> {
     let b = drw.blocks.get(name).ok_or_else(|| format!("No block {name}"))?;
     let mut out = Drawing::blank();
@@ -251,7 +257,7 @@ pub fn block_drawing(drw: &Drawing, name: &str) -> Result<Drawing, String> {
     let model = out.sheets[0].block.clone();
     let back = Similarity::translation(-b.base.truncate());
     let mut parts: Vec<Entity> = Vec::new();
-    // exploding takes handles: on a copy, the drawing stays as it is
+    // explotar toma handles: sobre una copia, el dibujo queda como está
     let mut scratch = drw.clone();
     for e in b.entities.values().filter(|e| e.visible) {
         if matches!(e.kind, EntityKind::Insert(_)) {
@@ -267,7 +273,7 @@ pub fn block_drawing(drw: &Drawing, name: &str) -> Result<Drawing, String> {
     }
     for mut e in parts {
         e.handle = out.new_handle();
-        // a dimension's own block goes with it
+        // el bloque propio de una cota va con ella
         if let Some(inner) = block_of(&e).map(str::to_string) {
             match copy_block(&mut out, &scratch, &inner, 0) {
                 Some(n) => set_block_of(&mut e, &n),
@@ -278,7 +284,7 @@ pub fn block_drawing(drw: &Drawing, name: &str) -> Result<Drawing, String> {
         transform::transform(&mut e, &back);
         out.blocks.get_mut(&model).map(|m| m.entities.insert(e.handle, e));
     }
-    // the dimensions' blocks move with them
+    // los bloques de las cotas se mueven con ellas
     for n in out.blocks.keys().filter(|n| n.starts_with("*D")).cloned().collect::<Vec<_>>() {
         if let Some(blk) = out.blocks.get_mut(&n) {
             for x in blk.entities.values_mut() {
@@ -324,7 +330,7 @@ mod tests {
         let mut walls = drw.layers["0"].clone();
         walls.name = "Walls".into();
         drw.layers.insert("Walls".into(), walls);
-        // block "Leaf" (a line), inside block "Door" with a line of its own; Door's base at (10, 0)
+        // bloque "Leaf" (una línea), dentro del bloque "Door" con una línea propia; la base de Door en (10, 0)
         let l = ent(&mut drw, "Walls", EntityKind::Line(Line { start: DVec3::new(10.0, 0.0, 0.0), end: DVec3::new(10.0, 5.0, 0.0) }));
         let mut leaf = Block { name: "Leaf".into(), layer: "0".into(), ..Default::default() };
         leaf.entities.insert(l.handle, l);
@@ -340,7 +346,7 @@ mod tests {
         door.entities.insert(ins.handle, ins);
         drw.blocks.insert("Door".into(), door);
 
-        // saved: the insert exploded, moved to the origin, with its layer
+        // guardado: el insert explotado, movido al origen, con su capa
         let file = block_drawing(&drw, "Door").unwrap();
         let model = &file.blocks[&file.sheets[0].block];
         assert_eq!(model.entities.len(), 2);
@@ -348,7 +354,7 @@ mod tests {
         let starts: Vec<DVec3> = model.entities.values().filter_map(|e| if let EntityKind::Line(l) = &e.kind { Some(l.start) } else { None }).collect();
         assert!(starts.iter().all(|p| *p == DVec3::ZERO), "{starts:?}");
 
-        // brought into another drawing: on layer 0
+        // traído a otro dibujo: en la capa 0
         let mut other = Drawing::blank();
         add_block(&mut other, &file, "Door").unwrap();
         assert!(add_block(&mut other, &file, "Door").is_err());
@@ -356,7 +362,7 @@ mod tests {
         let b = &other.blocks["Door"];
         assert_eq!(b.entities.len(), 2);
         assert!(b.entities.values().all(|e| e.layer == "0"));
-        // an insert inside a library file brings its block
+        // un insert dentro de un archivo de la biblioteca trae su bloque
         let mut lib = Drawing::blank();
         let m = lib.sheets[0].block.clone();
         let l = ent(&mut lib, "0", EntityKind::Line(Line { start: DVec3::ZERO, end: DVec3::X }));
