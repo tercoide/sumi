@@ -60,6 +60,11 @@ T-stub model, the K.1.2 exemption for loads shorter than 0,15 b and the reductio
   7.10.5 (Tabla 7.10.5.1, s ≤ 12 db, 48 dbe, least side), shear with 11-4, cross-ties on the alternate bars, compression and Class B tension
   laps. `dims columns`, and a section per group of equal columns in `dims dxf`. First order only, braced frame: a sway frame needs 10.13.
 
+- Bar schedule (2026-12-18): `schedule::build` turns the beam, slab and column details into marks (shape, Ø, cut length rounded up to 10 mm,
+  quantity), a line per element, totals per diameter and the weight (nominal 7850 kg/m³: Ø6 0,222 ... Ø32 6,313 kg/m). `dims schedule <file>`
+  prints it; `-o marks.csv` writes the marks and the element lines. Developed axis lengths without bend allowances; a slab edge shared by two
+  slabs is counted once per slab; columns' bars are lu + one compression lap.
+
 ## CIRSOC 201-2005 check (2026-12-18)
 Read from INTI's `reglamento201completo.pdf` (downloaded to the scratchpad, 11.7 MB, `pdftotext -layout`). The ACI-based figures
 were wrong in several places; fixed:
@@ -85,7 +90,7 @@ Not yet used: reduction of ld for excess steel (12.2.5), bundles (12.4), the gen
 
 ## Next
 1. Verify every constant and clause against the CIRSOC editions (the figures are ACI/AISC-based); cite clauses in code.
-2. Rebar: column elevation (splice zones, tie zones near joints, bar schedule), sway frames (10.13), circular and L columns, footings, slab corner bars (13.3.6), openings, beam-column joints, cut-off points from
+2. Rebar: column elevation (splice zones, tie zones near joints), sway frames (10.13), circular and L columns, footings, slab corner bars (13.3.6), openings, beam-column joints, cut-off points from
    the moment envelope instead of the L/3 rule, bar schedule (marks, lengths, bending list, weight).
 3. Joints: flange-plate connections, haunches, column splices, beam-to-beam coped joints, bracing gussets,
    base plates with moment and anchors, member checks (CIRSOC 301) to confirm the profile, tf in the profile tables.

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: dims codes | code <id> | dxf <file> -o out.dxf | joints <file> [--grade g] [--e mm] [--fc MPa] [--no-moment] | rebar <file> [--code id|file.json] | columns <file> [--fc MPa] | tab <Vu kN> [--web mm] [--grade A325] [--e mm] [--code id]");
+    eprintln!("usage: dims codes | code <id> | dxf <file> -o out.dxf | joints <file> [--grade g] [--e mm] [--fc MPa] [--no-moment] | rebar <file> [--code id|file.json] | columns <file> [--fc MPa] | schedule <file> [-o marks.csv] | tab <Vu kN> [--web mm] [--grade A325] [--e mm] [--code id]");
     ExitCode::from(2)
 }
 
@@ -245,6 +245,47 @@ fn main() -> ExitCode {
                     print_column(d);
                 }
             }
+        }
+        "schedule" => {
+            let Some(file) = args.get(1) else { return usage() };
+            let c = match code_of(code) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let (model, lib) = match load(file) {
+                Ok(x) => x,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let st = e3d_design::Settings { fy: c.fy, cover_beam: c.cover_beam + 10.0 + 8.0, ..Default::default() };
+            let (beams, slabs) = match e3d_design::run(&model, &lib, &Options::default(), &st) {
+                Ok(d) => (bridge::detail_beams(&c, &d, &model), bridge::detail_slabs(&c, &d, &model)),
+                Err(_) => (vec![], vec![]),
+            };
+            let columns = dims_core::columns::design(&model, &lib, &c, &Default::default()).map(|c| c.columns).unwrap_or_default();
+            let s = dims_core::schedule::build(&c, &beams, &slabs, &columns);
+            if let Some(path) = &out {
+                if let Err(e) = std::fs::write(path, s.csv()) {
+                    eprintln!("{path}: {e}");
+                    return ExitCode::FAILURE;
+                }
+                println!("{path}: {} marks, {} lines", s.marks.len(), s.lines.len());
+            } else {
+                println!("{:>4} {:>10} {:>5} {:>8} {:>6} {:>9} {:>9}", "mark", "shape", "Ø", "length", "n", "total m", "kg");
+                for k in &s.marks {
+                    println!("{:>4} {:>10} {:>5.0} {:>8.0} {:>6} {:>9.1} {:>9.1}", k.mark, k.shape.name(), k.db, k.length, k.n, k.n as f64 * k.length / 1000.0, k.weight());
+                }
+            }
+            println!("\nby diameter:");
+            for (d, l, w) in s.by_diameter() {
+                println!("  Ø{d:<4} {l:>9.1} m {w:>9.1} kg");
+            }
+            println!("  total {:>19.1} kg", s.total_weight());
         }
         "dxf" => {
             let Some(file) = args.get(1) else { return usage() };

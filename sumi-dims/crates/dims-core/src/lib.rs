@@ -19,6 +19,7 @@ pub mod draw;
 pub mod dxf;
 pub mod joints;
 pub mod rebar;
+pub mod schedule;
 pub mod section;
 pub mod steel;
 

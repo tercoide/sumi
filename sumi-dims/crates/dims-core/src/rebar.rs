@@ -162,6 +162,33 @@ pub struct BeamDetail {
     pub notes: Vec<String>,
 }
 
+/// Positions (mm from the start of the span) of the stirrups of a span: the end zones' own spacing from 50 mm in, the
+/// middle's between them, chained from the last stirrup of the first zone.
+pub fn stirrup_positions(bd: &BeamDetail) -> Vec<f64> {
+    let l = bd.length;
+    let ends = |from_right: bool, zone: f64, s: f64| -> Vec<f64> {
+        let mut v = vec![];
+        let mut p = 50.0;
+        while p <= zone.max(50.0) + 1e-6 {
+            v.push(if from_right { l - p } else { p });
+            p += s;
+        }
+        v
+    };
+    let left = ends(false, bd.zone_i, bd.stirrup_i.s);
+    let right = ends(true, bd.zone_f, bd.stirrup_f.s);
+    let mut all = left.clone();
+    let sm = bd.stirrup_mid.s;
+    let first_right = right.last().copied().unwrap_or(l);
+    let mut p = left.last().copied().unwrap_or(0.0) + sm;
+    while p <= first_right - 0.5 * sm {
+        all.push(p);
+        p += sm;
+    }
+    all.extend(right);
+    all
+}
+
 /// Rounds up to a multiple of 50 mm.
 pub fn up50(x: f64) -> f64 {
     (x / 50.0).ceil() * 50.0
