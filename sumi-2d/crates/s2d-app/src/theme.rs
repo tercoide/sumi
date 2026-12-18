@@ -1,29 +1,30 @@
-//! The look of GambasCAD on its usual desktop (Ubuntu's dark Yaru theme, which Gambas' Qt takes): dark grey
-//! panels, black drawing, and the orange accent of the tab chosen and the selection.
+//! El aspecto de GambasCAD en su escritorio habitual (el tema oscuro Yaru de Ubuntu, que toma el Qt de Gambas):
+//! paneles gris oscuro, dibujo negro y el acento naranja de la pestaña elegida y de la selección.
 
 use egui::{Color32, Stroke};
 
-/// The accent: the tab chosen, the selection (Yaru's orange)
+/// El acento: la pestaña elegida, la selección (el naranja de Yaru)
 pub const ACCENT: Color32 = Color32::from_rgb(0xE9, 0x54, 0x20);
-/// A toggle button pressed
+/// Un botón de alternancia presionado
 pub const PRESSED: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4a);
-/// The panels
+/// Los paneles
 pub const PANEL: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2c);
-/// Fields and lists
+/// Campos y listas
 pub const FIELD: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x1e);
-/// Frames' lines and separators
+/// Las líneas de los marcos y los separadores
 pub const LINE: Color32 = Color32::from_rgb(0x48, 0x48, 0x48);
-/// The cursor box with what is being drawn's prompt (`DrawCursorInfo`: dark, light text)
+/// El cuadro junto al cursor con el aviso de lo que se dibuja (`DrawCursorInfo`: oscuro, texto claro)
 pub const TIP_FILL: Color32 = Color32::from_rgb(50, 50, 50);
 pub const TIP_TEXT: Color32 = Color32::from_rgb(230, 230, 230);
-/// The cursor box with what is typed (light yellow, black text)
+/// El cuadro junto al cursor con lo que se escribe (amarillo claro, texto negro)
 pub const INPUT_FILL: Color32 = Color32::from_rgb(255, 255, 225);
 
-/// Sets the look
+/// Aplica el aspecto
 pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals(visuals());
 }
 
+// Los colores de los widgets de egui: parte del tema oscuro, con los paneles y el acento de arriba.
 pub fn visuals() -> egui::Visuals {
     let mut v = egui::Visuals::dark();
     v.panel_fill = PANEL;

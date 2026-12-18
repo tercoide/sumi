@@ -1,21 +1,21 @@
-//! The list of commands that start with what is typed (GambasCAD's `FCompletion` and fMain's `UpdateCompletion`):
-//! while selecting, a word being typed shows the commands it begins, over the command line. Up and Down choose
-//! (wrapping around), Esc closes it, Enter takes the one chosen unless what is typed is already a command, a
-//! click takes one and runs it.
+//! La lista de comandos que empiezan con lo escrito (el `FCompletion` de GambasCAD y el `UpdateCompletion` de fMain):
+//! mientras se selecciona, una palabra que se escribe muestra los comandos que empieza, sobre la línea de comandos.
+//! Arriba y Abajo eligen (dando la vuelta), Esc la cierra, Enter toma el elegido salvo que lo escrito ya sea un
+//! comando, un clic toma uno y lo ejecuta.
 //!
-//! Gambas lists the names of its entity classes and a few words; here the names sumi-2d understands, from
-//! `Tool::from_command` and the dialogs' commands. Short forms (L, CO...) are commands too: Enter on "L" draws a
-//! line instead of taking LAYER from the list (in Gambas the list's first would be taken).
+//! Gambas lista los nombres de sus clases de entidad y unas pocas palabras; aquí los nombres que sumi-2d entiende, de
+//! `Tool::from_command` y los comandos de los diálogos. Las formas cortas (L, CO...) también son comandos: Enter en
+//! "L" dibuja una línea en vez de tomar LAYER de la lista (en Gambas se tomaría el primero de la lista).
 
 use crate::tools::Tool;
 
-/// The commands that open a dialog or do something other than a tool (`App::open_dialog_named`)
+/// Los comandos que abren un diálogo o hacen algo que no es una herramienta (`App::open_dialog_named`)
 pub const DIALOG_COMMANDS: &[&str] = &[
     "SETTINGS", "OPTIONS", "OP", "COPYBASE", "CUTBASE", "DRAWINGSETTINGS", "UNITS", "UN", "LAYER", "LA", "DIMSTYLE", "D", "DDIM", "BLOCK",
     "B", "BMAKE", "PRINT", "PLOT", "SHEET", "SHEETS", "LAYOUT", "PLOTPENS", "PENS",
 ];
 
-/// What the list offers: the long names (`BuildCommandList`), sorted.
+/// Lo que ofrece la lista: los nombres largos (`BuildCommandList`), ordenados.
 const COMMANDS: &[&str] = &[
     "3DFACE", "ARC", "ARC3", "AREA", "ARRAY", "ATTDEF", "BHATCH", "BLOCK", "BMAKE", "BREAK", "CHAMFER", "CIRCLE", "COPY",
     "COPYBASE", "CUTBASE", "DDIM", "DIMALIGNED", "DIMANGULAR", "DIMARC", "DIMBASELINE", "DIMCONTINUE", "DIMDIAMETER",
@@ -26,27 +26,27 @@ const COMMANDS: &[&str] = &[
     "SETTINGS", "SHEET", "SOLID", "SPLINE", "STRETCH", "TEXT", "TEXT3D", "TRIM", "UNITS",
 ];
 
-/// Whether a typed text is a command (a tool's name or short form, or a dialog's)
+/// Si un texto escrito es un comando (el nombre o forma corta de una herramienta, o el de un diálogo)
 pub fn is_command(s: &str) -> bool {
     let s = s.trim().to_uppercase();
     Tool::from_command(&s).is_some() || DIALOG_COMMANDS.contains(&s.as_str())
 }
 
-/// The list, while shown
+/// La lista, mientras se muestra
 #[derive(Debug, Default)]
 pub struct Completion {
     pub items: Vec<&'static str>,
     pub index: usize,
-    /// What the list was made for: it is made again when that changes
+    /// Para qué se hizo la lista: se rehace cuando eso cambia
     typed: String,
-    /// Esc closed it: it stays closed until what is typed changes
+    /// Esc la cerró: queda cerrada hasta que lo escrito cambie
     closed: bool,
 }
 
 impl Completion {
-    /// Makes the list for what is typed (`UpdateCompletion`): only while selecting (with a tool at work, what is
-    /// typed are points or values) and for a word (not coordinates or numbers); none when nothing matches or the
-    /// only match is what is typed. A command typed whole is the one chosen, so Enter doesn't change it.
+    /// Hace la lista para lo escrito (`UpdateCompletion`): sólo mientras se selecciona (con una herramienta en marcha,
+    /// lo escrito son puntos o valores) y para una palabra (no coordenadas ni números); ninguna cuando nada coincide o
+    /// la única coincidencia es lo escrito. Un comando escrito entero es el elegido, así Enter no lo cambia.
     pub fn update(&mut self, typed: &str, selecting: bool) {
         if !selecting {
             self.hide();
@@ -71,6 +71,7 @@ impl Completion {
         self.index = self.items.iter().position(|c| *c == s).unwrap_or(0);
     }
 
+    // Si la lista se ve: no cerrada con Esc y con algo que ofrecer.
     pub fn visible(&self) -> bool {
         !self.closed && !self.items.is_empty()
     }
@@ -80,7 +81,7 @@ impl Completion {
         self.closed = true;
     }
 
-    /// Moves the choice, wrapping around (`MoveSel`)
+    /// Mueve la elección, dando la vuelta (`MoveSel`)
     pub fn move_sel(&mut self, delta: i32) {
         let n = self.items.len() as i32;
         if n > 0 {
@@ -88,12 +89,12 @@ impl Completion {
         }
     }
 
-    /// The one chosen (`Current`)
+    /// El elegido (`Current`)
     pub fn current(&self) -> Option<&'static str> {
         self.items.get(self.index).copied()
     }
 
-    /// What Enter sends: the one chosen, unless what is typed is a command already
+    /// Lo que envía Enter: el elegido, salvo que lo escrito ya sea un comando
     pub fn on_enter(&mut self, typed: &str) -> String {
         let out = match self.current() {
             Some(c) if self.visible() && !is_command(typed) => c.to_string(),
@@ -116,7 +117,7 @@ mod tests {
         let mut sorted = COMMANDS.to_vec();
         sorted.sort();
         assert_eq!(sorted, COMMANDS);
-        // every tool the user can name has its long name listed
+        // toda herramienta que el usuario puede nombrar tiene su nombre largo en la lista
         for t in Tool::ALL {
             assert!(COMMANDS.iter().any(|c| Tool::from_command(c) == Some(t)), "{t:?}");
         }
@@ -133,21 +134,21 @@ mod tests {
         assert_eq!(c.current(), Some("DIMVERTICAL"));
         c.move_sel(1);
         assert_eq!(c.current(), Some("DIMALIGNED"));
-        // Enter takes the one chosen
+        // Enter toma el elegido
         assert_eq!(c.on_enter("dim"), "DIMALIGNED");
         assert!(!c.visible());
 
-        // a command typed whole is the one chosen; the only match equal to it: no list
+        // un comando escrito entero es el elegido; la única coincidencia igual a él: sin lista
         c.update("LINE", true);
         assert!(!c.visible());
         c.update("ARC", true);
         assert_eq!(c.items, ["ARC", "ARC3"]);
         assert_eq!(c.current(), Some("ARC"));
-        // a short form is a command: Enter keeps it
+        // una forma corta es un comando: Enter la conserva
         c.update("l", true);
         assert_eq!(c.items, ["LAYER", "LAYOUT", "LEADER", "LINE"]);
         assert_eq!(c.on_enter("l"), "l");
-        // numbers and points, nothing that matches, or a tool at work: none
+        // números y puntos, nada que coincida, o una herramienta en marcha: ninguna
         for t in ["1,2", "@3<45", "", "QQ"] {
             c.update(t, true);
             assert!(!c.visible(), "{t}");
@@ -155,7 +156,7 @@ mod tests {
         c.update("LA", false);
         assert!(!c.visible());
 
-        // Esc closes it until what is typed changes
+        // Esc la cierra hasta que lo escrito cambie
         c.update("LA", true);
         assert!(c.visible());
         c.hide();

@@ -1,4 +1,4 @@
-//! The sheet dialog (Gambas' `fSheet`): a new paper sheet, or a paper sheet's name, paper size and colours.
+//! El diálogo de hojas (el `fSheet` de Gambas): una hoja de papel nueva, o el nombre, tamaño de papel y colores de una hoja de papel.
 
 use eframe::egui;
 use s2d_core::{sheets, Drawing};
@@ -6,32 +6,33 @@ use s2d_core::{sheets, Drawing};
 use crate::printing::PAPERS;
 use crate::i18n::tr;
 
-/// What the dialog did.
+/// Lo que hizo el diálogo.
 pub enum SheetAction {
-    /// A new sheet, by its index: shown at once
+    /// Una hoja nueva, por su índice: se muestra de inmediato
     Created(usize),
-    /// The sheet changed
+    /// La hoja cambió
     Saved,
     Close,
 }
 
+// El estado del diálogo: la hoja que se cambia, su nombre, el papel, la orientación, el tamaño y el estilo de color.
 pub struct SheetDialog {
-    /// The paper sheet being changed; None: a new one
+    /// La hoja de papel que se cambia; None: una nueva
     pub sheet: Option<usize>,
     pub name: String,
-    /// Index in PAPERS, or None: custom size
+    /// Índice en PAPERS, o None: tamaño propio
     pub paper: Option<usize>,
     pub landscape: bool,
-    /// The paper as the sheet is seen, in mm
+    /// El papel como se ve la hoja, en mm
     pub width: f64,
     pub height: f64,
-    /// 0 monochrome, 1 grays, 2 colour
+    /// 0 monocromo, 1 grises, 2 color
     pub color_style: i32,
     pub message: String,
 }
 
 impl SheetDialog {
-    /// Opens on the shown sheet when it is paper, else on a new one (`Form_Open`).
+    /// Se abre en la hoja que se muestra cuando es de papel, si no en una nueva (`Form_Open`).
     pub fn new(drw: &Drawing, shown: usize) -> SheetDialog {
         let mut d = SheetDialog { sheet: None, name: String::new(), paper: Some(3), landscape: true, width: 420.0, height: 297.0, color_style: drw.settings.plot_color_style, message: String::new() };
         if drw.sheets.get(shown).is_some_and(|s| !s.is_model) {
@@ -40,7 +41,7 @@ impl SheetDialog {
         d
     }
 
-    /// Shows a sheet's values, or clears the name for a new one (`cmbSheets_Click`, `ShowSheet`).
+    /// Muestra los valores de una hoja, o borra el nombre para una nueva (`cmbSheets_Click`, `ShowSheet`).
     pub fn choose(&mut self, drw: &Drawing, sheet: Option<usize>) {
         self.sheet = sheet;
         self.message.clear();
@@ -50,10 +51,10 @@ impl SheetDialog {
         };
         self.name = s.name.clone();
         let (w, h) = (if s.paper_width > 0.0 { s.paper_width } else { 420.0 }, if s.paper_height > 0.0 { s.paper_height } else { 297.0 });
-        // the paper as the file names it (plot settings 4), when it is one of ours
+        // el papel como lo nombra el archivo (ajustes de trazado 4), cuando es uno de los nuestros
         let file_name = s.plot_settings.iter().find(|(c, _)| *c == 4).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
         let by_name = PAPERS.iter().position(|p| file_name.eq_ignore_ascii_case(p.0));
-        // else one of ours of that size, either way round
+        // si no, uno de los nuestros de ese tamaño, de cualquier orientación
         let by_size = PAPERS.iter().position(|p| ((p.1 - w).abs() < 0.5 && (p.2 - h).abs() < 0.5) || ((p.1 - h).abs() < 0.5 && (p.2 - w).abs() < 0.5));
         self.paper = by_name.or(by_size);
         self.landscape = w > h;
@@ -62,7 +63,7 @@ impl SheetDialog {
         self.paper_size();
     }
 
-    /// A standard paper sets width and height by the orientation (`cmbPaperSize_Click`).
+    /// Un papel estándar fija ancho y alto según la orientación (`cmbPaperSize_Click`).
     fn paper_size(&mut self) {
         if let Some(i) = self.paper {
             let (short, long) = (PAPERS[i].1, PAPERS[i].2);
@@ -70,11 +71,12 @@ impl SheetDialog {
         }
     }
 
+    // El nombre del papel estándar elegido ("" si es de tamaño propio).
     fn paper_name(&self) -> &'static str {
         self.paper.map_or("", |i| PAPERS[i].0)
     }
 
-    /// Create: a new sheet with a free name (`btnCreate_Click`).
+    /// Crear: una hoja nueva con un nombre libre (`btnCreate_Click`).
     fn create(&mut self, drw: &mut Drawing) -> Option<SheetAction> {
         if !(self.width > 0.0 && self.height > 0.0) {
             self.message = tr("The paper size is not valid");
@@ -86,7 +88,7 @@ impl SheetDialog {
         Some(SheetAction::Created(i))
     }
 
-    /// Save: the sheet's name, paper and colours (`btnSave_Click`).
+    /// Guardar: el nombre, papel y colores de la hoja (`btnSave_Click`).
     fn save(&mut self, drw: &mut Drawing) -> Option<SheetAction> {
         let i = self.sheet?;
         match sheets::change_sheet(drw, i, &self.name, self.width, self.height, self.paper_name()) {
@@ -101,6 +103,7 @@ impl SheetDialog {
         }
     }
 
+    // La ventana: lista de hojas, nombre, papel, orientación, tamaño propio, colores y los botones Crear / Guardar / Cancelar.
     pub fn show(&mut self, ctx: &egui::Context, drw: &mut Drawing) -> Option<SheetAction> {
         let mut action = None;
         let mut open = true;

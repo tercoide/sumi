@@ -1,18 +1,18 @@
-//! Dialogs and the small editors they share: the colour palette (Gambas' `fColors`), line widths, line types,
-//! and the layer manager (`fLayers`).
+//! Diálogos y los pequeños editores que comparten: la paleta de colores (el `fColors` de Gambas), anchos de línea,
+//! tipos de línea, y el administrador de capas (`fLayers`).
 
 use egui::{Color32, Ui};
 use s2d_core::tables::Layer;
 use s2d_core::{color, lineweights, Drawing, Handle};
 use crate::i18n::tr;
 
-/// The colour of an AutoCAD index for the screen.
+/// El color de un índice de AutoCAD para la pantalla.
 pub fn color32(index: i32) -> Color32 {
     let [r, g, b] = color::rgb(index);
     Color32::from_rgb(r, g, b)
 }
 
-/// The name of a colour index: ByBlock, ByLayer or its number (the first 7 by name).
+/// El nombre de un índice de color: PorBloque, PorCapa o su número (los primeros 7 por nombre).
 pub fn color_name(index: i32) -> String {
     match index {
         0 => "ByBlock".into(),
@@ -28,17 +28,18 @@ pub fn color_name(index: i32) -> String {
     }
 }
 
-/// A button with the colour that opens the palette: the 255 colours as AutoCAD lays them out, and ByLayer /
-/// ByBlock when `by` is true. True when a colour was chosen.
+/// Un botón con el color que abre la paleta: los 255 colores como los dispone AutoCAD, y PorCapa / PorBloque cuando
+/// `by` es verdadero. Verdadero cuando se eligió un color.
 pub fn color_button(ui: &mut Ui, index: &mut i32, by: bool) -> bool {
     let fill = if matches!(*index, 0 | 256) { ui.visuals().widgets.inactive.bg_fill } else { color32(*index) };
-    // dark text on light colours
+    // texto oscuro sobre los colores claros
     let light = fill.r() as u32 + fill.g() as u32 + fill.b() as u32 > 380;
     let text = egui::RichText::new(color_name(*index)).color(if light { Color32::BLACK } else { Color32::WHITE });
     let button = egui::Button::new(text).fill(fill).min_size(egui::vec2(70.0, 0.0));
     let mut chosen = None;
     egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(1.0, 1.0);
+        // una muestra de color cuadrada: se resalta bajo el mouse y al pulsarla elige el color
         let swatch = |ui: &mut Ui, c: i32, chosen: &mut Option<i32>| {
             let size = egui::vec2(14.0, 14.0);
             let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -50,14 +51,14 @@ pub fn color_button(ui: &mut Ui, index: &mut i32, by: bool) -> bool {
                 *chosen = Some(c);
             }
         };
-        // 1 to 9, the standard ones
+        // del 1 al 9, los estándar
         ui.horizontal(|ui| {
             for c in 1..=9 {
                 swatch(ui, c, &mut chosen);
             }
         });
         ui.add_space(4.0);
-        // 10 to 249: 24 hues across, 10 shades down (even rows first, as AutoCAD)
+        // del 10 al 249: 24 tonos a lo ancho, 10 matices hacia abajo (primero las filas pares, como AutoCAD)
         for row in [0, 2, 4, 6, 8, 1, 3, 5, 7, 9] {
             ui.horizontal(|ui| {
                 for hue in 0..24 {
@@ -66,7 +67,7 @@ pub fn color_button(ui: &mut Ui, index: &mut i32, by: bool) -> bool {
             });
         }
         ui.add_space(4.0);
-        // the greys
+        // los grises
         ui.horizontal(|ui| {
             for c in 250..=255 {
                 swatch(ui, c, &mut chosen);
@@ -93,19 +94,19 @@ pub fn color_button(ui: &mut Ui, index: &mut i32, by: bool) -> bool {
     }
 }
 
-/// The name of a line width (`Lineweights.Name`).
+/// El nombre de un ancho de línea (`Lineweights.Name`).
 pub fn width_name(w: i32) -> String {
     match w {
         lineweights::BY_LAYER => "ByLayer".into(),
         lineweights::BY_BLOCK => "ByBlock".into(),
         lineweights::BY_DEFAULT => "Default".into(),
-        // several entities with different widths
+        // varias entidades con anchos distintos
         i32::MIN => "*varies*".into(),
         w => format!("{:.2} mm", w as f64 / 100.0),
     }
 }
 
-/// A list of the standard line widths, with ByLayer and ByBlock when `by` is true. True when changed.
+/// Una lista de los anchos de línea estándar, con PorCapa y PorBloque cuando `by` es verdadero. Verdadero si cambió.
 pub fn width_combo(ui: &mut Ui, id: impl egui::AsIdSalt, width: &mut i32, by: bool) -> bool {
     let before = *width;
     egui::ComboBox::from_id_salt(id).selected_text(width_name(*width)).show_ui(ui, |ui| {
@@ -122,7 +123,7 @@ pub fn width_combo(ui: &mut Ui, id: impl egui::AsIdSalt, width: &mut i32, by: bo
     *width != before
 }
 
-/// A list of the drawing's line types, with ByLayer and ByBlock when `by` is true. True when changed.
+/// Una lista de los tipos de línea del dibujo, con PorCapa y PorBloque cuando `by` es verdadero. Verdadero si cambió.
 pub fn line_type_combo(ui: &mut Ui, id: impl egui::AsIdSalt, drw: &Drawing, name: &mut String, by: bool) -> bool {
     let before = name.clone();
     egui::ComboBox::from_id_salt(id).selected_text(name.as_str()).show_ui(ui, |ui| {
@@ -141,43 +142,45 @@ pub fn line_type_combo(ui: &mut Ui, id: impl egui::AsIdSalt, drw: &Drawing, name
     *name != before
 }
 
-// ------------------------------------------------------------------------------------------------ layers
+// ------------------------------------------------------------------------------------------------ capas
 
-/// One row of the layer manager: the layer as it will be, the name it has in the drawing (None: new).
+/// Una fila del administrador de capas: la capa como quedará, el nombre que tiene en el dibujo (None: nueva).
 #[derive(Debug, Clone)]
 pub struct LayerRow {
     pub layer: Layer,
     pub original: Option<String>,
-    /// To be deleted when accepted
+    /// Se borrará al aceptar
     pub delete: bool,
 }
 
-/// The layer manager (`fLayers`): nothing changes in the drawing until Accept.
+/// El administrador de capas (`fLayers`): nada cambia en el dibujo hasta Aceptar.
 #[derive(Debug, Clone, Default)]
 pub struct LayersDialog {
     pub rows: Vec<LayerRow>,
-    /// The current layer's row
+    /// La fila de la capa actual
     pub current: usize,
-    /// The row chosen
+    /// La fila elegida
     pub chosen: Option<usize>,
-    /// The name being typed for a new layer
+    /// El nombre que se escribe para una capa nueva
     pub new_name: String,
-    /// The last complaint
+    /// La última queja
     pub message: String,
 }
 
 impl LayersDialog {
+    // El administrador parte de una copia de las capas del dibujo; la capa actual es la de la configuración.
     pub fn new(drw: &Drawing) -> LayersDialog {
         let rows: Vec<LayerRow> = drw.layers.values().map(|l| LayerRow { layer: l.clone(), original: Some(l.name.clone()), delete: false }).collect();
         let current = rows.iter().position(|r| r.layer.name == drw.settings.current_layer).unwrap_or(0);
         LayersDialog { rows, current, ..Default::default() }
     }
 
+    // Si otra fila (distinta de `except`) ya tiene ese nombre.
     fn name_taken(&self, name: &str, except: Option<usize>) -> bool {
         self.rows.iter().enumerate().any(|(i, r)| Some(i) != except && r.layer.name == name)
     }
 
-    /// A new layer (`Button1_Click`): visible, white, default width, CONTINUOUS, printable.
+    /// Una capa nueva (`Button1_Click`): visible, blanca, ancho por omisión, CONTINUOUS, imprimible.
     pub fn add(&mut self, name: &str) -> Result<(), String> {
         let name = name.trim();
         if name.is_empty() {
@@ -202,7 +205,7 @@ impl LayersDialog {
         Ok(())
     }
 
-    /// Marks or unmarks the row for deleting (`btnEliminar_Click`): not the current layer, nor one in use, nor 0.
+    /// Marca o desmarca la fila para borrar (`btnEliminar_Click`): no la capa actual, ni una en uso, ni la 0.
     pub fn toggle_delete(&mut self, row: usize, drw: &Drawing) -> Result<(), String> {
         let r = &self.rows[row];
         if row == self.current {
@@ -218,7 +221,7 @@ impl LayersDialog {
         Ok(())
     }
 
-    /// A new name for the row (`tblLayers_Save`).
+    /// Un nombre nuevo para la fila (`tblLayers_Save`).
     pub fn rename(&mut self, row: usize, name: &str) -> Result<(), String> {
         let name = name.trim();
         if name.is_empty() {
@@ -234,12 +237,12 @@ impl LayersDialog {
         Ok(())
     }
 
-    /// The layers renamed: (old name, new name).
+    /// Las capas renombradas: (nombre viejo, nombre nuevo).
     pub fn renames(&self) -> Vec<(String, String)> {
         self.rows.iter().filter(|r| !r.delete).filter_map(|r| r.original.clone().filter(|o| *o != r.layer.name).map(|o| (o, r.layer.name.clone()))).collect()
     }
 
-    /// Puts the changes in the drawing (`btnApply_Click`); not undoable, as in Gambas.
+    /// Pone los cambios en el dibujo (`btnApply_Click`); no se puede deshacer, como en Gambas.
     pub fn apply(&self, drw: &mut Drawing) {
         let mut table = indexmap::IndexMap::new();
         for (i, r) in self.rows.iter().enumerate() {
@@ -248,7 +251,7 @@ impl LayersDialog {
                 if r.delete {
                     continue;
                 }
-                // entities, blocks and the current layer follow the new name
+                // las entidades, bloques y la capa actual siguen el nombre nuevo
                 if *old != l.name {
                     drw.rename_layer(old, &l.name);
                 }
@@ -267,7 +270,7 @@ impl LayersDialog {
         drw.layers = table;
     }
 
-    /// Shows the dialog; returns Some(true) when accepted, Some(false) when cancelled, None while open.
+    /// Muestra el diálogo; devuelve Some(true) al aceptar, Some(false) al cancelar, None mientras está abierto.
     pub fn show(&mut self, ctx: &egui::Context, drw: &Drawing) -> Option<bool> {
         let mut result = None;
         let mut open = true;
@@ -320,6 +323,7 @@ impl LayersDialog {
         result
     }
 
+    // La tabla de capas: nombre editable y casillas Encendida, Congelada, Bloqueada, Imprimible, color, ancho y tipo de línea.
     fn table(&mut self, ui: &mut Ui, drw: &Drawing) {
         egui::Grid::new("layers_table").striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
             for title in ["Name", "On", "Frozen", "Locked", "Colour", "Width", "Line type", "Print"] {
@@ -385,7 +389,7 @@ mod tests {
         assert!(dlg.add("Walls").is_err());
         dlg.apply(&mut drw);
         assert!(drw.layers.contains_key("Walls") && drw.layers.contains_key("Doors"));
-        // an entity on Walls
+        // una entidad en Muros
         let model = drw.sheets[0].block.clone();
         let h = drw.new_handle();
         let kind = EntityKind::Line(Line { start: DVec3::ZERO, end: DVec3::X });

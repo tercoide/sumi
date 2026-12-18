@@ -1,15 +1,16 @@
-//! Caddy, the drawing assistant (GambasCAD's `fAI`, `AIClient`): the user asks in words, the model answers with a
-//! script `{message, steps: [{tool, input}], continue}` that runs on the drawing (`ai_tools`); with `continue` the
-//! results, and the pictures view_drawing made, go back for another round (at most six a request). All the rounds
-//! of a request are one undo step. Deleting, or changing many entities, asks the user first.
+//! Caddy, el asistente de dibujo (el `fAI` y `AIClient` de GambasCAD): el usuario pide con palabras, el modelo responde
+//! con un guion `{message, steps: [{tool, input}], continue}` que se ejecuta sobre el dibujo (`ai_tools`); con
+//! `continue` los resultados, y las imágenes que hizo view_drawing, vuelven para otra ronda (a lo sumo seis por
+//! pedido). Todas las rondas de un pedido son un solo paso de deshacer. Borrar, o cambiar muchas entidades, pregunta
+//! primero al usuario.
 //!
-//! Online it calls the API with the key of `config.json` (`AIApiKey`, else `ANTHROPIC_API_KEY`), the model
-//! `AIModel` and the effort `AIEffort`. Offline (`AIOffline`, or no key) the request is written to
-//! `<settings>/ai` (`request.json`, `prompt.txt`, the attached files and pictures in `attachments/`) and the
-//! answer read from `reply.json` (then renamed `reply.done.json`), with `say.txt` for news meanwhile, as Gambas.
-//! Images, PDFs and text files can be attached (Attach…, or dropped on the window), and a picture of the window
-//! sent with the message ("Send the view").
-//! The window floats over the drawing, as sumi-designer's.
+//! En línea llama a la API con la clave de `config.json` (`AIApiKey`, si no `ANTHROPIC_API_KEY`), el modelo `AIModel` y
+//! el esfuerzo `AIEffort`. Sin conexión (`AIOffline`, o sin clave) el pedido se escribe en `<settings>/ai`
+//! (`request.json`, `prompt.txt`, los archivos e imágenes adjuntos en `attachments/`) y la respuesta se lee de
+//! `reply.json` (luego renombrado `reply.done.json`), con `say.txt` para novedades mientras tanto, como Gambas.
+//! Se pueden adjuntar imágenes, PDF y archivos de texto (Adjuntar…, o soltados en la ventana), y enviar con el mensaje
+//! una imagen de la ventana ("Enviar la vista").
+//! La ventana flota sobre el dibujo, como la de sumi-designer.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
@@ -23,21 +24,21 @@ use crate::app::App;
 use crate::i18n::{subst, tf, tr};
 use crate::settings::config_dir;
 
-/// The assistant's name (`fAI.AIName`)
+/// El nombre del asistente (`fAI.AIName`)
 pub const AI_NAME: &str = "Caddy";
 const API_URL: &str = "https://api.anthropic.com/v1/messages";
-/// `AIClient`'s limits
+/// Los límites de `AIClient`
 const MAX_TOKENS: u32 = 16_000;
 const MAX_ROUNDS: usize = 6;
 const MAX_CHAT: usize = 20;
 const MAX_RESULT_CHARS: usize = 12_000;
-/// Models that take the server's fallbacks (`AIClient.FallbackModels`)
+/// Modelos que toman las alternativas del servidor (`AIClient.FallbackModels`)
 const FALLBACK_MODELS: [&str; 4] = ["claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"];
-/// The program's API for the model (GambasCAD's `ai-api.md`, as it is)
+/// La API del programa para el modelo (el `ai-api.md` de GambasCAD, tal cual)
 const API_MD: &str = include_str!("../res/ai-api.md");
 
-/// The settings the assistant takes from `config.json` (Gambas' names), read each time: another window may change
-/// them.
+/// Los ajustes que el asistente toma de `config.json` (los nombres de Gambas), leídos cada vez: otra ventana puede
+/// cambiarlos.
 struct AiSettings {
     model: String,
     key: String,
@@ -45,6 +46,7 @@ struct AiSettings {
     offline: bool,
 }
 
+// El contenido de `config.json` (objeto vacío si falta o no se lee).
 fn config() -> Value {
     config_dir().and_then(|c| std::fs::read_to_string(c.join("config.json")).ok()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
 }
@@ -61,7 +63,7 @@ fn settings() -> AiSettings {
     }
 }
 
-/// Keeps the API key in `config.json` (`AIApiKey`), with the rest of the file as it was
+/// Guarda la clave de la API en `config.json` (`AIApiKey`), con el resto del archivo como estaba
 fn save_key(key: &str) -> Result<(), String> {
     let dir = config_dir().ok_or("No configuration folder")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -71,16 +73,18 @@ fn save_key(key: &str) -> Result<(), String> {
     std::fs::write(&path, serde_json::to_string_pretty(&Value::Object(map)).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
+// La carpeta del modo sin conexión: `ai` en la carpeta de configuración.
 fn offline_dir() -> Option<PathBuf> {
     config_dir().map(|c| c.join("ai"))
 }
 
+// Lo que se espera: la respuesta de la API (por un canal, de otro hilo) o el archivo `reply.json` del modo sin conexión.
 enum Waiting {
     Online(Receiver<Result<String, String>>),
     Offline,
 }
 
-/// Who wrote a line of the window
+/// Quién escribió una línea de la ventana
 #[derive(Clone, Copy, PartialEq)]
 enum Who {
     User,
@@ -94,55 +98,55 @@ pub struct Assistant {
     pub open: bool,
     input: String,
     log: Vec<(Option<Who>, String)>,
-    /// The conversation as the model reads it (`AIClient.$aChat`)
+    /// La conversación como la lee el modelo (`AIClient.$aChat`)
     chat: Vec<String>,
-    /// This request's rounds so far (`$aRounds`)
+    /// Las rondas de este pedido hasta ahora (`$aRounds`)
     rounds: Vec<String>,
-    /// The step lines of this request, for the chat
+    /// Las líneas de pasos de este pedido, para el chat
     steps: Vec<String>,
-    /// The undo history's length when this request began: its rounds become one undo step
+    /// El largo del historial de deshacer cuando empezó este pedido: sus rondas pasan a ser un solo paso de deshacer
     undo_mark: Option<usize>,
     prompt: String,
     waiting: Option<Waiting>,
     since: Option<Instant>,
     last_poll: Option<Instant>,
-    /// Files for the next request, and those of the request going on (sent with each of its rounds)
+    /// Archivos para el próximo pedido, y los del pedido en curso (enviados con cada una de sus rondas)
     attach: Vec<Attachment>,
     attached: Vec<Attachment>,
     note: String,
-    /// The pictures view_drawing made this round, for the next one
+    /// Las imágenes que hizo view_drawing en esta ronda, para la siguiente
     views: Vec<Attachment>,
-    /// The window as the user sees it, sent with the request ("Send the view"): asked for, and when it comes
+    /// La ventana como la ve el usuario, enviada con el pedido ("Enviar la vista"): pedida, y cuando llega
     with_view: bool,
     shot_rx: Option<Receiver<std::sync::Arc<egui::ColorImage>>>,
     screen: Option<Attachment>,
-    /// A script waiting for the user's answer to its questions
+    /// Un guion que espera la respuesta del usuario a sus preguntas
     pending: Option<(Value, Vec<String>)>,
-    /// Under the log: the round, the time it took
+    /// Bajo el registro: la ronda, el tiempo que tomó
     status: String,
     key_input: String,
-    /// The input had the keyboard when the request went: it takes it back when the answer is in
+    /// La entrada tenía el teclado cuando salió el pedido: lo recupera cuando llega la respuesta
     refocus: bool,
 }
 
-/// A file attached to a request: an image or a PDF the model sees, or a text file it reads.
+/// Un archivo adjunto a un pedido: una imagen o un PDF que ve el modelo, o un archivo de texto que lee.
 #[derive(Clone, Debug)]
 pub struct Attachment {
     pub name: String,
     pub path: PathBuf,
-    /// image/png, image/jpeg, image/gif, image/webp, application/pdf, or text/plain
+    /// image/png, image/jpeg, image/gif, image/webp, application/pdf, o text/plain
     pub media: &'static str,
     pub bytes: std::sync::Arc<Vec<u8>>,
 }
 
-/// The extensions the assistant takes
+/// Las extensiones que toma el asistente
 const ATTACH_EXT: [&str; 13] = ["png", "jpg", "jpeg", "gif", "webp", "pdf", "txt", "csv", "md", "json", "xml", "dxf", "log"];
-/// The API's limits: images 5 MB, a PDF 32 MB (`MaxPdfBytes`), text what fits
+/// Los límites de la API: imágenes 5 MB, un PDF 32 MB (`MaxPdfBytes`), texto lo que quepa
 const IMAGE_MAX: usize = 5 * 1024 * 1024;
 const FILE_MAX: usize = 32 * 1024 * 1024;
 
 impl Attachment {
-    /// Reads a file to attach, or why it can't be.
+    /// Lee un archivo para adjuntar, o por qué no se puede.
     pub fn read(path: &std::path::Path) -> Result<Attachment, String> {
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -170,7 +174,7 @@ impl Attachment {
         Attachment { name: name.to_string(), path: PathBuf::from(name), media: "image/png", bytes: bytes.into() }
     }
 
-    /// The content block the API takes for it.
+    /// El bloque de contenido que toma la API para él.
     fn block(&self) -> Value {
         use base64::Engine;
         let b64 = || base64::engine::general_purpose::STANDARD.encode(&*self.bytes);
@@ -182,7 +186,7 @@ impl Attachment {
     }
 }
 
-/// What the model is told: GambasCAD's API, what this version has, and the tools' schemas
+/// Lo que se le dice al modelo: la API de GambasCAD, lo que tiene esta versión y los esquemas de las herramientas
 pub fn system_prompt() -> String {
     let mut s = API_MD.replace("GambasCAD", "sumi-2d");
     s.push_str("\n\n## In this version\n\n");
@@ -196,7 +200,7 @@ pub fn system_prompt() -> String {
     s
 }
 
-/// The request's body (`AIClient.RequestBody`)
+/// El cuerpo del pedido (`AIClient.RequestBody`)
 fn request_body(model: &str, effort: &str, content: Value) -> Value {
     let mut body = json!({
         "model": model,
@@ -212,6 +216,7 @@ fn request_body(model: &str, effort: &str, content: Value) -> Value {
 }
 
 impl App {
+    // El texto del usuario con el contexto del dibujo (qué está abierto, capas, selección) como JSON.
     fn user_content(&mut self) -> String {
         let context = self.doc.as_mut().map_or_else(|| json!({"open": false}), ai_tools::context);
         let ai = &self.ai;
@@ -246,12 +251,12 @@ impl App {
         s
     }
 
-    /// What goes with this round: the user's files, the window, the views of the last round.
+    /// Lo que va con esta ronda: los archivos del usuario, la ventana, las vistas de la última ronda.
     fn round_files(&self) -> Vec<&Attachment> {
         self.ai.attached.iter().chain(self.ai.screen.as_ref()).chain(self.ai.views.iter()).collect()
     }
 
-    /// Sends a round: to the API, or to the offline folder.
+    /// Envía una ronda: a la API, o a la carpeta sin conexión.
     fn ai_send(&mut self) {
         let text = self.user_content();
         self.ai.since.get_or_insert_with(Instant::now);
@@ -271,7 +276,7 @@ impl App {
             let _ = std::fs::remove_file(dir.join("reply.json"));
             let _ = std::fs::write(dir.join("request.json"), serde_json::to_string_pretty(&body).unwrap_or_default());
             let _ = std::fs::write(dir.join("prompt.txt"), &text);
-            // the files beside it, as they are, for whoever answers
+            // los archivos a su lado, tal cual, para quien responda
             let at = dir.join("attachments");
             let _ = std::fs::remove_dir_all(&at);
             if !files.is_empty() {
@@ -310,7 +315,7 @@ impl App {
         self.ai.waiting = Some(Waiting::Online(rx));
     }
 
-    /// Starts a request: what the user wrote, with the files and maybe the window.
+    /// Empieza un pedido: lo que escribió el usuario, con los archivos y quizá la ventana.
     fn ai_ask(&mut self, ctx: &egui::Context) {
         let prompt = self.ai.input.trim().to_string();
         if prompt.is_empty() || self.ai_busy() {
@@ -359,9 +364,9 @@ impl App {
         self.ai.waiting.is_some() || self.ai.shot_rx.is_some() || self.ai.pending.is_some()
     }
 
-    /// Checks for the answer (each frame while waiting).
+    /// Revisa si llegó la respuesta (cada cuadro mientras se espera).
     pub(crate) fn ai_poll(&mut self, ctx: &egui::Context) {
-        // the window's picture: when it comes, the request goes with it
+        // la imagen de la ventana: cuando llega, el pedido sale con ella
         if let Some(rx) = &self.ai.shot_rx {
             ctx.request_repaint_after(Duration::from_millis(50));
             match rx.try_recv() {
@@ -391,7 +396,7 @@ impl App {
                 }
                 self.ai.last_poll = Some(Instant::now());
                 let dir = offline_dir().unwrap_or_default();
-                // news while it works
+                // novedades mientras trabaja
                 if let Ok(say) = std::fs::read_to_string(dir.join("say.txt")) {
                     let _ = std::fs::remove_file(dir.join("say.txt"));
                     let say = say.trim().to_string();
@@ -400,7 +405,7 @@ impl App {
                     }
                 }
                 let f = dir.join("reply.json");
-                // a file being written waits for the next look
+                // un archivo que se está escribiendo espera a la próxima revisión
                 let fresh = std::fs::metadata(&f).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|e| e < Duration::from_millis(400));
                 if fresh {
                     return;
@@ -410,7 +415,7 @@ impl App {
                         let _ = std::fs::remove_file(dir.join("reply.done.json"));
                         let _ = std::fs::rename(&f, dir.join("reply.done.json"));
                         let v: Option<Value> = serde_json::from_str(&text).ok();
-                        // a whole API answer is read as the server's
+                        // una respuesta completa de la API se lee como la del servidor
                         Some(if v.as_ref().and_then(|v| v["type"].as_str()) == Some("message") { parse_api(&text) } else { script_from_text(&text) })
                     }
                     Err(_) => None,
@@ -429,7 +434,7 @@ impl App {
                 if !message.is_empty() {
                     self.ai.log.push((Some(Who::Assistant), format!("{AI_NAME}: {message}")));
                 }
-                // what needs the user's yes is asked first; the steps wait for the answer
+                // lo que necesita el sí del usuario se pregunta primero; los pasos esperan la respuesta
                 let questions: Vec<String> = match &self.doc {
                     Some(doc) => script["steps"]
                         .as_array()
@@ -449,7 +454,7 @@ impl App {
         }
     }
 
-    /// Runs the script's steps (`AIClient.RunScript`), then sends the next round or ends the request.
+    /// Ejecuta los pasos del guion (`AIClient.RunScript`), luego envía la próxima ronda o termina el pedido.
     fn ai_run_script(&mut self, script: &Value, allowed: bool) {
         let message = script["message"].as_str().unwrap_or("").to_string();
         let mut results = String::new();
@@ -470,7 +475,7 @@ impl App {
                         let out = ai_tools::run(doc, tool, &s["input"], allowed);
                         let good = out.result["ok"] == json!(true);
                         let line = format!("{tool}: {}", ai_tools::summary(&out.result));
-                        // the screen's font has no check marks: a dot or a cross there, Gambas' marks in the chat
+                        // la fuente de la pantalla no tiene marcas de verificación: un punto o una cruz allí, las marcas de Gambas en el chat
                         self.ai.log.push((Some(if good { Who::Step } else { Who::Error }), format!("  {} {line}", if good { "·" } else { "×" })));
                         self.ai.steps.push(format!("{} {line}", if good { "✓" } else { "✗" }));
                         if let Some(c) = out.result["created"].as_array() {
@@ -483,7 +488,7 @@ impl App {
                             self.ai.views.push(Attachment::png(&format!("view-{}.png", self.ai.rounds.len() * 10 + n), png));
                         }
                     }
-                    // everything the request did so far: one undo step
+                    // todo lo que hizo el pedido hasta ahora: un paso de deshacer
                     let mut name: String = self.ai.prompt.replace('\n', " ").trim().chars().take(40).collect();
                     if self.ai.prompt.chars().count() > 40 {
                         name.push_str("...");
@@ -503,7 +508,7 @@ impl App {
         }
     }
 
-    /// What the assistant made out of sight: the view shows the whole drawing
+    /// Lo que el asistente hizo fuera de vista: la vista muestra todo el dibujo
     fn ai_show(&mut self, created: &[s2d_core::Handle]) {
         let size = self.view_size;
         let Some(doc) = self.doc.as_mut() else { return };
@@ -512,7 +517,7 @@ impl App {
         let (Some((lo, hi)), Some(v)) = (made, doc.views.get(&doc.sheet)) else { return };
         let (a, b) = (v.to_world(glam::DVec2::new(0.0, size.y), size), v.to_world(glam::DVec2::new(size.x, 0.0), size));
         let seen = lo.x >= a.x && lo.y >= a.y && hi.x <= b.x && hi.y <= b.y;
-        // too small to see is out of sight too
+        // demasiado chico para verse también está fuera de vista
         let tiny = (hi - lo).max_element() * v.zoom < 4.0;
         if !seen || tiny {
             let sheet = doc.sheet;
@@ -521,7 +526,7 @@ impl App {
         }
     }
 
-    /// The request is over: its turn goes to the chat (`AddChatTurn`)
+    /// El pedido terminó: su turno pasa al chat (`AddChatTurn`)
     fn ai_end_turn(&mut self, message: &str) {
         let ai = &mut self.ai;
         let files: Vec<&str> = ai.attached.iter().map(|a| a.name.as_str()).collect();
@@ -544,6 +549,7 @@ impl App {
         ai.steps.clear();
     }
 
+    // Cancela el pedido en curso: deja de esperar y cierra la ronda sin cambios nuevos.
     fn ai_cancel(&mut self) {
         let ai = &mut self.ai;
         ai.shot_rx = None;
@@ -554,7 +560,7 @@ impl App {
         self.ai.status = tr("Cancelled");
     }
 
-    /// Adds a file to the next request (once), or says why it can't be.
+    /// Agrega un archivo al próximo pedido (una vez), o dice por qué no se puede.
     fn ai_attach(&mut self, path: &std::path::Path) {
         match Attachment::read(path) {
             Ok(a) => {
@@ -567,7 +573,7 @@ impl App {
         }
     }
 
-    /// The assistant's window (`fAI`), floating over the drawing.
+    /// La ventana del asistente (`fAI`), flotando sobre el dibujo.
     pub(crate) fn ai_window(&mut self, ctx: &egui::Context) {
         if !self.ai.open {
             return;
@@ -582,6 +588,7 @@ impl App {
         self.ai.open = open;
     }
 
+    // El contenido de la ventana: el registro del chat, las preguntas pendientes, los adjuntos y la entrada de texto.
     fn ai_contents(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let set = settings();
         ui.label(
@@ -593,7 +600,7 @@ impl App {
             .small()
             .weak(),
         );
-        // no key: it can be given here (`fAI` asks for it)
+        // sin clave: se puede dar aquí (`fAI` la pide)
         if set.key.is_empty() {
             ui.horizontal(|ui| {
                 ui.label(tr("API key")).on_hover_text(tr("Claude API key. It is saved in ~/.config/sumi-2d/config.json"));
@@ -631,7 +638,7 @@ impl App {
             ui.label(RichText::new(&self.ai.status).small().weak());
         }
         ui.separator();
-        // the questions of a script: the steps wait for the answer
+        // las preguntas de un guion: los pasos esperan la respuesta
         if let Some((_, qs)) = &self.ai.pending {
             let mut answer = None;
             egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(4.0).inner_margin(6).show(ui, |ui| {
@@ -654,7 +661,7 @@ impl App {
             }
         }
         let busy = self.ai_busy();
-        // files dropped on the program while the window is open are attached
+        // los archivos soltados en el programa con la ventana abierta se adjuntan
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         if !busy {
             for p in dropped {
@@ -682,7 +689,7 @@ impl App {
         if !self.ai.note.is_empty() {
             ui.label(RichText::new(&self.ai.note).small().color(Color32::from_rgb(230, 120, 100)));
         }
-        // Enter sends, Shift+Enter is a new line (`fAI`)
+        // Enter envía, Mayús+Enter es una línea nueva (`fAI`)
         let enter = ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
         let r = ui.add_enabled(
             !busy,
@@ -694,7 +701,7 @@ impl App {
             r.request_focus();
         }
         if r.has_focus() && enter {
-            // the Enter typed went into the text: out again
+            // el Enter tecleado entró en el texto: se saca otra vez
             if self.ai.input.ends_with('\n') {
                 self.ai.input.pop();
             }
@@ -731,7 +738,7 @@ impl App {
     }
 }
 
-/// The window's picture as a PNG for the model: no wider than 1568 px (what the API looks at without scaling).
+/// La imagen de la ventana como PNG para el modelo: no más ancha que 1568 px (lo que la API mira sin escalar).
 fn window_png(img: &egui::ColorImage) -> Option<Attachment> {
     let [w, h] = img.size;
     let rgba = image::RgbaImage::from_raw(w as u32, h as u32, img.as_raw().to_vec())?;
@@ -742,7 +749,7 @@ fn window_png(img: &egui::ColorImage) -> Option<Attachment> {
     Some(Attachment::png("window.png", out.into_inner()))
 }
 
-/// The script in a whole API answer (`AIClient.ParseResponse`).
+/// El guion de una respuesta completa de la API (`AIClient.ParseResponse`).
 fn parse_api(body: &str) -> Result<Value, String> {
     let v: Value = serde_json::from_str(body).map_err(|_| tr("Unexpected answer from the server"))?;
     if v["type"] == "error" {
@@ -758,7 +765,7 @@ fn parse_api(body: &str) -> Result<Value, String> {
     script_from_text(&text)
 }
 
-/// The JSON between the first { and the last } (`ScriptFromText`).
+/// El JSON entre la primera { y la última } (`ScriptFromText`).
 fn script_from_text(text: &str) -> Result<Value, String> {
     let (Some(a), Some(b)) = (text.find('{'), text.rfind('}')) else {
         return Err(format!("{}: {}", tr("The answer has no script"), text.chars().take(300).collect::<String>()));
@@ -789,7 +796,7 @@ mod tests {
         assert!(parse_api(&cut.to_string()).unwrap_err().contains("cut off"));
     }
 
-    /// The system prompt is Gambas' API for sumi-2d, with the schemas of the tools there are
+    /// El prompt del sistema es la API de Gambas para sumi-2d, con los esquemas de las herramientas que hay
     #[test]
     fn the_system_prompt_names_sumi_2d_and_its_tools() {
         let s = system_prompt();

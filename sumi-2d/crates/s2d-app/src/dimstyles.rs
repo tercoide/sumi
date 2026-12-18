@@ -1,7 +1,7 @@
-//! The dimension styles dialog (Gambas' `fDimStyles`): choose, create, rename, delete and make current a style;
-//! edit its variables by tabs (lines, symbols, text, fit, units) with a preview of sample dimensions; save it
-//! (the dimensions that use it are built again, one undo step), or apply it to the selected dimensions (what
-//! differs from the saved style stays as their overrides).
+//! El diálogo de estilos de cota (el `fDimStyles` de Gambas): elegir, crear, renombrar, borrar y hacer actual un
+//! estilo; editar sus variables por pestañas (líneas, símbolos, texto, ajuste, unidades) con una vista previa de cotas de
+//! muestra; guardarlo (las cotas que lo usan se rehacen, un paso de deshacer), o aplicarlo a las cotas seleccionadas (lo
+//! que difiere del estilo guardado queda como sus excepciones).
 
 use egui::{Color32, Ui};
 use glam::DVec2;
@@ -17,35 +17,36 @@ use crate::i18n::tr;
 
 const TABS: [&str; 5] = ["Lines", "Symbols", "Text", "Fit", "Units"];
 
-/// What waits for an answer about unsaved changes.
+/// Lo que espera una respuesta sobre cambios sin guardar.
 #[derive(Debug, Clone, PartialEq)]
 enum Pending {
-    /// Another style was chosen
+    /// Se eligió otro estilo
     Load(String),
     Close,
 }
 
+// El estado del diálogo: el estilo en edición (una copia), la pestaña, el nombre tipeado y la vista previa.
 pub struct DimStylesDialog {
-    /// The style being edited (a copy: the table changes on Save)
+    /// El estilo que se edita (una copia: la tabla cambia al Guardar)
     pub edit: DimStyle,
     tab: usize,
     pub message: String,
-    /// The name typed for New and Rename
+    /// El nombre escrito para Nuevo y Renombrar
     name: String,
     pending: Option<Pending>,
-    /// The preview: the style it was made for, the sample dimensions' shapes and the lines they measure
+    /// La vista previa: el estilo para el que se hizo, las formas de las cotas de muestra y las líneas que miden
     preview: Option<(DimStyle, Vec<Shapes>, Vec<[DVec2; 2]>)>,
 }
 
 impl DimStylesDialog {
-    /// Opens on the current style (or the first).
+    /// Se abre en el estilo actual (o el primero).
     pub fn new(drw: &Drawing) -> DimStylesDialog {
         let name = current_style(drw);
         let edit = drw.dim_styles.get(&name).cloned().unwrap_or_else(|| DimStyle { name: "standard".into(), ..Default::default() });
         DimStylesDialog { edit, tab: 0, message: String::new(), name: String::new(), pending: None, preview: None }
     }
 
-    /// The edited style differs from the table's.
+    /// El estilo editado difiere del de la tabla.
     pub fn dirty(&self, drw: &Drawing) -> bool {
         drw.dim_styles.get(&self.edit.name).is_some_and(|d| *d != self.edit)
     }
@@ -56,7 +57,7 @@ impl DimStylesDialog {
         }
     }
 
-    /// A new style starting with what is being edited (`btnNew_Click`); the old one's unsaved changes are lost.
+    /// Un estilo nuevo que parte de lo que se edita (`btnNew_Click`); los cambios sin guardar del viejo se pierden.
     pub fn new_style(&mut self, doc: &mut Doc, name: &str) -> Result<(), String> {
         let name = name.trim();
         if name.is_empty() {
@@ -74,7 +75,7 @@ impl DimStylesDialog {
         Ok(())
     }
 
-    /// Renames the style and the dimensions that use it (`btnRename_Click`).
+    /// Renombra el estilo y las cotas que lo usan (`btnRename_Click`).
     pub fn rename(&mut self, doc: &mut Doc, name: &str) -> Result<(), String> {
         let (old, name) = (self.edit.name.clone(), name.trim().to_string());
         if name.is_empty() || name == old || !doc.drawing.dim_styles.contains_key(&old) {
@@ -106,7 +107,7 @@ impl DimStylesDialog {
         Ok(())
     }
 
-    /// Deletes the style if no dimension uses it and it isn't the last one (`btnDelete_Click`).
+    /// Borra el estilo si ninguna cota lo usa y no es el último (`btnDelete_Click`).
     pub fn delete(&mut self, doc: &mut Doc) -> Result<(), String> {
         let name = self.edit.name.clone();
         if doc.drawing.dim_styles.len() <= 1 {
@@ -134,7 +135,7 @@ impl DimStylesDialog {
         }
     }
 
-    /// Puts the edited style in the table and builds again the dimensions that use it (`SaveStyle`).
+    /// Pone el estilo editado en la tabla y rehace las cotas que lo usan (`SaveStyle`).
     pub fn save(&self, doc: &mut Doc) {
         if !doc.drawing.dim_styles.contains_key(&self.edit.name) {
             return;
@@ -149,8 +150,8 @@ impl DimStylesDialog {
         }
     }
 
-    /// The selected dimensions take the style; what the edit has different from the saved style stays as their
-    /// overrides (`btnApplySelected_Click`). One undo step.
+    /// Las cotas seleccionadas toman el estilo; lo que la edición tiene distinto del estilo guardado queda como sus
+    /// excepciones (`btnApplySelected_Click`). Un paso de deshacer.
     pub fn apply_selected(&self, doc: &mut Doc) -> Result<(), String> {
         let base = doc.drawing.dim_styles.get(&self.edit.name).cloned().ok_or("Save the style first")?;
         let overrides = self.edit.differences(&base);
@@ -165,13 +166,13 @@ impl DimStylesDialog {
         Ok(())
     }
 
-    /// The selected dimensions' texts go back where the style puts them (`btnResetText_Click`).
+    /// Los textos de las cotas seleccionadas vuelven donde los pone el estilo (`btnResetText_Click`).
     pub fn reset_text(&self, doc: &mut Doc) {
         let dims = selected_dimensions(doc, |d| d.user_text_position = false);
         doc.rebuild_dimensions("Reset text position", dims);
     }
 
-    /// Shows the dialog; true when it closes.
+    /// Muestra el diálogo; verdadero cuando se cierra.
     pub fn show(&mut self, ctx: &egui::Context, doc: &mut Doc) -> bool {
         let mut close = false;
         let mut open = true;
@@ -234,6 +235,7 @@ impl DimStylesDialog {
         close
     }
 
+    // La parte de arriba: la lista de estilos y los botones Nuevo, Renombrar, Borrar, Actual, Guardar y Aplicar.
     fn top(&mut self, ui: &mut Ui, doc: &mut Doc) {
         ui.horizontal(|ui| {
             ui.label(tr("Style"));
@@ -284,7 +286,7 @@ impl DimStylesDialog {
         });
     }
 
-    /// Unsaved changes (`AskSave`): true when the dialog may close.
+    /// Cambios sin guardar (`AskSave`): verdadero cuando el diálogo puede cerrarse.
     fn ask_save(&mut self, ui: &mut Ui, doc: &mut Doc, p: Pending) -> bool {
         let mut close = false;
         ui.horizontal(|ui| {
@@ -310,8 +312,9 @@ impl DimStylesDialog {
         close
     }
 
-    // ------------------------------------------------------------------------------------------------ tabs
+    // ------------------------------------------------------------------------------------------------ pestañas
 
+    // Pestaña Líneas: las de cota y de extensión (colores, anchos, separaciones, extensiones).
     fn lines(&mut self, ui: &mut Ui) {
         let e = &mut self.edit;
         ui.strong(tr("Dimension lines"));
@@ -348,7 +351,7 @@ impl DimStylesDialog {
         let c1 = marker_combo(ui, "First", "blk1", &mut m1);
         let c2 = marker_combo(ui, "Second", "blk2", &mut m2);
         if c1 || c2 {
-            // the same on both ends: DIMBLK, else DIMBLK1 and DIMBLK2 (`ReadControls`)
+            // lo mismo en ambos extremos: DIMBLK, si no DIMBLK1 y DIMBLK2 (`ReadControls`)
             let (s1, s2) = (DimStyle::MARKERS[m1].0.to_string(), DimStyle::MARKERS[m2].0.to_string());
             if s1 == s2 {
                 e.dimblk = s1;
@@ -381,6 +384,7 @@ impl DimStylesDialog {
         };
     }
 
+    // Pestaña Texto: estilo, altura, posición respecto de la línea y alineación.
     fn text(&mut self, ui: &mut Ui, drw: &Drawing) {
         let e = &mut self.edit;
         ui.strong(tr("Text appearance"));
@@ -399,7 +403,7 @@ impl DimStylesDialog {
         num(ui, "Gap from line", &mut e.dimgap);
         ui.strong(tr("Text placement"));
         ui.end_row();
-        // DIMTAD 0 centered, 1 above, 2 outside, 4 below
+        // DIMTAD 0 centrado, 1 encima, 2 afuera, 4 debajo
         let mut tad = match e.dimtad {
             0 => 0,
             2 => 2,
@@ -411,7 +415,7 @@ impl DimStylesDialog {
         let mut just = e.dimjust.clamp(0, 2) as usize;
         choice(ui, "Horizontal", "dimjust", &mut just, &["Centered", "At ext line 1", "At ext line 2"]);
         e.dimjust = just as i32;
-        // DIMTIH and DIMTOH: both horizontal, both aligned, or ISO (inside aligned, outside horizontal)
+        // DIMTIH y DIMTOH: ambos horizontales, ambos alineados, o ISO (adentro alineado, afuera horizontal)
         let mut align = if e.dimtih != 0 && e.dimtoh != 0 {
             0
         } else if e.dimtih == 0 && e.dimtoh != 0 {
@@ -426,6 +430,7 @@ impl DimStylesDialog {
         }
     }
 
+    // Pestaña Ajuste: qué se mueve afuera cuando no hay lugar, y la escala global.
     fn fit(&mut self, ui: &mut Ui) {
         let e = &mut self.edit;
         num(ui, "Overall scale (multiplies all sizes)", &mut e.dimscale);
@@ -440,6 +445,7 @@ impl DimStylesDialog {
         flag(ui, "Dim line between ext lines when arrows go outside", &mut e.dimtofl);
     }
 
+    // Pestaña Unidades: formato, precisión, prefijo y sufijo, y factor de escala de la medida.
     fn units(&mut self, ui: &mut Ui) {
         let e = &mut self.edit;
         ui.strong(tr("Linear dimensions"));
@@ -468,9 +474,9 @@ impl DimStylesDialog {
         bit(ui, "No trailing zeros", &mut e.dimazin, 2);
     }
 
-    // ------------------------------------------------------------------------------------------------ preview
+    // ------------------------------------------------------------------------------------------------ vista previa
 
-    /// Sample dimensions with the edited style, on an L-shaped piece, a circle and an angle (`RefreshPreview`).
+    /// Cotas de muestra con el estilo editado, en una pieza en L, un círculo y un ángulo (`RefreshPreview`).
     fn preview(&mut self, ui: &mut Ui, drw: &Drawing) {
         if self.preview.as_ref().is_none_or(|(st, _, _)| *st != self.edit) {
             let (shapes, context) = samples(drw, &self.edit);
@@ -513,13 +519,13 @@ impl DimStylesDialog {
     }
 }
 
-/// The style new dimensions take: the current one, or the first when the drawing names none.
+/// El estilo que toman las cotas nuevas: el actual, o el primero cuando el dibujo no nombra ninguno.
 pub fn current_style(drw: &Drawing) -> String {
     let cur = &drw.settings.current_dim_style;
     if drw.dim_styles.contains_key(cur) { cur.clone() } else { drw.dim_styles.keys().next().cloned().unwrap_or_default() }
 }
 
-/// The selected dimensions (that can be built) with `f` done to each, in the shown sheet's block.
+/// Las cotas seleccionadas (que se pueden construir) con `f` hecho a cada una, en el bloque de la hoja que se muestra.
 fn selected_dimensions(doc: &Doc, f: impl Fn(&mut Dimension)) -> Vec<(String, Entity)> {
     let block = doc.sheet_block();
     doc.selected()
@@ -535,7 +541,7 @@ fn selected_dimensions(doc: &Doc, f: impl Fn(&mut Dimension)) -> Vec<(String, En
         .collect()
 }
 
-/// What the preview shows: each sample's shapes and the lines of what they measure.
+/// Lo que muestra la vista previa: las formas de cada muestra y las líneas de lo que miden.
 fn samples(drw: &Drawing, st: &DimStyle) -> (Vec<Shapes>, Vec<[DVec2; 2]>) {
     let mut scratch = Drawing::blank();
     scratch.text_styles = drw.text_styles.clone();
@@ -564,16 +570,16 @@ fn samples(drw: &Drawing, st: &DimStyle) -> (Vec<Shapes>, Vec<[DVec2; 2]>) {
     };
     add(DimensionKind::Linear, &[(3, v(0.0, 0.0)), (4, v(1.0, 0.4)), (0, v(0.5, 1.3))], 0.0);
     add(DimensionKind::Aligned, &[(3, v(1.0, 0.4)), (4, v(1.5, 0.9)), (0, v(1.0, 1.1))], 0.0);
-    // a short one, to see how it fits when there is no room
+    // una corta, para ver cómo se ajusta cuando no hay lugar
     add(DimensionKind::Linear, &[(3, v(1.5, -0.3)), (4, v(1.5, 0.0)), (0, v(1.8, 0.0))], std::f64::consts::FRAC_PI_2);
-    // a circle with its radius
+    // un círculo con su radio
     let (c, r) = (v(0.35, -1.0), 0.3 * l);
     for i in 0..36 {
         let a = |k: i32| c + r * DVec2::from_angle((k * 10) as f64 * std::f64::consts::PI / 180.0);
         context.push([a(i), a(i + 1)]);
     }
     add(DimensionKind::Radius, &[(0, c), (5, c + r * DVec2::from_angle(std::f64::consts::FRAC_PI_4))], 0.0);
-    // an angle
+    // un ángulo
     let (vx, side) = (v(0.9, -1.3), 0.9 * l);
     let a40 = 40f64.to_radians();
     context.push([vx, vx + DVec2::X * side]);
@@ -597,11 +603,13 @@ fn samples(drw: &Drawing, st: &DimStyle) -> (Vec<Shapes>, Vec<[DVec2; 2]>) {
     (shapes, context)
 }
 
+// El índice de un marcador de punta de flecha por su nombre (0 si no se reconoce).
 fn marker_index(name: &str) -> usize {
     let n = DimStyle::normalize_marker(name);
     DimStyle::MARKERS.iter().position(|(m, _)| *m == n).unwrap_or(0)
 }
 
+// Una lista de marcadores; verdadero si cambió.
 fn marker_combo(ui: &mut Ui, label: &str, id: &str, index: &mut usize) -> bool {
     let before = *index;
     ui.label(tr(label));
@@ -614,14 +622,14 @@ fn marker_combo(ui: &mut Ui, label: &str, id: &str, index: &mut usize) -> bool {
     *index != before
 }
 
-/// A size of the style (drawing units, before the overall scale).
+/// Un tamaño del estilo (unidades del dibujo, antes de la escala general).
 fn num(ui: &mut Ui, label: &str, v: &mut f64) {
     ui.label(tr(label));
     ui.add(egui::DragValue::new(v).speed(0.01).range(-1000.0..=1000.0).max_decimals(4));
     ui.end_row();
 }
 
-/// A 0 / 1 variable as a checkbox.
+/// Una variable 0 / 1 como casilla.
 fn flag(ui: &mut Ui, label: &str, v: &mut i32) {
     let mut on = *v != 0;
     ui.label("");
@@ -631,7 +639,7 @@ fn flag(ui: &mut Ui, label: &str, v: &mut i32) {
     ui.end_row();
 }
 
-/// One bit of a variable as a checkbox.
+/// Un bit de una variable como casilla.
 fn bit(ui: &mut Ui, label: &str, v: &mut i32, mask: i32) {
     let mut on = *v & mask != 0;
     ui.label("");
@@ -641,6 +649,7 @@ fn bit(ui: &mut Ui, label: &str, v: &mut i32, mask: i32) {
     ui.end_row();
 }
 
+// Una lista de opciones de una variable, por su índice.
 fn choice(ui: &mut Ui, label: &str, id: &str, index: &mut usize, names: &[&str]) {
     ui.label(tr(label));
     egui::ComboBox::from_id_salt(id).selected_text(tr(names[(*index).min(names.len() - 1)])).show_ui(ui, |ui| {
@@ -676,7 +685,7 @@ mod tests {
         let mut dlg = DimStylesDialog::new(&doc.drawing);
         let style = dlg.edit.name.clone();
         assert!(dlg.delete(&mut doc).is_err(), "the only style");
-        // saving rebuilds the dimensions that use it (and undo takes it back)
+        // guardar rehace las cotas que lo usan (y deshacer lo devuelve)
         dlg.edit.dimdec = 3;
         dlg.edit.dimzin = 0;
         assert!(dlg.dirty(&doc.drawing));
@@ -686,13 +695,13 @@ mod tests {
         doc.undo();
         assert_eq!(texts(&doc, &block), ["20.5"]);
         doc.redo();
-        // a new style; renamed, the dimensions follow
+        // un estilo nuevo; renombrado, las cotas lo siguen
         dlg.new_style(&mut doc, "Arch").unwrap();
         assert!(dlg.new_style(&mut doc, "Arch").is_err());
         dlg.load(&doc.drawing, &style);
         dlg.rename(&mut doc, "ISO").unwrap();
         assert_eq!(dims(&doc)[0].style, "ISO");
-        // applied to the selection with a change not saved: an override
+        // aplicado a la selección con un cambio sin guardar: una excepción
         dlg.load(&doc.drawing, "Arch");
         dlg.edit.dimpost = "<> mm".into();
         doc.select_all();
@@ -701,7 +710,7 @@ mod tests {
         assert_eq!(d.style, "Arch");
         assert_eq!(d.overrides, [("dimpost".to_string(), "<> mm".to_string())]);
         assert_eq!(texts(&doc, &d.block), ["20.500 mm"]);
-        // in use: not deleted
+        // en uso: no se borra
         assert!(dlg.delete(&mut doc).is_err());
         assert!(!samples(&doc.drawing, &dlg.edit).0.is_empty());
     }

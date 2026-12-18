@@ -1,6 +1,6 @@
-//! The print dialog (Gambas' `fPrint` with `fPrintPreview`): a PDF file or a printer, the paper, the scale, what
-//! to print, where it goes on the page, the colours and the pens. A paper sheet prints 1:1 on its own size.
-//! A printer gets the PDF through `lp` (CUPS), whose printers `lpstat` lists.
+//! El diálogo de impresión (el `fPrint` de Gambas con `fPrintPreview`): un archivo PDF o una impresora, el papel, la
+//! escala, qué imprimir, dónde va en la página, los colores y las plumas. Una hoja de papel imprime 1:1 en su propio
+//! tamaño. Una impresora recibe el PDF por `lp` (CUPS), cuyas impresoras lista `lpstat`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,35 +12,35 @@ use glam::DVec2;
 use s2d_core::print::{self, Area, Page, Placing, PrintStyle};
 use crate::i18n::{tf, tr};
 
-/// Gambas' paper list: name and size in mm (portrait)
+/// La lista de papeles de Gambas: nombre y tamaño en mm (vertical)
 pub const PAPERS: [(&str, f64, f64); 6] = [("A0", 841.0, 1189.0), ("A1", 594.0, 841.0), ("A2", 420.0, 594.0), ("A3", 297.0, 420.0), ("A4", 210.0, 297.0), ("A5", 148.0, 210.0)];
 
-/// Gambas' scales: paper : drawing
+/// Las escalas de Gambas: papel : dibujo
 const SCALES: [(f64, f64); 15] =
     [(1000.0, 1.0), (200.0, 1.0), (100.0, 1.0), (75.0, 1.0), (50.0, 1.0), (20.0, 1.0), (10.0, 1.0), (1.0, 1.0), (1.0, 10.0), (1.0, 20.0), (1.0, 50.0), (1.0, 75.0), (1.0, 100.0), (1.0, 200.0), (1.0, 1000.0)];
 
-/// What to print of the Model.
+/// Qué imprimir del Modelo.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AreaKind {
     All,
-    /// What the view shows
+    /// Lo que muestra la vista
     View,
-    /// A window picked in the drawing
+    /// Una ventana elegida en el dibujo
     Window,
 }
 
-/// What the dialog asks of the app.
+/// Lo que el diálogo pide a la aplicación.
 #[derive(Debug, PartialEq)]
 pub enum PrintAction {
-    /// Print (or save the PDF) and close
+    /// Imprimir (o guardar el PDF) y cerrar
     Print,
-    /// Pick the window to print in the drawing
+    /// Elegir en el dibujo la ventana a imprimir
     PickWindow,
     PlotPens,
     Close,
 }
 
-/// What a paper sheet prints with, worked out by the app (the sheet's box and units, its own viewport).
+/// Con qué imprime una hoja de papel, calculado por la aplicación (la caja y unidades de la hoja, su propia vista).
 #[derive(Debug, Clone, Copy)]
 pub struct SheetInfo {
     pub index: usize,
@@ -50,35 +50,35 @@ pub struct SheetInfo {
 }
 
 pub struct PrintDialog {
-    /// "" = PDF file, else a printer's name
+    /// "" = archivo PDF, si no el nombre de una impresora
     pub printer: String,
     pub printers: Vec<String>,
-    /// Index in PAPERS, or None: custom size
+    /// Índice en PAPERS, o None: tamaño propio
     pub paper: Option<usize>,
-    /// Custom size in mm (as printed)
+    /// Tamaño propio en mm (como se imprime)
     pub size: DVec2,
     pub landscape: bool,
     pub fit: bool,
     pub paper_units: f64,
     pub drawing_units: f64,
     pub area: AreaKind,
-    /// The view's corners when the dialog opened, and the window picked
+    /// Las esquinas de la vista cuando se abrió el diálogo, y la ventana elegida
     pub view: (DVec2, DVec2),
     pub window: Option<(DVec2, DVec2)>,
-    /// 0 centre, 1 top left, 2 custom
+    /// 0 centrado, 1 arriba a la izquierda, 2 propio
     pub placing: usize,
     pub left: f64,
     pub top: f64,
-    /// 0 black, 1 grays, 2 colour (the drawing's, as Gambas: one for the paper sheets and printing)
+    /// 0 negro, 1 grises, 2 color (el del dibujo, como Gambas: uno para las hojas de papel y la impresión)
     pub color_style: i32,
-    /// None: the Model; Some: a paper sheet
+    /// None: el Modelo; Some: una hoja de papel
     pub sheet: Option<SheetInfo>,
     pub preview: bool,
-    /// The page last previewed and what it was made from (style, colours, sheet, the drawing's revision)
+    /// La última página mostrada y de qué se hizo (estilo, colores, hoja, la revisión del dibujo)
     preview_page: Option<(String, Result<Page, String>)>,
     pub message: String,
-    /// The named print styles, their folder, the one chosen, the name for a new one, and whether an existing
-    /// one is about to be replaced
+    /// Los estilos de impresión con nombre, su carpeta, el elegido, el nombre para uno nuevo, y si uno existente está
+    /// por reemplazarse
     pub styles: Vec<printstyles::Style>,
     pub style_dir: std::path::PathBuf,
     pub style_chosen: String,
@@ -86,6 +86,7 @@ pub struct PrintDialog {
     pub overwrite: bool,
 }
 
+// El estado del diálogo se guarda en el trazado del Modelo (`save_to` / `load_from`), así lo elegido se conserva con el dibujo.
 impl PrintDialog {
     pub fn new(color_style: i32, view: (DVec2, DVec2), sheet: Option<SheetInfo>) -> PrintDialog {
         PrintDialog {
@@ -116,10 +117,10 @@ impl PrintDialog {
         }
     }
 
-    /// Keeps the dialog's choices in the Model's plot settings, as Gambas keeps them in its sheet's PrintStyle
-    /// (`SetStyle`; written as `objLayout.SaveDxf` does): paper name and size (4, 44, 45), offsets (46, 47), the
-    /// area and its window (74: 0 all, 1 view, 2 window; 48, 49, 140, 141), scale (142 drawing, 143 paper); and,
-    /// for AutoCAD, fit or not (75: 0 fit, 16 a scale) and centred (70 & 4).
+    /// Guarda las elecciones del diálogo en los ajustes de trazado del Modelo, como las guarda Gambas en el PrintStyle
+    /// de su hoja (`SetStyle`; escrito como lo hace `objLayout.SaveDxf`): nombre y tamaño del papel (4, 44, 45),
+    /// desplazamientos (46, 47), el área y su ventana (74: 0 todo, 1 vista, 2 ventana; 48, 49, 140, 141), escala (142
+    /// dibujo, 143 papel); y, para AutoCAD, ajustar o no (75: 0 ajustar, 16 una escala) y centrado (70 & 4).
     pub fn save_to(&self, rec: &mut s2d_core::RawRecord) {
         use s2d_core::sheets::set_code;
         let size = self.page_size();
@@ -149,7 +150,7 @@ impl PrintDialog {
         set_code(rec, 70, (if self.placing == 0 { flags | 4 } else { flags & !4 }).to_string());
     }
 
-    /// Takes the choices kept by `save_to` (or a file's own) back; a record without a paper size changes nothing.
+    /// Recupera las elecciones guardadas por `save_to` (o las de un archivo); un registro sin tamaño de papel no cambia nada.
     pub fn load_from(&mut self, rec: &s2d_core::RawRecord) {
         use s2d_core::sheets::code;
         let num = |c: i32| code(rec, c).trim().parse::<f64>().ok();
@@ -184,7 +185,7 @@ impl PrintDialog {
         };
     }
 
-    /// The page size in mm as printed.
+    /// El tamaño de la página en mm como se imprime.
     pub fn page_size(&self) -> DVec2 {
         let s = match self.paper {
             Some(i) => DVec2::new(PAPERS[i].1, PAPERS[i].2),
@@ -193,7 +194,7 @@ impl PrintDialog {
         if self.landscape { DVec2::new(s.y, s.x) } else { s }
     }
 
-    /// The Model's print style the dialog shows (`SetStyle`).
+    /// El estilo de impresión del Modelo que muestra el diálogo (`SetStyle`).
     pub fn style(&self) -> PrintStyle {
         let area = match self.area {
             AreaKind::All => Area::All,
@@ -208,7 +209,7 @@ impl PrintDialog {
         PrintStyle { paper: self.page_size(), fit: self.fit, paper_units: self.paper_units, drawing_units: self.drawing_units, area, placing, color_style: self.color_style }
     }
 
-    /// The page that would be printed.
+    /// La página que se imprimiría.
     pub fn page(&self, drw: &s2d_core::Drawing) -> Result<Page, String> {
         if let Some(s) = self.sheet {
             return print::sheet_page(drw, s.index, s.sheet_box, s.mm_per_unit, s.frame, self.color_style).ok_or_else(|| "The sheet has no size".into());
@@ -222,7 +223,7 @@ impl PrintDialog {
         print::model_page(drw, &self.style()).ok_or_else(|| "Wrong print area".into())
     }
 
-    /// `revision`: the drawing's, so that the preview is made again when it changes.
+    /// `revision`: la del dibujo, para rehacer la vista previa cuando cambia.
     pub fn show(&mut self, ctx: &egui::Context, drw: &s2d_core::Drawing, revision: u64, title: &str) -> Option<PrintAction> {
         let mut action = None;
         let mut open = true;
@@ -288,13 +289,13 @@ impl PrintDialog {
         action
     }
 
-    /// The styles' folder read (once the dialog is opened by the app).
+    /// La carpeta de estilos leída (una vez abierto el diálogo por la aplicación).
     pub fn load_styles(&mut self, dir: std::path::PathBuf) {
         self.styles = printstyles::load_all(&dir);
         self.style_dir = dir;
     }
 
-    /// Named print styles: one chosen fills the dialog; the dialog saved under a new name.
+    /// Estilos de impresión con nombre: uno elegido llena el diálogo; el diálogo guardado con un nombre nuevo.
     fn print_styles(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new(tr("Print style")).strong());
         ui.horizontal(|ui| {
@@ -331,7 +332,7 @@ impl PrintDialog {
         }
     }
 
-    /// Saves the dialog as the style named in `new_style` (`btnCreateNewPrintStyle_Click`).
+    /// Guarda el diálogo como el estilo con el nombre de `new_style` (`btnCreateNewPrintStyle_Click`).
     fn save_style(&mut self, replace: bool) {
         let name = self.new_style.trim().to_string();
         if let Err(e) = printstyles::check_name(&name) {
@@ -362,6 +363,7 @@ impl PrintDialog {
         }
     }
 
+    // Destino (archivo PDF o impresora) y papel: nombre, orientación y tamaño propio.
     fn printer_and_paper(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new(tr("Printer and paper")).strong());
         let shown = if self.printer.is_empty() { "Print to PDF file".to_string() } else { self.printer.clone() };
@@ -410,6 +412,7 @@ impl PrintDialog {
         });
     }
 
+    // La escala papel : dibujo, de la lista o escrita.
     fn scale(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new(tr("Graphics Scale")).strong());
         ui.horizontal(|ui| {
@@ -436,6 +439,7 @@ impl PrintDialog {
         });
     }
 
+    // Qué imprimir: todo, la vista o una ventana elegida en el dibujo.
     fn what_to_print(&mut self, ui: &mut Ui) -> Option<PrintAction> {
         let mut action = None;
         ui.label(egui::RichText::new(tr("What to print")).strong());
@@ -456,6 +460,7 @@ impl PrintDialog {
         action
     }
 
+    // Dónde va el dibujo en la página: centrado, arriba a la izquierda o con desplazamientos propios.
     fn paper_fitting(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new(tr("Paper fitting")).strong());
         ui.add_enabled_ui(!self.fit, |ui| {
@@ -476,7 +481,7 @@ impl PrintDialog {
     }
 }
 
-/// The page painted in `size` points, white with its lines (the print preview).
+/// La página pintada en `size` puntos, blanca con sus líneas (la vista previa de impresión).
 pub fn paint_page(ui: &mut Ui, page: &Page, size: egui::Vec2) {
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let k = ((size.x as f64) / page.size.x).min(size.y as f64 / page.size.y);
@@ -491,7 +496,7 @@ pub fn paint_page(ui: &mut Ui, page: &Page, size: egui::Vec2) {
             Some((a, b)) => p.with_clip_rect(egui::Rect::from_two_pos(to(a), to(b)).intersect(paper)),
             None => p.clone(),
         };
-        // the pictures first, under the rest, on their corners (lower left, lower right, upper right, upper left)
+        // las imágenes primero, bajo el resto, en sus esquinas (abajo a la izquierda, abajo a la derecha, arriba a la derecha, arriba a la izquierda)
         for (path, k) in &g.pictures {
             let Some(tex) = picture_texture(ui.ctx(), path) else { continue };
             let mut mesh = egui::Mesh::with_texture(tex.id());
@@ -524,7 +529,7 @@ pub fn paint_page(ui: &mut Ui, page: &Page, size: egui::Vec2) {
     }
 }
 
-/// A picture of the drawing as a texture, read once (at most 2048 px on its longest side).
+/// Una imagen del dibujo como textura, leída una vez (a lo sumo 2048 px en su lado más largo).
 fn picture_texture(ctx: &egui::Context, path: &str) -> Option<egui::TextureHandle> {
     type Cache = std::collections::HashMap<String, Option<egui::TextureHandle>>;
     static CACHE: std::sync::OnceLock<std::sync::Mutex<Cache>> = std::sync::OnceLock::new();
@@ -544,20 +549,20 @@ fn picture_texture(ctx: &egui::Context, path: &str) -> Option<egui::TextureHandl
     tex
 }
 
-/// The printers CUPS knows (`lpstat -e`); none where there is no CUPS.
+/// Las impresoras que conoce CUPS (`lpstat -e`); ninguna donde no hay CUPS.
 fn printers() -> Vec<String> {
     let Ok(out) = Command::new("lpstat").arg("-e").output() else { return vec![] };
     String::from_utf8_lossy(&out.stdout).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
 }
 
-/// Where the PDF is offered first: next to the drawing, with the sheet's name (`btnPrint_Click`).
+/// Dónde se ofrece primero el PDF: junto al dibujo, con el nombre de la hoja (`btnPrint_Click`).
 pub fn pdf_path(drawing: Option<&Path>, sheet: &str) -> PathBuf {
     let dir = drawing.and_then(Path::parent).map(Path::to_path_buf).unwrap_or_default();
     let stem = drawing.and_then(Path::file_stem).map_or("drawing".to_string(), |s| s.to_string_lossy().to_string());
     dir.join(format!("{stem}-{sheet}.pdf"))
 }
 
-/// Sends a PDF to a printer through `lp`.
+/// Envía un PDF a una impresora por `lp`.
 pub fn send_to_printer(printer: &str, pdf: &[u8]) -> Result<(), String> {
     let path = std::env::temp_dir().join(format!("sumi-2d-print-{}.pdf", std::process::id()));
     std::fs::write(&path, pdf).map_err(|e| e.to_string())?;
@@ -593,7 +598,7 @@ mod tests {
         back.load_from(&rec);
         assert_eq!((back.paper, back.landscape, back.fit, back.drawing_units, back.placing, back.left, back.top), (Some(4), false, false, 50.0, 2, 5.0, 7.0));
         assert_eq!((back.area, back.window), (AreaKind::Window, dlg.window));
-        // a file without a size changes nothing
+        // un archivo sin tamaño no cambia nada
         let mut same = PrintDialog::new(0, (DVec2::ZERO, DVec2::ONE), None);
         same.load_from(&vec![(4, "A1".to_string())]);
         assert_eq!(same.paper, Some(3));
@@ -613,7 +618,7 @@ mod tests {
         (d.left, d.top) = (5.0, 7.0);
         let st = d.style();
         assert_eq!((st.area, st.placing), (Area::Window(DVec2::ZERO, DVec2::new(10.0, 5.0)), Placing::Custom(5.0, 7.0)));
-        // a window not picked prints everything
+        // una ventana no elegida imprime todo
         d.area = AreaKind::Window;
         assert_eq!(d.style().area, Area::All);
         d.drawing_units = 0.0;

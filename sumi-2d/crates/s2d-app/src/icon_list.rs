@@ -1,4 +1,4 @@
-// The icons built in: Gambas' "colors" family (`.hidden/svg/colors`), by name. Generated with the list in icons.rs' docs.
+// Los iconos incorporados: la familia "colors" de Gambas (`.hidden/svg/colors`), por nombre. Generada con la lista de la documentación de icons.rs.
 pub const ICONS: &[(&str, &[u8])] = &[
     ("navigate-next", include_bytes!("../icons/navigate-next.svg")),
     ("document-new", include_bytes!("../icons/document-new.svg")),

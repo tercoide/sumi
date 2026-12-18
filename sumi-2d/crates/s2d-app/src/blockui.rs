@@ -1,5 +1,5 @@
-//! Blocks in the window: the Blocks tab (Gambas' `fBlocks2`), placing an insert with the mouse (`cadBlocks`)
-//! and its attribute values (`FAttrib`), and the block creator (`FBlocks`).
+//! Bloques en la ventana: la pestaña Bloques (el `fBlocks2` de Gambas), colocar un insert con el mouse (`cadBlocks`) y
+//! sus valores de atributo (`FAttrib`), y el creador de bloques (`FBlocks`).
 
 use egui::{Color32, Ui};
 use glam::DVec2;
@@ -10,19 +10,19 @@ use crate::doc::Doc;
 use crate::tools::{Input, Job, Tool};
 use crate::i18n::tr;
 
-/// The block being placed: chosen in the Blocks tab with its scale, angle (degrees) and mirror.
+/// El bloque que se coloca: elegido en la pestaña Bloques con su escala, ángulo (grados) y espejo.
 #[derive(Debug, Clone)]
 pub struct InsertJob {
     pub block: String,
     pub scale: f64,
     pub angle: f64,
     pub mirror: bool,
-    /// Placed, waiting for its attribute values: the INSERT and the ATTDEFs that ask
+    /// Colocado, esperando los valores de sus atributos: el INSERT y los ATTDEF que preguntan
     pub pending: Option<(Entity, Vec<Entity>)>,
 }
 
 impl Job {
-    /// Placing a block: it follows the mouse until a click.
+    /// Colocar un bloque: sigue al mouse hasta un clic.
     pub fn insert_block(name: &str, scale: f64, angle: f64, mirror: bool) -> Job {
         let insert = InsertJob { block: name.to_string(), scale: if scale == 0.0 { 1.0 } else { scale }, angle, mirror, pending: None };
         let mut job = Job::default();
@@ -32,7 +32,7 @@ impl Job {
         job
     }
 
-    /// The INSERT as it would be with the mouse at `m` (its grab point under it).
+    /// El INSERT como sería con el mouse en `m` (su punto de agarre debajo).
     pub fn insert_at(&self, doc: &Doc, m: DVec2) -> Option<Entity> {
         let i = self.insert.as_ref()?;
         let (s, rot) = (i.scale, i.angle.to_radians());
@@ -45,7 +45,7 @@ impl Job {
         Some(e)
     }
 
-    /// A click puts the block there (`InsertInsert`); with attributes to ask for, it waits for them.
+    /// Un clic pone el bloque allí (`InsertInsert`); con atributos que preguntar, espera por ellos.
     pub(crate) fn insert_input(&mut self, doc: &mut Doc, input: Input, mouse: Option<DVec2>) -> Result<(), String> {
         if self.step == "choose" {
             return Err(tr("Choose a block in the Blocks tab"));
@@ -75,7 +75,7 @@ impl Job {
         Ok(())
     }
 
-    /// The attribute values came (None: cancelled, nothing is inserted).
+    /// Llegaron los valores de los atributos (None: cancelado, no se inserta nada).
     pub fn finish_insert(&mut self, doc: &mut Doc, values: Option<Vec<String>>) {
         let pending = self.insert.as_mut().and_then(|i| i.pending.take());
         if let (Some((mut e, asks)), Some(values)) = (pending, values) {
@@ -92,9 +92,9 @@ impl Job {
     }
 }
 
-// ------------------------------------------------------------------------------------------------ the tab
+// ------------------------------------------------------------------------------------------------ la pestaña
 
-/// The Blocks tab's state.
+/// El estado de la pestaña Bloques.
 #[derive(Debug, Clone)]
 pub struct BlocksTab {
     pub search: String,
@@ -110,7 +110,7 @@ impl Default for BlocksTab {
     }
 }
 
-/// What the tab asks of the app.
+/// Lo que la pestaña pide a la aplicación.
 pub enum TabAction {
     Insert(String),
     Remove(String),
@@ -118,6 +118,7 @@ pub enum TabAction {
     AddToLibrary(String),
 }
 
+// La pestaña: búsqueda, opciones de inserción (escala, ángulo, espejo), botones y la grilla de bloques con su vista previa.
 impl BlocksTab {
     pub fn show(&mut self, ui: &mut Ui, doc: &mut Doc) -> Option<TabAction> {
         let mut action = None;
@@ -154,7 +155,7 @@ impl BlocksTab {
         let size = 72.0;
         let width = ui.available_width();
         egui::ScrollArea::vertical().show(ui, |ui| {
-            // as many in a row as fit the panel (a wrapped row would widen it)
+            // tantos por fila como caben en el panel (una fila que se envuelva lo ensancharía)
             let per_row = ((width / (size + 8.0)) as usize).max(1);
             for row in names.chunks(per_row) {
             ui.horizontal(|ui| {
@@ -195,12 +196,12 @@ impl BlocksTab {
     }
 }
 
-/// A block's drawing fitted in `rect`.
+/// El dibujo de un bloque ajustado en `rect`.
 fn paint_block(ui: &Ui, doc: &mut Doc, name: &str, rect: egui::Rect) {
     paint_shapes(ui, doc.shapes(name), rect);
 }
 
-/// Shapes fitted in `rect` (at most a few thousand points: a preview).
+/// Formas ajustadas en `rect` (a lo sumo unos miles de puntos: es una vista previa).
 pub fn paint_shapes(ui: &Ui, shapes: &s2d_core::geometry::Shapes, rect: egui::Rect) {
     let Some((lo, hi)) = s2d_core::geometry::bounds(&shapes.strokes) else { return };
     let span = (hi - lo).max_element().max(1e-9);
@@ -219,7 +220,7 @@ pub fn paint_shapes(ui: &Ui, shapes: &s2d_core::geometry::Shapes, rect: egui::Re
     }
 }
 
-/// Removes a block nothing inserts (`RemoveBlock`); not undoable, as in Gambas.
+/// Quita un bloque que nada inserta (`RemoveBlock`); no se puede deshacer, como en Gambas.
 pub fn remove_block(doc: &mut Doc, name: &str) -> Result<(), String> {
     if let Some(user) = blocks::used_in(&doc.drawing, name) {
         return Err(format!("The block {name} is inserted in {user}, it can't be removed."));
@@ -229,10 +230,10 @@ pub fn remove_block(doc: &mut Doc, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-// ------------------------------------------------------------------------------------------------ attributes
+// ------------------------------------------------------------------------------------------------ atributos
 
-/// The attribute values asked when a block is inserted (`FAttrib`): the prompt (or tag) and the value, the
-/// default to start with.
+/// Los valores de atributo que se piden al insertar un bloque (`FAttrib`): el aviso (o la etiqueta) y el valor, con el
+/// valor por omisión para empezar.
 pub struct AttribDialog {
     pub block: String,
     pub rows: Vec<(String, String)>,
@@ -250,7 +251,7 @@ impl AttribDialog {
         AttribDialog { block: block.to_string(), rows }
     }
 
-    /// Some(Some(values)) on OK, Some(None) on Cancel, None while open.
+    /// Some(Some(values)) con OK, Some(None) con Cancelar, None mientras está abierto.
     pub fn show(&mut self, ctx: &egui::Context) -> Option<Option<Vec<String>>> {
         let mut answer = None;
         egui::Window::new(tr("Attributes")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
@@ -277,10 +278,10 @@ impl AttribDialog {
     }
 }
 
-// ------------------------------------------------------------------------------------------------ the creator
+// ------------------------------------------------------------------------------------------------ el creador
 
-/// The block creator (`FBlocks`): a name, entities from the selection, the insertion point (typed or picked),
-/// whether they keep their layer, line type and colour, and inserts exploded.
+/// El creador de bloques (`FBlocks`): un nombre, entidades de la selección, el punto de inserción (escrito o elegido),
+/// si conservan su capa, tipo de línea y color, y si los inserts se explotan.
 #[derive(Default)]
 pub struct BlockCreator {
     pub name: String,
@@ -291,23 +292,23 @@ pub struct BlockCreator {
     pub message: String,
 }
 
-/// What the creator asks of the app.
+/// Lo que el creador pide a la aplicación.
 #[derive(Debug, PartialEq)]
 pub enum CreatorAction {
-    /// Pick the insertion point in the drawing
+    /// Elegir el punto de inserción en el dibujo
     PickBase,
-    /// The block was created
+    /// Se creó el bloque
     Created(String),
     Close,
 }
 
 impl BlockCreator {
-    /// Opens with the selection, if there is one.
+    /// Se abre con la selección, si hay.
     pub fn new(doc: &Doc) -> BlockCreator {
         BlockCreator { entities: doc.selected(), ..Default::default() }
     }
 
-    /// Creates the block in the drawing (`CreateBlock`); not undoable, as in Gambas.
+    /// Crea el bloque en el dibujo (`CreateBlock`); no se puede deshacer, como en Gambas.
     pub fn create(&self, doc: &mut Doc) -> Result<String, String> {
         let opts = MakeOptions { include_data: self.include_data, explode: self.explode };
         let b = blocks::make_block(&mut doc.drawing, &self.name, &self.entities, self.base, opts)?;
@@ -405,7 +406,7 @@ mod tests {
         assert_eq!(c.create(&mut doc).unwrap(), "Bar");
         assert_eq!(sheet(&doc).len(), 1, "the drawing's entities stay");
 
-        // placed with the mouse, scale 2
+        // colocado con el mouse, escala 2
         let mut job = Job::insert_block("Bar", 2.0, 0.0, false);
         job.input(&mut doc, Input::Point(DVec2::new(100.0, 50.0)), None, 1.0).unwrap();
         assert!(job.done());
@@ -417,7 +418,7 @@ mod tests {
         remove_block(&mut doc, "Bar").unwrap();
         assert!(!doc.drawing.blocks.contains_key("Bar"));
 
-        // a block with an attribute that asks: it waits for the value
+        // un bloque con un atributo que pregunta: espera el valor
         let mut c = BlockCreator::new(&doc);
         c.name = "Tag".into();
         let a = Attribute {

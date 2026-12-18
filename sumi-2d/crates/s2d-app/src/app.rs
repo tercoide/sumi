@@ -1,15 +1,15 @@
-//! The window: menus, the layers on the left, the selected entity's properties on the right, the sheet tabs and
-//! the status bar below, and the drawing in the middle.
+//! La ventana: menús, las capas a la izquierda, las propiedades de la entidad elegida a la derecha, las pestañas de hojas
+//! y la barra de estado abajo, y el dibujo en el medio.
 //!
-//! In the drawing (as GambasCAD): the wheel zooms at the cursor, the middle button pans, a double click of it shows
-//! everything; a click selects (Shift adds), dragging the left button selects with a window (left to right: what
-//! is inside; right to left: what it crosses); Esc clears the selection, Delete deletes it. Ctrl+Z / Ctrl+Y undo and
-//! redo, Ctrl+S saves, Ctrl+O opens, Ctrl+N starts a drawing, Ctrl+A selects all.
+//! En el dibujo (como GambasCAD): la rueda hace zoom en el cursor, el botón del medio desplaza, su doble clic muestra
+//! todo; un clic selecciona (Mayús agrega), arrastrar el botón izquierdo selecciona con una ventana (de izquierda a
+//! derecha: lo que queda adentro; de derecha a izquierda: lo que cruza); Esc borra la selección, Supr la borra del
+//! dibujo. Ctrl+Z / Ctrl+Y deshacen y rehacen, Ctrl+S guarda, Ctrl+O abre, Ctrl+N empieza un dibujo, Ctrl+A selecciona todo.
 //!
-//! Typed letters go to the command line (as Gambas): a command's name starts its tool (L, PL, C, E, M, CO, RO, SC,
-//! MI...), and while a tool works they are its input (points "x,y", "@dx,dy", "d<angle", numbers, letters).
-//! Enter or the right click sends it; an empty Enter takes the default or ends, and with no tool repeats the last
-//! command.
+//! Las letras escritas van a la línea de comandos (como Gambas): el nombre de un comando inicia su herramienta (L, PL, C,
+//! E, M, CO, RO, SC, MI...), y mientras una herramienta trabaja son su entrada (puntos "x,y", "@dx,dy", "d<ángulo",
+//! números, letras). Enter o el clic derecho la envía; un Enter vacío toma el valor por omisión o termina, y sin
+//! herramienta repite el último comando.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -37,148 +37,148 @@ use crate::textedit::TextKey;
 use crate::tools::{self, Input, Job, Tool};
 use crate::i18n::{tf, tr};
 
-/// The Model's background (GambasCAD's default: black); paper sheets lie on a dark grey.
+/// El fondo del Modelo (el de GambasCAD por omisión: negro); las hojas de papel están sobre un gris oscuro.
 const PAPER_BACKGROUND: [u8; 3] = [60, 60, 60];
-/// The selection is drawn again in this colour, on top.
+/// La selección se dibuja de nuevo en este color, encima.
 const HIGHLIGHT: [u8; 3] = [255, 180, 0];
-/// Grips are shown for this many selected entities at most.
+/// Se muestran grips para a lo sumo tantas entidades seleccionadas.
 const MAX_GRIP_ENTITIES: usize = 100;
-/// At most this many points of the selection are drawn where a tool would put them.
+/// Se dibujan a lo sumo tantos puntos de la selección donde los pondría una herramienta.
 const PREVIEW_SEGMENTS: usize = 200_000;
 
-/// Mesh slots of the renderer.
+/// Ranuras de malla del renderizador.
 const MESH_MODEL: usize = 0;
 const MESH_PAPER_SHEET: usize = 1;
 const MESH_PAPER: usize = 2;
 const MESH_HIGHLIGHT: usize = 3;
-/// From here, one Model mesh for each set of layers frozen in viewports of the shown sheet.
+/// Desde aquí, una malla del Modelo por cada conjunto de capas congeladas en las vistas de la hoja que se muestra.
 const MESH_VIEWPORTS: usize = 4;
 
 #[derive(Default)]
 pub struct App {
     pub(crate) doc: Option<Doc>,
-    /// Copies of the drawing while it has unsaved changes
+    /// Copias del dibujo mientras tiene cambios sin guardar
     pub(crate) autosave: crate::autosave::AutoSave,
-    /// Copies left by a sumi-2d that closed without removing them: offered at the start
+    /// Copias que dejó un sumi-2d que se cerró sin quitarlas: se ofrecen al empezar
     pub(crate) recovery: Vec<PathBuf>,
     pub(crate) renderer: Option<Renderer>,
-    /// What the GPU has: the drawing's revision, its sheet and the selection it was given
+    /// Lo que tiene la GPU: la revisión del dibujo, su hoja y la selección que se le dio
     pub(crate) uploaded: Option<(u64, usize, Vec<s2d_core::Handle>)>,
-    /// A box to show instead of the extents when the drawing first appears
+    /// Una caja para mostrar en lugar de los límites cuando el dibujo aparece por primera vez
     pub(crate) window: Option<(DVec2, DVec2)>,
-    /// The last message for the status bar
+    /// El último mensaje para la barra de estado
     pub(crate) message: String,
-    /// The window's title, as last set
+    /// El título de la ventana, como se fijó la última vez
     pub(crate) title: String,
-    /// The recent files, as last read (the Open button's arrow)
+    /// Los archivos recientes, como se leyeron por última vez (la flecha del botón Abrir)
     pub(crate) recent: Vec<String>,
-    /// Where the cursor is, in drawing units
-    /// The selection window being dragged: where it started, in pixels of the view
+    /// Dónde está el cursor, en unidades del dibujo
+    /// La ventana de selección que se arrastra: dónde empezó, en píxeles de la vista
     pub(crate) drag_from: Option<egui::Pos2>,
-    /// The grip being moved: its entity, which grip, where it was
+    /// El grip que se mueve: su entidad, qué grip, dónde estaba
     pub(crate) grip: Option<(s2d_core::Handle, usize, DVec2)>,
-    /// The tool at work (Select when none)
+    /// La herramienta en marcha (Seleccionar cuando no hay)
     pub(crate) job: Job,
-    /// The last tool started, for an empty Enter
+    /// La última herramienta iniciada, para un Enter vacío
     pub(crate) last_tool: Option<Tool>,
-    /// What has been typed on the command line
+    /// Lo que se escribió en la línea de comandos
     pub(crate) command: String,
-    /// The mouse in drawing units (snapped) and the snap that caught it
+    /// El mouse en unidades del dibujo (con snap) y el snap que lo atrapó
     pub(crate) mouse: Option<(DVec2, Option<SnapKind>)>,
-    /// The object snaps that are on (`SnapKind` bits)
+    /// Los snaps de objeto activados (bits de `SnapKind`)
     pub(crate) snap_modes: u32,
-    /// Orthogonal drawing (F8, the status bar button): points keep to the horizontal or vertical from the last one
+    /// Dibujo ortogonal (F8, el botón de la barra de estado): los puntos se mantienen en horizontal o vertical respecto del último
     pub(crate) ortho: bool,
-    /// The view's pixels per drawing unit, for the tools
+    /// Los píxeles de la vista por unidad del dibujo, para las herramientas
     pub(crate) zoom: f64,
-    /// A new text being dragged from its point 1
+    /// Un texto nuevo que se arrastra desde su punto 1
     pub(crate) text_from: Option<DVec2>,
-    /// A drag in the text being written is selecting
+    /// Un arrastre en el texto que se escribe está seleccionando
     text_selecting: bool,
-    /// What was copied (Gambas' `CadClipboard`)
+    /// Lo que se copió (el `CadClipboard` de Gambas)
     pub(crate) clipboard: Clipboard,
-    /// The layer manager, while open
+    /// El administrador de capas, mientras está abierto
     pub(crate) layers_dialog: Option<LayersDialog>,
-    /// The dimension styles dialog, while open
+    /// El diálogo de estilos de cota, mientras está abierto
     pub(crate) dimstyles_dialog: Option<DimStylesDialog>,
-    /// The program's settings
+    /// Los ajustes del programa
     pub(crate) config: Config,
-    /// The settings dialog (the drawing's or the program's), while open
+    /// El diálogo de ajustes (los del dibujo o los del programa), mientras está abierto
     pub(crate) settings_dialog: Option<SettingsDialog>,
-    /// What the left panel shows
+    /// Lo que muestra el panel izquierdo
     pub(crate) side: Side,
-    /// The block library tab (made when first shown)
+    /// La pestaña de biblioteca de bloques (se hace al mostrarla por primera vez)
     pub(crate) library_tab: Option<LibraryTab>,
-    /// Asking where a block goes in the library
+    /// Preguntando dónde va un bloque en la biblioteca
     pub(crate) add_to_library: Option<AddToLibrary>,
-    /// The Blocks tab
+    /// La pestaña Bloques
     pub(crate) blocks_tab: BlocksTab,
-    /// The properties panel: the entity type shown (empty: all), and the texts being edited by row key
+    /// El panel de propiedades: el tipo de entidad que se muestra (vacío: todos), y los textos que se editan por clave de fila
     pub(crate) prop_filter: String,
     pub(crate) prop_texts: std::collections::BTreeMap<String, String>,
-    /// The attribute values asked while a block is inserted
+    /// Los valores de atributo que se piden al insertar un bloque
     pub(crate) attrib_dialog: Option<AttribDialog>,
-    /// The block creator, while open
+    /// El creador de bloques, mientras está abierto
     pub(crate) block_creator: Option<BlockCreator>,
-    /// The plot pens, while open
+    /// Las plumas de trazado, mientras están abiertas
     pub(crate) pens_dialog: Option<PensDialog>,
-    /// A copy with a base point waiting for the window's context: cut, and the point
+    /// Una copia con punto base esperando el contexto de la ventana: cortar, y el punto
     pub(crate) copy_request: Option<(bool, Option<DVec2>)>,
-    /// The menu asked for a copy (false) or cut (true) with a base point
+    /// El menú pidió una copia (falso) o un corte (verdadero) con punto base
     pub(crate) copy_base_start: Option<bool>,
-    /// The sheet dialog (new paper sheet, or a sheet's name and paper)
+    /// El diálogo de hojas (hoja de papel nueva, o nombre y papel de una hoja)
     pub(crate) sheet_dialog: Option<SheetDialog>,
-    /// The print dialog, while open
+    /// El diálogo de impresión, mientras está abierto
     pub(crate) print_dialog: Option<PrintDialog>,
-    /// Which dialog the points being picked (Tool::Pick) are for
+    /// Para qué diálogo son los puntos que se eligen (Tool::Pick)
     pub(crate) pick_for: PickFor,
-    /// The size of the drawing's view, in points
+    /// El tamaño de la vista del dibujo, en puntos
     pub(crate) view_size: DVec2,
-    /// The error report, while open (after a panic, the whole window)
+    /// El informe de errores, mientras está abierto (tras un panic, la ventana entera)
     pub(crate) report_win: Option<crate::errors::ReportWin>,
-    /// A panic left a recovery copy: a clean exit mustn't remove it
+    /// Un panic dejó una copia de recuperación: una salida limpia no debe quitarla
     pub(crate) crashed: bool,
-    /// The About window (`fAbout`), while open
+    /// La ventana Acerca de (`fAbout`), mientras está abierta
     pub(crate) about: Option<crate::infowin::About>,
-    /// The log window (`fDebug`), while open
+    /// La ventana del registro (`fDebug`), mientras está abierta
     pub(crate) log_window: bool,
-    /// The entity shown by F5 (`FInspector`) and where the mouse was then
+    /// La entidad que muestra F5 (`FInspector`) y dónde estaba el mouse entonces
     pub(crate) inspector: Option<(s2d_core::Handle, egui::Pos2)>,
-    /// The commands that start with what is typed (`FCompletion`)
+    /// Los comandos que empiezan con lo escrito (`FCompletion`)
     pub(crate) completion: crate::completion::Completion,
-    /// A DWG being converted to DXF in the background
+    /// Un DWG que se convierte a DXF en segundo plano
     pub(crate) converting: Option<Converting>,
-    /// Zoom window (the toolbar's button): the next drag is the box to show
+    /// Zoom ventana (el botón de la barra): el próximo arrastre es la caja a mostrar
     pub(crate) zoom_window: bool,
-    /// The entity under the mouse while selecting (`HoveredEntity`), and where the mouse was when it was looked for
+    /// La entidad bajo el mouse al seleccionar (`HoveredEntity`), y dónde estaba el mouse cuando se la buscó
     pub(crate) hovered: Option<(egui::Pos2, Option<s2d_core::Handle>)>,
-    /// The status bar's coordinates, as shown or typed
+    /// Las coordenadas de la barra de estado, como se muestran o se escriben
     pub(crate) coord_x: String,
     pub(crate) coord_y: String,
-    /// The cursor in drawing units (not snapped) and in points of the window, while over the drawing
+    /// El cursor en unidades del dibujo (sin snap) y en puntos de la ventana, mientras está sobre el dibujo
     pub(crate) cursor_at: Option<DVec2>,
     pub(crate) cursor_px: Option<egui::Pos2>,
-    /// The format of new texts (`gcd.TextFont`, `TextBold`...): the text bar shows and sets it
+    /// El formato de los textos nuevos (`gcd.TextFont`, `TextBold`...): la barra de texto lo muestra y lo fija
     pub(crate) text_format: crate::textedit::TextBar,
-    /// The sheet to show once the drawing being converted is read (`--sheet`)
+    /// La hoja que se muestra una vez leído el dibujo que se convierte (`--sheet`)
     pub(crate) pending_sheet: Option<String>,
-    /// Caddy, the assistant, and its window
+    /// Caddy, el asistente, y su ventana
     pub(crate) ai: crate::ai::Assistant,
 }
 
-/// A DWG being converted: the DWG, when it started, and the DXF written (or why not) when done
+/// Un DWG que se convierte: el DWG, cuándo empezó, y el DXF escrito (o por qué no) al terminar
 pub(crate) struct Converting {
     dwg: PathBuf,
     started: Instant,
     done: std::sync::mpsc::Receiver<Result<PathBuf, String>>,
 }
 
-/// Whether a file is a DWG
+/// Si un archivo es un DWG
 fn is_dwg(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dwg"))
 }
 
-/// What the right panel shows.
+/// Lo que muestra el panel derecho.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) enum Side {
     #[default]
@@ -188,16 +188,16 @@ pub(crate) enum Side {
     Library,
 }
 
-/// Who asked for the points being picked in the drawing.
+/// Quién pidió los puntos que se eligen en el dibujo.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) enum PickFor {
     #[default]
     Nobody,
-    /// The block creator's insertion point
+    /// El punto de inserción del creador de bloques
     BlockBase,
-    /// The window to print
+    /// La ventana a imprimir
     PrintWindow,
-    /// Copy or cut with a base point
+    /// Copiar o cortar con punto base
     CopyBase { cut: bool },
 }
 
@@ -211,13 +211,13 @@ impl App {
         App { snap_modes: snap::DEFAULT_MODES, config, autosave, recovery, ..Default::default() }
     }
 
-    /// The DWG converter installed, the one chosen in the settings first (`main.module`)
+    /// El conversor de DWG instalado, el elegido en los ajustes primero (`main.module`)
     fn converter(&self) -> Option<s2d_dxf::dwg::Converter> {
         s2d_dxf::dwg::find(self.config.converter_name(), None)
     }
 
-    /// Reads a DXF, GambasCAD .gcd or DWG and shows it. A DWG is converted to DXF in the background (ODA File
-    /// Converter or LibreDWG); the drawing appears when it is read.
+    /// Lee un DXF, .gcd de GambasCAD o DWG y lo muestra. Un DWG se convierte a DXF en segundo plano (ODA File Converter o
+    /// LibreDWG); el dibujo aparece cuando se lee.
     pub fn open(&mut self, path: &Path) {
         if !is_dwg(path) {
             self.read(path, path, Instant::now());
@@ -238,7 +238,7 @@ impl App {
         self.converting = Some(Converting { dwg: path.to_path_buf(), started: Instant::now(), done: rx });
     }
 
-    /// The DWG being converted, when its DXF is ready: read it as the DWG (`Can't open file: Error On conversion`).
+    /// El DWG que se convierte, cuando su DXF está listo: se lee como el DWG (`Can't open file: Error On conversion`).
     fn conversion_done(&mut self, ctx: &egui::Context) {
         let Some(c) = &self.converting else { return };
         match c.done.try_recv() {
@@ -262,7 +262,7 @@ impl App {
         }
     }
 
-    /// Reads `file` (DXF or .gcd) as the drawing at `path` (a DWG read from its DXF keeps the DWG's path).
+    /// Lee `file` (DXF o .gcd) como el dibujo en `path` (un DWG leído desde su DXF conserva la ruta del DWG).
     fn read(&mut self, file: &Path, path: &Path, start: Instant) {
         let gcd = file.extension().is_some_and(|e| e.eq_ignore_ascii_case("gcd"));
         let loaded = if gcd { s2d_dxf::read_gcd(file) } else { s2d_dxf::read_dxf(file) };
@@ -278,7 +278,7 @@ impl App {
                 self.doc = Some(doc);
                 self.uploaded = None;
                 let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-                // not the copies kept for recovery
+                // no las copias guardadas para recuperar
                 let copy = std::fs::canonicalize(&self.autosave.dir).is_ok_and(|d| full.starts_with(d));
                 if let Err(e) = if copy { Ok(()) } else { crate::settings::add_recent(&full.to_string_lossy()) } {
                     sumi_report::log::warning(&format!("Could not keep the recent files: {e}"), "App::open");
@@ -291,12 +291,12 @@ impl App {
         }
     }
 
-    /// Shows the box `(lo, hi)` of the drawing, once the view knows its size.
+    /// Muestra la caja `(lo, hi)` del dibujo, una vez que la vista conoce su tamaño.
     pub fn show_window(&mut self, lo: DVec2, hi: DVec2) {
         self.window = Some((lo, hi));
     }
 
-    /// Shows the sheet of that name.
+    /// Muestra la hoja con ese nombre.
     pub fn show_sheet(&mut self, name: &str) {
         if self.converting.is_some() {
             self.pending_sheet = Some(name.to_string());
@@ -308,13 +308,13 @@ impl App {
         }
     }
 
-    /// This window is busy with a drawing: a new one or another file opens in another sumi-2d (each drawing its
-    /// own window, as GambasCAD's tabs). An untouched new drawing doesn't count.
+    /// Esta ventana está ocupada con un dibujo: uno nuevo u otro archivo se abre en otro sumi-2d (cada dibujo su propia
+    /// ventana, como las pestañas de GambasCAD). Un dibujo nuevo sin tocar no cuenta.
     fn busy(&self) -> bool {
         self.converting.is_some() || self.doc.as_ref().is_some_and(|d| d.path.is_some() || d.can_undo() || d.can_redo())
     }
 
-    /// Starts another sumi-2d with these arguments
+    /// Inicia otro sumi-2d con estos argumentos
     fn another_window(&mut self, args: &[std::ffi::OsString]) {
         let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(args).spawn());
         match started {
@@ -326,7 +326,7 @@ impl App {
         }
     }
 
-    /// New: here when this window is free, else in another window
+    /// Nuevo: aquí cuando esta ventana está libre, si no en otra ventana
     pub(crate) fn file_new(&mut self) {
         if self.busy() {
             self.another_window(&["--new".into()]);
@@ -335,8 +335,8 @@ impl App {
         }
     }
 
-    /// Opens a file: here when this window is free, else in another window (the drawing already shown here:
-    /// nothing to do)
+    /// Abre un archivo: aquí cuando esta ventana está libre, si no en otra ventana (el dibujo que ya se muestra aquí:
+    /// nada que hacer)
     pub(crate) fn file_open(&mut self, path: &Path) {
         if !self.busy() {
             self.open(path);
@@ -357,7 +357,7 @@ impl App {
     }
 
     pub(crate) fn open_dialog(&mut self) {
-        // DWG when there is a converter (`file_open`'s filter)
+        // DWG cuando hay un conversor (el filtro de `file_open`)
         let mut kinds = vec!["dxf", "DXF", "gcd"];
         if self.converter().is_some() {
             kinds.extend(["dwg", "DWG"]);
@@ -367,8 +367,8 @@ impl App {
         }
     }
 
-    /// Saves where the drawing came from, as DXF, or as DWG (AutoCAD 2010) through the ODA File Converter
-    /// (`file_save`); a .gcd, or a DWG without ODA, asks where (as DXF).
+    /// Guarda donde vino el dibujo, como DXF, o como DWG (AutoCAD 2010) por el ODA File Converter (`file_save`); un
+    /// .gcd, o un DWG sin ODA, pregunta dónde (como DXF).
     pub(crate) fn save(&mut self, ask: bool) {
         let oda = self.converter().filter(|c| c.kind == s2d_dxf::dwg::Kind::Oda);
         let Some(doc) = self.doc.as_mut() else { return };
@@ -385,14 +385,14 @@ impl App {
                     let name = if keep { p.clone() } else { p.with_extension("dxf") };
                     d = d.set_file_name(name.file_name().map_or("drawing.dxf".into(), |n| n.to_string_lossy().into_owned()));
                 }
-                // no extension: DXF
+                // sin extensión: DXF
                 d.save_file().map(|p| if p.extension().is_none() { p.with_extension("dxf") } else { p })
             }
         };
         let Some(path) = target else { return };
         let written = match (&oda, is_dwg(&path)) {
             (Some(c), true) => {
-                // the DXF first, then converted
+                // primero el DXF, luego convertido
                 let work = crate::settings::config_dir().unwrap_or_else(std::env::temp_dir);
                 let dxf = std::env::temp_dir().join(format!("sumi-2d-{}.dxf", std::process::id()));
                 let r = s2d_dxf::write_dxf(&dxf, &doc.drawing).map_err(|e| e.to_string()).and_then(|()| s2d_dxf::dwg::dxf_to_dwg(c, &dxf, &path, &work));
@@ -418,8 +418,8 @@ impl App {
 }
 
 impl App {
-    /// The copies a sumi-2d that closed left (`OfferRecovery`): Open shows one, as a new drawing to save
-    /// somewhere; Discard removes them all; Later keeps them for the next start.
+    /// Las copias que dejó un sumi-2d que se cerró (`OfferRecovery`): Abrir muestra una, como dibujo nuevo para guardar
+    /// en algún lado; Descartar las quita todas; Después las conserva para el próximo inicio.
     fn recovery_question(&mut self, ctx: &egui::Context) {
         if self.recovery.is_empty() {
             return;
@@ -455,7 +455,7 @@ impl App {
         }
         if let Some(f) = open {
             self.open(&f);
-            // it is saved with "Save as", not in the recovery folder
+            // se guarda con "Guardar como", no en la carpeta de recuperación
             if let Some(doc) = self.doc.as_mut().filter(|d| d.path.as_deref() == Some(f.as_path())) {
                 doc.path = None;
                 doc.saved = false;
@@ -468,11 +468,11 @@ impl App {
 }
 
 impl App {
-    /// After a panic: a copy of the drawing if it has work to lose (`SaveRecovery`: unsaved changes), where the
-    /// autosave puts its copies, so the next start offers it. Whether one was written.
+    /// Tras un panic: una copia del dibujo si tiene trabajo que perder (`SaveRecovery`: cambios sin guardar), donde el
+    /// autoguardado pone sus copias, así el próximo inicio la ofrece. Si se escribió una.
     pub(crate) fn save_recovery(&mut self) -> bool {
         let Some(doc) = self.doc.as_ref().filter(|d| !d.saved) else { return false };
-        // the autosave's copy, if this one fails, stays too
+        // la copia del autoguardado, si ésta falla, queda también
         self.crashed = true;
         let m = self.autosave.save_now(&doc.drawing, doc.path.as_deref());
         let ok = m.starts_with("Autosaved");
@@ -484,7 +484,7 @@ impl App {
         ok
     }
 
-    /// What the report says sumi-2d was doing (`BuildReport`'s Context)
+    /// Lo que dice el informe que hacía sumi-2d (el Context de `BuildReport`)
     pub(crate) fn report_context(&self) -> Vec<String> {
         let mut v = vec![format!("Active tool: {}", self.job.tool.name())];
         if let Some(d) = &self.doc {
@@ -497,7 +497,7 @@ impl App {
     }
 }
 
-/// How long ago a file was written, for the recovery question.
+/// Hace cuánto se escribió un archivo, para la pregunta de recuperación.
 fn chrono_like(t: std::time::SystemTime) -> String {
     let Ok(age) = t.elapsed() else { return String::new() };
     let m = age.as_secs() / 60;
@@ -510,8 +510,8 @@ fn chrono_like(t: std::time::SystemTime) -> String {
 }
 
 impl eframe::App for App {
-    /// A clean exit: the copies aren't needed (`AutoSave.ForgetAll`).
-    /// After a panic the copy stays, to be offered at the next start.
+    /// Una salida limpia: las copias no hacen falta (`AutoSave.ForgetAll`).
+    /// Tras un panic la copia queda, para ofrecerla en el próximo inicio.
     fn on_exit(&mut self) {
         if !self.crashed {
             crate::autosave::forget_all(&self.autosave.dir, self.autosave.pid);
@@ -519,7 +519,7 @@ impl eframe::App for App {
         sumi_report::log::info("sumi-2d closed", "App::on_exit");
     }
 
-    /// A panic in a frame is caught: the drawing is saved and the report shown (errors.rs, Gambas' ErrorReport).
+    /// Un panic en un cuadro se atrapa: se guarda el dibujo y se muestra el informe (errors.rs, el ErrorReport de Gambas).
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if self.crash_mode() {
@@ -536,7 +536,7 @@ impl eframe::App for App {
 impl App {
     fn frame(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        // the window says which drawing it has (each drawing has its own window)
+        // la ventana dice qué dibujo tiene (cada dibujo tiene su propia ventana)
         let title = match self.doc.as_ref() {
             Some(d) => {
                 let name = d.path.as_deref().map_or(tr("<new>"), shown_path);
@@ -548,7 +548,7 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
         }
-        // slow frames in the log (debug): with big drawings, what the screen costs
+        // cuadros lentos en el registro (debug): con dibujos grandes, lo que cuesta la pantalla
         {
             static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
             let now = std::time::Instant::now();
@@ -599,7 +599,7 @@ impl App {
                     doc.drawing.plot_pens = dlg.result();
                     doc.drawing.plot_pens_file = dlg.file.clone();
                     doc.saved = false;
-                    // paper sheets show the pens' widths
+                    // las hojas de papel muestran los anchos de las plumas
                     doc.redraw_all();
                     self.pens_dialog = None;
                 }
@@ -620,7 +620,7 @@ impl App {
 }
 
 impl App {
-    /// Copy or cut with a base point: the point asked, Enter for none (`cadCopyBase`).
+    /// Copiar o cortar con punto base: el punto que se pide, Enter para ninguno (`cadCopyBase`).
     fn start_copy_base(&mut self, cut: bool) {
         let Some(doc) = self.doc.as_mut() else { return };
         if doc.selection.is_empty() {
@@ -633,12 +633,12 @@ impl App {
         self.pick_for = PickFor::CopyBase { cut };
     }
 
-    /// Copies the selection to the clipboard, and with `cut` deletes it.
+    /// Copia la selección al portapapeles, y con `cut` la borra.
     fn copy(&mut self, ctx: &egui::Context, cut: bool) {
         self.copy_at(ctx, cut, None);
     }
 
-    /// As `copy`, with the point that follows the mouse when pasting.
+    /// Como `copy`, con el punto que sigue al mouse al pegar.
     fn copy_at(&mut self, ctx: &egui::Context, cut: bool, base: Option<DVec2>) {
         let Some(doc) = self.doc.as_mut() else { return };
         match self.clipboard.copy_with_base(doc, base) {
@@ -654,13 +654,13 @@ impl App {
         }
     }
 
-    /// Pastes the clipboard's text: what is pasted is selected and follows the mouse until a click puts it down.
+    /// Pega el texto del portapapeles: lo pegado queda seleccionado y sigue al mouse hasta que un clic lo deja.
     fn paste(&mut self, text: &str) {
         if let crate::clipboard::Content::Files(files) = crate::clipboard::classify(text) {
             return self.paste_files(&files);
         }
         let Some(doc) = self.doc.as_mut() else { return };
-        // where the mouse is, or the view's center
+        // donde está el mouse, o el centro de la vista
         let at = self.mouse.map(|m| m.0).or_else(|| doc.views.get(&doc.sheet).map(|v| v.center)).unwrap_or_default();
         match self.clipboard.paste(doc, text, at) {
             Ok(p) => {
@@ -677,8 +677,8 @@ impl App {
         }
     }
 
-    /// Where pasted pictures are saved: next to the drawing (its `images` folder), or in the program's folder
-    /// while it has no file.
+    /// Dónde se guardan las imágenes pegadas: junto al dibujo (su carpeta `images`), o en la carpeta del programa
+    /// mientras no tiene archivo.
     fn pictures_dir(&self) -> std::path::PathBuf {
         match self.doc.as_ref().and_then(|d| d.path.as_ref()).and_then(|p| p.parent()) {
             Some(d) => d.join("images"),
@@ -686,8 +686,8 @@ impl App {
         }
     }
 
-    /// Ctrl+V found a picture and no text (egui-winit): spreadsheet cells come as text first, so the text is
-    /// tried again here (arboard's own read), and only then the picture is pasted.
+    /// Ctrl+V encontró una imagen y ningún texto (egui-winit): las celdas de una planilla vienen primero como texto, así
+    /// que el texto se intenta de nuevo aquí (la lectura propia de arboard), y sólo después se pega la imagen.
     fn paste_image(&mut self, img: &egui::ColorImage) {
         if let Some(text) = crate::clipboard::clipboard_text().filter(|t| !t.trim().is_empty()) {
             self.paste(&text);
@@ -700,7 +700,7 @@ impl App {
         }
     }
 
-    /// The Paste button: the clipboard read here (text first: spreadsheet cells; then a picture, then files).
+    /// El botón Pegar: el portapapeles leído aquí (primero texto: celdas de planilla; luego una imagen, luego archivos).
     pub(crate) fn paste_clipboard(&mut self) {
         if let Some(text) = crate::clipboard::clipboard_text().filter(|t| !t.trim().is_empty()) {
             return self.paste(&text);
@@ -714,7 +714,7 @@ impl App {
         }
     }
 
-    /// Picture files become IMAGEs that follow the mouse.
+    /// Los archivos de imagen pasan a ser IMAGEs que siguen al mouse.
     fn paste_files(&mut self, files: &[std::path::PathBuf]) {
         let Some(doc) = self.doc.as_mut() else { return };
         let view = doc.views.get(&doc.sheet).cloned();
@@ -745,7 +745,7 @@ impl App {
         } else if pressed(Modifiers::COMMAND, Key::S) {
             self.save(false);
         }
-        // text fields keep their own keys; with a dialog open (modal in Gambas) the drawing takes none
+        // los campos de texto conservan sus propias teclas; con un diálogo abierto (modal en Gambas) el dibujo no toma ninguna
         if ctx.egui_wants_keyboard_input() || self.layers_dialog.is_some() || self.dimstyles_dialog.is_some() || self.settings_dialog.is_some() || self.attrib_dialog.is_some() || self.pens_dialog.is_some() || self.sheet_dialog.is_some() || self.add_to_library.is_some() || (self.print_dialog.is_some() && self.job.tool != Tool::Pick) {
             return;
         }
@@ -753,14 +753,14 @@ impl App {
             self.type_text(ctx);
             return;
         }
-        // Ctrl+C, Ctrl+X and Ctrl+V come as these
+        // Ctrl+C, Ctrl+X y Ctrl+V llegan como estos
         let events = ctx.input(|i| i.events.clone());
         for ev in events {
             match ev {
                 egui::Event::Copy => self.copy(ctx, false),
                 egui::Event::Cut => self.copy(ctx, true),
                 egui::Event::Paste(text) => self.paste(&text),
-                // egui-winit gives this when the clipboard has a picture and no text it could read
+                // egui-winit da esto cuando el portapapeles tiene una imagen y ningún texto que pudiera leer
                 egui::Event::PasteImage(img) => self.paste_image(&img),
                 _ => {}
             }
@@ -778,7 +778,7 @@ impl App {
         if pressed(Modifiers::NONE, Key::Delete) && self.command.is_empty() {
             doc.delete_selection();
         }
-        // the commands' list open: the arrows choose and Esc closes it (Enter takes the one chosen, below)
+        // la lista de comandos abierta: las flechas eligen y Esc la cierra (Enter toma el elegido, abajo)
         if self.completion.visible() {
             if pressed(Modifiers::NONE, Key::ArrowDown) {
                 self.completion.move_sel(1);
@@ -791,11 +791,11 @@ impl App {
             }
         }
         if pressed(Modifiers::NONE, Key::F5) {
-            // the first selected entity, next to the mouse (FInspector); without a selection it goes away
+            // la primera entidad seleccionada, junto al mouse (FInspector); sin selección desaparece
             self.inspector = doc.selected().first().map(|e| (e.handle, ctx.pointer_latest_pos().unwrap_or_default()));
         }
         if pressed(Modifiers::NONE, Key::Escape) {
-            // what was typed goes first, then a grip being moved, then the tool, then the selection
+            // primero lo escrito, luego un grip que se mueve, luego la herramienta, luego la selección
             if !self.command.is_empty() {
                 self.command.clear();
             } else if self.grip.is_some() {
@@ -822,13 +822,13 @@ impl App {
             self.message = if self.ortho { tr("Ortho on") } else { tr("Ortho off") };
         }
         if pressed(Modifiers::NONE, Key::F3) {
-            // F3 (AutoCAD): all snaps off, or back to the usual ones
+            // F3 (AutoCAD): todos los snaps apagados, o de vuelta a los habituales
             self.snap_modes = if self.snap_modes == 0 { snap::DEFAULT_MODES } else { 0 };
         }
         if pressed(Modifiers::NONE, Key::Backspace) {
             self.command.pop();
         }
-        // typed text goes to the command line
+        // el texto escrito va a la línea de comandos
         let typed: String = ctx.input(|i| {
             i.events
                 .iter()
@@ -843,8 +843,8 @@ impl App {
         }
     }
 
-    /// The keys while a text is written (all of them go to it): Enter ends, Ctrl+Enter is a new line, Esc
-    /// cancels.
+    /// Las teclas mientras se escribe un texto (todas van a él): Enter termina, Ctrl+Enter es una línea nueva, Esc
+    /// cancela.
     fn type_text(&mut self, ctx: &egui::Context) {
         use egui::{Event, Key};
         let events = ctx.input(|i| i.events.clone());
@@ -888,10 +888,10 @@ impl App {
         }
     }
 
-    /// The text bar, while a text is written: its height, bold, italic, underline, strike.
-    /// The colour, line type and line width of new entities (Gambas' colour, line type and width buttons, the
-    /// `color_*`, `ltype_change_*` and `linewt_change_*` actions): a choice also changes the selected entities (one
-    /// undo step) and clears the selection; a text being written takes the colour (`TopBarColor`).
+    /// La barra de texto, mientras se escribe un texto: su altura, negrita, cursiva, subrayado, tachado.
+    /// El color, tipo de línea y ancho de línea de las entidades nuevas (los botones de color, tipo de línea y ancho de
+    /// Gambas, las acciones `color_*`, `ltype_change_*` y `linewt_change_*`): una elección también cambia las entidades
+    /// seleccionadas (un paso de deshacer) y borra la selección; un texto que se escribe toma el color (`TopBarColor`).
     pub(crate) fn current_bar(&mut self, ui: &mut egui::Ui) {
         let Some(doc) = self.doc.as_mut() else { return };
         let st = &doc.drawing.settings;
@@ -925,16 +925,16 @@ impl App {
         }
     }
 
-    /// The text format (`cmbTextFont`, `cmbTextHeight`, B / I / S / U), always on the toolbar as Gambas': while a
-    /// text is written it is that text's (the whole text takes it at once); else that of new texts, with the
-    /// drawing's text height. A text being written also leaves its format for the next.
+    /// El formato de texto (`cmbTextFont`, `cmbTextHeight`, B / I / S / U), siempre en la barra de herramientas como la de
+    /// Gambas: mientras se escribe un texto es el de ese texto (todo el texto lo toma de una vez); si no, el de los
+    /// textos nuevos, con la altura de texto del dibujo. Un texto que se escribe también deja su formato para el próximo.
     pub(crate) fn text_bar(&mut self, ui: &mut egui::Ui) {
         let drawing_height = self.doc.as_ref().map_or(2.5, |d| d.drawing.settings.text_height);
         let mut bar = match &self.job.text {
             Some(t) => t.shown_bar(),
             None => crate::textedit::TextBar { height: drawing_height, ..self.text_format.clone() },
         };
-        // shown as the field takes it (a drawing may have none): not a change by itself
+        // se muestra como lo toma el campo (un dibujo puede no tener): no es un cambio por sí mismo
         bar.height = bar.height.clamp(0.001, 1e6);
         let before = bar.clone();
         let shown = if bar.font.is_empty() { tr("(style font)") } else { bar.font.clone() };
@@ -971,7 +971,7 @@ impl App {
                 *on = !*on;
             }
         }
-        // a part of the text selected: the fraction button
+        // una parte del texto seleccionada: el botón de fracción
         if let Some(t) = self.job.text.as_mut().filter(|t| t.selection().is_some()) {
             let b = ui.add(egui::Button::new("a/b")).on_hover_text(tr("Stack the selected 1/2, 1#2 or 1^2 as a fraction"));
             if b.clicked() {
@@ -1000,7 +1000,7 @@ impl App {
         }
     }
 
-    /// Opens the dialog a command names (LAYER / LA, DIMSTYLE / D); false if it names none.
+    /// Abre el diálogo que nombra un comando (LAYER / LA, DIMSTYLE / D); falso si no nombra ninguno.
     pub(crate) fn open_dialog_named(&mut self, command: &str) -> bool {
         let command = command.trim().to_uppercase();
         if matches!(command.as_str(), "SETTINGS" | "OPTIONS" | "OP") {
@@ -1026,7 +1026,7 @@ impl App {
         true
     }
 
-    /// The settings dialog: Apply and OK put the settings in use (the program's are saved at once).
+    /// El diálogo de ajustes: Aplicar y Aceptar ponen los ajustes en uso (los del programa se guardan enseguida).
     fn settings_dialog(&mut self, ctx: &egui::Context) {
         let Some(dlg) = self.settings_dialog.as_mut() else { return };
         let styles: Vec<String> = self.doc.as_ref().map(|d| d.drawing.mline_styles.keys().cloned().collect()).unwrap_or_default();
@@ -1063,8 +1063,8 @@ impl App {
         self.settings_dialog = None;
     }
 
-    /// The print dialog for the sheet shown: the view's corners for "Current viewport"; a paper sheet with its
-    /// box, units and own viewport.
+    /// El diálogo de impresión de la hoja que se muestra: las esquinas de la vista para "Vista actual"; una hoja de papel
+    /// con su caja, unidades y vista propia.
     fn new_print_dialog(&self) -> PrintDialog {
         let Some(doc) = self.doc.as_ref() else { return PrintDialog::new(0, (DVec2::ZERO, DVec2::ONE), None) };
         let view = doc.views.get(&doc.sheet).map_or((DVec2::ZERO, DVec2::ONE), |v| (v.to_world(DVec2::new(0.0, self.view_size.y), self.view_size), v.to_world(DVec2::new(self.view_size.x, 0.0), self.view_size)));
@@ -1075,7 +1075,7 @@ impl App {
             frame: doc.drawing.blocks.get(&doc.sheet_block()).and_then(sheet_viewport),
         });
         let mut dlg = PrintDialog::new(doc.drawing.settings.plot_color_style, view, sheet);
-        // the Model: what it was printed with last (kept in its plot settings)
+        // el Modelo: con lo que se imprimió la última vez (guardado en sus ajustes de trazado)
         if let Some(model) = doc.drawing.sheets.iter().find(|s| s.is_model).filter(|_| !doc.is_paper()) {
             dlg.load_from(&model.plot_settings);
         }
@@ -1083,8 +1083,8 @@ impl App {
         dlg
     }
 
-    /// The print dialog: Print writes the PDF (or sends it to the printer) and closes; hidden while its window
-    /// is picked in the drawing.
+    /// El diálogo de impresión: Imprimir escribe el PDF (o lo envía a la impresora) y cierra; oculto mientras se elige su
+    /// ventana en el dibujo.
     fn print_dialog(&mut self, ctx: &egui::Context) {
         if self.pick_for == PickFor::PrintWindow && self.job.tool == Tool::Pick {
             return;
@@ -1101,7 +1101,7 @@ impl App {
                 self.pick_for = PickFor::PrintWindow;
             }
             PrintAction::Print => {
-                // the plot colours are the drawing's: the paper sheets use them too (`SetColorStyle`)
+                // los colores de trazado son los del dibujo: las hojas de papel también los usan (`SetColorStyle`)
                 if doc.drawing.settings.plot_color_style != dlg.color_style {
                     doc.drawing.settings.plot_color_style = dlg.color_style;
                     doc.saved = false;
@@ -1113,7 +1113,7 @@ impl App {
                         return;
                     }
                 };
-                // the Model keeps what it was printed with, saved with the drawing (`SetStyle`)
+                // el Modelo conserva con lo que se imprimió, guardado con el dibujo (`SetStyle`)
                 if dlg.sheet.is_none() {
                     if let Some(model) = doc.drawing.sheets.iter_mut().find(|s| s.is_model) {
                         let before = model.plot_settings.clone();
@@ -1159,7 +1159,7 @@ impl App {
         }
     }
 
-    /// A finished tool gives way to Select; a point picked for the block creator goes to it.
+    /// Una herramienta terminada cede el paso a Seleccionar; un punto elegido para el creador de bloques va a él.
     fn end_job_if_done(&mut self) {
         if !self.job.done() {
             return;
@@ -1177,7 +1177,7 @@ impl App {
                         d.window = Some((*a, *b));
                     }
                 }
-                // copied when the window has the context to reach the system's clipboard
+                // se copia cuando la ventana tiene el contexto para llegar al portapapeles del sistema
                 (PickFor::CopyBase { cut }, pts) => self.copy_request = Some((cut, pts.first().copied())),
                 _ => {}
             }
@@ -1186,7 +1186,7 @@ impl App {
         self.job = Job::default();
     }
 
-    /// The Blocks tab: a block chosen is placed with the mouse.
+    /// La pestaña Bloques: un bloque elegido se coloca con el mouse.
     pub(crate) fn blocks(&mut self, ui: &mut egui::Ui) {
         let Some(doc) = self.doc.as_mut() else { return };
         match self.blocks_tab.show(ui, doc) {
@@ -1204,7 +1204,7 @@ impl App {
         }
     }
 
-    /// The sheet dialog: a new sheet is shown at once; a changed one is drawn again.
+    /// El diálogo de hojas: una hoja nueva se muestra enseguida; una cambiada se dibuja de nuevo.
     fn sheet_dialog(&mut self, ctx: &egui::Context) {
         let (Some(dlg), Some(doc)) = (self.sheet_dialog.as_mut(), self.doc.as_mut()) else { return };
         let Some(action) = dlg.show(ctx, &mut doc.drawing) else { return };
@@ -1224,7 +1224,7 @@ impl App {
         self.sheet_dialog = None;
     }
 
-    /// The block library: a file double clicked is placed (scale 1, no turn: Gambas' `InsertFile`).
+    /// La biblioteca de bloques: un archivo con doble clic se coloca (escala 1, sin giro: el `InsertFile` de Gambas).
     pub(crate) fn library(&mut self, ui: &mut egui::Ui) {
         let Some(doc) = self.doc.as_mut() else { return };
         let tab = self.library_tab.get_or_insert_with(|| LibraryTab::new(libui::default_root()));
@@ -1243,7 +1243,7 @@ impl App {
         }
     }
 
-    /// Asking where a block goes in the library; OK saves it there.
+    /// Preguntando dónde va un bloque en la biblioteca; Aceptar lo guarda allí.
     fn add_to_library_dialog(&mut self, ctx: &egui::Context) {
         let (Some(dlg), Some(doc)) = (self.add_to_library.as_mut(), self.doc.as_ref()) else { return };
         let root = self.library_tab.as_ref().map_or_else(libui::default_root, |t| t.root.clone());
@@ -1263,7 +1263,7 @@ impl App {
         self.add_to_library = None;
     }
 
-    /// Starts placing a block with the Blocks tab's scale, angle and mirror (`StartInsertBlock`).
+    /// Empieza a colocar un bloque con la escala, ángulo y espejo de la pestaña Bloques (`StartInsertBlock`).
     fn start_insert(&mut self, name: &str) {
         let Some(doc) = self.doc.as_mut() else { return };
         self.job.abandon(doc);
@@ -1273,7 +1273,7 @@ impl App {
         self.command.clear();
     }
 
-    /// The attribute values of a block being inserted, and the block creator.
+    /// Los valores de atributo de un bloque que se inserta, y el creador de bloques.
     fn block_dialogs(&mut self, ctx: &egui::Context) {
         if self.job.tool == Tool::Insert && self.job.step == "attribs" {
             let pending = self.job.insert.as_ref().and_then(|i| i.pending.as_ref().map(|(_, asks)| (i.block.clone(), asks.clone())));
@@ -1311,12 +1311,12 @@ impl App {
         }
     }
 
-    /// The layer manager: on Accept its changes go in the drawing.
+    /// El administrador de capas: al Aceptar sus cambios entran en el dibujo.
     fn layers_dialog(&mut self, ctx: &egui::Context) {
         let (Some(dlg), Some(doc)) = (self.layers_dialog.as_mut(), self.doc.as_mut()) else { return };
         match dlg.show(ctx, &doc.drawing) {
             Some(true) => {
-                // what undo keeps follows the new names too
+                // lo que guarda deshacer también sigue los nombres nuevos
                 for (old, new) in dlg.renames() {
                     doc.rename_in_history(|e| {
                         if e.layer == old {
@@ -1325,7 +1325,7 @@ impl App {
                     });
                 }
                 dlg.apply(&mut doc.drawing);
-                // what is on locked or hidden layers can't be edited any more
+                // lo que está en capas bloqueadas u ocultas ya no se puede editar
                 let sel: Vec<_> = doc.selection.iter().copied().filter(|h| doc.selectable(h)).collect();
                 doc.selection = sel.into_iter().collect();
                 doc.saved = false;
@@ -1416,9 +1416,9 @@ impl App {
         }
     }
 
-    /// Starts a tool (Erase with a selection erases it at once).
+    /// Inicia una herramienta (Borrar con una selección la borra enseguida).
     pub(crate) fn start_tool(&mut self, tool: Tool) {
-        // INSERT: the Blocks tab, and the block chosen there follows the mouse
+        // INSERT: la pestaña Bloques, y el bloque elegido allí sigue al mouse
         if tool == Tool::Insert {
             self.side = Side::Blocks;
             if let Some(name) = self.blocks_tab.chosen.clone() {
@@ -1431,7 +1431,7 @@ impl App {
             tools::prepare(tool, doc);
         }
         self.job = Job::start(tool, self.doc.as_ref());
-        // a new text takes the format of new texts (`gcd.TextFont`, `TextBold`...)
+        // un texto nuevo toma el formato de los textos nuevos (`gcd.TextFont`, `TextBold`...)
         if let Some(t) = self.job.text.as_mut() {
             let f = &self.text_format;
             let bar = crate::textedit::TextBar { font: f.font.clone(), bold: f.bold, italic: f.italic, underline: f.underline, strike: f.strike, ..t.bar.clone() };
@@ -1445,7 +1445,7 @@ impl App {
             self.command.clear();
             self.submit();
         }
-        // Explode with a selection explodes it at once
+        // Explotar con una selección la explota enseguida
         if let (Tool::Explode, Some(doc)) = (tool, self.doc.as_mut()) {
             if !doc.selection.is_empty() {
                 match self.job.input(doc, Input::Picked { at: DVec2::ZERO, center: DVec2::ZERO }, None, self.zoom) {
@@ -1457,11 +1457,11 @@ impl App {
         }
     }
 
-    /// Sends the command line (Enter, or a right click in the drawing).
+    /// Envía la línea de comandos (Enter, o un clic derecho en el dibujo).
     fn submit(&mut self) {
         let text = std::mem::take(&mut self.command);
         if let Some((_, _, from)) = self.grip {
-            // a grip goes where the mouse is (Enter) or to the typed point, relative to where it was
+            // un grip va donde está el mouse (Enter) o al punto escrito, relativo a donde estaba
             let mouse = self.mouse.map(|m| m.0);
             let to = if text.trim().is_empty() { mouse.ok_or_else(|| "Move the mouse".to_string()) } else { tools::parse_point(&text, Some(from), mouse) };
             match to {
@@ -1493,13 +1493,13 @@ impl App {
             self.message = info;
         }
         self.end_job_if_done();
-        // a right click or Enter that ends a tool (Line and Polyline go on until then) says so
+        // un clic derecho o Enter que termina una herramienta (Línea y Polilínea siguen hasta entonces) lo dice
         if self.job.tool == Tool::Select && tool != Tool::Select && self.message.is_empty() {
             self.message = tf("{0} ended. Right click or Enter repeats it", &[&tr(tool.name())]);
         }
     }
 
-    /// Puts the grip being moved at `p` (one undo step).
+    /// Pone el grip que se mueve en `p` (un paso de deshacer).
     fn place_grip(&mut self, p: DVec2) {
         let (Some((h, k, _)), Some(doc)) = (self.grip.take(), self.doc.as_mut()) else { return };
         let Some(e) = doc.drawing.blocks.get(&doc.sheet_block()).and_then(|b| b.entities.get(&h)).cloned() else { return };
@@ -1512,7 +1512,7 @@ impl App {
         }
     }
 
-    /// The grips of the selection (of the first entities only, when many are selected).
+    /// Los grips de la selección (sólo de las primeras entidades, cuando hay muchas seleccionadas).
     fn selection_grips(&self) -> Vec<(s2d_core::Handle, usize, DVec2)> {
         let Some(doc) = &self.doc else { return vec![] };
         let Some(b) = doc.drawing.blocks.get(&doc.sheet_block()) else { return vec![] };
@@ -1524,7 +1524,7 @@ impl App {
             .collect()
     }
 
-    /// A point clicked for the tool.
+    /// Un punto pulsado para la herramienta.
     fn tool_point(&mut self, p: DVec2) {
         let Some(doc) = self.doc.as_mut() else { return };
         match self.job.input(doc, Input::Point(p), Some(p), self.zoom) {
@@ -1537,7 +1537,7 @@ impl App {
         self.end_job_if_done();
     }
 
-    /// The commands that start with what is typed, under its box at the cursor (`FCompletion`): a click runs one.
+    /// Los comandos que empiezan con lo escrito, bajo su caja en el cursor (`FCompletion`): un clic ejecuta uno.
     pub(crate) fn completion_list(&mut self, ctx: &egui::Context, typed: egui::Rect) {
         if !self.completion.visible() {
             return;
@@ -1547,7 +1547,7 @@ impl App {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(200.0);
                 let row = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0 * ui.spacing().button_padding.y + ui.spacing().item_spacing.y;
-                // eight rows at most, as Gambas
+                // ocho filas como máximo, como Gambas
                 let h = row * self.completion.items.len().min(8) as f32;
                 egui::ScrollArea::vertical().min_scrolled_height(h).max_height(h).show(ui, |ui| {
                     for (i, c) in self.completion.items.iter().enumerate() {
@@ -1579,7 +1579,7 @@ impl App {
             order.sort_by_key(|&i| (!doc.drawing.sheets[i].is_model, doc.drawing.sheets[i].tab_order));
             for i in order {
                 let name = doc.drawing.sheets[i].name.clone();
-                // the sheet shown orange, as the desktop's tabs
+                // la hoja que se muestra en naranja, como las pestañas del escritorio
                 let on = doc.sheet == i;
                 let text = if on { egui::RichText::new(name).color(egui::Color32::WHITE) } else { egui::RichText::new(name) };
                 let tab = ui.add(egui::Button::new(text).fill(if on { crate::theme::ACCENT } else { egui::Color32::TRANSPARENT }).corner_radius(2.0));
@@ -1587,7 +1587,7 @@ impl App {
                     doc.sheet = i;
                     doc.selection.clear();
                 }
-                // a paper sheet's name and paper (Gambas' sheet tab menu)
+                // el nombre y papel de una hoja de papel (el menú de pestaña de hoja de Gambas)
                 if !doc.drawing.sheets[i].is_model {
                     tab.context_menu(|ui| {
                         if ui.button(tr("Sheet…")).clicked() {
@@ -1611,7 +1611,7 @@ impl App {
         }
     }
 
-    /// The layers: on / off, frozen, locked; the current one in bold.
+    /// Las capas: encendida / apagada, congelada, bloqueada; la actual en negrita.
     pub(crate) fn layers(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.heading(tr("Layers"));
@@ -1631,7 +1631,7 @@ impl App {
                 let current = doc.drawing.settings.current_layer.clone();
                 let mut make_current = None;
                 for layer in doc.drawing.layers.values_mut() {
-                    // the current one highlighted; a click makes a layer the current one
+                    // la actual resaltada; un clic hace actual a una capa
                     let text = egui::RichText::new(&layer.name).color(dialogs::color32(layer.color));
                     let text = if layer.name == current { text.strong().background_color(ui.visuals().selection.bg_fill) } else { text };
                     let label = egui::Label::new(text).truncate().sense(egui::Sense::click());
@@ -1659,7 +1659,7 @@ impl App {
         }
     }
 
-    /// The selected entity's data; its layer and colour can be changed (one undo step each).
+    /// Los datos de la entidad elegida; su capa y color se pueden cambiar (un paso de deshacer cada uno).
     pub(crate) fn properties(&mut self, ui: &mut egui::Ui) {
         ui.heading(tr("Properties"));
         let Some(doc) = self.doc.as_mut() else { return };
@@ -1728,11 +1728,11 @@ impl App {
         self.entity_rows(ui, &selected);
     }
 
-    /// What depends on the entity type (Gambas' `fProps`): a filter by type, then each row; a value typed and
-    /// confirmed with Enter changes every selected entity of that type that has the row, in one Undo step.
+    /// Lo que depende del tipo de entidad (el `fProps` de Gambas): un filtro por tipo, luego cada fila; un valor escrito y
+    /// confirmado con Enter cambia toda entidad seleccionada de ese tipo que tenga la fila, en un solo paso de deshacer.
     fn entity_rows(&mut self, ui: &mut egui::Ui, selected: &[s2d_core::Entity]) {
         let Some(doc) = self.doc.as_mut() else { return };
-        // the types selected, for the filter
+        // los tipos seleccionados, para el filtro
         let mut types: Vec<&'static str> = Vec::new();
         for e in selected {
             if !types.contains(&e.kind.gender()) {
@@ -1755,7 +1755,7 @@ impl App {
         let filter = self.prop_filter.clone();
         let wanted = |e: &s2d_core::Entity| filter.is_empty() || e.kind.gender() == filter;
 
-        // the rows of all of them, a value that differs shown as Gambas does
+        // las filas de todas, un valor que difiere se muestra como lo hace Gambas
         let varies = "<< varies >>";
         let mut rows: Vec<props::Row> = Vec::new();
         for e in selected.iter().filter(|e| wanted(e)) {
@@ -1767,13 +1767,13 @@ impl App {
                 }
             }
         }
-        // entities the table doesn't know show what they are
+        // las entidades que la tabla no conoce muestran qué son
         if rows.is_empty() && selected.len() == 1 {
             for (k, v) in describe(&selected[0].kind) {
                 rows.push(props::Row { key: String::new(), label: k.into(), value: v, editable: false });
             }
         }
-        // texts not being edited follow the drawing
+        // los textos que no se editan siguen al dibujo
         self.prop_texts.retain(|k, _| rows.iter().any(|r| &r.key == k));
 
         let mut apply: Option<(String, String, String)> = None;
@@ -1792,7 +1792,7 @@ impl App {
                         if ui.input(|i| i.key_pressed(egui::Key::Enter)) && *text != r.value && *text != varies {
                             apply = Some((r.key.clone(), r.label.clone(), text.clone()));
                         }
-                        // Enter applies; leaving or Escape gives back the value
+                        // Enter aplica; salir o Escape devuelve el valor
                         self.prop_texts.remove(&r.key);
                     } else if !response.has_focus() && *text != r.value {
                         *text = r.value.clone();
@@ -1802,7 +1802,7 @@ impl App {
             });
         });
 
-        // `ApplyChanges`: first checked on copies, so nothing is half done
+        // `ApplyChanges`: primero se revisa sobre copias, para que nada quede a medias
         if let Some((key, label, value)) = apply {
             let mut changed = Vec::new();
             for e in selected.iter().filter(|e| wanted(e)) {
@@ -1836,10 +1836,10 @@ impl App {
         let sheet_block = doc.sheet_block();
         let model_block = doc.model_block();
 
-        // the view of the sheet: its extents (paper: the sheet) the first time
+        // la vista de la hoja: sus límites (papel: la hoja) la primera vez
         let sheet = doc.sheet;
         if !doc.views.contains_key(&sheet) || zoom_extents || response.double_clicked_by(egui::PointerButton::Middle) {
-            // paper: the sheet and whatever lies outside it (limits can be stale)
+            // papel: la hoja y lo que quede fuera de ella (los límites pueden estar viejos)
             let extents = if paper {
                 let (lo, hi) = paper_box(doc);
                 doc.bounds(&sheet_block).map_or((lo, hi), |(a, b)| (lo.min(a), hi.max(b)))
@@ -1852,7 +1852,7 @@ impl App {
         let mut view = doc.views[&sheet];
         let pixel_of = |pos: egui::Pos2| DVec2::new((pos.x - rect.min.x) as f64, (pos.y - rect.min.y) as f64);
 
-        // pan with the middle button, zoom with the wheel at the cursor
+        // desplazar con el botón del medio, zoom con la rueda en el cursor
         if response.dragged_by(egui::PointerButton::Middle) {
             let d = response.drag_delta();
             view.center -= DVec2::new(d.x as f64, -d.y as f64) / view.zoom;
@@ -1873,7 +1873,7 @@ impl App {
         }
         doc.views.insert(sheet, view);
 
-        // a tool's points snap to what is drawn; the right click is Enter (as Gambas)
+        // los puntos de una herramienta enganchan a lo dibujado; el clic derecho es Enter (como Gambas)
         self.zoom = view.zoom;
         let snapping = self.job.snaps() || self.grip.is_some();
         if let Some(pos) = response.hover_pos() {
@@ -1887,12 +1887,12 @@ impl App {
             } else {
                 (w, None)
             };
-            // the grid on: a point with no snap falls on its nearest dot (Gambas' `gcd.Near`)
+            // la grilla activa: un punto sin snap cae en su punto más cercano (el `gcd.Near` de Gambas)
             if snapping && self.config.grid_on && m.1.is_none() {
                 let g = grid_spacing(self.config.grid_size, view.zoom);
                 m.0 = DVec2::new((m.0.x / g).round() * g, (m.0.y / g).round() * g);
             }
-            // orthogonal (F8, or Ctrl held): the axis the pointer is farther along wins, as Gambas
+            // ortogonal (F8, o Ctrl sostenido): gana el eje en que el puntero está más lejos, como Gambas
             if snapping && (self.ortho || ui.input(|i| i.modifiers.ctrl)) {
                 if let Some(f) = from {
                     if (m.0.x - f.x).abs() > (m.0.y - f.y).abs() {
@@ -1904,7 +1904,7 @@ impl App {
             }
             self.mouse = Some(m);
         }
-        // a text written or edited: a click on it puts the caret, a drag selects
+        // un texto escrito o editado: un clic sobre él pone el cursor, un arrastre selecciona
         let mut on_text = false;
         if let (Some(t), Some(doc), Some((w, _))) = (self.job.text.as_mut().filter(|t| t.placed), self.doc.as_ref(), self.mouse) {
             if response.drag_started_by(egui::PointerButton::Primary) {
@@ -1932,7 +1932,7 @@ impl App {
                 }
             }
         }
-        // a new text: a drag gives its point 1 and point 2
+        // un texto nuevo: un arrastre da su punto 1 y punto 2
         if self.job.text.as_ref().is_some_and(|t| !t.placed) && response.drag_started_by(egui::PointerButton::Primary) {
             self.text_from = self.mouse.map(|m| m.0);
         }
@@ -1941,7 +1941,7 @@ impl App {
                 self.job.text_drag(a, b);
             }
         }
-        // a click a tool takes as a point doesn't also select (even if it ended the tool)
+        // un clic que una herramienta toma como punto no selecciona también (aunque terminara la herramienta)
         let mut tool_clicked = false;
         if self.job.wants_points() && !on_text && response.clicked_by(egui::PointerButton::Primary) {
             if let Some((p, _)) = self.mouse {
@@ -1952,7 +1952,7 @@ impl App {
         if response.clicked_by(egui::PointerButton::Secondary) {
             self.submit();
         }
-        // grips of the selection: a click on one picks it up, the next click puts it down
+        // grips de la selección: un clic en uno lo levanta, el siguiente clic lo deja
         let mut grip_clicked = false;
         if self.job.tool == Tool::Select && response.clicked_by(egui::PointerButton::Primary) {
             if self.grip.is_some() {
@@ -1969,7 +1969,7 @@ impl App {
                 }
             }
         }
-        // zoom window (the toolbar's button): a drag of the left button is the box to show (`cadZoomW`)
+        // zoom ventana (el botón de la barra): un arrastre del botón izquierdo es la caja a mostrar (`cadZoomW`)
         if self.zoom_window {
             if response.drag_started_by(egui::PointerButton::Primary) {
                 self.drag_from = response.interact_pointer_pos();
@@ -1989,7 +1989,7 @@ impl App {
             }
         }
         let Some(doc) = self.doc.as_mut() else { return };
-        // selection: a click picks, a drag of the left button is a window; a tool's selection step adds
+        // selección: un clic elige, un arrastre del botón izquierdo es una ventana; el paso de selección de una herramienta agrega
         let shift = ui.input(|i| i.modifiers.shift) || self.job.adds_to_selection();
         let selecting = self.job.selecting() && !grip_clicked && !tool_clicked && self.grip.is_none() && !self.zoom_window;
         let mut picked: Option<(DVec2, DVec2)> = None;
@@ -2025,7 +2025,7 @@ impl App {
                 picked = Some((w, w));
             }
         }
-        // a double click on an MTEXT edits it
+        // un doble clic en un MTEXT lo edita
         if self.job.tool == Tool::Select && response.double_clicked_by(egui::PointerButton::Primary) {
             if let Some(pos) = response.interact_pointer_pos() {
                 let w = view.to_world(pixel_of(pos), size);
@@ -2036,7 +2036,7 @@ impl App {
                 }
             }
         }
-        // a step that takes the first pick goes on with it
+        // un paso que toma la primera elección sigue con ella
         if let (Some((at, center)), true) = (picked, self.job.picks()) {
             if !doc.selection.is_empty() {
                 match self.job.input(doc, Input::Picked { at, center }, Some(at), self.zoom) {
@@ -2051,11 +2051,11 @@ impl App {
 
         let Some(rs) = frame.wgpu_render_state() else { return };
         let renderer = self.renderer.get_or_insert_with(|| Renderer::new(rs));
-        // upload what changed: each sheet in chunks (only those whose version changed go up again), the selection
+        // sube lo que cambió: cada hoja en trozos (sólo suben de nuevo aquellos cuya versión cambió), la selección
         let started = std::time::Instant::now();
         let mut uploaded = 0;
-        // the same buffers serve the Model and paper (where viewports show it with the plot pens' widths): going
-        // from one to the other uploads nothing
+        // los mismos búferes sirven al Modelo y al papel (donde las vistas lo muestran con los anchos de las plumas): pasar
+        // de uno al otro no sube nada
         let model = parts(doc.chunks(&model_block));
         uploaded += renderer.set_parts(rs, MESH_MODEL, &model, None);
         if paper {
@@ -2068,7 +2068,7 @@ impl App {
             };
             let key = [lo.x, lo.y, hi.x, hi.y].iter().fold(17u64, |k, v| k.rotate_left(13) ^ v.to_bits());
             renderer.set_parts(rs, MESH_PAPER_SHEET, &[PartIn { key, lo, hi, shapes: &white }], None);
-            // viewports with layers frozen in them draw a Model of their own
+            // las vistas con capas congeladas dibujan un Modelo propio
             for (i, frozen) in frozen_sets(doc).into_iter().enumerate() {
                 let c = parts(doc.chunks_hiding(&model_block, &frozen));
                 uploaded += renderer.set_parts(rs, MESH_VIEWPORTS + i, &c, None);
@@ -2085,13 +2085,13 @@ impl App {
             sumi_report::log::debug(&format!("{uploaded} chunks built and uploaded in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0), "App::view");
         }
 
-        // the frame: the Model, or the paper with each viewport's piece of the Model
+        // el marco: el Modelo, o el papel con el trozo del Modelo de cada vista
         let px = ui.ctx().pixels_per_point() as f64;
         let size_px = [(size.x * px) as u32, (size.y * px) as u32];
         let mut v = view;
         v.zoom *= px;
         let mut calls = Vec::new();
-        // line widths: on paper at true size (paper units are mm), in the Model at 4 pixels a mm when shown
+        // anchos de línea: en papel a tamaño real (las unidades del papel son mm), en el Modelo a 4 píxeles por mm cuando se muestran
         let widths = if paper {
             v.zoom / paper_mm_per_unit(doc)
         } else if doc.drawing.settings.show_line_widths {
@@ -2109,8 +2109,8 @@ impl App {
                     if Some(e.handle) == sheet_viewport || !vp.visible() || vp.scale == 0.0 {
                         continue;
                     }
-                    // paper = model × scale + pan: the Model point under the middle of the screen is the paper's there
-                    // taken back to the Model
+                    // papel = modelo × escala + desplazamiento: el punto del Modelo bajo el medio de la pantalla es el del papel allí
+                    // llevado de vuelta al Modelo
                     let model_view = View { center: (v.center - vp.pan) / vp.scale, zoom: v.zoom * vp.scale };
                     let full = DVec2::new(size_px[0] as f64, size_px[1] as f64);
                     let (a, b) = (v.to_pixel(vp.min, full), v.to_pixel(vp.max, full));
@@ -2133,7 +2133,7 @@ impl App {
             let unit = if paper { "mm" } else { crate::clipboard::unit_name(doc.drawing.settings.units) };
             scale_bar(ui.painter(), rect, view.zoom, unit);
         }
-        // the grid: dots, in the spacing that keeps them apart
+        // la grilla: puntos, a la separación que los mantiene separados
         if self.config.grid_on {
             let g = grid_spacing(self.config.grid_size, view.zoom);
             let (lo, hi) = (view.to_world(DVec2::new(0.0, size.y), size), view.to_world(DVec2::new(size.x, 0.0), size));
@@ -2151,8 +2151,8 @@ impl App {
             }
             ui.painter().extend(dots);
         }
-        // the entity under the mouse while selecting, remarked (`DrawHoveredEntity`, `DrawRemark`): looked for when
-        // the mouse moves
+        // la entidad bajo el mouse al seleccionar, resaltada (`DrawHoveredEntity`, `DrawRemark`): se busca cuando
+        // el mouse se mueve
         let selecting_now = self.job.tool == Tool::Select && self.grip.is_none() && self.drag_from.is_none() && !self.zoom_window;
         match response.hover_pos().filter(|_| selecting_now) {
             Some(pos) => {
@@ -2175,7 +2175,7 @@ impl App {
                 ui.painter().add(egui::Shape::line(st.points.iter().map(|p| screen(*p)).collect(), ink));
             }
         }
-        // the tool's rubber band from its points to the mouse, the selection where it would go, the snap marker
+        // la banda elástica de la herramienta desde sus puntos al mouse, la selección donde iría, el marcador de snap
         if let (Some((m, snapped)), true) = (self.mouse, self.job.wants_points()) {
             let screen = |w: DVec2| {
                 let q = view.to_pixel(w, size);
@@ -2183,7 +2183,7 @@ impl App {
             };
             let band = egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 255, 120));
             match (self.job.tool, self.job.step) {
-                // the print window being picked
+                // la ventana de impresión que se elige
                 (Tool::Pick, _) if self.job.picks_wanted() == 2 && self.job.points.len() == 1 => {
                     let a = self.job.points[0];
                     let corners = [a, DVec2::new(m.x, a.y), m, DVec2::new(a.x, m.y), a];
@@ -2203,32 +2203,32 @@ impl App {
                 }
                 _ => {}
             }
-            // dynamic input: the distance and angle, dX and dY from the last point (Gambas' `DrawDynInput`)
+            // entrada dinámica: la distancia y el ángulo, dX y dY desde el último punto (el `DrawDynInput` de Gambas)
             if let Some(from) = self.job.last_point() {
                 let radius_only = matches!((self.job.tool, self.job.step), (Tool::Circle | Tool::Arc | Tool::Polygon, "radius"));
                 let digits = self.config.digits_coord as usize;
                 dynamic_input(ui.painter(), screen(from), screen(m), (m - from, self.config.dyn_input, self.config.dyn_xy), radius_only, digits, paper);
             }
-            // a dimension being drawn
+            // una cota que se dibuja
             for part in self.job.dim_preview(doc, m) {
                 for st in s2d_core::geometry::entity_shapes(&doc.drawing, &part).strokes {
                     ui.painter().add(egui::Shape::line(st.points.iter().map(|p| screen(*p)).collect(), band));
                 }
             }
-            // an entity being built (`builders`)
+            // una entidad que se construye (`builders`)
             for part in self.job.build_preview(doc, m) {
                 for st in s2d_core::geometry::entity_shapes(&doc.drawing, &part).strokes {
                     ui.painter().add(egui::Shape::line(st.points.iter().map(|p| screen(*p)).collect(), band));
                 }
             }
-            // a block being placed
+            // un bloque que se coloca
             if let (Tool::Insert, "point", Some(e)) = (self.job.tool, self.job.step, self.job.insert_at(doc, m)) {
                 for st in s2d_core::geometry::entity_shapes(&doc.drawing, &e).strokes {
                     ui.painter().add(egui::Shape::line(st.points.iter().map(|p| screen(*p)).collect(), band));
                 }
             }
             if let Some(kind) = self.job.ghost(Some(m)) {
-                // Area: the polygon filled, blue; red and not filled when it crosses itself (Gambas' `cadArea.Draw`)
+                // Área: el polígono relleno, azul; rojo y sin relleno cuando se cruza a sí mismo (el `cadArea.Draw` de Gambas)
                 let mut area_drawn = false;
                 if let (Tool::Area, EntityKind::LwPolyline(p)) = (self.job.tool, &kind) {
                     let pts: Vec<DVec2> = p.vertices.iter().map(|v| v.at).collect();
@@ -2271,7 +2271,7 @@ impl App {
                 let entities: Vec<s2d_core::Entity> = doc.drawing.blocks.get(&sheet_block).map(|b| b.entities.values().filter(|e| doc.selection.contains(&e.handle)).cloned().collect()).unwrap_or_default();
                 let mut budget = PREVIEW_SEGMENTS;
                 for e in &entities {
-                    // what moves whole is drawn moved; what stretches, as it would be
+                    // lo que se mueve entero se dibuja movido; lo que se estira, como quedaría
                     let (shapes, shift) = match s2d_core::transform::stretch(e, &caught, d) {
                         s2d_core::transform::Stretched::Unchanged => continue,
                         s2d_core::transform::Stretched::Whole => (s2d_core::geometry::entity_shapes(&doc.drawing, e), d),
@@ -2291,7 +2291,7 @@ impl App {
                 snap_marker(ui.painter(), screen(m), kind);
             }
         }
-        // the text being written, its caret (blinking) and the drag giving its points
+        // el texto que se escribe, su cursor (parpadeante) y el arrastre que da sus puntos
         if let Some(t) = &self.job.text {
             let screen = |w: DVec2| {
                 let q = view.to_pixel(w, size);
@@ -2310,13 +2310,13 @@ impl App {
                 }
             }
             if let (EntityKind::MText(m), Some((a, b))) = (&e.kind, t.selection()) {
-                // each selected position as the stretch of its line between two carets
+                // cada posición seleccionada como el tramo de su línea entre dos cursores
                 let font = s2d_core::geometry::style_font(&doc.drawing, &m.content.style);
                 let mut prev = s2d_core::text_layout::mtext_caret(m, font, a);
                 for i in a + 1..=b {
                     let next = s2d_core::text_layout::mtext_caret(m, font, i);
                     if let (Some([p0, p1]), Some([n0, n1])) = (prev, next) {
-                        // on one line: the foot hardly moves across the line
+                        // en una línea: el pie apenas se mueve a lo ancho de la línea
                         let across = (n0 - p0).dot((p1 - p0).perp().normalize_or_zero()).abs();
                         if across < (p1 - p0).length() * 0.3 {
                             let quad = vec![screen(p0), screen(n0), screen(n1), screen(p1)];
@@ -2338,7 +2338,7 @@ impl App {
                 ui.painter().line_segment([screen(a), screen(b)], egui::Stroke::new(1.0, egui::Color32::from_rgb(180, 80, 220)));
             }
         }
-        // the hatch's boundaries marked
+        // los contornos del sombreado marcados
         if let Some(h) = &self.job.hatch {
             let screen = |w: DVec2| {
                 let q = view.to_pixel(w, size);
@@ -2348,7 +2348,7 @@ impl App {
                 ui.painter().add(egui::Shape::line(l.iter().map(|p| screen(*p)).collect(), egui::Stroke::new(3.0, egui::Color32::from_rgb(0, 200, 255))));
             }
         }
-        // grips: blue squares on the selection; the one being moved red, with the entity where it would be
+        // grips: cuadrados azules sobre la selección; el que se mueve rojo, con la entidad donde quedaría
         let screen = |w: DVec2| {
             let q = view.to_pixel(w, size);
             egui::pos2(rect.min.x + q.x as f32, rect.min.y + q.y as f32)
@@ -2373,7 +2373,7 @@ impl App {
                 snap_marker(ui.painter(), screen(m), kind);
             }
         }
-        // the selection window being dragged: solid inside, dashed crossing (as Gambas)
+        // la ventana de selección que se arrastra: sólida adentro, a trazos al cruzar (como Gambas)
         if let (Some(a), Some(b)) = (self.drag_from, response.interact_pointer_pos()) {
             let r = egui::Rect::from_two_pos(a, b);
             let crossing = b.x < a.x && !self.zoom_window;
@@ -2384,7 +2384,7 @@ impl App {
     }
 }
 
-/// A drawing's path for the window title: whole, the home folder as ~
+/// La ruta de un dibujo para el título de la ventana: entera, la carpeta personal como ~
 fn shown_path(p: &Path) -> String {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     match home.as_deref().and_then(|h| p.strip_prefix(h).ok()) {
@@ -2393,17 +2393,17 @@ fn shown_path(p: &Path) -> String {
     }
 }
 
-/// The viewport that is the paper sheet itself: id 1, or when no viewport has ids the largest (it covers the sheet).
+/// La vista que es la hoja de papel misma: id 1, o cuando ninguna vista tiene ids la mayor (cubre la hoja).
 fn sheet_viewport(b: &s2d_core::drawing::Block) -> Option<s2d_core::Handle> {
     let vps: Vec<(s2d_core::Handle, &s2d_core::entity::Viewport)> =
         b.entities.values().filter_map(|e| if let EntityKind::Viewport(v) = &e.kind { Some((e.handle, v)) } else { None }).collect();
     let area = |v: &s2d_core::entity::Viewport| (v.max - v.min).x * (v.max - v.min).y;
-    // (sheets made here have none: their viewports are all windows on the Model)
+    // (las hojas hechas aquí no tienen: sus vistas son todas ventanas sobre el Modelo)
     let no_ids = vps.iter().all(|(_, v)| v.id == 0);
     vps.iter().find(|(_, v)| v.id == 1).or_else(|| vps.iter().filter(|_| no_ids).max_by(|a, b| area(a.1).total_cmp(&area(b.1)))).map(|(h, _)| *h)
 }
 
-/// AutoCAD's marker of each snap: a square at an end, a triangle at a middle, a circle at a center...
+/// El marcador de AutoCAD de cada snap: un cuadrado en un extremo, un triángulo en un medio, un círculo en un centro...
 fn snap_marker(p: &egui::Painter, c: egui::Pos2, kind: SnapKind) {
     let s = egui::Stroke::new(1.5, egui::Color32::from_rgb(0, 220, 255));
     let r = 6.0;
@@ -2445,7 +2445,7 @@ fn snap_marker(p: &egui::Painter, c: egui::Pos2, kind: SnapKind) {
     }
 }
 
-/// The different lists of frozen layers of the shown paper sheet's viewports (empty lists left out).
+/// Las distintas listas de capas congeladas de las vistas de la hoja de papel que se muestra (las listas vacías se omiten).
 fn frozen_sets(doc: &Doc) -> Vec<Vec<String>> {
     let mut sets: Vec<Vec<String>> = Vec::new();
     if let Some(b) = doc.drawing.blocks.get(&doc.sheet_block()) {
@@ -2460,8 +2460,8 @@ fn frozen_sets(doc: &Doc) -> Vec<Vec<String>> {
     sets
 }
 
-/// Millimetres in a unit of the paper sheet: by $INSUNITS when it says inches, cm or metres, else by the sheet's
-/// size (a sheet less than 3 units across is in metres: files with no units at all do that).
+/// Milímetros en una unidad de la hoja de papel: por $INSUNITS cuando dice pulgadas, cm o metros, si no por el tamaño de
+/// la hoja (una hoja de menos de 3 unidades de ancho está en metros: los archivos sin unidades hacen eso).
 fn paper_mm_per_unit(doc: &Doc) -> f64 {
     match doc.drawing.settings.units {
         1 => 25.4,
@@ -2475,7 +2475,7 @@ fn paper_mm_per_unit(doc: &Doc) -> f64 {
     }
 }
 
-/// A paper sheet's box: its limits, else its paper size from the origin.
+/// La caja de una hoja de papel: sus límites, si no su tamaño de papel desde el origen.
 fn paper_box(doc: &Doc) -> (DVec2, DVec2) {
     let s = &doc.drawing.sheets[doc.sheet];
     s.limits.unwrap_or_else(|| {
@@ -2484,7 +2484,7 @@ fn paper_box(doc: &Doc) -> (DVec2, DVec2) {
     })
 }
 
-/// The main data of an entity, for the properties panel.
+/// Los datos principales de una entidad, para el panel de propiedades.
 fn describe(k: &EntityKind) -> Vec<(&'static str, String)> {
     let p = |v: glam::DVec3| format!("{:.4}, {:.4}", v.x, v.y);
     let f = |x: f64| format!("{x:.4}");
@@ -2520,7 +2520,7 @@ mod tests {
     #[test]
     fn the_entity_under_the_mouse_is_remarked_toward_white() {
         assert_eq!(remark([255, 0, 0], [0; 3]), egui::Color32::from_rgb(255, 127, 127));
-        // white: toward the background
+        // blanco: hacia el fondo
         assert_eq!(remark([255; 3], [0; 3]), egui::Color32::from_rgb(127, 127, 127));
     }
 
@@ -2536,8 +2536,8 @@ mod tests {
 
 }
 
-/// A bar of a round length (a power of ten, at most a tenth of the view's width) at the view's lower right
-/// corner, white on a black box, its length written in it (Gambas' `DrawScaleBar`).
+/// Una barra de largo redondo (una potencia de diez, a lo sumo una décima del ancho de la vista) en la esquina inferior
+/// derecha de la vista, blanca sobre una caja negra, con su largo escrito dentro (el `DrawScaleBar` de Gambas).
 fn scale_bar(painter: &egui::Painter, rect: egui::Rect, zoom: f64, unit: &str) {
     if zoom <= 0.0 || !zoom.is_finite() {
         return;
@@ -2554,7 +2554,7 @@ fn scale_bar(painter: &egui::Painter, rect: egui::Rect, zoom: f64, unit: &str) {
     let right = rect.max.x - 20.0;
     let left = right - len;
     let y = rect.max.y - 20.0;
-    // the text in a gap of the bar, or above it when the bar is too short
+    // el texto en un hueco de la barra, o encima cuando la barra es muy corta
     let gap = (len - text_w) / 2.0 - 4.0;
     let text_x = (left + (len - text_w) / 2.0).min(right - text_w);
     let box_x = left.min(text_x) - 6.0;
@@ -2577,16 +2577,16 @@ fn scale_bar(painter: &egui::Painter, rect: egui::Rect, zoom: f64, unit: &str) {
     }
 }
 
-/// Shapes as plotted: a stroke whose colour has a plot pen takes its width (Gambas' `PlotWideBucket`).
-/// The colour an entity under the mouse is drawn in (`gcd.ColorRemark`): halfway to white, or to the background
-/// if it is white already
+/// Formas como se trazan: un trazo cuyo color tiene una pluma de trazado toma su ancho (el `PlotWideBucket` de Gambas).
+/// El color en que se dibuja una entidad bajo el mouse (`gcd.ColorRemark`): a medio camino del blanco, o del fondo
+/// si ya es blanco
 fn remark(rgb: [u8; 3], background: [u8; 3]) -> egui::Color32 {
     let mix = |to: [u8; 3]| [0, 1, 2].map(|i| ((rgb[i] as u16 + to[i] as u16) / 2) as u8);
     let c = if mix([255; 3]) == rgb { mix(background) } else { mix([255; 3]) };
     egui::Color32::from_rgb(c[0], c[1], c[2])
 }
 
-/// A sheet's chunks as the renderer's parts
+/// Los trozos de una hoja como las partes del renderizador
 fn parts(c: &s2d_core::chunks::Chunked) -> Vec<PartIn<'_>> {
     c.chunks.iter().map(|k| PartIn { key: k.version, lo: k.lo, hi: k.hi, shapes: &k.shapes }).collect()
 }
@@ -2603,7 +2603,7 @@ mod title_tests {
     }
 }
 
-/// A box with the text centred on `c`, turned `angle` radians (clockwise on the screen).
+/// Una caja con el texto centrado en `c`, girada `angle` radianes (en sentido horario en pantalla).
 fn dyn_box(painter: &egui::Painter, c: egui::Pos2, text: &str, fill: egui::Color32, angle: f32) {
     let galley = painter.layout_no_wrap(text.to_string(), egui::FontId::proportional(11.0), egui::Color32::BLACK);
     let (w, h) = (galley.size().x + 8.0, galley.size().y + 4.0);
@@ -2615,7 +2615,7 @@ fn dyn_box(painter: &egui::Painter, c: egui::Pos2, text: &str, fill: egui::Color
     painter.add(egui::epaint::TextShape::new(at, galley, egui::Color32::BLACK).with_angle(angle));
 }
 
-/// The text's angle kept readable (never upside down).
+/// El ángulo del texto se mantiene legible (nunca al revés).
 fn readable(mut a: f32) -> f32 {
     use std::f32::consts::PI;
     while a > PI / 2.0 {
@@ -2627,8 +2627,8 @@ fn readable(mut a: f32) -> f32 {
     a
 }
 
-/// Dynamic input beside the segment from `pa` to `pc` (screen points): `(d, on, xy)` is the world difference and the
-/// two switches. A radius shows only its length.
+/// Entrada dinámica junto al segmento de `pa` a `pc` (puntos de pantalla): `(d, on, xy)` es la diferencia en el mundo y los
+/// dos interruptores. Un radio muestra sólo su largo.
 fn dynamic_input(painter: &egui::Painter, pa: egui::Pos2, pc: egui::Pos2, (d, on, xy): (DVec2, bool, bool), radius_only: bool, digits: usize, paper: bool) {
     if !on && !xy {
         return;
@@ -2671,7 +2671,7 @@ fn dynamic_input(painter: &egui::Painter, pa: egui::Pos2, pc: egui::Pos2, (d, on
     }
 }
 
-/// The grid's spacing as it is shown: ten times more while the dots would be closer than 8 pixels (Gambas' `RebuildGrid`).
+/// El espaciado de la grilla como se muestra: diez veces más mientras los puntos estarían a menos de 8 píxeles (el `RebuildGrid` de Gambas).
 fn grid_spacing(size: f64, zoom: f64) -> f64 {
     let mut g = size.max(1e-6);
     while g * zoom < 8.0 {

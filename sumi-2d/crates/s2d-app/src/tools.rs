@@ -1,10 +1,10 @@
-//! Tools: drawing (line, polyline, circle, arc, rectangle, polygon, ellipse, point), editing (erase, move, copy,
-//! rotate, scale, mirror, stretch, array, explode) and cutting (offset, trim, break, divide, on `s2d_core::curves`;
-//! fillet, chamfer, on `s2d_core::corner`), as Gambas'
-//! `ToolsBase` and its tools. Each tool is in a named step (`step`, Gambas' `ExpectedParam`); a click gives a
-//! point, the command line gives text (a point "x,y", a relative one "@dx,dy", a number, a letter), Enter and the
-//! right click give empty text, which takes the default or ends. Editing tools ask for a selection first when
-//! there is none ("select"): clicks and windows select, Enter goes on.
+//! Herramientas: dibujo (línea, polilínea, círculo, arco, rectángulo, polígono, elipse, punto), edición (borrar, mover,
+//! copiar, girar, escalar, reflejar, estirar, matriz, explotar) y corte (equidistancia, recortar, cortar, dividir, sobre
+//! `s2d_core::curves`; empalme, chaflán, sobre `s2d_core::corner`), como el `ToolsBase` de Gambas y sus herramientas.
+//! Cada herramienta está en un paso con nombre (`step`, el `ExpectedParam` de Gambas); un clic da un punto, la línea de
+//! comandos da texto (un punto "x,y", uno relativo "@dx,dy", un número, una letra), Enter y el clic derecho dan texto
+//! vacío, que toma el valor por omisión o termina. Las herramientas de edición piden primero una selección cuando no
+//! hay ninguna ("select"): los clics y ventanas seleccionan, Enter sigue.
 
 use glam::{DVec2, DVec3};
 use std::collections::{BTreeMap, HashMap};
@@ -22,12 +22,13 @@ use crate::builders::{self, Build};
 use crate::textedit::{TextEdit, TextKey};
 use crate::i18n::{tf, tr};
 
-/// Coordinates beyond this are refused (Gambas' `gcd.MaxCoordinate`).
+/// Las coordenadas más allá de esto se rechazan (el `gcd.MaxCoordinate` de Gambas).
 pub const MAX_COORDINATE: f64 = 1e9;
 
-/// Decimals of distances, areas and angles the measuring tools give (the program's `DigitsInquiries`).
+/// Decimales de las distancias, áreas y ángulos que dan las herramientas de medición (el `DigitsInquiries` del programa).
 static INQUIRY_DIGITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(2);
 
+// Fija los decimales de las consultas (lo llama la aplicación al leer o cambiar la configuración).
 pub fn set_inquiry_digits(n: i32) {
     INQUIRY_DIGITS.store(n.clamp(0, 8) as usize, std::sync::atomic::Ordering::Relaxed);
 }
@@ -76,7 +77,7 @@ pub enum Tool {
     DimVertical,
     DimBaseline,
     DimContinue,
-    // the builders (`builders.rs`)
+    // los constructores (`builders.rs`)
     Ray,
     Spline,
     Solid,
@@ -88,14 +89,14 @@ pub enum Tool {
     Text3d,
     Viewport,
     SelectPoly,
-    /// Placing a block chosen in the Blocks tab (`blockui`)
+    /// Colocar un bloque elegido en la pestaña Bloques (`blockui`)
     Insert,
-    /// Points for a dialog (the block creator's insertion point, the print window): the step is the prompt
+    /// Puntos para un diálogo (el punto de inserción del creador de bloques, la ventana de impresión): el paso es el aviso
     Pick,
 }
 
 impl Tool {
-    /// Every tool (the toolbar's groups must hold each once)
+    /// Todas las herramientas (los grupos de la barra deben tener cada una una vez)
     #[cfg(test)]
     pub const ALL: [Tool; 52] = [
         Tool::Select,
@@ -211,7 +212,7 @@ impl Tool {
         }
     }
 
-    /// The tool a typed command names (AutoCAD's names and short forms).
+    /// La herramienta que nombra un comando escrito (los nombres de AutoCAD y sus formas cortas).
     pub fn from_command(s: &str) -> Option<Tool> {
         Some(match s.trim().to_uppercase().as_str() {
             "LINE" | "L" => Tool::Line,
@@ -272,83 +273,85 @@ impl Tool {
     }
 }
 
-/// A tool at work.
+/// Una herramienta en marcha.
 #[derive(Debug, Clone, Default)]
 pub struct Job {
     pub tool: Tool,
-    /// Pick: Enter ends it without a point
+    /// Elegir: Enter la termina sin un punto
     pub pick_optional: bool,
-    /// The named step: what the tool waits for
+    /// El paso con nombre: lo que espera la herramienta
     pub step: &'static str,
-    /// The points given
+    /// Los puntos dados
     pub points: Vec<DVec2>,
-    /// Copy: several copies
+    /// Copiar: varias copias
     multiple: bool,
-    /// Mirror: the angle of its line, once given; Arc: its start angle
+    /// Reflejar: el ángulo de su línea, una vez dado; Arco: su ángulo inicial
     angle: f64,
-    /// Arc: its radius; Ellipse: the ratio of its axes; Polygon: its sides; Offset: its distance; Divide: the
-    /// first point's parameter on the entity
+    /// Arco: su radio; Elipse: la razón de sus ejes; Polígono: sus lados; Equidistancia: su distancia; Dividir: el
+    /// parámetro del primer punto sobre la entidad
     value: f64,
-    /// Break, Divide: the entity chosen
+    /// Cortar, Dividir: la entidad elegida
     target: Option<Handle>,
-    /// Trim: the cutting edges
+    /// Recortar: los bordes de corte
     edges: Vec<Handle>,
-    /// Stretch: the selection windows (the points inside them move)
+    /// Estirar: las ventanas de selección (los puntos adentro se mueven)
     windows: Vec<(DVec2, DVec2)>,
-    /// What a measuring tool found, for the app to show when it ends
+    /// Lo que encontró una herramienta de medición, para que la aplicación lo muestre cuando termina
     pub info: Option<String>,
-    /// Text: the text being written or edited
+    /// Texto: el texto que se escribe o se edita
     pub text: Option<TextEdit>,
-    /// Hatch: its pattern and the boundaries marked
+    /// Sombreado: su patrón y los contornos marcados
     pub hatch: Option<HatchJob>,
-    /// The dimension tools: the dimension being drawn
+    /// Las herramientas de cotas: la cota que se dibuja
     pub dim: Option<DimBuild>,
-    /// Insert: the block being placed
+    /// Insertar: el bloque que se coloca
     pub insert: Option<InsertJob>,
-    /// The builders: what is being built
+    /// Los constructores: lo que se construye
     pub build: Option<Build>,
-    /// Pick: the prompt after the first point
+    /// Elegir: el aviso tras el primer punto
     next_prompt: &'static str,
 }
 
-/// A hatch being made (Gambas' `cadHatchBuilder` with `FHatch`).
+/// Un sombreado que se hace (el `cadHatchBuilder` de Gambas con `FHatch`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct HatchJob {
-    /// One of `hatch_patterns()`
+    /// Uno de `hatch_patterns()`
     pub pattern: String,
     pub scale: f64,
-    /// Degrees
+    /// Grados
     pub angle: f64,
-    /// The boundaries marked, closed: by points (the area's outside, then its islands) and by entities
+    /// Los contornos marcados, cerrados: por puntos (el exterior del área, luego sus islas) y por entidades
     pub loops: Vec<Vec<DVec2>>,
-    /// The points clicked inside
+    /// Los puntos pulsados adentro
     pub seeds: Vec<DVec2>,
 }
 
-/// The patterns offered: SOLID, then the bundled ones.
+/// Los patrones que se ofrecen: SOLID, luego los incluidos.
 pub fn hatch_patterns() -> Vec<String> {
     std::iter::once("SOLID".to_string()).chain(s2d_core::patterns::all().into_iter().map(|p| p.name)).collect()
 }
 
-/// Array: the most copies a side (and in all), as Gambas (thousands of thousands would hang the program).
+/// Matriz: el máximo de copias por lado (y en total), como Gambas (miles de miles colgarían el programa).
 const MAX_COPIES: f64 = 10000.0;
 
-/// The values tools remember between uses (Gambas' `Config.ToolParams`, "TOOL.name"; kept while the program runs,
-/// until there is a settings file).
+/// Los valores que las herramientas recuerdan entre usos (el `Config.ToolParams` de Gambas, "TOOL.name"; se conservan
+/// mientras corre el programa, hasta que haya un archivo de ajustes).
 static TOOL_PARAMS: Mutex<BTreeMap<String, f64>> = Mutex::new(BTreeMap::new());
 
+// El valor recordado de una herramienta, o el valor por omisión.
 fn remembered(name: &str, default: f64) -> f64 {
     TOOL_PARAMS.lock().ok().and_then(|m| m.get(name).copied()).unwrap_or(default)
 }
 
+// Recuerda el valor que se usó.
 fn remember(name: &str, v: f64) {
     if let Ok(mut m) = TOOL_PARAMS.lock() {
         m.insert(name.to_string(), v);
     }
 }
 
-/// Before a tool starts: Offset and Trim start with nothing selected; Break and Divide keep a selection of one
-/// curve they can cut, and drop any other.
+/// Antes de que empiece una herramienta: Equidistancia y Recortar empiezan sin nada seleccionado; Cortar y Dividir
+/// conservan una selección de una curva que pueden cortar, y descartan cualquier otra.
 pub fn prepare(tool: Tool, doc: &mut Doc) {
     let keep = match tool {
         Tool::Offset | Tool::Trim | Tool::Fillet | Tool::Chamfer => false,
@@ -363,18 +366,18 @@ pub fn prepare(tool: Tool, doc: &mut Doc) {
     }
 }
 
-/// What a tool was given.
+/// Lo que se le dio a una herramienta.
 pub enum Input {
     Point(DVec2),
-    /// Typed text; "" is Enter (or a right click)
+    /// Texto escrito; "" es Enter (o un clic derecho)
     Text(String),
-    /// Something was picked in a step that takes the first pick (`picks`): where the click was (or where the window
-    /// ended), and the window's center (the click again for a click)
+    /// Algo se eligió en un paso que toma la primera elección (`picks`): dónde fue el clic (o dónde terminó la ventana), y
+    /// el centro de la ventana (otra vez el clic, para un clic)
     Picked { at: DVec2, center: DVec2 },
 }
 
 impl Job {
-    /// Starts a tool: editing tools ask for a selection when there is none.
+    /// Inicia una herramienta: las de edición piden una selección cuando no hay ninguna.
     pub fn start(tool: Tool, doc: Option<&Doc>) -> Job {
         let step = match tool {
             Tool::Select => "",
@@ -396,7 +399,7 @@ impl Job {
                 return Job { tool, step: "point1", dim, ..Default::default() };
             }
             Tool::Hatch => {
-                // the last pattern, scale and angle (Gambas' `Drawing.LastHatch`, `LastScale`, `LastAngle`)
+                // el último patrón, escala y ángulo (el `Drawing.LastHatch`, `LastScale`, `LastAngle` de Gambas)
                 let names = hatch_patterns();
                 let pattern = names.get(remembered("HATCH.pattern", 0.0) as usize).unwrap_or(&names[0]).clone();
                 let scale = remembered("HATCH.scale", 1.0);
@@ -408,18 +411,18 @@ impl Job {
                 return Job { tool, step: "distance", value: if value > 0.0 { value } else { 0.1 }, ..Default::default() };
             }
             Tool::Trim => "edges",
-            // the block comes from the Blocks tab (`Job::insert_block`)
+            // el bloque viene de la pestaña Bloques (`Job::insert_block`)
             Tool::Insert => "choose",
             Tool::Fillet | Tool::Chamfer => {
                 let st = doc.map(|d| &d.drawing.settings);
                 let value = st.map_or(0.0, |s| if tool == Tool::Fillet { s.fillet_radius } else { s.chamfer_distance1 }).max(0.0);
                 return Job { tool, step: if tool == Tool::Fillet { "radius" } else { "size" }, value, ..Default::default() };
             }
-            // with a selection the app explodes it at once
+            // con una selección la aplicación la explota enseguida
             Tool::Explode => "pick",
             Tool::Array if doc.is_some_and(|d| !d.selection.is_empty()) => "type",
             Tool::Break | Tool::Divide => {
-                // a selection of one curve is the entity (`prepare` dropped any other)
+                // una selección de una curva es la entidad (`prepare` descartó cualquier otra)
                 let sel = doc.map(|d| d.selected()).unwrap_or_default();
                 let step = if tool == Tool::Break { "point" } else { "first" };
                 return match sel.as_slice() {
@@ -435,28 +438,28 @@ impl Job {
         Job { tool, step, ..Default::default() }
     }
 
-    /// Move with its base point already given: the selection follows the mouse (what is pasted).
+    /// Mover con su punto base ya dado: la selección sigue al mouse (lo que se pega).
     pub fn move_from(base: DVec2) -> Job {
         Job { tool: Tool::Move, step: "final", points: vec![base], ..Default::default() }
     }
 
-    /// The last point given, for the perpendicular snap.
+    /// El último punto dado, para el snap perpendicular.
     pub fn last_point(&self) -> Option<DVec2> {
         self.points.last().copied()
     }
 
-    /// Ended (it goes back to selecting).
-    /// Asks for `count` points for a dialog, `prompt` on the command line (the next ones: `then`).
+    /// Terminada (vuelve a seleccionar).
+    /// Pide `count` puntos para un diálogo, `prompt` en la línea de comandos (los siguientes: `then`).
     pub fn pick(prompt: &'static str, then: &'static str, count: usize) -> Job {
         Job { tool: Tool::Pick, step: prompt, value: count as f64, next_prompt: then, ..Default::default() }
     }
 
-    /// How many points a Pick asks for.
+    /// Cuántos puntos pide un Elegir.
     pub fn picks_wanted(&self) -> usize {
         self.value as usize
     }
 
-    /// A point for the dialog; with all of them it is done.
+    /// Un punto para el diálogo; con todos, termina.
     fn pick_input(&mut self, input: Input, mouse: Option<DVec2>) -> Result<(), String> {
         let p = match input {
             Input::Point(p) => p,
@@ -480,57 +483,57 @@ impl Job {
         self.step == "done"
     }
 
-    /// Clicks select (the Select tool, or a tool's selection step).
+    /// Los clics seleccionan (la herramienta Seleccionar, o el paso de selección de una herramienta).
     pub fn selecting(&self) -> bool {
         self.tool == Tool::Select || matches!(self.step, "select" | "edges" | "contour") || self.picks()
     }
 
-    /// Only windows select (Stretch's selection: its windows say which points move); single clicks don't.
+    /// Sólo seleccionan las ventanas (la selección de Estirar: sus ventanas dicen qué puntos se mueven); los clics simples no.
     pub fn windows_only(&self) -> bool {
         self.tool == Tool::Stretch && self.step == "select"
     }
 
-    /// A selection window was drawn (Stretch keeps them).
+    /// Se dibujó una ventana de selección (Estirar las conserva).
     pub fn note_window(&mut self, lo: DVec2, hi: DVec2) {
         if self.windows_only() {
             self.windows.push((lo, hi));
         }
     }
 
-    /// Steps that only take typed text (or Enter).
+    /// Pasos que sólo toman texto escrito (o Enter).
     fn typed_only(&self) -> bool {
         matches!(self.step, "keep" | "distance" | "size" | "options") || (self.tool == Tool::Fillet && self.step == "radius") || (self.tool == Tool::Array && self.step != "center")
             || (self.tool == Tool::Insert && matches!(self.step, "choose" | "attribs"))
             || self.build_typed_only()
     }
 
-    /// A selection step that adds to what is selected until Enter.
+    /// Un paso de selección que agrega a lo seleccionado hasta Enter.
     pub fn adds_to_selection(&self) -> bool {
         matches!(self.step, "select" | "edges" | "contour")
     }
 
-    /// A selection step that goes back to the tool with the first pick (Gambas' `AskSelection` with `bFirstOnly`):
-    /// send it `Input::Picked`.
+    /// Un paso de selección que vuelve a la herramienta con la primera elección (el `AskSelection` de Gambas con
+    /// `bFirstOnly`): le envía `Input::Picked`.
     pub fn picks(&self) -> bool {
         matches!(self.step, "pick" | "cut") || (matches!(self.tool, Tool::Fillet | Tool::Chamfer) && matches!(self.step, "first" | "second"))
     }
 
-    /// Windows cross whatever their direction (Trim's parts to cut).
+    /// Las ventanas cruzan sea cual sea su dirección (las partes a cortar de Recortar).
     pub fn crossing_only(&self) -> bool {
         self.step == "cut" || self.windows_only()
     }
 
-    /// Clicks are points for the tool.
+    /// Los clics son puntos para la herramienta.
     pub fn wants_points(&self) -> bool {
         !self.selecting() && !self.typed_only()
     }
 
-    /// Its points snap to what is drawn (Offset's side and a selection polygon don't, as Gambas).
+    /// Sus puntos enganchan a lo dibujado (el lado de Equidistancia y un polígono de selección no, como Gambas).
     pub fn snaps(&self) -> bool {
         self.wants_points() && !matches!(self.tool, Tool::Offset | Tool::Hatch | Tool::SelectPoly)
     }
 
-    /// What the status bar asks.
+    /// Lo que pregunta la barra de estado.
     pub fn prompt(&self, mouse: Option<DVec2>, zoom: f64) -> String {
         let shown = |x: f64| format!("{x:.4}").trim_end_matches('0').trim_end_matches('.').to_string();
         match (self.tool, self.step) {
@@ -624,12 +627,12 @@ impl Job {
         })
     }
 
-    /// Gambas' rule: the pixels from the base to the mouse, less 50, over 50.
+    /// La regla de Gambas: los píxeles de la base al mouse, menos 50, sobre 50.
     fn scale_factor(&self, mouse: Option<DVec2>, zoom: f64) -> f64 {
         mouse.map_or(1.0, |m| ((m.distance(self.base()) * zoom - 50.0) / 50.0).max(0.01))
     }
 
-    /// The change the mouse would make now, to show it (moving, turning... the selection).
+    /// El cambio que haría ahora el mouse, para mostrarlo (mover, girar... la selección).
     pub fn preview(&self, mouse: Option<DVec2>, zoom: f64) -> Option<Similarity> {
         let m = mouse?;
         match (self.tool, self.step) {
@@ -644,19 +647,19 @@ impl Job {
         }
     }
 
-    /// Stretch, while the second point is asked: whether a point moves (inside a window; with no windows, all
-    /// of them) and by how much, to show the stretched entities as the mouse goes (Gambas' live stretch).
+    /// Estirar, mientras se pide el segundo punto: si un punto se mueve (adentro de una ventana; sin ventanas, todos) y
+    /// cuánto, para mostrar las entidades estiradas mientras va el mouse (el estiramiento en vivo de Gambas).
     pub fn stretch_preview(&self, mouse: Option<DVec2>) -> Option<(Vec<(DVec2, DVec2)>, DVec2)> {
         let m = mouse?;
         (self.tool == Tool::Stretch && self.step == "final").then(|| (self.windows.clone(), m - self.base()))
     }
 
-    /// The entity a builder would make with the mouse where it is (shown while building).
+    /// La entidad que haría un constructor con el mouse donde está (se muestra mientras se construye).
     pub fn ghost(&self, mouse: Option<DVec2>) -> Option<EntityKind> {
         let m = mouse?;
         let base = self.base();
         match (self.tool, self.step) {
-            // what is being measured: the points and the mouse
+            // lo que se mide: los puntos y el mouse
             (Tool::Ruler | Tool::Protractor | Tool::Area, _) if !self.points.is_empty() => {
                 let mut pts = self.points.clone();
                 pts.push(m);
@@ -688,8 +691,8 @@ impl Job {
         }
     }
 
-    /// Takes a point or text. `mouse` is where the (snapped) mouse is, for Enter and typed distances; `zoom` the
-    /// view's pixels a unit. Errors are messages for the user (the step stays).
+    /// Toma un punto o texto. `mouse` es dónde está el mouse (con snap), para Enter y las distancias escritas; `zoom` los
+    /// píxeles de la vista por unidad. Los errores son mensajes para el usuario (el paso sigue).
     pub fn input(&mut self, doc: &mut Doc, input: Input, mouse: Option<DVec2>, zoom: f64) -> Result<(), String> {
         match self.tool {
             Tool::Offset | Tool::Trim | Tool::Break | Tool::Divide => return self.cutting(doc, input, mouse),
@@ -711,7 +714,7 @@ impl Job {
         };
         let enter = text.as_deref() == Some("");
 
-        // selecting: Enter goes on, or ends when nothing is selected
+        // seleccionando: Enter sigue, o termina cuando no hay nada seleccionado
         if self.step == "select" {
             if !enter {
                 return Err(tr("Select entities, then Enter"));
@@ -729,7 +732,7 @@ impl Job {
             return Ok(());
         }
 
-        // letters some steps take
+        // letras que toman algunos pasos
         if let Some(t) = &text {
             let up = t.to_uppercase();
             if self.tool == Tool::Copy && self.step == "base" && up == "M" {
@@ -753,7 +756,7 @@ impl Job {
             }
         }
 
-        // a number where the step takes one
+        // un número donde el paso toma uno
         let number = text.as_deref().filter(|t| !t.is_empty() && !t.contains(',')).map(|t| t.parse::<f64>());
         match (self.tool, self.step, &number) {
             (Tool::Rotate, "angle", _)
@@ -771,7 +774,7 @@ impl Job {
             _ => {}
         }
 
-        // a point: clicked, typed, a length toward the mouse, or Enter (where the mouse is)
+        // un punto: con clic, escrito, una longitud hacia el mouse, o Enter (donde está el mouse)
         let last = self.points.last().copied();
         let p = match input {
             Input::Point(p) => Some(p),
@@ -788,7 +791,7 @@ impl Job {
         self.point(doc, p, zoom)
     }
 
-    /// Enter: the default, or the end.
+    /// Enter: el valor por omisión, o el fin.
     fn enter(&mut self, doc: &mut Doc, mouse: Option<DVec2>, zoom: f64) -> Result<(), String> {
         match (self.tool, self.step) {
             (Tool::Polyline, _) => {
@@ -812,7 +815,7 @@ impl Job {
         }
     }
 
-    /// A number for the step: an angle (degrees), a factor, a radius.
+    /// Un número para el paso: un ángulo (grados), un factor, un radio.
     fn value(&mut self, doc: &mut Doc, n: f64) -> Result<(), String> {
         let base = self.base();
         match (self.tool, self.step) {
@@ -866,7 +869,7 @@ impl Job {
                 if !(n > 0.0 && n < MAX_COORDINATE) {
                     return Err(tr("The radius must be more than 0"));
                 }
-                // a typed radius: the first vertex on +X of the center, as Gambas
+                // un radio escrito: el primer vértice sobre +X del centro, como Gambas
                 let kind = polygon(base, base + DVec2::X * n, self.value as usize).ok_or("The radius must be more than 0")?;
                 add(doc, "Polygon", kind);
                 self.step = "done";
@@ -987,7 +990,7 @@ impl Job {
                 self.step = "done";
             }
             (Tool::Stretch, "final") => {
-                // the points inside the windows move; with no windows (a selection made before), all of them
+                // los puntos dentro de las ventanas se mueven; sin ventanas (una selección hecha antes), todos
                 let windows = self.windows.clone();
                 let caught = move |q: DVec2| windows.is_empty() || windows.iter().any(|(lo, hi)| q.x >= lo.x && q.x <= hi.x && q.y >= lo.y && q.y <= hi.y);
                 doc.stretch_selection(&caught, p - self.base());
@@ -997,7 +1000,7 @@ impl Job {
             (Tool::Copy, "final") => {
                 doc.transform_selection("Copy", &Similarity::translation(p - self.base()), true);
                 if self.multiple {
-                    // Gambas: the next copy asks its base point again
+                    // Gambas: la próxima copia pide su punto base otra vez
                     self.step = "base";
                     self.points.clear();
                 } else {
@@ -1033,16 +1036,16 @@ impl Job {
     }
 }
 
-/// The cutting tools (Gambas' `cadOffset`, `cadTrim`, `cadBreak`, `cadDivide`):
-/// - Offset: "distance" (typed; Enter keeps the last one), "pick" (the entity; Enter ends), "side" (a click on the
-///   side the copy goes; then "pick" again).
-/// - Trim: "edges" (the cutting edges, selected until Enter; none selected: everything cuts), "cut" (each pick trims
-///   what is between the cuts on each side of the click; with a window that catches several, of its center; Enter
-///   ends). A trimmed edge still cuts, and so do its pieces.
-/// - Break: "pick" (one entity), "point" (where it breaks: the entity's nearest point). A closed polyline opens
-///   there; circles and whole ellipses need two points (Divide).
-/// - Divide: "pick", "first", "second": what lies between the two points goes (in closed curves, from the first
-///   to the second along the curve).
+/// Las herramientas de corte (el `cadOffset`, `cadTrim`, `cadBreak`, `cadDivide` de Gambas):
+/// - Equidistancia: "distance" (escrita; Enter conserva la última), "pick" (la entidad; Enter termina), "side" (un clic
+///   del lado hacia donde va la copia; luego "pick" otra vez).
+/// - Recortar: "edges" (los bordes de corte, seleccionados hasta Enter; sin selección: todo corta), "cut" (cada
+///   elección recorta lo que hay entre los cortes a cada lado del clic; con una ventana que atrapa varias, la de su
+///   centro; Enter termina). Un borde recortado sigue cortando, y también sus pedazos.
+/// - Cortar: "pick" (una entidad), "point" (dónde se corta: el punto más cercano de la entidad). Una polilínea cerrada
+///   se abre allí; los círculos y elipses enteras necesitan dos puntos (Dividir).
+/// - Dividir: "pick", "first", "second": lo que queda entre los dos puntos se va (en curvas cerradas, del primero al
+///   segundo a lo largo de la curva).
 impl Job {
     fn cutting(&mut self, doc: &mut Doc, input: Input, mouse: Option<DVec2>) -> Result<(), String> {
         let enter = matches!(&input, Input::Text(t) if t.trim().is_empty());
@@ -1120,7 +1123,7 @@ impl Job {
         }
     }
 
-    /// Offset: a parallel copy of each selected curve on the side of `p` (one undo step), then the next entity.
+    /// Equidistancia: una copia paralela de cada curva seleccionada del lado de `p` (un paso de deshacer), luego la siguiente entidad.
     fn offset(&mut self, doc: &mut Doc, p: DVec2) -> Result<(), String> {
         let mut error = String::new();
         let mut added = Vec::new();
@@ -1141,13 +1144,13 @@ impl Job {
         if error.is_empty() { Ok(()) } else { Err(error) }
     }
 
-    /// Trim: each picked entity loses what lies between the cuts on each side of the click (one undo step).
+    /// Recortar: cada entidad elegida pierde lo que hay entre los cortes a cada lado del clic (un paso de deshacer).
     fn trim(&mut self, doc: &mut Doc, at: DVec2, center: DVec2) -> Result<(), String> {
         let picked: Vec<Handle> = doc.selected().iter().map(|e| e.handle).collect();
         doc.selection.clear();
         let p = if picked.len() > 1 { center } else { at };
         let block = doc.sheet_block();
-        // what the trims did so far: an entity as it is now, or None if it went
+        // lo que hicieron los recortes hasta ahora: una entidad como está ahora, o None si se fue
         let mut now: HashMap<Handle, Option<Entity>> = HashMap::new();
         let mut added: Vec<Handle> = Vec::new();
         let mut error = String::new();
@@ -1179,7 +1182,7 @@ impl Job {
                 continue;
             };
             if keep.is_empty() {
-                // it was whole between two cuts: it goes
+                // estaba entera entre dos cortes: se va
                 now.insert(h, None);
                 self.edges.retain(|x| *x != h);
                 continue;
@@ -1210,13 +1213,13 @@ impl Job {
         if error.is_empty() { Ok(()) } else { Err(error) }
     }
 
-    /// The entity chosen, if it is still there.
+    /// La entidad elegida, si todavía está.
     fn target(&self, doc: &Doc) -> Option<Entity> {
         let h = self.target?;
         doc.drawing.blocks.get(&doc.sheet_block()).and_then(|b| b.entities.get(&h)).cloned()
     }
 
-    /// Break: the entity in two at its point nearest to `p`.
+    /// Cortar: la entidad en dos en su punto más cercano a `p`.
     fn break_at(&mut self, doc: &mut Doc, p: DVec2) -> Result<(), String> {
         let Some(e) = self.target(doc) else {
             self.step = "pick";
@@ -1228,7 +1231,7 @@ impl Job {
             if !matches!(e.kind, EntityKind::LwPolyline(_)) {
                 return Err(tr("A closed curve is broken at two points: use Divide"));
             }
-            // it opens there
+            // se abre allí
             vec![[t, t + r.length()]]
         } else {
             if t <= r.start + r.tolerance() || t >= r.end - r.tolerance() {
@@ -1241,7 +1244,7 @@ impl Job {
         Ok(())
     }
 
-    /// Divide: the first point is kept; with the second, what lies between them goes.
+    /// Dividir: el primer punto se conserva; con el segundo, lo que queda entre ellos se va.
     fn divide_at(&mut self, doc: &mut Doc, p: DVec2) -> Result<(), String> {
         let Some(e) = self.target(doc) else {
             self.step = "pick";
@@ -1260,7 +1263,7 @@ impl Job {
         }
         let first = self.value;
         let keep = if r.closed {
-            // what goes from the second point round to the first remains
+            // lo que va del segundo punto de vuelta al primero queda
             if first < t { vec![[t, first + r.length()]] } else { vec![[t, first]] }
         } else {
             let (a, b) = (first.min(t), first.max(t));
@@ -1282,13 +1285,13 @@ impl Job {
     }
 }
 
-/// Fillet and Chamfer (`cadFillet`, `cadChamfer`): "radius" / "size" (typed; Enter keeps the drawing's,
-/// $FILLETRAD / $CHAMFERA, which it becomes), "first" and "second" (lines or straight segments of polylines, by a
-/// click on the side that stays). Enter while picking ends; when the corner can't be made it says why and asks for
-/// the first line again.
-/// Explode (`cadExplode`): a pick, or the selection there was, is exploded (`s2d_core::explode`).
-/// Array (`cadArray`): the selection, "type" O or P, then columns, dx, rows, dy, or count, angle and a center; the
-/// numbers offered are the last ones given.
+/// Empalme y Chaflán (`cadFillet`, `cadChamfer`): "radius" / "size" (escritos; Enter conserva el del dibujo,
+/// $FILLETRAD / $CHAMFERA, en que se convierte), "first" y "second" (líneas o segmentos rectos de polilíneas, con un
+/// clic del lado que queda). Enter al elegir termina; cuando la esquina no se puede hacer dice por qué y pide la
+/// primera línea otra vez.
+/// Explotar (`cadExplode`): una elección, o la selección que había, se explota (`s2d_core::explode`).
+/// Matriz (`cadArray`): la selección, "type" O o P, luego columnas, dx, filas, dy, o cantidad, ángulo y un centro; los
+/// números que se ofrecen son los últimos dados.
 impl Job {
     fn corner(&mut self, doc: &mut Doc, input: Input) -> Result<(), String> {
         let enter = matches!(&input, Input::Text(t) if t.trim().is_empty());
@@ -1311,7 +1314,7 @@ impl Job {
         }
         let Input::Picked { at, .. } = input else { return Ok(()) };
         let sel = doc.selected();
-        // what the first pick chose stays shown
+        // lo que eligió el primer clic sigue mostrado
         doc.selection = self.target.into_iter().collect();
         let [e] = sel.as_slice() else { return Err(tr("Pick one line")) };
         if !s2d_core::corner::picks_a_line(e, at) {
@@ -1324,7 +1327,7 @@ impl Job {
             self.step = "second";
             return Ok(());
         }
-        // the same line again: the second is still awaited
+        // la misma línea otra vez: se sigue esperando la segunda
         if Some(e.handle) == self.target && matches!(e.kind, EntityKind::Line(_)) {
             return Ok(());
         }
@@ -1383,7 +1386,7 @@ impl Job {
             Input::Point(p) if self.step == "center" => return self.polar_array(doc, p),
             _ => return Ok(()),
         };
-        // a number typed, else (Enter, or not a number: Gambas' `Try`) the one offered
+        // un número escrito, si no (Enter, o no es un número: el `Try` de Gambas) el que se ofrece
         let number = |name: &str, default: f64| {
             let old = remembered(name, default);
             if text.is_empty() { old } else { text.parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(old) }
@@ -1447,7 +1450,7 @@ impl Job {
             }
             _ => {
                 if text.is_empty() {
-                    // Enter: no array
+                    // Enter: sin matriz
                     doc.selection.clear();
                     self.step = "done";
                     return Ok(());
@@ -1459,7 +1462,7 @@ impl Job {
         Ok(())
     }
 
-    /// Columns by rows, each `dx`, `dy` from the last (the first one is the original).
+    /// Columnas por filas, cada una a `dx`, `dy` de la anterior (la primera es la original).
     fn orthogonal_array(&mut self, doc: &mut Doc) {
         let (nx, ny) = (remembered("ARRAY.columns", 1.0) as usize, remembered("ARRAY.rows", 1.0) as usize);
         let (dx, dy) = (remembered("ARRAY.dx", 0.0), remembered("ARRAY.dy", 0.0));
@@ -1473,7 +1476,7 @@ impl Job {
         self.step = "done";
     }
 
-    /// `count` in all, turned `angle` each about `center` (the first one is the original).
+    /// `count` en total, cada una girada `angle` alrededor de `center` (la primera es la original).
     fn polar_array(&mut self, doc: &mut Doc, center: DVec2) -> Result<(), String> {
         let (n, a) = (remembered("ARRAY.count", 1.0) as usize, remembered("ARRAY.angle", 45.0).to_radians());
         let moves: Vec<Similarity> = (1..n).map(|k| Similarity::rotation(center, a * k as f64)).collect();
@@ -1484,11 +1487,11 @@ impl Job {
     }
 }
 
-/// Text (`cadTextBuilder`, in `textedit`): a click places a new text (and moves it again), or ends an edit; Enter
-/// (or the right button) ends: the text goes in the drawing, unless it is empty. Text typed on the command line is
-/// written at the caret.
+/// Texto (`cadTextBuilder`, en `textedit`): un clic coloca un texto nuevo (y lo mueve otra vez), o termina una edición;
+/// Enter (o el botón derecho) termina: el texto entra en el dibujo, salvo que esté vacío. El texto escrito en la línea
+/// de comandos se escribe en el cursor.
 impl Job {
-    /// Edits an MTEXT of the drawing (a double click on it): it is hidden until the edit ends.
+    /// Edita un MTEXT del dibujo (un doble clic sobre él): queda oculto hasta que termina la edición.
     pub fn edit_text(doc: &mut Doc, e: &Entity) -> Option<Job> {
         let text = TextEdit::edit(e)?;
         doc.set_hidden(e.handle, true);
@@ -1515,9 +1518,9 @@ impl Job {
             Input::Picked { .. } => return Ok(()),
             _ => {}
         }
-        // Enter, or a click while editing: it ends
+        // Enter, o un clic mientras se edita: termina
         if !t.placed {
-            // Enter before a click: it stays where the mouse has it
+            // Enter antes de un clic: queda donde lo tiene el mouse
             if let Some(m) = mouse {
                 t.move_to(m);
             }
@@ -1528,7 +1531,7 @@ impl Job {
         Ok(())
     }
 
-    /// A drag while a new text isn't placed: its point 1 and point 2.
+    /// Un arrastre mientras un texto nuevo no está colocado: su punto 1 y punto 2.
     pub fn text_drag(&mut self, a: DVec2, b: DVec2) {
         if let Some(t) = self.text.as_mut().filter(|t| t.original.is_none()) {
             t.drag(a, b);
@@ -1536,7 +1539,7 @@ impl Job {
         }
     }
 
-    /// The tool is left without ending (Esc, another tool): an edited text shows again, unchanged.
+    /// Se deja la herramienta sin terminar (Esc, otra herramienta): un texto editado se muestra otra vez, sin cambios.
     pub fn abandon(&mut self, doc: &mut Doc) {
         self.build_abandon(doc);
         if let Some(t) = self.text.take() {
@@ -1545,10 +1548,10 @@ impl Job {
     }
 }
 
-/// Hatch (`cadHatchBuilder`): the dialog ("options") chooses the pattern, its scale and angle, and how the
-/// boundary is marked: "contour" selects entities (Enter goes back: each connected group of them gives its
-/// outside), "points" takes clicks inside closed areas (each gives the area and its islands; Enter goes back).
-/// OK makes the HATCH (one undo step); several selections and points can be marked first.
+/// Sombreado (`cadHatchBuilder`): el diálogo ("options") elige el patrón, su escala y ángulo, y cómo se marca el
+/// contorno: "contour" selecciona entidades (Enter vuelve: cada grupo conectado da su exterior), "points" toma clics
+/// dentro de áreas cerradas (cada uno da el área y sus islas; Enter vuelve).
+/// Aceptar hace el HATCH (un paso de deshacer); se pueden marcar varias selecciones y puntos antes.
 impl Job {
     fn hatch_input(&mut self, doc: &mut Doc, input: Input) -> Result<(), String> {
         let enter = matches!(&input, Input::Text(t) if t.trim().is_empty());
@@ -1582,7 +1585,7 @@ impl Job {
                 if found.is_empty() {
                     return Err(tr("There is no closed area around that point"));
                 }
-                // the same area twice would cancel itself in the odd-even fill
+                // la misma área dos veces se anularía en el relleno par-impar
                 if h.loops.iter().any(|l| same_loop(l, &found[0])) {
                     return Err(tr("That area is already marked"));
                 }
@@ -1594,7 +1597,7 @@ impl Job {
         Ok(())
     }
 
-    /// The dialog's buttons: mark by "contour" or by "points".
+    /// Los botones del diálogo: marcar por "contour" o por "points".
     pub fn hatch_mode(&mut self, doc: &mut Doc, step: &'static str) {
         if let Some(h) = &self.hatch {
             remember_hatch(h);
@@ -1603,7 +1606,7 @@ impl Job {
         self.step = step;
     }
 
-    /// OK: the HATCH with what was marked (one undo step).
+    /// Aceptar: el HATCH con lo marcado (un paso de deshacer).
     pub fn hatch_ok(&mut self, doc: &mut Doc) -> Result<(), String> {
         let Some(h) = &self.hatch else { return Ok(()) };
         if h.loops.is_empty() {
@@ -1619,7 +1622,7 @@ impl Job {
     }
 }
 
-/// The last pattern, scale and angle are offered next time.
+/// El último patrón, escala y ángulo se ofrecen la próxima vez.
 fn remember_hatch(h: &HatchJob) {
     let index = hatch_patterns().iter().position(|n| *n == h.pattern).unwrap_or(0);
     remember("HATCH.pattern", index as f64);
@@ -1627,13 +1630,13 @@ fn remember_hatch(h: &HatchJob) {
     remember("HATCH.angle", h.angle);
 }
 
-/// The same points from start to end.
+/// Los mismos puntos de principio a fin.
 fn same_loop(a: &[DVec2], b: &[DVec2]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (*p - *q).abs().max_element() <= 1e-9 * (1.0 + p.abs().max_element()))
 }
 
-/// The HATCH: each boundary a closed polyline loop (the first external), the pattern's lines laid at the scale
-/// and angle (SOLID has none).
+/// El HATCH: cada contorno un lazo de polilínea cerrada (el primero externo), las líneas del patrón puestas a la escala
+/// y ángulo (SOLID no tiene).
 pub fn make_hatch(h: &HatchJob) -> s2d_core::entity::Hatch {
     use s2d_core::entity::{Hatch, HatchEdge, HatchLoop};
     let solid = h.pattern.eq_ignore_ascii_case("SOLID");
@@ -1648,7 +1651,7 @@ pub fn make_hatch(h: &HatchJob) -> s2d_core::entity::Hatch {
                 pts.pop();
             }
             let vertices = pts.into_iter().map(|at| LwVertex { at, ..Default::default() }).collect();
-            // DXF 92: 2 a polyline, 1 external
+            // DXF 92: 2 una polilínea, 1 externo
             HatchLoop { flags: if i == 0 { 3 } else { 2 }, edges: vec![HatchEdge::Polyline { vertices, closed: true }], sources: vec![] }
         })
         .collect();
@@ -1667,10 +1670,10 @@ pub fn make_hatch(h: &HatchJob) -> s2d_core::entity::Hatch {
     }
 }
 
-/// Measuring (Gambas' `cadRuler`, `cadProtractor`, `cadArea`): points, the result on the prompt as the mouse moves,
-/// and on the message line when it ends. Ruler: points until Enter (the last segment and the whole length).
-/// Protractor: first point, center, last point (the angle counterclockwise from the first to the last, 0 to 360).
-/// Area: corners until Enter (the area and the perimeter, closed: Gambas leaves the closing side out, a bug).
+/// Medir (el `cadRuler`, `cadProtractor`, `cadArea` de Gambas): puntos, el resultado en el aviso mientras va el mouse, y
+/// en la línea de mensajes cuando termina. Regla: puntos hasta Enter (el último segmento y el largo total).
+/// Transportador: primer punto, centro, último punto (el ángulo antihorario del primero al último, 0 a 360).
+/// Área: esquinas hasta Enter (el área y el perímetro, cerrado: Gambas deja afuera el lado de cierre, un error).
 impl Job {
     fn measure(&mut self, input: Input, mouse: Option<DVec2>) -> Result<(), String> {
         let p = match input {
@@ -1696,7 +1699,7 @@ impl Job {
         Ok(())
     }
 
-    /// The result with the points given (and the mouse, while measuring); None until there is one.
+    /// El resultado con los puntos dados (y el mouse, mientras se mide); None hasta que hay uno.
     fn measured(&self, mouse: Option<DVec2>) -> Option<String> {
         let mut pts = self.points.clone();
         pts.extend(mouse);
@@ -1732,14 +1735,14 @@ impl Job {
     }
 }
 
-/// The angle at `center` from `first` to `last`, counterclockwise, 0 to 360 degrees.
+/// El ángulo en `center` de `first` a `last`, antihorario, de 0 a 360 grados.
 fn protractor_angle(first: DVec2, center: DVec2, last: DVec2) -> f64 {
     let (v1, v2) = (first - center, last - center);
     let a = v1.perp_dot(v2).abs().atan2(v1.dot(v2)).to_degrees();
     if v1.perp_dot(v2) < 0.0 { 360.0 - a } else { a }
 }
 
-/// Puts the parts `keep` of `e` in its place (the first takes its handle) as one undo step (`cadBreak.ApplyKeep`).
+/// Pone las partes `keep` de `e` en su lugar (la primera toma su handle) como un paso de deshacer (`cadBreak.ApplyKeep`).
 fn apply_keep(doc: &mut Doc, e: &Entity, keep: &[[f64; 2]], name: &str) {
     let mut parts = curves::apply_ranges(&mut doc.drawing, e, keep);
     if parts.is_empty() {
@@ -1750,8 +1753,8 @@ fn apply_keep(doc: &mut Doc, e: &Entity, keep: &[[f64; 2]], name: &str) {
     doc.selection.clear();
 }
 
-/// A typed point: "x,y", "@dx,dy" from the last point, "d<angle" / "@d<angle" polar from it, or a length from
-/// it toward the mouse (Gambas' `gcd.IsPoint` and the builders' guarded parse).
+/// Un punto escrito: "x,y", "@dx,dy" desde el último punto, "d<ángulo" / "@d<ángulo" polar desde él, o una longitud
+/// de él hacia el mouse (el `gcd.IsPoint` de Gambas y la lectura protegida de los constructores).
 pub fn parse_point(t: &str, last: Option<DVec2>, mouse: Option<DVec2>) -> Result<DVec2, String> {
     let bad = || format!("Bad input: {t}");
     let t = t.trim();
@@ -1785,13 +1788,14 @@ pub fn parse_point(t: &str, last: Option<DVec2>, mouse: Option<DVec2>) -> Result
     }
 }
 
+// Agrega una entidad a la hoja que se muestra como un comando con el nombre dado.
 pub(crate) fn add(doc: &mut Doc, name: &str, kind: EntityKind) {
     let h = doc.drawing.new_handle();
     let e = doc.new_entity(h, kind);
     doc.add_entity(name, e);
 }
 
-/// A new entity with the drawing's current layer, colour and width.
+/// Una entidad nueva con la capa, color y ancho actuales del dibujo.
 pub fn new_entity(handle: Handle, layer: &str, paper: bool, kind: EntityKind) -> Entity {
     Entity {
         handle,
@@ -1807,23 +1811,25 @@ pub fn new_entity(handle: Handle, layer: &str, paper: bool, kind: EntityKind) ->
     }
 }
 
+// Una línea entre dos puntos; None si son el mismo.
 pub fn line(a: DVec2, b: DVec2) -> Option<EntityKind> {
     (a.distance(b) > 0.0).then(|| EntityKind::Line(Line { start: a.extend(0.0), end: b.extend(0.0) }))
 }
 
+// Un círculo por su centro y un punto de la circunferencia; None si coinciden.
 pub fn circle(center: DVec2, on: DVec2) -> Option<EntityKind> {
     let radius = center.distance(on);
     (radius > 0.0).then(|| EntityKind::Circle(Circle { center: center.extend(0.0), radius }))
 }
 
-/// An arc, counterclockwise from `start` to `end` (radians); None when they are the same angle.
+/// Un arco, antihorario de `start` a `end` (radianes); None cuando son el mismo ángulo.
 pub fn arc(center: DVec2, radius: f64, start: f64, end: f64) -> Option<EntityKind> {
     let (start, end) = (start.rem_euclid(TAU), end.rem_euclid(TAU));
     let differ = (start - end).abs() > 1e-12 && (start - end).abs() < TAU - 1e-12;
     (radius > 0.0 && differ).then(|| EntityKind::Arc(Arc { center: center.extend(0.0), radius, start_angle: start, end_angle: end }))
 }
 
-/// The arc through three points, from the first to the third through the second; None when they are aligned.
+/// El arco por tres puntos, del primero al tercero pasando por el segundo; None cuando están alineados.
 pub fn arc3(a: DVec2, b: DVec2, c: DVec2) -> Option<EntityKind> {
     let d = 2.0 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
     let scale = a.distance(b).max(b.distance(c)).max(a.distance(c));
@@ -1833,12 +1839,12 @@ pub fn arc3(a: DVec2, b: DVec2, c: DVec2) -> Option<EntityKind> {
     let (a2, b2, c2) = (a.length_squared(), b.length_squared(), c.length_squared());
     let o = DVec2::new(a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y), a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d;
     let ang = |p: DVec2| (p - o).y.atan2((p - o).x);
-    // counterclockwise when the three turn to the left; else it goes from the third to the first
+    // antihorario cuando los tres giran a la izquierda; si no va del tercero al primero
     let (s, e) = if (b - a).perp_dot(c - b) > 0.0 { (ang(a), ang(c)) } else { (ang(c), ang(a)) };
     arc(o, o.distance(a), s, e)
 }
 
-/// A closed rectangle with two opposite corners; None without width or height.
+/// Un rectángulo cerrado con dos esquinas opuestas; None sin ancho o alto.
 pub fn rectangle(a: DVec2, b: DVec2) -> Option<EntityKind> {
     if a.x == b.x || a.y == b.y {
         return None;
@@ -1850,7 +1856,7 @@ pub fn rectangle(a: DVec2, b: DVec2) -> Option<EntityKind> {
     Some(kind)
 }
 
-/// A regular polygon with its first vertex at `vertex`, as a closed polyline (Gambas' polygon becomes one).
+/// Un polígono regular con su primer vértice en `vertex`, como polilínea cerrada (el polígono de Gambas pasa a ser una).
 pub fn polygon(center: DVec2, vertex: DVec2, sides: usize) -> Option<EntityKind> {
     let v = vertex - center;
     if v.length() == 0.0 || !(3..=1000).contains(&sides) {
@@ -1864,7 +1870,7 @@ pub fn polygon(center: DVec2, vertex: DVec2, sides: usize) -> Option<EntityKind>
     Some(kind)
 }
 
-/// The ratio of an ellipse's axes given a point of the other axis: its distance to the first axis' line.
+/// La razón de los ejes de una elipse dado un punto del otro eje: su distancia a la recta del primer eje.
 fn ellipse_ratio(center: DVec2, axis: DVec2, p: DVec2) -> f64 {
     let a = axis - center;
     if a.length() == 0.0 {
@@ -1873,7 +1879,7 @@ fn ellipse_ratio(center: DVec2, axis: DVec2, p: DVec2) -> f64 {
     (p - center).perp_dot(a).abs() / a.length_squared()
 }
 
-/// An ellipse (`start`, `end` parameters in radians); a ratio over 1 swaps the axes, as Gambas.
+/// Una elipse (`start`, `end` parámetros en radianes); una razón mayor que 1 intercambia los ejes, como Gambas.
 pub fn ellipse(center: DVec2, axis: DVec2, ratio: f64, start: f64, end: f64) -> Option<EntityKind> {
     let mut major = axis - center;
     let (mut ratio, mut start, mut end) = (ratio, start, end);
@@ -1881,7 +1887,7 @@ pub fn ellipse(center: DVec2, axis: DVec2, ratio: f64, start: f64, end: f64) -> 
         return None;
     }
     if ratio > 1.0 {
-        // the other axis is the major one: turn a quarter and take the parameters back as much
+        // el otro eje es el mayor: se gira un cuarto y los parámetros se devuelven otro tanto
         major = major.perp() * ratio;
         ratio = 1.0 / ratio;
         start -= std::f64::consts::FRAC_PI_2;
@@ -1894,6 +1900,7 @@ pub fn ellipse(center: DVec2, axis: DVec2, ratio: f64, start: f64, end: f64) -> 
     Some(EntityKind::Ellipse(Ellipse { center: center.extend(0.0), major_axis: major.extend(0.0), ratio, start_param: s, end_param: e }))
 }
 
+// Una polilínea por sus puntos; None si tiene menos de dos.
 pub fn polyline(points: &[DVec2]) -> Option<EntityKind> {
     let mut pts: Vec<DVec2> = Vec::new();
     for p in points {
@@ -1926,7 +1933,7 @@ mod tests {
 
     #[test]
     fn builders() {
-        // three points turning right: the arc goes from the third to the first, counterclockwise
+        // tres puntos girando a la derecha: el arco va del tercero al primero, antihorario
         let Some(EntityKind::Arc(a)) = arc3(DVec2::new(-1.0, 0.0), DVec2::new(0.0, 1.0), DVec2::new(1.0, 0.0)) else { panic!() };
         assert!(a.center.length() < 1e-12 && (a.radius - 1.0).abs() < 1e-12);
         assert!(a.start_angle.abs() < 1e-12 && (a.end_angle - std::f64::consts::PI).abs() < 1e-12, "{a:?}");
@@ -1934,7 +1941,7 @@ mod tests {
         assert!(rectangle(DVec2::ZERO, DVec2::new(1.0, 0.0)).is_none());
         let Some(EntityKind::LwPolyline(p)) = polygon(DVec2::ZERO, DVec2::new(0.0, 2.0), 4) else { panic!() };
         assert!(p.closed && p.vertices.len() == 4 && p.vertices[1].at.distance(DVec2::new(-2.0, 0.0)) < 1e-12);
-        // a ratio over 1 swaps the axes and keeps the same points
+        // una razón mayor que 1 intercambia los ejes y conserva los mismos puntos
         let Some(EntityKind::Ellipse(e)) = ellipse(DVec2::ZERO, DVec2::new(1.0, 0.0), 2.0, 0.0, TAU) else { panic!() };
         assert!(e.major_axis.distance(DVec3::new(0.0, 2.0, 0.0)) < 1e-12 && (e.ratio - 0.5).abs() < 1e-12);
     }
@@ -1964,7 +1971,7 @@ mod tests {
         assert_eq!(parse_point("@3,4", last, None).unwrap(), DVec2::new(4.0, 5.0));
         let polar = parse_point("@2<90", last, None).unwrap();
         assert!(polar.distance(DVec2::new(1.0, 3.0)) < 1e-12);
-        // a length toward the mouse
+        // una longitud hacia el mouse
         assert_eq!(parse_point("5", last, Some(DVec2::new(1.0, 10.0))).unwrap(), DVec2::new(1.0, 6.0));
         assert!(parse_point("1e20,0", last, None).is_err());
         assert!(parse_point("abc", last, None).is_err());
@@ -1989,7 +1996,7 @@ mod tests {
     fn typed_line_then_rotate_copy_and_undo() {
         let mut doc = doc_with_line();
         doc.select_all();
-        // rotate 90° about the origin, typed
+        // girar 90° alrededor del origen, escrito
         let mut job = Job::start(Tool::Rotate, Some(&doc));
         assert_eq!(job.step, "base");
         job.input(&mut doc, Input::Text("0,0".into()), None, 1.0).unwrap();
@@ -1997,13 +2004,13 @@ mod tests {
         assert!(job.done());
         let l = &the_line(&doc)[0];
         assert!(l.end.distance(DVec3::new(0.0, 10.0, 0.0)) < 1e-9, "{l:?}");
-        // a copy 5 to the right: two lines, the copy selected
+        // una copia 5 a la derecha: dos líneas, la copia seleccionada
         let mut job = Job::start(Tool::Copy, Some(&doc));
         job.input(&mut doc, Input::Point(DVec2::ZERO), None, 1.0).unwrap();
         job.input(&mut doc, Input::Text("@5,0".into()), None, 1.0).unwrap();
         assert_eq!(the_line(&doc).len(), 2);
         assert_eq!(doc.selection.len(), 1);
-        // undo the copy, then the rotation
+        // deshacer la copia, luego el giro
         doc.undo();
         doc.undo();
         let lines = the_line(&doc);
@@ -2017,7 +2024,7 @@ mod tests {
         doc.select_all();
         let mut job = Job::start(Tool::Mirror, Some(&doc));
         job.input(&mut doc, Input::Point(DVec2::ZERO), None, 1.0).unwrap();
-        // Enter: the default angle, 90° (about the Y axis)
+        // Enter: el ángulo por omisión, 90° (alrededor del eje Y)
         job.input(&mut doc, Input::Text(String::new()), None, 1.0).unwrap();
         assert_eq!(job.step, "keep");
         job.input(&mut doc, Input::Text("n".into()), None, 1.0).unwrap();
@@ -2071,7 +2078,7 @@ mod tests {
         assert_eq!((job.step, doc.selection.len()), ("pick", 0));
         job.input(&mut doc, Input::Text(String::new()), None, 1.0).unwrap();
         assert!(job.done());
-        // the distance is offered next time
+        // la distancia se ofrece la próxima vez
         assert_eq!(Job::start(Tool::Offset, Some(&doc)).value, 2.0);
         doc.undo();
         assert_eq!(entities(&doc).len(), 1);
@@ -2085,31 +2092,31 @@ mod tests {
         let [h, v, c] = [0, 1, 2].map(|i| entities(&doc)[i].handle);
         let mut job = Job::start(Tool::Trim, Some(&doc));
         assert_eq!(job.step, "edges");
-        // nothing selected: everything cuts
+        // nada seleccionado: todo corta
         job.input(&mut doc, Input::Text(String::new()), None, 1.0).unwrap();
         assert_eq!(job.step, "cut");
-        // the horizontal line between the vertical one (x = 5) and the circle (x = 7)
+        // la línea horizontal entre la vertical (x = 5) y el círculo (x = 7)
         pick(&mut job, &mut doc, h, DVec2::new(6.0, 0.0)).unwrap();
         let all = entities(&doc);
         assert_eq!(all.len(), 4);
         assert_eq!(ends(&all[0]), (DVec2::ZERO, DVec2::new(5.0, 0.0)));
         let (a, b) = ends(&all[3]);
         assert!(a.distance(DVec2::new(7.0, 0.0)) < 1e-9 && b == DVec2::new(10.0, 0.0), "{a} {b}");
-        // the vertical line's top: the trimmed horizontal line still cuts it, at its end
+        // el extremo superior de la línea vertical: la línea horizontal recortada aún la corta, en su extremo
         pick(&mut job, &mut doc, v, DVec2::new(5.0, 4.0)).unwrap();
         assert_eq!(ends(&entities(&doc)[1]), (DVec2::new(5.0, -5.0), DVec2::new(5.0, 0.0)));
-        // the circle's upper half goes (the piece of line inside it cuts it at x = 7 and 9): the lower one stays
+        // la mitad superior del círculo se va (el pedazo de línea adentro la corta en x = 7 y 9): la inferior queda
         pick(&mut job, &mut doc, c, DVec2::new(7.5, 0.5)).unwrap();
         let Some(EntityKind::Arc(arc)) = entities(&doc).iter().find(|e| e.handle == c).map(|e| e.kind.clone()) else { panic!() };
         assert!((arc.start_angle - std::f64::consts::PI).abs() < 1e-9 && arc.end_angle.abs() < 1e-9, "{arc:?}");
-        // the vertical line's only cut is now at its end (as Gambas: that counts), so all of it goes
+        // el único corte de la línea vertical está ahora en su extremo (como Gambas: eso cuenta), así que se va toda
         pick(&mut job, &mut doc, v, DVec2::new(5.0, -4.0)).unwrap();
         assert!(entities(&doc).iter().all(|e| e.handle != v));
-        // nothing cuts a line alone
+        // nada corta una línea sola
         add(&mut doc, "Line", line(DVec2::new(0.0, 20.0), DVec2::new(1.0, 20.0)).unwrap());
         let alone = entities(&doc).last().unwrap().handle;
         assert!(pick(&mut job, &mut doc, alone, DVec2::new(0.5, 20.0)).is_err());
-        // each pick is one undo step
+        // cada elección es un paso de deshacer
         doc.undo();
         doc.undo();
         assert_eq!(ends(&entities(&doc)[1]), (DVec2::new(5.0, -5.0), DVec2::new(5.0, 0.0)));
@@ -2124,7 +2131,7 @@ mod tests {
     fn break_and_divide() {
         let mut doc = doc_with_line();
         let h = entities(&doc)[0].handle;
-        // a line selected: Break goes straight to the point
+        // una línea seleccionada: Cortar va directo al punto
         doc.select_all();
         prepare(Tool::Break, &mut doc);
         let mut job = Job::start(Tool::Break, Some(&doc));
@@ -2138,7 +2145,7 @@ mod tests {
         assert_eq!(all[0].handle, h);
         doc.undo();
         assert_eq!(entities(&doc).len(), 1);
-        // a circle can't be broken at one point; Divide takes a piece out of it
+        // un círculo no se puede cortar en un punto; Dividir saca un pedazo
         add(&mut doc, "Circle", circle(DVec2::new(20.0, 0.0), DVec2::new(21.0, 0.0)).unwrap());
         let c = entities(&doc)[1].handle;
         let mut job = Job::start(Tool::Break, Some(&doc));
@@ -2170,7 +2177,7 @@ mod tests {
         assert_eq!(doc.drawing.settings.fillet_radius, 2.0, "it becomes $FILLETRAD");
         pick(&mut job, &mut doc, h, DVec2::new(1.0, 0.0)).unwrap();
         assert_eq!(job.step, "second");
-        // the same line again: still waiting for the second
+        // la misma línea otra vez: sigue esperando la segunda
         pick(&mut job, &mut doc, h, DVec2::new(2.0, 0.0)).unwrap();
         assert_eq!(job.step, "second");
         pick(&mut job, &mut doc, v, DVec2::new(5.0, 8.0)).unwrap();
@@ -2180,10 +2187,10 @@ mod tests {
         assert_eq!(all[2].kind.gender(), "ARC");
         let (a, b) = ends(&all[0]);
         assert!(a == DVec2::ZERO && b.distance(DVec2::new(3.0, 0.0)) < 1e-9);
-        // one undo step
+        // un paso de deshacer
         doc.undo();
         assert_eq!(entities(&doc).len(), 2);
-        // Chamfer too large: says so and asks for the first line again
+        // Chaflán demasiado grande: lo dice y pide la primera línea otra vez
         let mut job = Job::start(Tool::Chamfer, Some(&doc));
         text(&mut job, &mut doc, "20").unwrap();
         pick(&mut job, &mut doc, h, DVec2::new(1.0, 0.0)).unwrap();
@@ -2205,7 +2212,7 @@ mod tests {
         assert!(all.iter().all(|e| e.kind.gender() == "LINE"));
         doc.undo();
         assert_eq!(entities(&doc)[0].kind.gender(), "LWPOLYLINE");
-        // what doesn't explode says so and stays
+        // lo que no se explota lo dice y queda
         add(&mut doc, "Circle", circle(DVec2::ZERO, DVec2::X).unwrap());
         let c = entities(&doc)[1].handle;
         let mut job = Job::start(Tool::Explode, Some(&doc));
@@ -2223,12 +2230,12 @@ mod tests {
             text(&mut job, &mut doc, t).unwrap();
         }
         assert!(job.done());
-        // 3 columns by 2 rows: 5 copies
+        // 3 columnas por 2 filas: 5 copias
         let all = entities(&doc);
         assert_eq!(all.len(), 6);
         assert_eq!(ends(&all[5]), (DVec2::new(40.0, 5.0), DVec2::new(50.0, 5.0)));
         doc.undo();
-        // polar: 4 in all, 90° each about the origin; the numbers offered are the last ones
+        // polar: 4 en total, 90° cada una alrededor del origen; los números que se ofrecen son los últimos
         doc.select_all();
         let mut job = Job::start(Tool::Array, Some(&doc));
         text(&mut job, &mut doc, "P").unwrap();
@@ -2241,9 +2248,9 @@ mod tests {
         assert_eq!(all.len(), 4);
         let (a, b) = ends(&all[2]);
         assert!(a.length() < 1e-9 && b.distance(DVec2::new(-10.0, 0.0)) < 1e-9, "{a} {b}");
-        // polar is offered next time
+        // polar se ofrece la próxima vez
         assert!(Job { tool: Tool::Array, step: "type", ..Default::default() }.prompt(None, 1.0).ends_with("[P]"));
-        // too many
+        // demasiadas
         doc.select_all();
         let mut job = Job::start(Tool::Array, Some(&doc));
         text(&mut job, &mut doc, "O").unwrap();
@@ -2257,7 +2264,7 @@ mod tests {
         add(&mut doc, "Circle", circle(DVec2::new(0.0, 5.0), DVec2::new(1.0, 5.0)).unwrap());
         let mut job = Job::start(Tool::Stretch, Some(&doc));
         assert!(job.windows_only() && job.crossing_only());
-        // a window round the line's right end and the first circle's center
+        // una ventana alrededor del extremo derecho de la línea y el centro del primer círculo
         doc.selection = entities(&doc)[..2].iter().map(|e| e.handle).collect();
         job.note_window(DVec2::new(8.0, -1.0), DVec2::new(12.0, 6.0));
         text(&mut job, &mut doc, "").unwrap();
@@ -2286,7 +2293,7 @@ mod tests {
         text(&mut job, &mut doc, "").unwrap();
         assert!(job.done());
         assert_eq!(job.info.as_deref(), Some("Last segment = 5.00 - Total length = 5.00"));
-        // counterclockwise from the first to the last
+        // antihorario del primero al último
         let mut job = Job::start(Tool::Protractor, Some(&doc));
         pt(&mut job, &mut doc, 1.0, 0.0);
         pt(&mut job, &mut doc, 0.0, 0.0);
@@ -2294,7 +2301,7 @@ mod tests {
         pt(&mut job, &mut doc, 0.0, 1.0);
         assert!(job.done());
         assert_eq!(job.info.as_deref(), Some("Angle = 90.00"));
-        // a 4 x 3 rectangle, closed
+        // un rectángulo de 4 x 3, cerrado
         let mut job = Job::start(Tool::Area, Some(&doc));
         for (x, y) in [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)] {
             pt(&mut job, &mut doc, x, y);
@@ -2315,7 +2322,7 @@ mod tests {
         job.hatch.as_mut().unwrap().pattern = "Cross_Hatch_Fine".into();
         job.hatch_mode(&mut doc, "points");
         assert!(job.wants_points() && !job.snaps());
-        // outside: nothing; inside the square: it and the circle as an island; the same area again: refused
+        // afuera: nada; adentro del cuadrado: él y el círculo como isla; la misma área otra vez: rechazada
         assert!(job.input(&mut doc, Input::Point(DVec2::new(20.0, 5.0)), None, 1.0).is_err());
         job.input(&mut doc, Input::Point(DVec2::new(1.0, 1.0)), None, 1.0).unwrap();
         assert!(job.input(&mut doc, Input::Point(DVec2::new(9.0, 1.0)), None, 1.0).is_err());
@@ -2327,11 +2334,11 @@ mod tests {
         let all = entities(&doc);
         let EntityKind::Hatch(h) = &all[2].kind else { panic!("{:?}", all[2].kind) };
         assert_eq!((h.pattern.as_str(), h.loops.len(), h.pattern_lines.len(), h.solid), ("CROSS_HATCH_FINE", 2, 2, false));
-        // it draws its lines inside the square, not in the circle
+        // dibuja sus líneas dentro del cuadrado, no en el círculo
         assert!(!s2d_core::geometry::entity_shapes(&doc.drawing, &all[2]).strokes.is_empty());
         doc.undo();
         assert_eq!(entities(&doc).len(), 2);
-        // the pattern is offered again; by selection: the circle alone, SOLID
+        // el patrón se ofrece otra vez; por selección: el círculo solo, SOLID
         let mut job = Job::start(Tool::Hatch, Some(&doc));
         assert_eq!(job.hatch.as_ref().unwrap().pattern, "Cross_Hatch_Fine");
         job.hatch.as_mut().unwrap().pattern = "SOLID".into();

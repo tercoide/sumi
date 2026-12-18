@@ -1,12 +1,12 @@
-//! The main window laid out as GambasCAD's `fMain`: no menu bar; the top toolbar (files, undo, clipboard, zoom,
-//! the current layer, colour, line type and width, dimension style, text format, settings, report, about); the
-//! tool palette on the left in framed groups (`LoadButtons`); the drawing's tab, the drawing, the sheets' tabs
-//! and the status bar (coordinates, units, snaps, toggles, debugging window) in the middle; on the right the
-//! Props / Layer / Blocks / Library / Caddy tabs over the help. Next to the cursor, the prompt of what is being
-//! drawn and what is typed (`DrawCursorInfo`).
+//! La ventana principal dispuesta como el `fMain` de GambasCAD: sin barra de menú; la barra de herramientas superior
+//! (archivos, deshacer, portapapeles, zoom, la capa actual, color, tipo y ancho de línea, estilo de cota, formato de
+//! texto, ajustes, informe, acerca de); la paleta de herramientas a la izquierda en grupos enmarcados (`LoadButtons`);
+//! la pestaña del dibujo, el dibujo, las pestañas de hojas y la barra de estado (coordenadas, unidades, snaps,
+//! interruptores, ventana de depuración) en el medio; a la derecha las pestañas Props / Capa / Bloques / Biblioteca /
+//! Caddy sobre la ayuda. Junto al cursor, el aviso de lo que se dibuja y lo que se escribe (`DrawCursorInfo`).
 //!
-//! Buttons Gambas has for what sumi-2d lacks yet (Ray, Multiline, Spline, Solid, 3D face, Leader, Viewport, the
-//! grid, ortho, dynamic input...) are there, greyed, saying so.
+//! Los botones que Gambas tiene para lo que sumi-2d aún no tiene (Rayo, Multilínea, Spline, Sólido, Cara 3D, Directriz,
+//! Vista, la grilla, orto, entrada dinámica...) están allí, atenuados, diciéndolo.
 
 use glam::DVec2;
 use s2d_core::snap::SnapKind;
@@ -18,21 +18,21 @@ use crate::icons;
 use crate::theme;
 use crate::tools::Tool;
 
-/// What a palette button does
+/// Lo que hace un botón de la paleta
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Act {
     Tool(Tool),
-    /// A command (`App::open_dialog_named`), or NEWSHEET
+    /// Un comando (`App::open_dialog_named`), o NEWSHEET
     Command(&'static str),
-    /// Shows the Props tab
+    /// Muestra la pestaña Props
     Props,
-    /// Not in sumi-2d yet
+    /// Aún no está en sumi-2d
     None,
 }
 
 type Button = (&'static str, &'static str, Act);
 
-/// The palette's groups (`LoadButtons`): title, then each button's icon, hover text and action, in Gambas' order
+/// Los grupos de la paleta (`LoadButtons`): título, luego el ícono, el texto al pasar y la acción de cada botón, en el orden de Gambas
 pub const PALETTE: &[(&str, &[Button])] = &[
     ("Selection", &[("select", "New Selection", Act::Tool(Tool::Select)), ("select-polyline", "Select with polyline", Act::Tool(Tool::SelectPoly))]),
     (
@@ -118,7 +118,7 @@ pub const PALETTE: &[(&str, &[Button])] = &[
     ),
 ];
 
-/// The status bar's snaps, in Gambas' order: icon, hover text, and the snap if sumi-2d has it
+/// Los snaps de la barra de estado, en el orden de Gambas: ícono, texto al pasar, y el snap si sumi-2d lo tiene
 const SNAPS: &[(&str, &str, Option<SnapKind>)] = &[
     ("snap-apparent_intersection", "Snap apparent intersection", None),
     ("snap-center_point", "Snap center", Some(SnapKind::Center)),
@@ -134,12 +134,12 @@ const SNAPS: &[(&str, &str, Option<SnapKind>)] = &[
     ("snap-tangent", "Snap tangent", Some(SnapKind::Tangent)),
 ];
 
-/// The size of the toolbar's and palette's icons, points
+/// El tamaño de los íconos de la barra de herramientas y la paleta, en puntos
 const ICON: f32 = 22.0;
-/// The status bar's
+/// El de la barra de estado
 const SMALL: f32 = 16.0;
 
-/// The drawing units' short name (`UiStatus.UnitsName`)
+/// El nombre corto de las unidades del dibujo (`UiStatus.UnitsName`)
 pub fn units_name(units: i32) -> String {
     match units {
         0 => tr("Unitless"),
@@ -152,15 +152,15 @@ pub fn units_name(units: i32) -> String {
     }
 }
 
-/// A separator as Gambas' toolbar's: a short vertical line
+/// Un separador como el de la barra de Gambas: una línea vertical corta
 fn sep(ui: &mut egui::Ui) {
     ui.add(egui::Separator::default().vertical().spacing(6.0));
 }
 
 impl App {
-    /// The top toolbar (`pnlToolbarTop`)
+    /// La barra de herramientas superior (`pnlToolbarTop`)
     pub(crate) fn top_bar(&mut self, ui: &mut egui::Ui, zoom_extents: &mut bool) {
-        // the buttons on the right keep their place; the rest takes what is left, on two rows if it must
+        // los botones de la derecha conservan su lugar; el resto toma lo que queda, en dos filas si hace falta
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.spacing_mut().button_padding = egui::vec2(3.0, 3.0);
@@ -180,7 +180,7 @@ impl App {
                 if icons::button(ui, "configure", &tr("Preferences"), true, false, ICON).clicked() {
                     self.open_dialog_named("SETTINGS");
                 }
-                // the assistant floats over the drawing: this opens or closes its window
+                // el asistente flota sobre el dibujo: esto abre o cierra su ventana
                 if ui.add(egui::Button::new(crate::ai::AI_NAME).selected(self.ai.open).min_size(egui::vec2(56.0, ICON + 6.0))).on_hover_text(tr("AI assistant")).clicked() {
                     self.ai.open = !self.ai.open;
                 }
@@ -188,7 +188,7 @@ impl App {
         });
     }
 
-    /// The arrow by Open: the files opened lately (Gambas' `MenuButton1` with `mnuFiles`)
+    /// La flecha junto a Abrir: los archivos abiertos últimamente (el `MenuButton1` con `mnuFiles` de Gambas)
     fn recent_menu(&mut self, ui: &mut egui::Ui) {
         let (rect, r) = ui.allocate_exact_size(egui::vec2(12.0, ICON + 8.0), egui::Sense::click());
         let r = r.on_hover_text(tr("Recent files"));
@@ -259,7 +259,7 @@ impl App {
             if copy.clicked() {
                 self.copy_base_start = Some(false);
             }
-            // a right click: the selection as a table, to paste in a spreadsheet
+            // un clic derecho: la selección como tabla, para pegar en una planilla
             copy.context_menu(|ui| {
                 if ui.add_enabled(any, egui::Button::new(tr("Copy as table"))).on_hover_text(tr("The selection's data, one row each, to paste in a spreadsheet")).clicked() {
                     if let Some(doc) = self.doc.as_ref() {
@@ -294,8 +294,8 @@ impl App {
         }
     }
 
-    /// The current layer (`mbtLayers`): its colour and name; choosing one also moves the selection to it (one
-    /// undo step) and clears the selection, as the colour does.
+    /// La capa actual (`mbtLayers`): su color y nombre; elegir una también mueve la selección a ella (un paso de
+    /// deshacer) y borra la selección, como hace el color.
     fn layer_combo(&mut self, ui: &mut egui::Ui) {
         let Some(doc) = self.doc.as_mut() else { return };
         let current = doc.drawing.settings.current_layer.clone();
@@ -325,7 +325,7 @@ impl App {
         }
     }
 
-    /// The current dimension style (`cmbDimStyle`)
+    /// El estilo de cota actual (`cmbDimStyle`)
     fn dim_style_combo(&mut self, ui: &mut egui::Ui) {
         let Some(doc) = self.doc.as_mut() else { return };
         let mut current = doc.drawing.settings.current_dim_style.clone();
@@ -349,7 +349,7 @@ impl App {
         }
     }
 
-    /// The tool palette (`pnlToolbarLeft`): each group framed with its title, four buttons a row
+    /// La paleta de herramientas (`pnlToolbarLeft`): cada grupo enmarcado con su título, cuatro botones por fila
     pub(crate) fn palette(&mut self, ui: &mut egui::Ui) {
         let mut chosen = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -388,7 +388,7 @@ impl App {
         }
     }
 
-    /// The right panel: its tabs over the help (`TabPanel1`, `txtHelp`)
+    /// El panel derecho: sus pestañas sobre la ayuda (`TabPanel1`, `txtHelp`)
     pub(crate) fn right_panel(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             for (side, name) in [(Side::Props, "Props"), (Side::Layers, "Layer"), (Side::Blocks, "Blocks"), (Side::Library, "Library")] {
@@ -422,8 +422,8 @@ impl App {
         });
     }
 
-    /// The status bar (`StatusBar`): the cursor's coordinates (typed, the arrow centres the view there), the
-    /// units, the snaps, the toggles and the debugging window
+    /// La barra de estado (`StatusBar`): las coordenadas del cursor (escritas; la flecha centra la vista allí), las
+    /// unidades, los snaps, los interruptores y la ventana de depuración
     pub(crate) fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -485,7 +485,7 @@ impl App {
             let lwt = self.doc.as_ref().is_some_and(|d| d.drawing.settings.show_line_widths);
             if icons::button(ui, "locks-lwt", &tr("Show true line widths"), self.doc.is_some(), lwt, SMALL).clicked() {
                 if let Some(d) = self.doc.as_mut() {
-                    // $LWDISPLAY: a drawing setting, saved with it
+                    // $LWDISPLAY: un ajuste del dibujo, guardado con él
                     d.drawing.settings.show_line_widths = !lwt;
                     d.saved = false;
                 }
@@ -511,7 +511,7 @@ impl App {
         });
     }
 
-    /// The arrow by the coordinates (`btnGoTo`): the view centred on them
+    /// La flecha junto a las coordenadas (`btnGoTo`): la vista centrada en ellas
     fn go_to(&mut self) {
         let parse = |s: &str| s.trim().replace(',', ".").parse::<f64>().ok();
         let (Some(x), Some(y)) = (parse(&self.coord_x), parse(&self.coord_y)) else { return };
@@ -522,7 +522,7 @@ impl App {
         }
     }
 
-    /// A new paper sheet (the palette's New sheet, the sheets' +)
+    /// Una hoja de papel nueva (Hoja nueva de la paleta, el + de las hojas)
     pub(crate) fn new_sheet(&mut self) {
         let Some(doc) = self.doc.as_ref() else { return };
         let mut dlg = crate::sheetui::SheetDialog::new(&doc.drawing, 0);
@@ -530,8 +530,8 @@ impl App {
         self.sheet_dialog = Some(dlg);
     }
 
-    /// Next to the cursor (`DrawCursorInfo`): the prompt of what is being drawn (dark box) and what is typed
-    /// (light yellow box, its caret blinking); the commands' list goes under them. `view` is the drawing's rect.
+    /// Junto al cursor (`DrawCursorInfo`): el aviso de lo que se dibuja (caja oscura) y lo que se escribe (caja amarillo
+    /// claro, con el cursor parpadeando); la lista de comandos va debajo. `view` es el rectángulo del dibujo.
     pub(crate) fn cursor_boxes(&mut self, ctx: &egui::Context, view: egui::Rect) {
         let at = self.cursor_px.unwrap_or(view.center());
         let mut pos = at + egui::vec2(18.0, 20.0);
@@ -561,13 +561,13 @@ impl App {
     }
 }
 
-/// A layer's colour, as a dot before its name
+/// El color de una capa, como un punto antes de su nombre
 fn color_dot(ui: &mut egui::Ui, color: i32) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
     ui.painter().circle_filled(r.center(), 5.0, dialogs::color32(color));
 }
 
-/// A tab as the desktop draws them: the chosen one orange
+/// Una pestaña como las dibuja el escritorio: la elegida en naranja
 fn tab<T: PartialEq + Copy>(ui: &mut egui::Ui, current: &mut T, value: T, name: &str) {
     let on = *current == value;
     let text = if on { egui::RichText::new(name).color(egui::Color32::WHITE) } else { egui::RichText::new(name) };
@@ -594,7 +594,7 @@ mod tests {
         for (icon, _, _) in SNAPS {
             assert!(icons::icon(icon).is_some(), "{icon}");
         }
-        // what the palette's commands open
+        // lo que abren los comandos de la paleta
         for (_, _, a) in PALETTE.iter().flat_map(|(_, b)| b.iter()) {
             if let Act::Command(c) = a {
                 assert!(*c == "NEWSHEET" || crate::completion::DIALOG_COMMANDS.contains(c), "{c}");

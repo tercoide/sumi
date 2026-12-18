@@ -1,13 +1,13 @@
-//! The log and unexpected errors, as GambasCAD has them (`AppLog`, `ErrorReport`, `FErrorReport`), over the
-//! suite's `sumi-report`:
-//! - the log in the `logs` folder of sumi-2d's configuration folder (one file per day, the last 7), from the
-//!   level in config.json's `LogLevel` (Settings › Display › Log level);
-//! - a panic in a frame is caught: the drawing, if it has unsaved changes, is copied to the `recovery` folder as
-//!   the autosave does (so the next start offers it), the report is written to `reports` and shown (copy, save,
-//!   or a new issue at config.json's `IssuesUrl`), and closing that window closes sumi-2d;
-//! - Help › Report a problem shows the same window without an error (`ShowManual`).
+//! El registro y los errores inesperados, como los tiene GambasCAD (`AppLog`, `ErrorReport`, `FErrorReport`), sobre el
+//! `sumi-report` de la suite:
+//! - el registro en la carpeta `logs` de la carpeta de configuración de sumi-2d (un archivo por día, los últimos 7),
+//!   desde el nivel del `LogLevel` de config.json (Configuración › Pantalla › Nivel de registro);
+//! - un panic en un cuadro se atrapa: el dibujo, si tiene cambios sin guardar, se copia a la carpeta `recovery` como
+//!   hace el autoguardado (así el próximo inicio lo ofrece), el informe se escribe en `reports` y se muestra (copiar,
+//!   guardar, o una incidencia nueva en el `IssuesUrl` de config.json), y cerrar esa ventana cierra sumi-2d;
+//! - Ayuda › Informar un problema muestra la misma ventana sin un error (`ShowManual`).
 //!
-//! `SUMI_CRASH_TEST=1` marks the open drawing changed and panics, to try all this.
+//! `SUMI_CRASH_TEST=1` marca el dibujo abierto como cambiado y hace un panic, para probar todo esto.
 
 use std::path::{Path, PathBuf};
 
@@ -20,20 +20,21 @@ use crate::i18n::{tf, tr};
 pub const PROGRAM: &str = "sumi-2d";
 pub const VERSION: &str = env!("SUMI_BUILD_VERSION");
 
-/// The report window (`FErrorReport`)
+/// La ventana del informe (`FErrorReport`)
 #[derive(Default)]
 pub struct ReportWin {
     report: String,
-    /// The error's text ("" for a report without one): the issue's title
+    /// El texto del error ("" para un informe sin él): el título de la incidencia
     error: String,
-    /// What the user was doing (`txtDescription`)
+    /// Lo que el usuario estaba haciendo (`txtDescription`)
     description: String,
     saved: usize,
-    /// After a panic: closing the window closes sumi-2d
+    /// Tras un panic: cerrar la ventana cierra sumi-2d
     pub crash: bool,
     note: String,
 }
 
+// La carpeta de trabajo de los registros e informes: la de configuración, o una temporal si no hay.
 fn root() -> PathBuf {
     crate::settings::config_dir().unwrap_or_else(|| std::env::temp_dir().join(PROGRAM))
 }
@@ -42,7 +43,7 @@ fn reports_dir() -> PathBuf {
     root().join("reports")
 }
 
-/// Where a new issue is opened (config.json's `IssuesUrl`); without it there is no such button.
+/// Dónde se abre una incidencia nueva (el `IssuesUrl` de config.json); sin él no existe ese botón.
 fn issues_url() -> String {
     crate::settings::config_dir()
         .and_then(|c| std::fs::read_to_string(c.join("config.json")).ok())
@@ -51,13 +52,13 @@ fn issues_url() -> String {
         .unwrap_or_default()
 }
 
-/// At start: the log and the panic hook (`AppLog.Start`, `Application_Error`)
+/// Al comenzar: el registro y el gancho de panic (`AppLog.Start`, `Application_Error`)
 pub fn start(level: &str) {
     log::start(&root().join("logs"), "sumi-2d-", level, &format!("{PROGRAM} {VERSION} - {}", log::system_name()));
     report::install_panic_hook(PROGRAM, VERSION, &reports_dir());
 }
 
-/// The report with what the user wrote (`FullReport`)
+/// El informe con lo que escribió el usuario (`FullReport`)
 fn full(w: &ReportWin) -> String {
     if w.description.trim().is_empty() {
         w.report.clone()
@@ -66,7 +67,7 @@ fn full(w: &ReportWin) -> String {
     }
 }
 
-/// The issue's title: the error, else the start of what the user wrote (`btnGitHub_Click`)
+/// El título de la incidencia: el error, si no el comienzo de lo que escribió el usuario (`btnGitHub_Click`)
 fn issue_title(w: &ReportWin) -> String {
     if !w.error.is_empty() {
         return w.error.clone();
@@ -76,12 +77,12 @@ fn issue_title(w: &ReportWin) -> String {
 }
 
 impl App {
-    /// A panic in a frame (`ErrorReport.Handle`): what can be saved is, and the report is shown.
+    /// Un panic en un cuadro (`ErrorReport.Handle`): se guarda lo que se pueda, y se muestra el informe.
     pub(crate) fn crashed(&mut self, c: report::Crash) {
         if self.report_win.as_ref().is_some_and(|w| w.crash) {
             return;
         }
-        // the drawing may be half changed: saved as it is, it can still be opened (and it's a copy)
+        // el dibujo puede estar a medio cambiar: guardado tal cual, aún se puede abrir (y es una copia)
         let saved = report::guard(|| self.save_recovery()).unwrap_or(false);
         let ctx = report::guard(|| self.report_context()).unwrap_or_default();
         let text = report::build(PROGRAM, VERSION, Some(&c), &ctx, saved as usize);
@@ -91,18 +92,18 @@ impl App {
         self.report_win = Some(ReportWin { report: text, error: c.message, saved: saved as usize, crash: true, ..Default::default() });
     }
 
-    /// Help › Report a problem (`ShowManual`)
+    /// Ayuda › Informar un problema (`ShowManual`)
     pub(crate) fn manual_report(&mut self) {
         let text = report::build(PROGRAM, VERSION, None, &self.report_context(), 0);
         self.report_win = Some(ReportWin { report: text, ..Default::default() });
     }
 
-    /// After a panic only the report is drawn.
+    /// Tras un panic sólo se dibuja el informe.
     pub(crate) fn crash_mode(&self) -> bool {
         self.report_win.as_ref().is_some_and(|w| w.crash)
     }
 
-    /// The report window over the program (`FErrorReport`); after a panic, the whole of it (`whole`).
+    /// La ventana del informe sobre el programa (`FErrorReport`); tras un panic, entera (`whole`).
     pub(crate) fn report_window(&mut self, ctx: &egui::Context, whole: Option<&mut egui::Ui>) {
         let Some(w) = &mut self.report_win else { return };
         let crash = w.crash;
@@ -131,7 +132,7 @@ impl App {
             });
             ui.horizontal(|ui| {
                 if !issues.is_empty() && ui.button(tr("Report on GitHub…")).clicked() {
-                    // the whole report in the clipboard too, in case it doesn't fit in the address
+                    // el informe entero también en el portapapeles, por si no cabe en la dirección
                     let text = full(w);
                     ui.ctx().copy_text(text.clone());
                     let url = report::issue_url(&issues, &issue_title(w), &text, &tr("The full report is in the clipboard: paste it here."));
@@ -165,7 +166,7 @@ impl App {
             }
         };
         if let Some(ui) = whole {
-            // nothing else is drawn: the report fills the program
+            // no se dibuja nada más: el informe llena el programa
             egui::CentralPanel::default().show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.heading(&title);
@@ -189,7 +190,7 @@ impl App {
     }
 }
 
-/// `SUMI_CRASH_TEST=1`: once a drawing is open, marks it changed (so a recovery copy is due) and panics, once.
+/// `SUMI_CRASH_TEST=1`: una vez abierto un dibujo, lo marca cambiado (así corresponde una copia de recuperación) y hace un panic, una sola vez.
 pub fn crash_test(doc: Option<&mut crate::doc::Doc>) {
     static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let Some(d) = doc else { return };

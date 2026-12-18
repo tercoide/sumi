@@ -1,13 +1,13 @@
-//! The help at the bottom of the right panel (GambasCAD's `UiStatus.HelpText` and `StepHelp`): what is being
-//! done and what to do in this step. Gambas' texts, by sumi-2d's tool and step (their names differ from Gambas'
-//! steps); a step without its own text has the tool's, then the general one.
+//! La ayuda al pie del panel derecho (el `UiStatus.HelpText` y `StepHelp` de GambasCAD): qué se está haciendo y qué
+//! hacer en este paso. Los textos de Gambas, por herramienta y paso de sumi-2d (sus nombres difieren de los pasos de
+//! Gambas); un paso sin texto propio toma el de la herramienta, y luego el general.
 
 use s2d_core::entity::DimensionKind;
 
 use crate::i18n::tr;
 use crate::tools::{Job, Tool};
 
-/// Whether the tool draws an entity (Gambas' `cadEntityBuilder`): its prompt also goes next to the cursor.
+/// Si la herramienta dibuja una entidad (el `cadEntityBuilder` de Gambas): su aviso también va junto al cursor.
 pub fn draws(tool: Tool) -> bool {
     use Tool::*;
     matches!(
@@ -17,10 +17,11 @@ pub fn draws(tool: Tool) -> bool {
     )
 }
 
-/// What to do in the job's step (`StepHelp.Text`), "" if Gambas has no text for it
+/// Qué hacer en el paso del trabajo (`StepHelp.Text`), "" si Gambas no tiene texto para él
 pub fn step_text(job: &Job) -> &'static str {
     use Tool::*;
     let dim = crate::dimtool::kind_of(job.tool).map(|k| k.0);
+    // primero por (herramienta, paso); los textos de las cotas se eligen después por su tipo
     match (job.tool, job.step) {
         (_, "select") => "Select the entities: click them or drag a window. Then press Enter or right click to go on.",
         (Fillet, "radius") => "Type the fillet radius and press Enter, or press Enter or right click to keep the one in brackets. With 0 the lines are only trimmed or extended to their corner.",
@@ -137,8 +138,8 @@ pub fn step_text(job: &Job) -> &'static str {
     }
 }
 
-/// The help (`UiStatus.HelpText`): with nothing at work, how to start; else what is being done (the prompt),
-/// what to do in this step, and Esc. `message` is the last thing sumi-2d said, first.
+/// La ayuda (`UiStatus.HelpText`): sin nada en marcha, cómo empezar; si no, qué se está haciendo (el aviso), qué hacer
+/// en este paso, y Esc. `message` es lo último que dijo sumi-2d, primero.
 pub fn help_text(job: &Job, prompt: &str, message: &str) -> String {
     let mut s = String::new();
     if !message.is_empty() {
@@ -187,12 +188,12 @@ mod tests {
         let h = help_text(&job, "Line: next point", "");
         assert!(h.starts_with("Line: next point\n\nClick the end point") && h.ends_with("Esc: cancel."), "{h}");
         assert!(help_text(&Job::default(), "", "Saved x").starts_with("Saved x\n\nReady."));
-        // a step without a text: the general one
+        // un paso sin texto: el general
         let mut job = Job::default();
         job.tool = Tool::Insert;
         job.step = "place";
         assert!(help_text(&job, "", "").contains("Type a value and press Enter"));
-        // every tool that starts has a text for its first step, but those Gambas has none for
+        // toda herramienta que arranca tiene un texto para su primer paso, salvo aquellas para las que Gambas no tiene
         for t in Tool::ALL {
             let j = Job::start(t, None);
             if !matches!(t, Tool::Select | Tool::Insert | Tool::Copy | Tool::Move | Tool::Rotate | Tool::Scale | Tool::Stretch | Tool::Array) {

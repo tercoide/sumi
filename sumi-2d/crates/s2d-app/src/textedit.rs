@@ -1,12 +1,13 @@
-//! Typing an MTEXT in the drawing (Gambas' `cadTextBuilder`).
+//! Escribir un MTEXT en el dibujo (el `cadTextBuilder` de Gambas).
 //!
-//! A new text follows the mouse until a click puts it there; dragging instead gives its point 1 and point 2 (a
-//! box as wide as the drag, turned as it goes). A double click on an MTEXT edits it: the original is hidden until
-//! the edit is accepted or cancelled. Keys: letters write at the caret, Enter ends, Ctrl+Enter starts a new line
-//! (paragraph), Esc cancels; Left, Right, Home, End move the caret, Backspace and Delete erase one position.
-//! The text bar sets the font, height, bold, italic, underline and strike of the whole text (Gambas' top bar),
-//! and its colour (the toolbar's current colour, chosen while writing: `TopBarColor`).
-//! A click in the drawing while editing ends the edit; while writing a new text it moves it there.
+//! Un texto nuevo sigue al mouse hasta que un clic lo deja allí; arrastrando en cambio se dan su punto 1 y punto 2 (una
+//! caja tan ancha como el arrastre, girada como va). Un doble clic en un MTEXT lo edita: el original queda oculto hasta
+//! que la edición se acepta o se cancela. Teclas: las letras escriben en el cursor, Enter termina, Ctrl+Enter empieza
+//! una línea nueva (párrafo), Esc cancela; Izquierda, Derecha, Inicio y Fin mueven el cursor, Retroceso y Suprimir
+//! borran una posición. La barra de texto fija la fuente, altura, negrita, cursiva, subrayado y tachado de todo el
+//! texto (la barra superior de Gambas), y su color (el color actual de la barra de herramientas, elegido mientras se
+//! escribe: `TopBarColor`). Un clic en el dibujo mientras se edita termina la edición; al escribir un texto nuevo lo
+//! mueve allí.
 
 use glam::{DVec2, DVec3};
 use s2d_core::entity::MText;
@@ -15,29 +16,29 @@ use s2d_core::{Entity, EntityKind, Handle};
 
 use crate::doc::Doc;
 
-/// The text being written or edited.
+/// El texto que se escribe o se edita.
 #[derive(Debug, Clone)]
 pub struct TextEdit {
-    /// The MTEXT as it is now
+    /// El MTEXT como está ahora
     pub entity: Entity,
-    /// When editing, the entity of the drawing it will replace
+    /// Al editar, la entidad del dibujo a la que reemplazará
     pub original: Option<Handle>,
-    /// The caret: before this position (`RichText::count`'s positions)
+    /// El cursor: antes de esta posición (las posiciones de `RichText::count`)
     pub caret: usize,
-    /// The other end of the selection (the caret is one end); None: nothing selected
+    /// El otro extremo de la selección (el cursor es un extremo); None: nada seleccionado
     pub anchor: Option<usize>,
-    /// It has its insertion point (a new text follows the mouse until then)
+    /// Ya tiene su punto de inserción (un texto nuevo sigue al mouse hasta entonces)
     pub placed: bool,
-    /// The format the bar shows, for new text and the whole text
+    /// El formato que muestra la barra, para el texto nuevo y todo el texto
     pub bar: TextBar,
 }
 
-/// What the text bar chooses.
+/// Lo que elige la barra de texto.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextBar {
-    /// The font; "" the text style's (Gambas' "(style font)")
+    /// La fuente; "" la del estilo de texto (el "(style font)" de Gambas)
     pub font: String,
-    /// The text's colour (256 ByLayer, 0 ByBlock)
+    /// El color del texto (256 PorCapa, 0 PorBloque)
     pub color: i32,
     pub height: f64,
     pub bold: bool,
@@ -47,13 +48,13 @@ pub struct TextBar {
 }
 
 impl Default for TextBar {
-    /// The style's font, ByLayer, no height (the drawing's), plain
+    /// La fuente del estilo, PorCapa, sin altura (la del dibujo), simple
     fn default() -> Self {
         TextBar { font: String::new(), color: 256, height: 0.0, bold: false, italic: false, underline: false, strike: false }
     }
 }
 
-/// A key while writing.
+/// Una tecla mientras se escribe.
 pub enum TextKey {
     Type(String),
     NewLine,
@@ -63,7 +64,7 @@ pub enum TextKey {
     Right,
     Home,
     End,
-    /// The same, extending the selection
+    /// Lo mismo, extendiendo la selección
     SelectLeft,
     SelectRight,
     SelectHome,
@@ -72,7 +73,7 @@ pub enum TextKey {
 }
 
 impl TextEdit {
-    /// A new empty text with the drawing's text height and style, on the current layer.
+    /// Un texto nuevo vacío con la altura y el estilo de texto del dibujo, en la capa actual.
     pub fn new(doc: &Doc) -> TextEdit {
         let st = &doc.drawing.settings;
         let height = if st.text_height > 0.0 { st.text_height } else { 2.5 };
@@ -84,7 +85,7 @@ impl TextEdit {
         TextEdit { entity, original: None, caret: 0, anchor: None, placed: false, bar }
     }
 
-    /// Editing an MTEXT of the drawing: the caret at its end.
+    /// Editando un MTEXT del dibujo: el cursor al final.
     pub fn edit(e: &Entity) -> Option<TextEdit> {
         let EntityKind::MText(m) = &e.kind else { return None };
         let g = m.content.general();
@@ -92,6 +93,7 @@ impl TextEdit {
         Some(TextEdit { entity: e.clone(), original: Some(e.handle), caret: m.content.count(), anchor: None, placed: true, bar })
     }
 
+    // El MTEXT que se escribe (siempre lo es la entidad de un TextEdit).
     pub fn mtext(&self) -> &MText {
         match &self.entity.kind {
             EntityKind::MText(m) => m,
@@ -106,9 +108,9 @@ impl TextEdit {
         }
     }
 
-    /// A key; Enter and Esc are the app's (they end).
+    /// Una tecla; Enter y Esc son de la aplicación (terminan).
     pub fn key(&mut self, k: TextKey) {
-        // what is selected goes when something is written or erased; moving leaves the selection
+        // lo seleccionado se va cuando se escribe o se borra algo; moverse deja la selección
         let sel = self.selection();
         match (&k, sel) {
             (TextKey::Type(_) | TextKey::NewLine | TextKey::Backspace | TextKey::Delete, Some((a, b))) => {
@@ -153,7 +155,7 @@ impl TextEdit {
         let t = &mut self.mtext_mut().content;
         let count = t.count();
         self.caret = match k {
-            // control characters aren't text
+            // los caracteres de control no son texto
             TextKey::Type(s) => {
                 let s: String = s.chars().filter(|c| !c.is_control()).collect();
                 t.type_text(caret, &s, &typing)
@@ -176,12 +178,12 @@ impl TextEdit {
         };
     }
 
-    /// The selected positions, first and last, if any.
+    /// Las posiciones seleccionadas, primera y última, si hay.
     pub fn selection(&self) -> Option<(usize, usize)> {
         self.anchor.filter(|a| *a != self.caret).map(|a| (a.min(self.caret), a.max(self.caret)))
     }
 
-    /// The format the text bar shows: that of the selection (what it has in common), else the whole text's.
+    /// El formato que muestra la barra de texto: el de la selección (lo que tiene en común), si no el de todo el texto.
     pub fn shown_bar(&self) -> TextBar {
         let Some((a, b)) = self.selection() else { return self.bar.clone() };
         let t = &self.mtext().content;
@@ -199,7 +201,7 @@ impl TextEdit {
         }
     }
 
-    /// The bar changed from `before` to `bar`: the selection takes the difference, else the whole text takes the bar.
+    /// La barra cambió de `before` a `bar`: la selección toma la diferencia, si no todo el texto toma la barra.
     pub fn change_bar(&mut self, before: &TextBar, bar: TextBar) {
         let Some((a, b)) = self.selection() else { return self.set_bar(bar) };
         let height = self.mtext().content.height;
@@ -226,7 +228,7 @@ impl TextEdit {
         });
     }
 
-    /// A colour chosen: the selection takes it (256: the text's own), else the whole text.
+    /// Se eligió un color: la selección lo toma (256: el propio del texto), si no todo el texto.
     pub fn change_color(&mut self, color: i32) {
         match self.selection() {
             Some((a, b)) => self.mtext_mut().content.format_range(a, b, move |f| f.color = if color == 256 { -1 } else { color }),
@@ -238,7 +240,7 @@ impl TextEdit {
         }
     }
 
-    /// The selected "1/2" becomes a stacked fraction; false if it has no sign for it.
+    /// El "1/2" seleccionado pasa a ser una fracción apilada; falso si no tiene signo para eso.
     pub fn stack_selection(&mut self) -> bool {
         let Some((a, b)) = self.selection() else { return false };
         match self.mtext_mut().content.stack_range(a, b) {
@@ -251,8 +253,8 @@ impl TextEdit {
         }
     }
 
-    /// The position nearest to `p` (a click in the text), if `p` is on the text: within a text height and a
-    /// half of one of its caret positions.
+    /// La posición más cercana a `p` (un clic en el texto), si `p` está sobre el texto: a menos de una altura de texto y
+    /// media de una de sus posiciones de cursor.
     pub fn index_at(&self, drawing: &s2d_core::Drawing, p: DVec2) -> Option<usize> {
         let m = self.mtext();
         let font = s2d_core::geometry::style_font(drawing, &m.content.style);
@@ -269,12 +271,12 @@ impl TextEdit {
         best.filter(|(d, _)| *d <= m.content.height * 1.5).map(|(_, i)| i)
     }
 
-    /// The text to `p`, as it is.
+    /// El texto a `p`, como está.
     pub fn move_to(&mut self, p: DVec2) {
         self.mtext_mut().at = p.extend(0.0);
     }
 
-    /// Point 1 and point 2 of a drag: the text at `a`, in a box as wide as the drag, turned along it.
+    /// Punto 1 y punto 2 de un arrastre: el texto en `a`, en una caja tan ancha como el arrastre, girada a lo largo de él.
     pub fn drag(&mut self, a: DVec2, b: DVec2) {
         let m = self.mtext_mut();
         m.at = a.extend(0.0);
@@ -286,7 +288,7 @@ impl TextEdit {
         self.placed = true;
     }
 
-    /// The bar changed: the whole text takes it (Gambas' `ApplyFormat`).
+    /// La barra cambió: todo el texto la toma (el `ApplyFormat` de Gambas).
     pub fn set_bar(&mut self, bar: TextBar) {
         let t = &mut self.mtext_mut().content;
         if bar.height > 0.0 {
@@ -297,7 +299,7 @@ impl TextEdit {
         self.bar = bar;
     }
 
-    /// The text where it would go with the mouse at `mouse` (a new text not yet placed follows it).
+    /// El texto donde iría con el mouse en `mouse` (un texto nuevo aún no puesto lo sigue).
     pub fn shown(&self, mouse: Option<DVec2>) -> Entity {
         let mut e = self.entity.clone();
         e.visible = true;
@@ -307,8 +309,8 @@ impl TextEdit {
         e
     }
 
-    /// Puts the text in the drawing (one undo step): a new one at the end, an edited one in place of its
-    /// original. An empty text isn't kept: false.
+    /// Pone el texto en el dibujo (un paso de deshacer): uno nuevo al final, uno editado en lugar de su original. Un
+    /// texto vacío no se conserva: falso.
     pub fn finish(&self, doc: &mut Doc) -> bool {
         if let Some(h) = self.original {
             doc.set_hidden(h, false);
@@ -331,7 +333,7 @@ impl TextEdit {
         true
     }
 
-    /// Gives up: an edited original shows again.
+    /// Se rinde: un original editado se muestra otra vez.
     pub fn cancel(&self, doc: &mut Doc) {
         if let Some(h) = self.original {
             doc.set_hidden(h, false);
@@ -368,7 +370,7 @@ mod tests {
         let EntityKind::MText(m) = &e.kind else { panic!() };
         assert_eq!(m.content.frame, TextFrame::Box { width: 20.0 });
         assert!((m.content.rotation - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
-        // editing: hidden while it lasts, then replaced (one undo step)
+        // editando: oculto mientras dura, luego reemplazado (un paso de deshacer)
         let mut t = TextEdit::edit(&e).unwrap();
         doc.set_hidden(e.handle, true);
         t.key(TextKey::Home);
@@ -395,7 +397,7 @@ mod tests {
         bar.color = 1;
         t.set_bar(bar);
         assert_eq!((t.mtext().content.general().font.as_str(), t.entity.color), ("romans", 1));
-        // editing it again shows them
+        // editarlo otra vez los muestra
         let again = TextEdit::edit(&t.entity).unwrap();
         assert_eq!((again.bar.font.as_str(), again.bar.color), ("romans", 1));
     }
@@ -405,7 +407,7 @@ mod tests {
         let doc = Doc::new(Drawing::blank(), None);
         let mut t = TextEdit::new(&doc);
         t.key(TextKey::Type("one two 1/2".into()));
-        // select "two" (positions 4 to 7): Home, 4 right, 3 selected
+        // seleccionar "two" (posiciones 4 a 7): Inicio, 4 a la derecha, 3 seleccionados
         t.key(TextKey::Home);
         for _ in 0..4 {
             t.key(TextKey::Right);
@@ -422,14 +424,14 @@ mod tests {
         let bold: Vec<(String, bool, i32)> = c.paragraphs[0].runs.iter().map(|r| (match &r.content { s2d_core::text::RunContent::Text(x) => x.clone(), _ => String::new() }, r.format.bold, r.format.color)).collect();
         assert_eq!(bold, [("one ".into(), false, -1), ("two".into(), true, 1), (" 1/2".into(), false, -1)]);
         assert!(t.shown_bar().bold, "the bar shows the selection's format");
-        // a selected fraction stacks
+        // una fracción seleccionada se apila
         t.key(TextKey::End);
         for _ in 0..3 {
             t.key(TextKey::SelectLeft);
         }
         assert!(t.stack_selection());
         assert_eq!(t.mtext().content.count(), 9);
-        // writing over a selection replaces it
+        // escribir sobre una selección la reemplaza
         t.key(TextKey::SelectAll);
         t.key(TextKey::Type("x".into()));
         assert_eq!(t.mtext().content.plain(), "x");

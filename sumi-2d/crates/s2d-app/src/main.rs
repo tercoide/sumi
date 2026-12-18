@@ -1,11 +1,11 @@
-//! sumi-2d desktop application (GambasCAD's port).
+//! Aplicación de escritorio sumi-2d (el port de GambasCAD).
 //!
-//!   sumi-2d [drawing.dxf | drawing.gcd] [--window x0 y0 x1 y1] [--sheet name]
+//!   sumi-2d [dibujo.dxf | dibujo.gcd] [--window x0 y0 x1 y1] [--sheet nombre]
 //!
-//! `--window` opens the drawing showing that box (drawing units) instead of all of it; `--sheet` shows that
-//! sheet (a paper layout's name) first.
+//! `--window` abre el dibujo mostrando esa caja (unidades del dibujo) en lugar de todo; `--sheet` muestra primero esa
+//! hoja (el nombre de un layout de papel).
 
-// A release build on Windows opens no console window behind the program
+// Una compilación release en Windows no abre una ventana de consola detrás del programa
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod ai;
@@ -52,7 +52,7 @@ fn main() -> eframe::Result {
         let v: Vec<String> = args.drain(i..(i + 2).min(args.len())).collect();
         v.get(1).cloned()
     });
-    // another window's New
+    // el Nuevo de otra ventana
     let new = args.iter().position(|a| a == "--new").map(|i| args.remove(i)).is_some();
     let file = args.first().map(std::path::PathBuf::from);
     let options = eframe::NativeOptions {

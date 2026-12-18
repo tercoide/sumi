@@ -1,8 +1,8 @@
-//! Gambas' icons (`Utils.IconFile`, `IconImage`): its "colors" family, built in (`icons/`, listed in
-//! `icon_list.rs`). On a dark background the black of the lines becomes a light grey (not white, which tires
-//! the eye), and the family's cyan and blue are dimmed, as Gambas does.
+//! Los iconos de Gambas (`Utils.IconFile`, `IconImage`): su familia "colors", incorporada (`icons/`, listada en
+//! `icon_list.rs`). Sobre fondo oscuro el negro de las líneas pasa a un gris claro (no blanco, que cansa la vista), y
+//! el cian y el azul de la familia se atenúan, como hace Gambas.
 //!
-//! To add one: copy it from GambasCAD's `.hidden/svg/colors` to `icons/` and add its line to `icon_list.rs`.
+//! Para agregar uno: cópialo de `.hidden/svg/colors` de GambasCAD a `icons/` y agrega su línea a `icon_list.rs`.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -10,13 +10,13 @@ use std::sync::OnceLock;
 #[path = "icon_list.rs"]
 mod list;
 
-/// The icon's SVG for a dark background (`IconImage`'s replacements)
+/// El SVG del icono para un fondo oscuro (los reemplazos de `IconImage`)
 fn for_dark(svg: &str) -> String {
     with_fonts(&svg.replace("#00ffff", "#0050a0").replace("#0000ff", "#004080").replace("#000000", "#c0c0c0"))
 }
 
-/// The fonts each text asks for, then common ones: the renderer takes `sans-serif` for Arial, which Linux
-/// seldom has, and draws no text at all without its font (as for MULTI TEXT, the dimensions' figures)
+/// Las fuentes que pide cada texto, y luego unas comunes: el renderizador toma `sans-serif` por Arial, que Linux rara
+/// vez tiene, y no dibuja nada de texto sin su fuente (como en MULTI TEXT, las cifras de las cotas)
 fn with_fonts(svg: &str) -> String {
     const KEY: &str = "font-family:";
     let mut out = String::with_capacity(svg.len() + 256);
@@ -33,21 +33,22 @@ fn with_fonts(svg: &str) -> String {
     out
 }
 
+// La tabla nombre → bytes del SVG, armada una vez a partir de la lista incorporada.
 fn table() -> &'static HashMap<&'static str, &'static [u8]> {
     static T: OnceLock<HashMap<&'static str, &'static [u8]>> = OnceLock::new();
     T.get_or_init(|| list::ICONS.iter().copied().collect())
 }
 
-/// An icon by its name ("draw-line"), ready for a dark background; None if it isn't built in.
+/// Un icono por su nombre ("draw-line"), listo para un fondo oscuro; None si no está incorporado.
 pub fn icon(name: &str) -> Option<egui::ImageSource<'static>> {
     let raw = table().get(name)?;
     let svg = for_dark(&String::from_utf8_lossy(raw));
     Some(egui::ImageSource::Bytes { uri: format!("bytes://icons/{name}.svg").into(), bytes: egui::load::Bytes::Shared(svg.into_bytes().into()) })
 }
 
-/// A tool button with an icon (Gambas' `tbnCreator`): `on` shows it pressed; one sumi-2d lacks is greyed with
-/// its hover text saying so. A clicked button gives the focus back (else Enter, which tools take, would press it
-/// again).
+/// Un botón de herramienta con icono (el `tbnCreator` de Gambas): `on` lo muestra presionado; el que sumi-2d no tiene
+/// se ve gris con su texto de ayuda diciéndolo. Un botón pulsado devuelve el foco (si no, Enter, que las herramientas
+/// toman, lo volvería a pulsar).
 pub fn button(ui: &mut egui::Ui, name: &str, tip: &str, enabled: bool, on: bool, size: f32) -> egui::Response {
     let img = match icon(name) {
         Some(src) => egui::Image::new(src),
@@ -68,7 +69,7 @@ pub fn button(ui: &mut egui::Ui, name: &str, tip: &str, enabled: bool, on: bool,
     r
 }
 
-/// A button for what Gambas has and sumi-2d not yet: greyed, saying so
+/// Un botón para lo que Gambas tiene y sumi-2d todavía no: gris, y lo dice
 pub fn missing(ui: &mut egui::Ui, name: &str, tip: &str, size: f32) -> egui::Response {
     button(ui, name, &format!("{tip}\n({})", crate::i18n::tr("not in sumi-2d yet")), false, false, size)
 }

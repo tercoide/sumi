@@ -1,6 +1,6 @@
-//! Every tool driven the way the mouse and keyboard drive it: clicks (`Input::Point`), typed text, Enter and the
-//! picks of a selection step. Each script is the tool's flow as the user lives it; the test checks that it ends,
-//! what it adds and that nothing is refused. `docs/port-notes/sumi-2d-flows.md` is the table made from these.
+//! Cada herramienta manejada como la manejan el mouse y el teclado: clics (`Input::Point`), texto escrito, Enter y los
+//! picks de un paso de selección. Cada guion es el flujo de la herramienta como lo vive el usuario; la prueba verifica
+//! que termina, qué agrega y que nada se rechaza. `docs/port-notes/sumi-2d-flows.md` es la tabla hecha con ellos.
 
 use glam::DVec2;
 use s2d_core::Drawing;
@@ -8,24 +8,25 @@ use s2d_core::Drawing;
 use crate::doc::Doc;
 use crate::tools::{self, Input, Job, Tool};
 
+// Un paso del guion de un flujo.
 #[derive(Clone, Copy, Debug)]
 enum A {
-    /// A click
+    /// Un clic
     P(f64, f64),
-    /// Typed text
+    /// Texto escrito
     T(&'static str),
-    /// Enter / right click
+    /// Enter / clic derecho
     E,
-    /// Select everything, then Enter (the selection step)
+    /// Seleccionar todo, y luego Enter (el paso de selección)
     All,
-    /// Click entity i at a point (a step that takes the first pick)
+    /// Clic en la entidad i en un punto (un paso que toma el primer pick)
     Pk(usize, f64, f64),
-    /// A window for Stretch's selection, then Enter
+    /// Una ventana para la selección de Stretch, y luego Enter
     Win(f64, f64, f64, f64),
 }
 use A::*;
 
-/// The base drawing: a line 0 (0,0)-(10,0), a line 1 (5,-5)-(5,5), a circle 2 at (20,0) r 3, a polyline 3
+/// El dibujo base: una línea 0 (0,0)-(10,0), una línea 1 (5,-5)-(5,5), un círculo 2 en (20,0) r 3, una polilínea 3
 fn base() -> Doc {
     let mut doc = Doc::new(Drawing::blank(), None);
     let mut add = |name: &str, k| tools::add(&mut doc, name, k);
@@ -36,11 +37,12 @@ fn base() -> Doc {
     doc
 }
 
+// Cuántas entidades hay en la hoja actual.
 fn count(doc: &Doc) -> i64 {
     doc.drawing.blocks[&doc.sheet_block()].entities.len() as i64
 }
 
-/// Runs a script; Ok((entities added, last step)) or the first refusal.
+/// Corre un guion; Ok((entidades agregadas, último paso)) o el primer rechazo.
 fn run(tool: Tool, script: &[A]) -> Result<(i64, bool), String> {
     let mut doc = base();
     let handles: Vec<_> = doc.drawing.blocks[&doc.sheet_block()].entities.keys().cloned().collect();
@@ -72,7 +74,7 @@ fn run(tool: Tool, script: &[A]) -> Result<(i64, bool), String> {
     Ok((count(&doc) - before, job.done()))
 }
 
-/// tool, its flow, what it adds, and whether it ends by itself at the end of the script
+/// herramienta, su flujo, lo que agrega, y si termina sola al final del guion
 const FLOWS: &[(Tool, &[A], i64, bool)] = &[
     (Tool::Line, &[P(0.0, 20.0), P(10.0, 20.0), P(10.0, 30.0), E], 2, true),
     (Tool::Polyline, &[P(0.0, 20.0), P(10.0, 20.0), P(10.0, 30.0), E], 1, true),

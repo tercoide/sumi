@@ -1,6 +1,6 @@
-//! Named print styles (Gambas' `PrintStyle` files, `LoadPrintStyles`, `SavePrintStyles`, and `fPrint`'s
-//! `ShowStyle`, `SetStyle`, `btnCreateNewPrintStyle_Click`). Each is a JSON file named as the style in the
-//! printstyles folder; the keys sumi-2d doesn't use are kept as they were.
+//! Estilos de impresión con nombre (los archivos `PrintStyle` de Gambas, `LoadPrintStyles`, `SavePrintStyles`, y el
+//! `ShowStyle`, `SetStyle`, `btnCreateNewPrintStyle_Click` de `fPrint`). Cada uno es un archivo JSON con el nombre del
+//! estilo en la carpeta printstyles; las claves que sumi-2d no usa se conservan como estaban.
 
 use std::path::{Path, PathBuf};
 
@@ -10,11 +10,11 @@ use serde_json::{json, Map, Value};
 use crate::printing::{AreaKind, PrintDialog, PAPERS};
 use crate::i18n::tr;
 
-/// A style: its name and its JSON object.
+/// Un estilo: su nombre y su objeto JSON.
 pub type Style = (String, Map<String, Value>);
 
-/// GambasCAD's folder (`~/.config/gambascad/printstyles`) when it exists, so both programs share the styles;
-/// else `printstyles` in sumi-2d's configuration folder.
+/// La carpeta de GambasCAD (`~/.config/gambascad/printstyles`) cuando existe, para que los dos programas compartan los
+/// estilos; si no, `printstyles` en la carpeta de configuración de sumi-2d.
 pub fn default_dir() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if let Some(g) = home.map(|h| h.join(".config/gambascad/printstyles")).filter(|p| p.is_dir()) {
@@ -23,7 +23,7 @@ pub fn default_dir() -> PathBuf {
     crate::settings::config_dir().unwrap_or_default().join("printstyles")
 }
 
-/// Every style in the folder, by name; files that aren't a style are passed over.
+/// Todos los estilos de la carpeta, por nombre; los archivos que no son un estilo se pasan por alto.
 pub fn load_all(dir: &Path) -> Vec<Style> {
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else { return out };
@@ -42,20 +42,21 @@ pub fn load_all(dir: &Path) -> Vec<Style> {
     out
 }
 
+// Un número del estilo por su clave (o el valor por omisión).
 fn num(m: &Map<String, Value>, key: &str, default: f64) -> f64 {
     m.get(key).and_then(Value::as_f64).unwrap_or(default)
 }
 
-/// Puts a style in the dialog (`ShowStyle`).
+/// Pone un estilo en el diálogo (`ShowStyle`).
 pub fn show_style(dlg: &mut PrintDialog, m: &Map<String, Value>) {
     dlg.color_style = num(m, "ColorStyle", 0.0) as i32;
     dlg.paper_units = num(m, "ScalePaper", 1.0);
     dlg.drawing_units = num(m, "ScaleDrawingUnit", 1.0);
     dlg.fit = num(m, "PrintScale", 1.0) == -1.0;
-    // Gambas' Printer.Landscape is 1
+    // el Printer.Landscape de Gambas es 1
     dlg.landscape = num(m, "PrintOrientation", 0.0) == 1.0;
     let size = DVec2::new(num(m, "PaperSizeW", 210.0), num(m, "PaperSizeH", 297.0));
-    // the paper by its name ("A4 210mm X 297mm"), else a custom size
+    // el papel por su nombre ("A4 210mm X 297mm"), si no un tamaño propio
     let name = m.get("PaperName").and_then(Value::as_str).unwrap_or("");
     let first = name.split_whitespace().next().unwrap_or("");
     dlg.paper = PAPERS.iter().position(|p| p.0.eq_ignore_ascii_case(first));
@@ -64,7 +65,7 @@ pub fn show_style(dlg: &mut PrintDialog, m: &Map<String, Value>) {
     }
     dlg.left = num(m, "PrintOffsetX", 0.0);
     dlg.top = num(m, "PrintOffsetY", 0.0);
-    // CenteringStyle: 0 custom, 1 top left, 2 centred
+    // CenteringStyle: 0 propio, 1 arriba a la izquierda, 2 centrado
     dlg.placing = match num(m, "CenteringStyle", 2.0) as i32 {
         0 => 2,
         1 => 1,
@@ -81,7 +82,7 @@ pub fn show_style(dlg: &mut PrintDialog, m: &Map<String, Value>) {
     };
 }
 
-/// The dialog as a style named `name` (`SetStyle`), over `base`'s keys when there is one.
+/// El diálogo como un estilo llamado `name` (`SetStyle`), sobre las claves de `base` cuando hay una.
 pub fn make_style(dlg: &PrintDialog, name: &str, base: Option<&Map<String, Value>>) -> Map<String, Value> {
     let mut m = base.cloned().unwrap_or_default();
     let size = dlg.page_size();
@@ -118,14 +119,14 @@ pub fn make_style(dlg: &PrintDialog, name: &str, base: Option<&Map<String, Value
     for (k, v) in values {
         m.insert(k.to_string(), v);
     }
-    // what a new one has besides, as Gambas' PrintStyle starts
+    // lo que tiene uno nuevo además, como empieza el PrintStyle de Gambas
     for (k, v) in [("handle", json!("")), ("PrinterName", json!("")), ("ViewName", json!("")), ("PrintInvert", json!(false)), ("PlotFlags", json!(688)), ("PlotUnits", json!(1)), ("PlotRotation", json!(0)), ("StyleSheet", json!("")), ("StdScaleType", json!(16)), ("StdScale", json!(1))] {
         m.entry(k.to_string()).or_insert(v);
     }
     m
 }
 
-/// Why a name can't be a style's file, if it can't.
+/// Por qué un nombre no puede ser el archivo de un estilo, si no puede.
 pub fn check_name(name: &str) -> Result<(), String> {
     let name = name.trim();
     if name.is_empty() {
@@ -137,7 +138,7 @@ pub fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Writes a style in the folder (`SavePrintStyles`, one file).
+/// Escribe un estilo en la carpeta (`SavePrintStyles`, un archivo).
 pub fn save(dir: &Path, name: &str, m: &Map<String, Value>) -> Result<(), String> {
     check_name(name)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("Could not make {}: {e}", dir.display()))?;
@@ -168,7 +169,7 @@ mod tests {
         save(&dir, "Plan 1:50", &m).unwrap();
         assert!(save(&dir, "a/b", &m).is_err());
 
-        // a Gambas file, its extra keys kept
+        // un archivo de Gambas, con sus claves extra conservadas
         std::fs::write(dir.join("A3"), r#"{"Name":"A3","PaperName":"A3 297mm X 420mm","PaperSizeW":420,"PaperSizeH":297,"PrintScale":-1,"PrintOrientation":1,"CenteringStyle":2,"ColorStyle":0,"MarginTop":5}"#).unwrap();
         std::fs::write(dir.join("junk"), "not json").unwrap();
         let styles = load_all(&dir);

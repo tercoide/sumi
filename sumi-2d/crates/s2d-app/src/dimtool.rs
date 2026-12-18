@@ -1,16 +1,15 @@
-//! Drawing dimensions (Gambas' dimension bar: `cadDIMENSION_*.NewParameter` through `cadEntityBuilder`).
+//! Dibujar cotas (la barra de cotas de Gambas: `cadDIMENSION_*.NewParameter` a través de `cadEntityBuilder`).
 //!
-//! Each kind takes points, shown as the mouse moves, and goes in the drawing with its block (one undo step):
-//! - Linear: the two points measured, then where the dimension line goes; horizontal or vertical as that place
-//!   says (Horizontal and Vertical fix it). Continue and Baseline start from the last linear or aligned dimension:
-//!   one point, the next one measured (continued: from its second point, on its line; baseline: from its first
-//!   point, DIMDLI further out).
-//! - Aligned: as linear, the line parallel to the two points.
-//! - Radius: the center, a point on the curve, where the text goes. Diameter: the same, the opposite point too.
-//! - Angular and Arc length: the vertex, a point on each side, where the arc goes.
-//! - Ordinate: the origin, the point measured, the leader's end (more up or down than across: it measures X).
+//! Cada tipo toma puntos, que se muestran al mover el mouse, y entra en el dibujo con su bloque (un paso de deshacer):
+//! - Lineal: los dos puntos medidos, luego dónde va la línea de cota; horizontal o vertical según ese lugar (Horizontal
+//!   y Vertical lo fijan). Continuar y Línea base parten de la última cota lineal o alineada: un punto, el siguiente
+//!   medido (continuar: desde su segundo punto, sobre su línea; línea base: desde su primer punto, DIMDLI más afuera).
+//! - Alineada: como la lineal, con la línea paralela a los dos puntos.
+//! - Radio: el centro, un punto en la curva, dónde va el texto. Diámetro: igual, con el punto opuesto también.
+//! - Angular y Longitud de arco: el vértice, un punto en cada lado, por dónde va el arco.
+//! - Ordenada: el origen, el punto medido, el extremo de la guía (más arriba o abajo que al costado: mide X).
 //!
-//! Enter ends without a dimension.
+//! Enter termina sin una cota.
 
 use glam::DVec2;
 use s2d_core::dimension;
@@ -21,16 +20,16 @@ use crate::doc::Doc;
 use crate::tools::{Input, Job, Tool};
 use crate::i18n::tr;
 
-/// Linear dimensions: how the angle is chosen (Gambas' build modes).
+/// Cotas lineales: cómo se elige el ángulo (los modos de construcción de Gambas).
 pub const MODE_AUTO: i32 = 0;
 pub const MODE_HORIZONTAL: i32 = 1;
 pub const MODE_VERTICAL: i32 = 2;
-/// The angle is already set (continued, baseline)
+/// El ángulo ya está fijado (continuar, línea base)
 const MODE_FIXED: i32 = 3;
 pub const MODE_CONTINUE: i32 = 10;
 pub const MODE_BASELINE: i32 = 20;
 
-/// The kind and the build mode of each dimension tool.
+/// El tipo y el modo de construcción de cada herramienta de cotas.
 pub fn kind_of(tool: Tool) -> Option<(DimensionKind, i32)> {
     Some(match tool {
         Tool::DimLinear => (DimensionKind::Linear, MODE_AUTO),
@@ -48,16 +47,17 @@ pub fn kind_of(tool: Tool) -> Option<(DimensionKind, i32)> {
     })
 }
 
-/// The dimension being drawn.
+/// La cota que se dibuja.
 #[derive(Debug, Clone)]
 pub struct DimBuild {
     pub entity: Entity,
     pub mode: i32,
-    /// Continued or baseline, from the last dimension: its line is already set
+    /// Continuar o línea base, desde la última cota: su línea ya está fijada
     pub continued: bool,
 }
 
 impl DimBuild {
+    // Una cota nueva con el estilo actual (o el primero del dibujo si el actual no existe).
     pub fn new(tool: Tool, doc: &Doc) -> Option<DimBuild> {
         let (kind, mode) = kind_of(tool)?;
         let st = &doc.drawing.settings.current_dim_style;
@@ -67,6 +67,7 @@ impl DimBuild {
         Some(DimBuild { entity, mode, continued: false })
     }
 
+    // La cota que lleva la entidad (siempre la lleva un DimBuild).
     fn dim(&mut self) -> &mut Dimension {
         match &mut self.entity.kind {
             EntityKind::Dimension(d) => d,
@@ -83,7 +84,7 @@ impl DimBuild {
 }
 
 impl Job {
-    /// The prompt of a dimension tool.
+    /// El aviso de una herramienta de cotas.
     pub fn dim_prompt(&self) -> String {
         let kind = self.dim.as_ref().map(|b| b.get().kind);
         let what = match (kind, self.step) {
@@ -106,6 +107,7 @@ impl Job {
         format!("{}: {what}", self.tool.name())
     }
 
+    // Una entrada de la cota: un punto (clic o escrito) la avanza; Enter vacío la termina; al completarse se agrega con su bloque.
     pub(crate) fn dim_input(&mut self, doc: &mut Doc, input: Input, mouse: Option<DVec2>) -> Result<(), String> {
         let p = match input {
             Input::Point(p) => p,
@@ -128,7 +130,7 @@ impl Job {
         Ok(())
     }
 
-    /// The parts the dimension would have with the mouse at `m` (shown while it is drawn).
+    /// Las partes que tendría la cota con el mouse en `m` (se muestran mientras se dibuja).
     pub fn dim_preview(&self, doc: &Doc, m: DVec2) -> Vec<Entity> {
         let mut j = self.clone();
         if j.dim.is_none() || j.step == "point1" {
@@ -140,8 +142,8 @@ impl Job {
         j.dim.as_ref().and_then(|b| dimension::build(&doc.drawing, &b.entity)).map_or(vec![], |(_, parts)| parts)
     }
 
-    /// A point for the dimension (`NewParameter`); `definitive`: given, else only where the mouse is. True when
-    /// the dimension is complete.
+    /// Un punto para la cota (`NewParameter`); `definitive`: dado, si no sólo donde está el mouse. Verdadero cuando la
+    /// cota está completa.
     fn dim_point(&mut self, doc: &Doc, p: DVec2, definitive: bool) -> Result<bool, String> {
         let step = self.step;
         let Some(b) = self.dim.as_mut() else { return Ok(true) };
@@ -153,7 +155,7 @@ impl Job {
         match kind {
             DimensionKind::Linear | DimensionKind::Aligned => {
                 let mut step = step;
-                // continued or baseline: from the last linear or aligned dimension
+                // continuar o línea base: desde la última cota lineal o alineada
                 if kind == DimensionKind::Linear && step == "point1" && matches!(b.mode, MODE_CONTINUE | MODE_BASELINE) {
                     match last_linear(doc) {
                         Some(last) => {
@@ -171,7 +173,7 @@ impl Job {
                                 d.points[0] = l.points[0];
                             } else {
                                 d.points[3] = l.points[3];
-                                // the new dimension line, further out
+                                // la nueva línea de cota, más afuera
                                 let mut n = DVec2::from_angle(angle).perp();
                                 if (l.points[0] - l.points[3]).truncate().dot(n) < 0.0 {
                                     n = -n;
@@ -223,7 +225,7 @@ impl Job {
             }
             DimensionKind::Radius | DimensionKind::Diameter => {
                 let diameter = kind == DimensionKind::Diameter;
-                // the center: 10 for a radius; for a diameter only while drawing (12)
+                // el centro: 10 para un radio; para un diámetro sólo mientras se dibuja (12)
                 let ck = if diameter { 2 } else { 0 };
                 match step {
                     "point1" => {
@@ -276,7 +278,7 @@ impl Job {
                 }
                 "point3" => {
                     set(b, 4, p);
-                    // the arc for now, half way
+                    // el arco por ahora, a medio camino
                     let mid = (pt(b, 3) + p) / 2.0;
                     set(b, 0, mid);
                     if definitive {
@@ -310,7 +312,7 @@ impl Job {
                 }
                 _ => {
                     set(b, 4, p);
-                    // more up or down than across: a vertical leader, measuring X
+                    // más arriba o abajo que al costado: una guía vertical, mide X
                     let v = p - pt(b, 3);
                     b.dim().ordinate_x = v.y.abs() >= v.x.abs();
                     return Ok(definitive);
@@ -322,7 +324,7 @@ impl Job {
     }
 }
 
-/// The angle of a linear dimension by its mode (`SetAngle`); an aligned one takes its points'.
+/// El ángulo de una cota lineal según su modo (`SetAngle`); una alineada toma el de sus puntos.
 fn set_angle(b: &mut DimBuild) {
     if b.get().kind != DimensionKind::Linear {
         return;
@@ -334,7 +336,7 @@ fn set_angle(b: &mut DimBuild) {
         MODE_HORIZONTAL => 0.0,
         MODE_VERTICAL => std::f64::consts::FRAC_PI_2,
         MODE_AUTO => {
-            // by where the line is from the points
+            // según dónde está la línea respecto de los puntos
             let (lo, hi) = (p3.min(p4), p3.max(p4));
             let out_x = p0.x < lo.x || p0.x > hi.x;
             let out_y = p0.y < lo.y || p0.y > hi.y;
@@ -352,7 +354,7 @@ fn set_angle(b: &mut DimBuild) {
     };
 }
 
-/// The angle of a linear or aligned dimension's line.
+/// El ángulo de la línea de una cota lineal o alineada.
 fn line_angle(d: &Dimension) -> f64 {
     if d.kind == DimensionKind::Aligned {
         let v = (d.points[4] - d.points[3]).truncate();
@@ -361,7 +363,7 @@ fn line_angle(d: &Dimension) -> f64 {
     d.rotation
 }
 
-/// The last linear or aligned dimension of the sheet (Gambas' `Drawing.LastDimension`).
+/// La última cota lineal o alineada de la hoja (el `Drawing.LastDimension` de Gambas).
 fn last_linear(doc: &Doc) -> Option<Entity> {
     let b = doc.drawing.blocks.get(&doc.sheet_block())?;
     b.entities.values().rev().find(|e| matches!(&e.kind, EntityKind::Dimension(d) if matches!(d.kind, DimensionKind::Linear | DimensionKind::Aligned))).cloned()
@@ -395,19 +397,19 @@ mod tests {
         let d = &dims(&doc)[0];
         assert_eq!((d.rotation, d.measure), (0.0, 20.0));
         assert!(doc.drawing.blocks.contains_key(&d.block));
-        // continued: one point, from the last one's second, on its line
+        // continuar: un punto, desde el segundo de la última, sobre su línea
         let mut job = Job::start(Tool::DimContinue, Some(&doc));
         click(&mut job, &mut doc, 35.0, 0.0).unwrap();
         assert!(job.done());
         let d = &dims(&doc)[1];
         assert_eq!((d.points[3].x, d.measure, d.points[0].y), (20.0, 15.0, 10.0));
-        // baseline: from the first point of the last (the continued one), further out
+        // línea base: desde el primer punto de la última (la continuada), más afuera
         let mut job = Job::start(Tool::DimBaseline, Some(&doc));
         click(&mut job, &mut doc, 50.0, 0.0).unwrap();
         let d = &dims(&doc)[2];
         assert_eq!((d.points[3].x, d.measure), (20.0, 30.0));
         assert!(d.points[0].y > 10.0);
-        // vertical: whatever the place
+        // vertical: sea cual sea el lugar
         let mut job = Job::start(Tool::DimVertical, Some(&doc));
         for (x, y) in [(0.0, 0.0), (20.0, 3.0), (10.0, 30.0)] {
             click(&mut job, &mut doc, x, y).unwrap();

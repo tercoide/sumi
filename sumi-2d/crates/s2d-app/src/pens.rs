@@ -1,5 +1,5 @@
-//! The plot pens dialog (Gambas' `FPlotPens`): the pen width in mm of each CAD colour, edited on a copy; OK puts
-//! it in the drawing.
+//! El diálogo de plumas de trazado (el `FPlotPens` de Gambas): el ancho de pluma en mm de cada color CAD, editado sobre
+//! una copia; OK la pasa al dibujo.
 
 use egui::Ui;
 use s2d_core::plot_pens;
@@ -7,12 +7,13 @@ use s2d_core::plot_pens;
 use crate::dialogs;
 use crate::i18n::tr;
 
+// El diálogo: los 256 anchos, el archivo de origen, el texto de cada fila y el último mensaje de error.
 pub struct PensDialog {
-    /// 256 widths, 0 = the entity's own
+    /// 256 anchos, 0 = el propio de la entidad
     pub pens: Vec<f64>,
-    /// Where they came from
+    /// De dónde vinieron
     pub file: String,
-    /// What each row's box shows while it is edited
+    /// Lo que muestra la caja de cada fila mientras se edita
     texts: Vec<String>,
     message: String,
 }
@@ -25,7 +26,7 @@ impl PensDialog {
         PensDialog { pens, file: file.to_string(), texts, message: String::new() }
     }
 
-    /// Takes what was typed in row `color` (`tvPens_Save`): empty is no pen; with a comma or a point, 0 to 10 mm.
+    /// Toma lo que se escribió en la fila `color` (`tvPens_Save`): vacío es sin pluma; con coma o punto, de 0 a 10 mm.
     pub fn set_text(&mut self, color: usize, text: &str) -> Result<(), String> {
         let t = text.trim();
         if t.is_empty() {
@@ -43,7 +44,7 @@ impl PensDialog {
         Ok(())
     }
 
-    /// Reads an AutoCAD .ctb (`btnLoad_Click`).
+    /// Lee un .ctb de AutoCAD (`btnLoad_Click`).
     pub fn load(&mut self, path: &std::path::Path) -> Result<(), String> {
         let data = std::fs::read(path).map_err(|e| e.to_string())?;
         let pens = plot_pens::load_ctb(&data).map_err(|e| format!("Could not read the pen table\n{e}"))?;
@@ -51,17 +52,17 @@ impl PensDialog {
         Ok(())
     }
 
-    /// No pens (`btnClear_Click`).
+    /// Sin plumas (`btnClear_Click`).
     pub fn clear(&mut self) {
         *self = PensDialog::new(&[], "");
     }
 
-    /// The pens for the drawing: empty when none is set.
+    /// Las plumas para el dibujo: vacío cuando no hay ninguna.
     pub fn result(&self) -> Vec<f64> {
         if plot_pens::has_pens(&self.pens) { self.pens.clone() } else { vec![] }
     }
 
-    /// Some(true) on OK, Some(false) on Cancel, None while open.
+    /// Some(true) con OK, Some(false) con Cancelar, None mientras está abierto.
     pub fn show(&mut self, ctx: &egui::Context) -> Option<bool> {
         let mut answer = None;
         let mut open = true;
@@ -102,7 +103,7 @@ impl PensDialog {
         answer
     }
 
-    /// The 255 colours: number, swatch, width.
+    /// Los 255 colores: número, muestra, ancho.
     fn table(&mut self, ui: &mut Ui) {
         let row_height = ui.spacing().interact_size.y + 2.0;
         ui.horizontal(|ui| {
@@ -128,7 +129,7 @@ impl PensDialog {
     }
 }
 
-/// A width as the table shows it: two decimals, empty for none.
+/// Un ancho como lo muestra la tabla: dos decimales, vacío si no hay.
 fn shown(f: f64) -> String {
     if f > 0.0 { format!("{f:.2}") } else { String::new() }
 }

@@ -1,5 +1,5 @@
-//! The block library in the window: the Library tab (Gambas' `FLibrary`), adding a block to the library
-//! (`FAddToLibrary`), bringing a file into the drawing (`fBlocks2.AddFromLibrary`, `btnImport_Click`).
+//! La biblioteca de bloques en la ventana: la pestaña Biblioteca (el `FLibrary` de Gambas), agregar un bloque a la
+//! biblioteca (`FAddToLibrary`), traer un archivo al dibujo (`fBlocks2.AddFromLibrary`, `btnImport_Click`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -12,11 +12,11 @@ use crate::blockui::paint_shapes;
 use crate::doc::Doc;
 use crate::i18n::tr;
 
-/// At most this many files are shown (`MaxFiles`)
+/// Se muestran a lo sumo tantos archivos (`MaxFiles`)
 const MAX_FILES: usize = 300;
 
-/// The library's folder: sumi-2d's setting, else GambasCAD's library when there is one (so both programs share
-/// it), else `blocks` in sumi-2d's configuration folder.
+/// La carpeta de la biblioteca: la configuración de sumi-2d, si no la biblioteca de GambasCAD cuando hay una (así los
+/// dos programas la comparten), si no `blocks` en la carpeta de configuración de sumi-2d.
 pub fn default_root() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if let Some(g) = home.map(|h| h.join(".config/gambascad/blocks")).filter(|p| p.is_dir()) {
@@ -25,7 +25,7 @@ pub fn default_root() -> PathBuf {
     crate::settings::config_dir().unwrap_or_default().join("blocks")
 }
 
-/// Reads a library file (a DXF).
+/// Lee un archivo de la biblioteca (un DXF, o un SVG).
 pub fn read_file(path: &Path) -> Result<s2d_core::Drawing, String> {
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
         return s2d_dxf::svg::load(path).map_err(|e| format!("Could not load {}: {e}", path.display()));
@@ -33,28 +33,29 @@ pub fn read_file(path: &Path) -> Result<s2d_core::Drawing, String> {
     s2d_dxf::read_dxf(path).map(|l| l.drawing).map_err(|e| format!("Could not load {}: {e}", path.display()))
 }
 
-/// What the tab asks of the app.
+/// Lo que la pestaña pide a la aplicación.
 pub enum LibAction {
-    /// The block is in the drawing: place it
+    /// El bloque está en el dibujo: colocarlo
     Insert(String),
-    /// The block was added to the drawing
+    /// El bloque se agregó al dibujo
     Added(String),
 }
 
-/// A file whose name the drawing already has as a block: what to do (Gambas' question).
+/// Un archivo cuyo nombre el dibujo ya tiene como bloque: qué hacer (la pregunta de Gambas).
 struct Conflict {
     path: PathBuf,
     insert: bool,
 }
 
+// La pestaña de biblioteca: carpeta raíz, familia y subfamilia elegidas, búsqueda y archivo elegido.
 pub struct LibraryTab {
     pub root: PathBuf,
     pub family: String,
-    /// None: all the family
+    /// None: toda la familia
     pub sub: Option<String>,
     pub search: String,
     pub chosen: Option<PathBuf>,
-    /// What each file draws, read once (None: it couldn't be read)
+    /// Lo que dibuja cada archivo, leído una vez (None: no se pudo leer)
     previews: HashMap<PathBuf, Option<Shapes>>,
     conflict: Option<Conflict>,
     pub message: String,
@@ -66,7 +67,7 @@ impl LibraryTab {
         LibraryTab { root, family, sub: None, search: String::new(), chosen: None, previews: HashMap::new(), conflict: None, message: String::new() }
     }
 
-    /// Read again (a block was saved), showing the family of `path` (`ShowFamilyOf`).
+    /// Se lee otra vez (se guardó un bloque), mostrando la familia de `path` (`ShowFamilyOf`).
     pub fn show_family_of(&mut self, path: &Path) {
         self.previews.remove(path);
         if let Ok(rel) = path.strip_prefix(&self.root) {
@@ -78,7 +79,7 @@ impl LibraryTab {
         self.search.clear();
     }
 
-    /// The files shown: those matching the search, or the family's (and subfamily's) (`FillLibrary`).
+    /// Los archivos que se muestran: los que coinciden con la búsqueda, o los de la familia (y subfamilia) (`FillLibrary`).
     pub fn listed(&self) -> Vec<PathBuf> {
         let mut v = if !self.search.trim().is_empty() {
             library::search(&self.root, self.search.trim(), MAX_FILES)
@@ -95,8 +96,8 @@ impl LibraryTab {
         v
     }
 
-    /// Adds the file to the drawing as a block (`AddFromLibrary`): with the file's name, unless the drawing has a
-    /// block by that name (then asks). Ok(None) while asking.
+    /// Agrega el archivo al dibujo como bloque (`AddFromLibrary`): con el nombre del archivo, salvo que el dibujo tenga
+    /// un bloque con ese nombre (entonces pregunta). Ok(None) mientras pregunta.
     pub fn add_file(&mut self, doc: &mut Doc, path: &Path, insert: bool) -> Result<Option<String>, String> {
         let name = path.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string());
         if doc.drawing.blocks.contains_key(&name) {
@@ -106,6 +107,7 @@ impl LibraryTab {
         add_as(doc, path, &name).map(Some)
     }
 
+    // La pestaña: búsqueda, familia y subfamilia, botones Agregar e Importar, y la grilla de vistas previas.
     pub fn show(&mut self, ui: &mut Ui, doc: &mut Doc) -> Option<LibAction> {
         let mut action = None;
         ui.horizontal(|ui| {
@@ -164,7 +166,7 @@ impl LibraryTab {
         let size = 72.0;
         let width = ui.available_width();
         egui::ScrollArea::vertical().show(ui, |ui| {
-            // as many in a row as fit the panel (a wrapped row would widen it)
+            // tantos por fila como caben en el panel (una fila que se envuelva lo ensancharía)
             let per_row = ((width / (size + 8.0)) as usize).max(1);
             for row in files.chunks(per_row) {
             ui.horizontal(|ui| {
@@ -174,7 +176,7 @@ impl LibraryTab {
                     let name = path.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string());
                     let r = ui.vertical(|ui| {
                         let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
-                        // only what is on screen is read
+                        // sólo se lee lo que está en pantalla
                         if ui.is_rect_visible(rect) {
                             ui.painter().rect_filled(rect, 3.0, Color32::BLACK);
                             if chosen {
@@ -215,7 +217,7 @@ impl LibraryTab {
         action
     }
 
-    /// "The drawing already has a block named …": use it, load the file as a new block, or cancel.
+    /// "El dibujo ya tiene un bloque llamado …": usarlo, cargar el archivo como bloque nuevo, o cancelar.
     fn conflict_dialog(&mut self, ctx: &egui::Context, doc: &mut Doc) -> Option<LibAction> {
         let c = self.conflict.as_ref()?;
         let name = c.path.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string());
@@ -254,7 +256,7 @@ impl LibraryTab {
     }
 }
 
-/// Adds the file as block `name` (not undoable, as in Gambas).
+/// Agrega el archivo como bloque `name` (no se puede deshacer, como en Gambas).
 fn add_as(doc: &mut Doc, path: &Path, name: &str) -> Result<String, String> {
     let file = read_file(path)?;
     library::add_block(&mut doc.drawing, &file, name)?;
@@ -263,8 +265,8 @@ fn add_as(doc: &mut Doc, path: &Path, name: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
-/// DXF files as blocks of the drawing, each with a free name (`btnImport_Click`): the names added and the files
-/// that failed.
+/// Archivos DXF como bloques del dibujo, cada uno con un nombre libre (`btnImport_Click`): los nombres agregados y los
+/// archivos que fallaron.
 pub fn import_files(doc: &mut Doc, paths: &[PathBuf]) -> (Vec<String>, Vec<String>) {
     let (mut added, mut failed) = (Vec::new(), Vec::new());
     for p in paths {
@@ -278,16 +280,16 @@ pub fn import_files(doc: &mut Doc, paths: &[PathBuf]) -> (Vec<String>, Vec<Strin
     (added, failed)
 }
 
-// ------------------------------------------------------------------------------------------------ add to library
+// ------------------------------------------------------------------------------------------------ agregar a la biblioteca
 
-/// Where a block of the drawing goes in the library (`FAddToLibrary`): its file name, family, subfamily.
+/// Dónde va un bloque del dibujo en la biblioteca (`FAddToLibrary`): el nombre de su archivo, familia, subfamilia.
 pub struct AddToLibrary {
     pub block: String,
     pub name: String,
     pub family: String,
     pub sub: String,
     pub message: String,
-    /// The file exists: asking to replace it
+    /// El archivo existe: se pregunta si reemplazarlo
     replace: Option<PathBuf>,
 }
 
@@ -297,7 +299,7 @@ impl AddToLibrary {
         AddToLibrary { block: block.to_string(), name: library::safe_name(block), family, sub: String::new(), message: String::new(), replace: None }
     }
 
-    /// The file it would be, or why not (`btnOk_Click`).
+    /// El archivo que sería, o por qué no (`btnOk_Click`).
     pub fn path(&self, root: &Path) -> Result<PathBuf, String> {
         let (name, family, sub) = (self.name.trim(), self.family.trim(), self.sub.trim());
         if !library::is_valid_name(name) {
@@ -316,7 +318,7 @@ impl AddToLibrary {
         Ok(p.join(format!("{name}.dxf")))
     }
 
-    /// Some(Some(path)) to save there, Some(None) cancelled, None while open.
+    /// Some(Some(path)) para guardar allí, Some(None) cancelado, None mientras está abierto.
     pub fn show(&mut self, ctx: &egui::Context, root: &Path) -> Option<Option<PathBuf>> {
         let mut answer = None;
         let mut open = true;
@@ -386,7 +388,7 @@ impl AddToLibrary {
     }
 }
 
-/// Saves block `block` of the drawing as the library file `path` (`SaveBlock`), making its folders.
+/// Guarda el bloque `block` del dibujo como el archivo `path` de la biblioteca (`SaveBlock`), creando sus carpetas.
 pub fn save_block(doc: &Doc, block: &str, path: &Path) -> Result<(), String> {
     let b = doc.drawing.blocks.get(block).ok_or_else(|| format!("No block {block}"))?;
     if b.entities.is_empty() {
@@ -410,7 +412,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("sumi-2d-lib-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let mut doc = Doc::new(Drawing::blank(), None);
-        // a block "Bar"
+        // un bloque "Bar"
         let h = doc.drawing.new_handle();
         let e = crate::tools::new_entity(h, "0", false, EntityKind::Line(Line { start: DVec3::ZERO, end: DVec3::new(5.0, 0.0, 0.0) }));
         let mut b = s2d_core::drawing::Block { name: "Bar".into(), layer: "0".into(), ..Default::default() };
@@ -434,7 +436,7 @@ mod tests {
         tab.search = "ba".into();
         assert_eq!(tab.listed().len(), 1);
 
-        // into the drawing: the name is taken, so it asks; into another drawing it goes as Bar
+        // en el dibujo: el nombre está tomado, así que pregunta; en otro dibujo entra como Bar
         assert_eq!(tab.add_file(&mut doc, &path, true), Ok(None));
         let mut other = Doc::new(Drawing::blank(), None);
         assert_eq!(tab.add_file(&mut other, &path, true), Ok(Some("Bar".to_string())));

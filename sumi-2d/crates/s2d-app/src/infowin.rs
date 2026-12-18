@@ -1,24 +1,25 @@
-//! Small windows: About (`fAbout`), the debugging window (`fDebug`) and the entity inspector (`FInspector`).
+//! Ventanas pequeñas: Acerca de (`fAbout`), la ventana de depuración (`fDebug`) y el inspector de entidades
+//! (`FInspector`).
 //!
-//! - About: the program, its authors and thanks as GambasCAD's, with its logo, and the DWG
-//!   converters (LibreDWG, ODA) too.
-//! - The debugging window: the log's recent lines (`AppLog` writes each one to it), white on black, following
-//!   the end. View › Debugging window turns it on and off.
-//! - The inspector: F5 shows the first selected entity next to the mouse: its handle and type, layer, and for a
-//!   LINE its length, for a CIRCLE its radius, with line width and line type; F5 without a selection hides it.
+//! - Acerca de: el programa, sus autores y agradecimientos como los de GambasCAD, con su logo, y también los
+//!   conversores de DWG (LibreDWG, ODA).
+//! - La ventana de depuración: las últimas líneas del registro (`AppLog` escribe cada una en ella), blanco sobre
+//!   negro, siguiendo el final. Ver › Ventana de depuración la enciende y la apaga.
+//! - El inspector: F5 muestra la primera entidad seleccionada junto al mouse: su handle y tipo, capa, y de una LINE
+//!   su largo, de un CIRCLE su radio, con ancho y tipo de línea; F5 sin selección lo oculta.
 
 use s2d_core::{Entity, EntityKind};
 
 use crate::app::App;
 use crate::i18n::tr;
 
-/// The About window (its logo, made when first shown)
+/// La ventana Acerca de (su logo, hecho la primera vez que se muestra)
 #[derive(Default)]
 pub struct About {
     logo: Option<egui::TextureHandle>,
 }
 
-/// GambasCAD's logo, read once
+/// El logo de GambasCAD, leído una vez
 fn logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let img = image::load_from_memory(include_bytes!("../res/logo.png")).ok()?.to_rgba8();
     let size = [img.width() as usize, img.height() as usize];
@@ -26,13 +27,13 @@ fn logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     Some(ctx.load_texture("about-logo", pixels, egui::TextureOptions::LINEAR))
 }
 
-/// The inspector's rows (`FInspector.Run`): the title (handle - type), then name and value
+/// Las filas del inspector (`FInspector.Run`): el título (handle - tipo), luego nombre y valor
 pub fn inspect(e: &Entity) -> (String, Vec<(String, String)>) {
     let title = format!("{:X}-{}", e.handle.0, e.kind.gender());
     let mut rows = vec![(tr("Layer"), e.layer.clone())];
     let width = || (tr("Line width"), crate::dialogs::width_name(e.line_width));
     let line_type = || (tr("Line type"), e.line_type.clone());
-    // nine characters, as Gambas' Left$(Str$(x), 9)
+    // nueve caracteres, como el Left$(Str$(x), 9) de Gambas
     let short = |x: f64| x.to_string().chars().take(9).collect::<String>();
     match &e.kind {
         EntityKind::Line(l) => rows.extend([(tr("Length"), short(l.start.truncate().distance(l.end.truncate()))), width(), line_type()]),
@@ -43,7 +44,7 @@ pub fn inspect(e: &Entity) -> (String, Vec<(String, String)>) {
 }
 
 impl App {
-    /// About, the debugging window and the inspector, those open
+    /// Acerca de, la ventana de depuración y el inspector, los que estén abiertos
     pub(crate) fn info_windows(&mut self, ctx: &egui::Context) {
         self.about_window(ctx);
         if self.log_window {
@@ -52,6 +53,7 @@ impl App {
         self.inspector_window(ctx);
     }
 
+    // La ventana Acerca de: versión, autores, agradecimientos y enlaces; se cierra con el botón o la X.
     fn about_window(&mut self, ctx: &egui::Context) {
         let Some(about) = self.about.as_mut() else { return };
         if about.logo.is_none() {
@@ -99,7 +101,7 @@ impl App {
         }
     }
 
-    /// The inspector next to the mouse where F5 was pressed, while its entity is still there
+    /// El inspector junto al mouse donde se pulsó F5, mientras su entidad siga allí
     fn inspector_window(&mut self, ctx: &egui::Context) {
         let Some((h, at)) = self.inspector else { return };
         let Some(e) = self.doc.as_ref().and_then(|d| d.drawing.blocks.get(&d.sheet_block()).and_then(|b| b.entities.values().find(|e| e.handle == h)).cloned())
@@ -108,7 +110,7 @@ impl App {
             return;
         };
         let (title, rows) = inspect(&e);
-        // above and to the right of the mouse, as Gambas
+        // arriba y a la derecha del mouse, como Gambas
         egui::Area::new(egui::Id::unique("inspector")).order(egui::Order::Foreground).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(at + egui::vec2(20.0, -20.0)).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.strong(title);
@@ -124,7 +126,7 @@ impl App {
     }
 }
 
-/// The debugging window (`fDebug`): the log's last lines
+/// La ventana de depuración (`fDebug`): las últimas líneas del registro
 fn log_window(ctx: &egui::Context, open: &mut bool) {
     egui::Window::new(tr("Debugging window")).open(open).default_size([620.0, 320.0]).show(ctx, |ui| {
         egui::Frame::new().fill(egui::Color32::BLACK).inner_margin(4.0).show(ui, |ui| {

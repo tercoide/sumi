@@ -1,13 +1,13 @@
-//! Translations (Gambas' `.lang`): the texts are written in English and shown in the system's language, as
-//! GambasCAD does. GambasCAD's own .po files (`lang/`: the 10 of its 27 that have translations) give most texts; sumi-2d's
-//! additions (`lang/sumi-2d/`) give those Gambas doesn't have (Spanish so far). The language is `SUMI_LANG`
-//! if set, else the system's (LC_ALL, LC_MESSAGES, LANG): "es_AR" takes es_AR.po, else es.po; English, C or
-//! a language without a file shows the texts as written.
+//! Traducciones (los `.lang` de Gambas): los textos se escriben en inglés y se muestran en el idioma del sistema, como
+//! hace GambasCAD. Los .po de GambasCAD (`lang/`: los 10 de sus 27 que tienen traducciones) dan la mayoría de los
+//! textos; los agregados de sumi-2d (`lang/sumi-2d/`) dan los que Gambas no tiene (por ahora español). El idioma es
+//! `SUMI_LANG` si está, si no el del sistema (LC_ALL, LC_MESSAGES, LANG): "es_AR" toma es_AR.po, si no es.po; inglés, C
+//! o un idioma sin archivo muestran los textos como están escritos.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// GambasCAD's translations, by language.
+/// Las traducciones de GambasCAD, por idioma.
 const GAMBAS: &[(&str, &str)] = &[
     ("cs", include_str!("../lang/cs.po")),
     ("de", include_str!("../lang/de.po")),
@@ -21,19 +21,19 @@ const GAMBAS: &[(&str, &str)] = &[
     ("ru", include_str!("../lang/ru.po")),
 ];
 
-/// sumi-2d's own additions, by language.
+/// Los agregados propios de sumi-2d, por idioma.
 const OWN: &[(&str, &str)] = &[("es", include_str!("../lang/sumi-2d/es.po"))];
 
-/// Reads a .po file: each text and its translation. Untranslated and fuzzy entries are left out, as gettext;
-/// obsolete ones (`#~`, texts GambasCAD's code no longer has, such as its menus') are kept when no other entry
-/// has the text.
+/// Lee un archivo .po: cada texto y su traducción. Las entradas sin traducir y las "fuzzy" se dejan fuera, como
+/// gettext; las obsoletas (`#~`, textos que el código de GambasCAD ya no tiene, como sus menús) se conservan cuando
+/// ninguna otra entrada tiene el texto.
 pub fn parse(text: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let (mut id, mut value) = (String::new(), String::new());
-    // the entry being read is fuzzy; the next one is (its flag comes before it)
+    // la entrada que se lee es "fuzzy"; la siguiente lo es (su marca viene antes)
     let (mut fuzzy, mut next_fuzzy) = (false, false);
     let mut obsolete = false;
-    // which of the two the quoted lines that follow go to
+    // a cuál de los dos van las líneas entre comillas que siguen
     let mut into_value = false;
     let mut obsolete_ones = HashMap::new();
     let mut keep = |id: &str, value: &str, fuzzy: bool, obsolete: bool| {
@@ -77,7 +77,7 @@ pub fn parse(text: &str) -> HashMap<String, String> {
     out
 }
 
-/// A quoted .po string, its escapes undone.
+/// Una cadena .po entre comillas, con sus escapes deshechos.
 fn unquote(s: &str) -> String {
     let s = s.trim();
     let s = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(s);
@@ -98,13 +98,13 @@ fn unquote(s: &str) -> String {
     out
 }
 
-/// The language asked for: "es_AR", "fr"...; "" for English (always, in the tests).
+/// El idioma pedido: "es_AR", "fr"...; "" para inglés (siempre, en las pruebas).
 pub fn language() -> String {
     if cfg!(test) {
         return String::new();
     }
     let var = ["SUMI_LANG", "LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default();
-    // "es_AR.UTF-8" -> "es_AR"; C and POSIX are English
+    // "es_AR.UTF-8" -> "es_AR"; C y POSIX son inglés
     let code = var.split(['.', '@']).next().unwrap_or("").to_string();
     if code == "C" || code == "POSIX" || code.starts_with("en") {
         return String::new();
@@ -112,13 +112,13 @@ pub fn language() -> String {
     code
 }
 
-/// A file by its language's name.
+/// Un archivo por el nombre de su idioma.
 fn file_named<'a>(files: &[(&str, &'a str)], name: &str) -> Option<&'a str> {
     files.iter().find(|(n, _)| *n == name).map(|(_, t)| *t)
 }
 
-/// The translations of a language: Gambas' for it ("es_AR"), then Gambas' for its base language ("es") for the
-/// texts the first lacks, then sumi-2d's the same way.
+/// Las traducciones de un idioma: las de Gambas para él ("es_AR"), luego las de Gambas para su idioma base ("es") para
+/// los textos que faltan en la primera, y luego las de sumi-2d de la misma manera.
 pub fn table_for(code: &str) -> HashMap<String, String> {
     let mut t = HashMap::new();
     if code.is_empty() {
@@ -134,18 +134,19 @@ pub fn table_for(code: &str) -> HashMap<String, String> {
     t
 }
 
+// La tabla del idioma vigente, armada una sola vez.
 fn table() -> &'static HashMap<String, String> {
     static T: OnceLock<HashMap<String, String>> = OnceLock::new();
     T.get_or_init(|| table_for(&language()))
 }
 
-/// A text in the user's language; as written when there is no translation. "…" and a final ":" are found
-/// as Gambas writes them ("...", without the colon).
+/// Un texto en el idioma del usuario; como está escrito cuando no hay traducción. "…" y un ":" final se buscan como
+/// los escribe Gambas ("...", sin los dos puntos).
 pub fn tr(s: &str) -> String {
     lookup(table(), s).unwrap_or_else(|| s.to_string())
 }
 
-/// As `tr`, with `{0}`, `{1}`... replaced by the values (the translation may put them elsewhere).
+/// Como `tr`, con `{0}`, `{1}`... reemplazados por los valores (la traducción puede ponerlos en otro lugar).
 pub fn tf(s: &str, args: &[&dyn std::fmt::Display]) -> String {
     let mut out = tr(s);
     for (i, a) in args.iter().enumerate() {
@@ -154,16 +155,17 @@ pub fn tf(s: &str, args: &[&dyn std::fmt::Display]) -> String {
     out
 }
 
-/// As `tr` for Gambas' own texts with `&1`, `&2`... (`Subst`)
+/// Como `tr` para los textos propios de Gambas con `&1`, `&2`... (`Subst`)
 pub fn subst(s: &str, args: &[&dyn std::fmt::Display]) -> String {
     let mut out = tr(s);
-    // from the last, so that &1 doesn't take the start of &10
+    // desde el último, para que &1 no tome el comienzo de &10
     for (i, a) in args.iter().enumerate().rev() {
         out = out.replace(&format!("&{}", i + 1), &a.to_string());
     }
     out
 }
 
+// Busca un texto en una tabla, con las variantes de "…" y ":" final.
 pub fn lookup(t: &HashMap<String, String>, s: &str) -> Option<String> {
     if let Some(v) = t.get(s) {
         return Some(v.clone());
@@ -194,7 +196,7 @@ mod tests {
         assert_eq!(lookup(&t, "Open…").as_deref(), Some("Abrir…"));
         assert_eq!(lookup(&t, "Open:").as_deref(), Some("Abrir:"));
 
-        // every file reads, and Spanish has the menus
+        // todos los archivos se leen, y el español tiene los menús
         for (name, text) in GAMBAS {
             assert!(parse(text).len() > 50, "{name}");
         }

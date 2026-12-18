@@ -1,10 +1,10 @@
-//! The assistant's tools on the drawing (GambasCAD's `AssistantBridge`, the commands of `Cmd` it calls and
-//! `AssistantTools`): what the model is told it can use (`schemas`), the summary of the drawing that goes with
-//! every request (`context`), and each tool run on the open drawing (`run`), with its result as JSON
-//! (`{"ok", "created", "modified", "deleted", ...}` or `{"ok": false, "error"}`).
+//! Las herramientas del asistente sobre el dibujo (el `AssistantBridge` de GambasCAD, los comandos de `Cmd` que llama y
+//! `AssistantTools`): lo que se le dice al modelo que puede usar (`schemas`), el resumen del dibujo que acompaña a cada
+//! pedido (`context`), y cada herramienta ejecutada sobre el dibujo abierto (`run`), con su resultado como JSON
+//! (`{"ok", "created", "modified", "deleted", ...}` o `{"ok": false, "error"}`).
 //!
-//! Ids are the entities' handles in hexadecimal, as in the DXF. Entities come and go in the shown sheet. Deleting,
-//! or changing more than `CONFIRM_ABOVE` entities, asks the user first (`question`).
+//! Los ids son los handles de las entidades en hexadecimal, como en el DXF. Las entidades van y vienen en la hoja que
+//! se muestra. Borrar, o cambiar más de `CONFIRM_ABOVE` entidades, pregunta primero al usuario (`question`).
 
 use std::collections::BTreeMap;
 
@@ -24,22 +24,22 @@ use crate::builders;
 use crate::doc::Doc;
 use crate::i18n::subst;
 
-/// Editing more entities than this asks the user (`ConfirmAbove`)
+/// Editar más entidades que esto pregunta al usuario (`ConfirmAbove`)
 pub const CONFIRM_ABOVE: usize = 50;
-/// list_entities: how many when the model doesn't say, and the most (`DefaultListLimit`, `MaxListLimit`)
+/// list_entities: cuántas cuando el modelo no dice, y el máximo (`DefaultListLimit`, `MaxListLimit`)
 const DEFAULT_LIST: usize = 200;
 const MAX_LIST: usize = 1000;
-/// Without a selection, drawings up to this many entities go whole in the context (`SmallDrawing`)
+/// Sin selección, los dibujos de hasta tantas entidades van enteros en el contexto (`SmallDrawing`)
 const SMALL_DRAWING: usize = 100;
-/// The most entities, and JSON characters, in the context (`MaxContextEntities`, `MaxContextChars`)
+/// El máximo de entidades, y de caracteres JSON, en el contexto (`MaxContextEntities`, `MaxContextChars`)
 const MAX_CONTEXT_ENTITIES: usize = 200;
 const MAX_CONTEXT_CHARS: usize = 100_000;
-/// check_dimensions: the most problems listed (`MaxProblems`)
+/// check_dimensions: el máximo de problemas listados (`MaxProblems`)
 const MAX_PROBLEMS: usize = 40;
-/// view_drawing: the image's longer side, pixels
+/// view_drawing: el lado más largo de la imagen, en píxeles
 pub const VIEW_PIXELS: u32 = 1400;
 
-/// What a tool did: its JSON result and, for view_drawing, the picture for the next round.
+/// Lo que hizo una herramienta: su resultado JSON y, para view_drawing, la imagen para la próxima ronda.
 pub struct Outcome {
     pub result: Value,
     pub image: Option<Vec<u8>>,
@@ -51,7 +51,7 @@ impl Outcome {
     }
 }
 
-/// The tools this version has, as the API takes them: `[{name, description, input_schema}]`.
+/// Las herramientas que tiene esta versión, como las toma la API: `[{name, description, input_schema}]`.
 pub fn schemas() -> Value {
     let lw = json!({"type": "integer", "enum": [-1, -2, -3, 0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211], "description": "Line width in hundredths of mm (35 = 0.35 mm), or -1 by layer, -2 by block, -3 default."});
     let num = || json!({"type": "number"});
@@ -156,9 +156,9 @@ pub fn schemas() -> Value {
 }
 
 
-// ============================================================ ids and results
+// ============================================================ ids y resultados
 
-/// An entity's id: its handle in hexadecimal, as in the DXF
+/// El id de una entidad: su handle en hexadecimal, como en el DXF
 pub fn id(h: Handle) -> String {
     format!("{:X}", h.0)
 }
@@ -166,13 +166,13 @@ pub fn id(h: Handle) -> String {
 fn handle_of(v: &Value) -> Option<Handle> {
     match v {
         Value::String(s) => u64::from_str_radix(s.trim(), 16).ok().map(Handle),
-        // a number the model wrote without quotes: the digits are the same
+        // un número que el modelo escribió sin comillas: los dígitos son los mismos
         Value::Number(n) => u64::from_str_radix(&n.to_string(), 16).ok().map(Handle),
         _ => None,
     }
 }
 
-/// A result as `Cmd.NewResult`
+/// Un resultado como `Cmd.NewResult`
 fn ok() -> Value {
     json!({"ok": true, "created": [], "modified": [], "deleted": []})
 }
@@ -192,7 +192,7 @@ fn push(r: &mut Value, key: &str, h: Handle) {
     }
 }
 
-/// Numbers rounded to what a drawing needs, so that the JSON stays short
+/// Números redondeados a lo que necesita un dibujo, para que el JSON quede corto
 fn r6(x: f64) -> f64 {
     let y = (x * 1e6).round() / 1e6;
     if y == 0.0 { 0.0 } else { y }
@@ -202,7 +202,7 @@ fn xy(p: DVec2) -> [f64; 2] {
     [r6(p.x), r6(p.y)]
 }
 
-/// A line of what a tool did, for the user (`Cmd.Summary`)
+/// Una línea de lo que hizo una herramienta, para el usuario (`Cmd.Summary`)
 pub fn summary(r: &Value) -> String {
     use crate::i18n::tr;
     if r["ok"] != json!(true) {
@@ -234,7 +234,7 @@ pub fn summary(r: &Value) -> String {
     parts.join(", ")
 }
 
-// ============================================================ reading the drawing
+// ============================================================ lectura del dibujo
 
 fn units_name(u: i32) -> &'static str {
     const NAMES: [&str; 25] = [
@@ -245,7 +245,7 @@ fn units_name(u: i32) -> &'static str {
     usize::try_from(u).ok().and_then(|i| NAMES.get(i)).copied().unwrap_or("unitless")
 }
 
-/// The box around what shapes draw
+/// La caja alrededor de lo que dibujan las formas
 fn shapes_box(s: &Shapes) -> Option<(DVec2, DVec2)> {
     let pts = s
         .strokes
@@ -258,7 +258,7 @@ fn shapes_box(s: &Shapes) -> Option<(DVec2, DVec2)> {
     pts.fold(None, |b: Option<(DVec2, DVec2)>, p| Some(b.map_or((*p, *p), |(lo, hi)| (lo.min(*p), hi.max(*p)))))
 }
 
-/// An entity's extents (`Limits`)
+/// Los límites de una entidad (`Limits`)
 pub fn entity_box(doc: &Doc, e: &Entity) -> Option<(DVec2, DVec2)> {
     shapes_box(&geometry::entity_shapes(&doc.drawing, e))
 }
@@ -276,8 +276,8 @@ fn dim_kind_name(k: DimensionKind) -> &'static str {
     }
 }
 
-/// An entity as the model reads it (`Cmd.EntityToCmdJson`): what add_entities takes, plus its id. Types it can't
-/// make come with what matters of them and their extents.
+/// Una entidad como la lee el modelo (`Cmd.EntityToCmdJson`): lo que toma add_entities, más su id. Los tipos que no
+/// puede hacer vienen con lo que importa de ellos y sus límites.
 pub fn entity_json(doc: &Doc, e: &Entity) -> Value {
     let mut j = Map::new();
     j.insert("id".into(), json!(id(e.handle)));
@@ -324,7 +324,7 @@ pub fn entity_json(doc: &Doc, e: &Entity) -> Value {
             j.insert("p".into(), json!(f.corners.iter().flat_map(|c| [r6(c.x), r6(c.y), r6(c.z)]).collect::<Vec<_>>()));
         }
         EntityKind::Dimension(d) => {
-            // the definition points (10 to 16) and what it measures
+            // los puntos de definición (10 a 16) y lo que mide
             j.insert("p".into(), json!(flat(&d.points[..7].iter().map(|p| p.truncate()).collect::<Vec<_>>())));
             j.insert("measure".into(), json!(r6(d.measure)));
             j.insert("style".into(), json!(d.style));
@@ -420,8 +420,8 @@ fn info(doc: &mut Doc) -> Value {
     r
 }
 
-/// The summary of the drawing that goes with each request (`AssistantBridge.ContextJson`): drawing_info, and the
-/// entities the user selected or, with none selected, all of a small drawing.
+/// El resumen del dibujo que acompaña a cada pedido (`AssistantBridge.ContextJson`): drawing_info, y las entidades que
+/// eligió el usuario o, sin selección, todas las de un dibujo chico.
 pub fn context(doc: &mut Doc) -> Value {
     let mut r = info(doc);
     let block = doc.sheet_block();
@@ -530,10 +530,10 @@ fn find(doc: &Doc, v: &Value) -> Option<Entity> {
     doc.drawing.blocks.get(&doc.sheet_block())?.entities.get(&h).cloned()
 }
 
-// ============================================================ what the editing tools act on
+// ============================================================ sobre qué actúan las herramientas de edición
 
-/// The entities to work on (`Cmd.Targets`): those of ids, or every one with all, or the selection. Those on locked
-/// layers are skipped (and listed in "locked") unless only read. Empty and the error in `r` if none.
+/// Las entidades con que trabajar (`Cmd.Targets`): las de los ids, o todas con all, o la selección. Las de capas
+/// bloqueadas se omiten (y se listan en "locked") salvo que sólo se lean. Vacío y el error en `r` si no hay ninguna.
 fn targets(doc: &Doc, input: &Value, r: &mut Value, read_only: bool) -> Vec<Entity> {
     let block = doc.sheet_block();
     let Some(b) = doc.drawing.blocks.get(&block) else { return vec![] };
@@ -571,7 +571,7 @@ fn targets(doc: &Doc, input: &Value, r: &mut Value, read_only: bool) -> Vec<Enti
     out
 }
 
-/// How many entities a tool would act on
+/// Cuántas entidades tocaría una herramienta
 fn target_count(doc: &Doc, input: &Value) -> usize {
     if let Some(ids) = input["ids"].as_array() {
         ids.len()
@@ -582,7 +582,7 @@ fn target_count(doc: &Doc, input: &Value) -> usize {
     }
 }
 
-/// What to ask the user before running a step, if anything (`ConfirmationQuestion`)
+/// Qué preguntar al usuario antes de ejecutar un paso, si algo (`ConfirmationQuestion`)
 pub fn question(doc: &Doc, tool: &str, input: &Value) -> Option<String> {
     let n = target_count(doc, input);
     match tool {
@@ -594,9 +594,9 @@ pub fn question(doc: &Doc, tool: &str, input: &Value) -> Option<String> {
     }
 }
 
-// ============================================================ running a tool
+// ============================================================ ejecutar una herramienta
 
-/// Runs one step (`AssistantBridge.RunTool`). `allowed`: the user's answer to `question`, if one was asked.
+/// Ejecuta un paso (`AssistantBridge.RunTool`). `allowed`: la respuesta del usuario a `question`, si se hizo una.
 pub fn run(doc: &mut Doc, tool: &str, input: &Value, allowed: bool) -> Outcome {
     let empty = json!({});
     let input = match input {
@@ -681,8 +681,8 @@ fn point_arg(input: &Value, key: &str, r: &mut Value) -> Option<DVec2> {
     }
 }
 
-/// move, copy, rotate, scale, mirror: on the targets, as the user's commands do them (dimensions with their
-/// blocks, mirrored texts kept readable)
+/// move, copy, rotate, scale, mirror: sobre los objetivos, como los hacen los comandos del usuario (cotas con sus
+/// bloques, textos reflejados que siguen legibles)
 fn transform(doc: &mut Doc, tool: &str, input: &Value) -> Value {
     let mut r = ok();
     let t = targets(doc, input, &mut r, false);
@@ -715,7 +715,7 @@ fn transform(doc: &mut Doc, tool: &str, input: &Value) -> Value {
             (Similarity::mirror(base, a.to_radians()), input["keep"].as_bool() == Some(true), "Mirror")
         }
     };
-    // the tools work on the selection: theirs for a moment, the user's back after
+    // las herramientas trabajan sobre la selección: la de ellas por un momento, la del usuario de vuelta después
     let user = std::mem::replace(&mut doc.selection, t.iter().map(|e| e.handle).collect());
     doc.transform_selection(name, &sim, copy);
     if copy {
@@ -747,8 +747,8 @@ fn line_type_named(doc: &Doc, name: &str) -> Option<String> {
     doc.drawing.line_types.iter().find(|(k, l)| k.eq_ignore_ascii_case(name) || l.name.eq_ignore_ascii_case(name)).map(|(k, _)| k.clone())
 }
 
-/// Layer, color, line type and width of the input on a new entity (`ApplyStyle`); the error if a layer or line
-/// type doesn't exist
+/// Capa, color, tipo de línea y ancho de la entrada sobre una entidad nueva (`ApplyStyle`); el error si una capa o tipo
+/// de línea no existe
 fn apply_style(doc: &Doc, e: &mut Entity, input: &Value) -> Result<(), String> {
     if let Some(l) = input["layer"].as_str() {
         e.layer = layer_named(doc, l).ok_or(format!("Unknown layer {l}"))?;
@@ -767,14 +767,14 @@ fn apply_style(doc: &Doc, e: &mut Entity, input: &Value) -> Result<(), String> {
 
 // ============================================================ add_entities
 
-/// A spec in local coordinates moved to the drawing's (`ApplyFrame`)
+/// Una especificación en coordenadas locales llevada a las del dibujo (`ApplyFrame`)
 fn apply_frame(c: &mut Value, frame: &Value) {
     let angle = frame["angle"].as_f64().unwrap_or(0.0);
     let origin = floats(&frame["origin"]).filter(|o| o.len() >= 2).map_or(DVec2::ZERO, |o| DVec2::new(o[0], o[1]));
     let (s, co) = angle.to_radians().sin_cos();
     let map = |f: Vec<f64>| -> Vec<f64> { f.chunks(2).filter(|p| p.len() == 2).flat_map(|p| [origin.x + p[0] * co - p[1] * s, origin.y + p[0] * s + p[1] * co]).collect() };
     let entity = c["entity"].as_str().unwrap_or("").to_string();
-    // a 3D face's corners are x, y, z
+    // las esquinas de una cara 3D son x, y, z
     if entity == "3DFACE" {
         if let Some(f) = floats(&c["p"]) {
             let out: Vec<f64> = f.chunks(3).filter(|p| p.len() == 3).flat_map(|p| [origin.x + p[0] * co - p[1] * s, origin.y + p[0] * s + p[1] * co, p[2]]).collect();
@@ -804,7 +804,7 @@ fn apply_frame(c: &mut Value, frame: &Value) {
     } else if entity == "MTEXT" {
         c["rotation"] = json!(angle);
     }
-    // horizontal and vertical are the local axes: in the drawing, a rotated measure
+    // horizontal y vertical son los ejes locales: en el dibujo, una medida girada
     if entity == "DIMENSION_LINEAR" {
         match c["orientation"].as_str().map(str::to_lowercase).as_deref() {
             Some("horizontal") => c["rotation"] = json!(angle),
@@ -814,7 +814,7 @@ fn apply_frame(c: &mut Value, frame: &Value) {
     }
 }
 
-/// A linear dimension's automatic angle: horizontal or vertical by where its line is (`AutoRotation`), degrees
+/// El ángulo automático de una cota lineal: horizontal o vertical según dónde está su línea (`AutoRotation`), en grados
 fn auto_rotation(p: &[f64], at: DVec2) -> f64 {
     let (x1, x2, y1, y2) = (p[0].min(p[2]), p[0].max(p[2]), p[1].min(p[3]), p[1].max(p[3]));
     if (at.x < x1 || at.x > x2) && (at.y >= y1 && at.y <= y2) {
@@ -826,8 +826,8 @@ fn auto_rotation(p: &[f64], at: DVec2) -> f64 {
     if (p[0] - p[2]).abs() >= (p[1] - p[3]).abs() { 0.0 } else { 90.0 }
 }
 
-/// The kind of entity a spec describes, or why it can't be made (`NormalizeEntities`, `NormalizeText`,
-/// `NormalizeDimension`)
+/// El tipo de entidad que describe una especificación, o por qué no se puede hacer (`NormalizeEntities`,
+/// `NormalizeText`, `NormalizeDimension`)
 fn entity_kind(doc: &Doc, c: &Value) -> Result<EntityKind, String> {
     let gender = c["entity"].as_str().unwrap_or("").to_uppercase();
     let p = floats(&c["p"]).ok_or(format!("{gender}: p must be an array of numbers"))?;
@@ -862,7 +862,7 @@ fn entity_kind(doc: &Doc, c: &Value) -> Result<EntityKind, String> {
             need(4, "at least two points")?;
             let closed = c["closed"].as_bool() == Some(true);
             let mut pts: Vec<DVec2> = (0..p.len() / 2).map(pt).collect();
-            // closed: a repeated first point at the end is not a vertex
+            // cerrada: un primer punto repetido al final no es un vértice
             if closed && pts.len() > 2 && (pts[0] - pts[pts.len() - 1]).length() <= 1e-12 {
                 pts.pop();
             }
@@ -885,7 +885,7 @@ fn entity_kind(doc: &Doc, c: &Value) -> Result<EntityKind, String> {
             let height = c["height"].as_f64().filter(|h| *h > 0.0).unwrap_or(if st.text_height > 0.0 { st.text_height } else { 2.5 });
             let style = if st.current_text_style.is_empty() { "standard".to_string() } else { st.current_text_style.to_lowercase() };
             let mut content = RichText { height, rotation: c["rotation"].as_f64().unwrap_or(0.0).to_radians(), style, ..RichText::new() };
-            // 7, 8 and 9: the bottom left, center and right
+            // 7, 8 y 9: abajo a la izquierda, al centro y a la derecha
             content.set_attachment(match c["align"].as_str().map(str::to_lowercase).as_deref() {
                 Some("center") => 8,
                 Some("right") => 9,
@@ -955,7 +955,7 @@ fn entity_kind(doc: &Doc, c: &Value) -> Result<EntityKind, String> {
     })
 }
 
-/// add_entities (`NormalizeEntities` then `Cmd.DoAdd`): all checked first, then added as one command
+/// add_entities (`NormalizeEntities` y luego `Cmd.DoAdd`): todo se revisa primero, luego se agrega como un comando
 fn add_entities(doc: &mut Doc, input: &Value) -> Value {
     let mut r = ok();
     let Some(list) = input["entities"].as_array().filter(|l| !l.is_empty()) else {
@@ -994,8 +994,8 @@ fn add_entities(doc: &mut Doc, input: &Value) -> Value {
         e.handle = doc.drawing.new_handle();
         if matches!(e.kind, EntityKind::Dimension(_)) {
             if let Some(b) = dimension::new_block(&mut doc.drawing, e) {
-                // in the drawing already, so that the next dimension's block takes another name (the command
-                // puts it there again, undo takes it away)
+                // en el dibujo ya, para que el bloque de la próxima cota tome otro nombre (el comando
+                // lo pone otra vez, deshacer lo quita)
                 doc.drawing.blocks.insert(b.name.clone(), b.clone());
                 blocks.push(b);
             }
@@ -1082,7 +1082,7 @@ fn add_path(doc: &mut Doc, tool: &str, input: &Value) -> Value {
     r
 }
 
-// ============================================================ set_properties and the drawing's tables
+// ============================================================ set_properties y las tablas del dibujo
 
 /// set_properties (`Cmd.DoSet`)
 fn set_properties(doc: &mut Doc, input: &Value) -> Value {
@@ -1149,7 +1149,7 @@ fn set_properties(doc: &mut Doc, input: &Value) -> Value {
                 let base = i.at.truncate();
                 let turn = if has("rotation") { rotation.to_radians() - i.rotation } else { 0.0 };
                 if has("scalex") || has("scaley") {
-                    // in the block's axes: the scale changes, the place stays
+                    // en los ejes del bloque: cambia la escala, el lugar queda
                     let (kx, ky) = (if has("scalex") { sx / i.scale.x } else { 1.0 }, if has("scaley") { sy / i.scale.y } else { 1.0 });
                     i.scale.x *= kx;
                     i.scale.y *= ky;
@@ -1175,12 +1175,12 @@ fn set_properties(doc: &mut Doc, input: &Value) -> Value {
         push(&mut r, "modified", e.handle);
         changed.push(e);
     }
-    // a dimension whose layer changed: its parts follow when it is built again
+    // una cota cuya capa cambió: sus partes la siguen cuando se construye de nuevo
     doc.edit("Change properties", changed, vec![], vec![]);
     r
 }
 
-/// drawing_settings (`Cmd.DoSettings`): not undone
+/// drawing_settings (`Cmd.DoSettings`): no se deshace
 fn drawing_settings(doc: &mut Doc, input: &Value) -> Value {
     let mut r = ok();
     const NAMES: [&str; 12] = ["Units", "Metric", "TextHeight", "LinetypeScale", "ShowLineWidths", "FilletRadius", "ChamferDistance1", "ChamferDistance2", "MLineStyle", "MLineScale", "MLineJustification", "CurrentLineWidth"];
@@ -1227,7 +1227,7 @@ fn drawing_settings(doc: &mut Doc, input: &Value) -> Value {
     r
 }
 
-/// dimension_style (`Cmd.DoDimStyle`): the style changes (not undone), its dimensions are built again
+/// dimension_style (`Cmd.DoDimStyle`): el estilo cambia (no se deshace), sus cotas se construyen de nuevo
 fn dimension_style(doc: &mut Doc, input: &Value) -> Value {
     let mut r = ok();
     let name = input["name"].as_str().map_or_else(|| builders::dim_style(doc), String::from);
@@ -1277,8 +1277,7 @@ fn dimension_style(doc: &mut Doc, input: &Value) -> Value {
     r
 }
 
-/// set_layer (`Cmd.DoLayer`): not undone
-/// A table of lines and texts as a block insert (`add_table`).
+/// Una tabla de líneas y textos como un insert de bloque (`add_table`).
 fn add_table(doc: &mut Doc, input: &Value) -> Value {
     let mut r = ok();
     let Some(rows) = input["rows"].as_array().filter(|a| !a.is_empty()) else {
@@ -1303,7 +1302,7 @@ fn add_table(doc: &mut Doc, input: &Value) -> Value {
     r
 }
 
-/// A raster image from a file (`add_image`), as wide as asked, keeping its proportions.
+/// Una imagen raster de un archivo (`add_image`), tan ancha como se pide, conservando sus proporciones.
 fn add_image(doc: &mut Doc, input: &Value) -> Value {
     let mut r = ok();
     let Some(path) = input["file"].as_str().map(std::path::Path::new).filter(|p| p.is_file()) else {
@@ -1343,7 +1342,7 @@ fn add_image(doc: &mut Doc, input: &Value) -> Value {
     r
 }
 
-/// The plot pens, read or changed (`plot_pens`).
+/// Las plumas de trazado, leídas o cambiadas (`plot_pens`).
 fn plot_pens(doc: &mut Doc, input: &Value) -> Value {
     let mut r = ok();
     let mut changed = false;
@@ -1397,7 +1396,7 @@ fn plot_pens(doc: &mut Doc, input: &Value) -> Value {
     r
 }
 
-/// An SVG file as a block of the drawing (`import_svg`), inserted at `at` when given.
+/// Un archivo SVG como bloque del dibujo (`import_svg`), insertado en `at` cuando se da.
 fn import_svg(doc: &mut Doc, input: &Value) -> Value {
     let mut r = ok();
     let Some(path) = input["file"].as_str().map(std::path::Path::new).filter(|p| p.is_file()) else {
@@ -1446,6 +1445,7 @@ fn import_svg(doc: &mut Doc, input: &Value) -> Value {
     r
 }
 
+/// set_layer (`Cmd.DoLayer`): no se deshace
 fn set_layer(doc: &mut Doc, input: &Value) -> Value {
     let mut r = ok();
     let Some(name) = input["name"].as_str().map(str::trim).filter(|n| !n.is_empty()) else {
@@ -1488,7 +1488,7 @@ fn set_layer(doc: &mut Doc, input: &Value) -> Value {
         if let Some(w) = input["linewidth"].as_i64() {
             l.line_width = lineweights::snap(w as i32);
         }
-        // a layer can't be by layer or by block
+        // una capa no puede ser PorCapa ni PorBloque
         if l.line_width == lineweights::BY_LAYER || l.line_width == lineweights::BY_BLOCK {
             l.line_width = lineweights::BY_DEFAULT;
         }
@@ -1503,7 +1503,7 @@ fn set_layer(doc: &mut Doc, input: &Value) -> Value {
     if current {
         doc.drawing.settings.current_layer = key.clone();
     }
-    // what can't be selected any more leaves the selection (`DropUnselectable`)
+    // lo que ya no se puede seleccionar sale de la selección (`DropUnselectable`)
     let sel: Vec<Handle> = doc.selection.iter().copied().filter(|h| doc.selectable(h)).collect();
     doc.selection = sel.into_iter().collect();
     doc.saved = false;
@@ -1514,7 +1514,7 @@ fn set_layer(doc: &mut Doc, input: &Value) -> Value {
 
 // ============================================================ check_dimensions (`AssistantTools.CheckDimensions`)
 
-/// Centers this close are the same circle's (`SameCenter`)
+/// Centros tan cercanos son los del mismo círculo (`SameCenter`)
 const SAME_CENTER: f64 = 1e-6;
 
 type Seg = (DVec2, DVec2);
@@ -1527,7 +1527,7 @@ fn boxes_overlap(a: (DVec2, DVec2), b: (DVec2, DVec2)) -> bool {
     a.0.x <= b.1.x && a.1.x >= b.0.x && a.0.y <= b.1.y && a.1.y >= b.0.y
 }
 
-/// Where two segments cross, if they do
+/// Dónde se cruzan dos segmentos, si lo hacen
 fn cross(a: Seg, b: Seg) -> Option<DVec2> {
     let (r, s) = (a.1 - a.0, b.1 - b.0);
     let den = r.perp_dot(s);
@@ -1539,7 +1539,7 @@ fn cross(a: Seg, b: Seg) -> Option<DVec2> {
     ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then(|| a.0 + r * t)
 }
 
-/// A point where a segment enters the box, if any of them does
+/// Un punto donde un segmento entra en la caja, si alguno lo hace
 fn in_box(segs: &[Seg], bx: (DVec2, DVec2)) -> Option<DVec2> {
     let inside = |p: DVec2| p.x >= bx.0.x && p.x <= bx.1.x && p.y >= bx.0.y && p.y <= bx.1.y;
     let (lo, hi) = bx;
@@ -1572,7 +1572,7 @@ fn check_dimensions(doc: &mut Doc, input: &Value) -> Value {
     };
     let drw = &doc.drawing;
     let visible = |e: &Entity| e.visible && drw.layers.get(&e.layer).is_none_or(|l| l.visible && !l.frozen);
-    // each dimension's parts: its lines, its texts' boxes, its box
+    // las partes de cada cota: sus líneas, las cajas de sus textos, su caja
     struct Dim {
         h: Handle,
         lines: Vec<Seg>,
@@ -1603,7 +1603,7 @@ fn check_dimensions(doc: &mut Doc, input: &Value) -> Value {
         };
         ds.push(Dim { h: e.handle, lines, texts, bx, center });
     }
-    // the rest of the sheet, once: its box, its segments, whether it is a text
+    // el resto de la hoja, una vez: su caja, sus segmentos, si es un texto
     let mut others = vec![];
     if let Some(b) = drw.blocks.get(&block) {
         let near = ds.iter().map(|d| d.bx).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
@@ -1641,7 +1641,7 @@ fn check_dimensions(doc: &mut Doc, input: &Value) -> Value {
             if !boxes_overlap(d.bx, *bx) {
                 continue;
             }
-            // a radius or diameter's line crosses its circle and the concentric ones: that is how they are drawn
+            // la línea de un radio o diámetro cruza su círculo y los concéntricos: así se dibujan
             let own = d.center.zip(*center).is_some_and(|(a, b)| (a - b).abs().max_element() < SAME_CENTER);
             let hit = d.texts.iter().find_map(|tb| {
                 if *text {
@@ -1665,7 +1665,7 @@ fn check_dimensions(doc: &mut Doc, input: &Value) -> Value {
             }
         }
     }
-    // the dimensions' texts on each other
+    // los textos de las cotas unos sobre otros
     let texts: Vec<(Handle, (DVec2, DVec2))> = ds.iter().flat_map(|d| d.texts.iter().map(move |t| (d.h, *t))).collect();
     let by_handle: BTreeMap<Handle, &Entity> = dims.iter().map(|e| (e.handle, e)).collect();
     for i in 0..texts.len() {
@@ -1701,7 +1701,7 @@ fn view_drawing(doc: &mut Doc, input: &Value) -> Outcome {
         return Outcome::of(r);
     };
     let size = (hi - lo).max(DVec2::splat(1e-9));
-    // a margin of 3%
+    // un margen del 3%
     let (lo, hi) = (lo - size * 0.03, hi + size * 0.03);
     let png = render(doc, &block, lo, hi);
     let ppu = VIEW_PIXELS as f64 / (hi - lo).max_element();
@@ -1711,7 +1711,7 @@ fn view_drawing(doc: &mut Doc, input: &Value) -> Outcome {
     Outcome { result: r, image: png }
 }
 
-/// What the sheet draws in this area, as the screen shows it on black, as a PNG no larger than `VIEW_PIXELS`
+/// Lo que dibuja la hoja en esta zona, como la muestra la pantalla sobre negro, como un PNG no mayor que `VIEW_PIXELS`
 pub fn render(doc: &mut Doc, block: &str, lo: DVec2, hi: DVec2) -> Option<Vec<u8>> {
     let size = (hi - lo).max(DVec2::splat(1e-12));
     let ppu = VIEW_PIXELS as f64 / size.max_element();
@@ -1750,7 +1750,7 @@ fn put(img: &mut image::RgbImage, x: i64, y: i64, rgb: [u8; 3]) {
     }
 }
 
-/// A line of one pixel, clipped to the image first (a ray reaches far)
+/// Una línea de un píxel, recortada primero a la imagen (un rayo llega lejos)
 fn line(img: &mut image::RgbImage, a: DVec2, b: DVec2, rgb: [u8; 3]) {
     let (w, h) = (img.width() as f64, img.height() as f64);
     // Liang-Barsky
@@ -1821,7 +1821,7 @@ mod tests {
         r
     }
 
-    /// Gambas' example: a rectangle and a circle, as one command; what the model reads back is what it wrote
+    /// El ejemplo de Gambas: un rectángulo y un círculo, como un comando; lo que el modelo lee de vuelta es lo que escribió
     #[test]
     fn add_entities_makes_them_and_reads_them_back() {
         let mut d = doc();
@@ -1841,7 +1841,7 @@ mod tests {
         assert_eq!(entity_json(&d, &e[2])["fparam"], json!([10.0, 0.0, 90.0]));
         let t = entity_json(&d, &e[3]);
         assert_eq!((t["text"].as_str(), t["attachment"].as_i64()), (Some("Hola\nmundo"), Some(8)));
-        // one undo step takes all of them away
+        // un paso de deshacer los quita todos
         d.undo();
         assert!(entities(&d).is_empty());
     }
@@ -1858,7 +1858,7 @@ mod tests {
         assert!(d.drawing.blocks.contains_key("plan"));
         let e = entities(&d);
         assert!(matches!(&e[0].kind, EntityKind::Insert(i) if i.block == "plan" && i.scale.x == 2.0));
-        // the name is free the second time
+        // el nombre está libre la segunda vez
         let r = run_ok(&mut d, "import_svg", json!({"file": file.to_str().unwrap()}));
         assert_eq!(r["block"], json!("plan1"));
         assert!(!run(&mut d, "import_svg", &json!({"file": "/nonexistent.svg"}), true).result["ok"].as_bool().unwrap());
@@ -1874,7 +1874,7 @@ mod tests {
         assert!(!run(&mut d, "add_table", &json!({"rows": []}), true).result["ok"].as_bool().unwrap());
         d.undo();
         assert!(entities(&d).is_empty());
-        // an image keeps its proportions
+        // una imagen conserva sus proporciones
         let dir = std::env::temp_dir().join(format!("s2d-img-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("a.png");
@@ -1884,7 +1884,7 @@ mod tests {
         assert_eq!((im.width_px, im.height_px), (40, 20));
         assert!((im.u.length() - 2.0).abs() < 1e-9 && im.u.x.abs() < 1e-9 && (im.u.y - 2.0).abs() < 1e-9);
         std::fs::remove_dir_all(dir).ok();
-        // the pens
+        // las plumas
         let r = run_ok(&mut d, "plot_pens", json!({"pens": {"1": 0.25, "7": 0.5}}));
         assert_eq!(r["pens"], json!({"1": 0.25, "7": 0.5}));
         assert_eq!(run_ok(&mut d, "plot_pens", json!({"pens": {"7": 0}}))["pens"], json!({"1": 0.25}));
@@ -1905,7 +1905,7 @@ mod tests {
         assert!(r["error"].as_str().unwrap().contains("rows must be"));
     }
 
-    /// The frame: local coordinates turned and moved, arcs and texts with them
+    /// El marco: coordenadas locales giradas y movidas, arcos y textos con ellas
     #[test]
     fn frames_move_and_turn_the_entities() {
         let mut d = doc();
@@ -1923,7 +1923,7 @@ mod tests {
         assert!((t.content.rotation.to_degrees() - 90.0).abs() < 1e-9);
     }
 
-    /// Dimensions from the measured points and where the line goes, built with their blocks
+    /// Cotas desde los puntos medidos y dónde va la línea, construidas con sus bloques
     #[test]
     fn dimensions_are_built() {
         let mut d = doc();
@@ -1943,7 +1943,7 @@ mod tests {
         assert!(dims.iter().all(|x| x.block.starts_with("*D") && d.drawing.blocks.contains_key(&x.block)));
         let m: Vec<f64> = dims.iter().map(|x| x.measure).collect();
         assert!((m[0] - 100.0).abs() < 1e-9, "{m:?}");
-        // at on the right: vertical, the Y distance
+        // en a la derecha: vertical, la distancia en Y
         assert!((m[1] - 40.0).abs() < 1e-6, "{m:?}");
         assert!((m[2] - 50.0).abs() < 1e-9 && dims[2].text_override == "<> typ.");
         assert!((m[3] - 10.0).abs() < 1e-9 && (m[4] - 20.0).abs() < 1e-9, "{m:?}");
@@ -1961,7 +1961,7 @@ mod tests {
         run_ok(&mut d, "move_entities", json!({"ids": [a], "dx": 1, "dy": 2}));
         let EntityKind::Line(l) = &entities(&d)[0].kind else { panic!() };
         assert_eq!(l.start, DVec3::new(1.0, 2.0, 0.0));
-        // without ids: the selection, which stays the user's
+        // sin ids: la selección, que sigue siendo del usuario
         d.selection = [handle_of(&b).unwrap()].into();
         let r = run_ok(&mut d, "copy_entities", json!({"dx": 100, "dy": 0}));
         assert_eq!(r["created"].as_array().unwrap().len(), 1);
@@ -1979,7 +1979,7 @@ mod tests {
         assert_eq!(entities(&d).len(), 4);
     }
 
-    /// Deleting asks; declined, nothing goes. Changing many asks too.
+    /// Borrar pregunta; rechazado, nada se va. Cambiar muchas también pregunta.
     #[test]
     fn deleting_and_big_changes_need_the_users_yes() {
         let mut d = doc();
@@ -1995,7 +1995,7 @@ mod tests {
         assert_eq!(entities(&d).len(), 60);
         run_ok(&mut d, "delete_entities", one);
         assert_eq!(entities(&d).len(), 59);
-        // all is not taken for deleting
+        // all no se toma para borrar
         let r = run(&mut d, "delete_entities", &json!({"all": true}), true).result;
         assert_eq!(r["error"], json!("delete_entities needs ids"));
     }
@@ -2013,7 +2013,7 @@ mod tests {
         let c = context(&mut d);
         assert_eq!((c["entities_from"].as_str(), c["entities"][0]["entity"].as_str()), (Some("selection"), Some("POINT")));
         assert_eq!(c["selection"]["count"], json!(1));
-        // list_entities by box
+        // list_entities por caja
         let r = run_ok(&mut d, "list_entities", json!({"bbox": [2, 3, 5, 5]}));
         assert_eq!(r["count"], json!(1));
     }
@@ -2049,7 +2049,7 @@ mod tests {
         assert_eq!(kinds, ["MTEXT", "LEADER", "MULTILEADER", "MLINE"]);
     }
 
-    /// A dimension through a line is a problem; one clear of it isn't
+    /// Una cota que atraviesa una línea es un problema; una despejada no lo es
     #[test]
     fn check_dimensions_finds_crossings() {
         let mut d = doc();
@@ -2065,7 +2065,7 @@ mod tests {
         assert!(r["problems"].as_array().unwrap().iter().all(|p| p["dimension"] == json!(id(entities(&d)[1].handle))), "{r}");
     }
 
-    /// The view: a PNG of the area, its longer side `VIEW_PIXELS`, the lines in their colours on black
+    /// La vista: un PNG de la zona, su lado más largo `VIEW_PIXELS`, las líneas en sus colores sobre negro
     #[test]
     fn view_drawing_draws_a_png() {
         let mut d = doc();

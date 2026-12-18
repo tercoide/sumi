@@ -1,13 +1,13 @@
-//! Cut, copy and paste, with other programs too (Gambas' `CadClipboard`).
+//! Cortar, copiar y pegar, también con otros programas (el `CadClipboard` de Gambas).
 //!
-//! Copy puts the selection on the clipboard as JSON, as GambasCAD's file has its entities:
-//! `{"format": "gambascad", "version": 1, "units": $INSUNITS, "unit_name": "mm", "entities": [...]}`, inserts
-//! already exploded into their parts (whoever pastes may not have the blocks). The entities themselves (with
-//! their inserts and blocks) stay here: when the clipboard still has what was copied, those are pasted.
-//! Pasting another GambasCAD's JSON pastes its entities; sumi-e's is 3D: its "plan" is pasted (lines seen from
-//! above, in meters, brought to this drawing's units). Text with tabs or several lines (cells of a spreadsheet)
-//! becomes a table of lines and texts, a block; one line of text, an MTEXT.
-//! What is pasted is selected and follows the mouse (the Move tool) until a click puts it down.
+//! Copiar pone la selección en el portapapeles como JSON, como tiene sus entidades el archivo de GambasCAD:
+//! `{"format": "gambascad", "version": 1, "units": $INSUNITS, "unit_name": "mm", "entities": [...]}`, con los inserts
+//! ya explotados en sus partes (quien pega puede no tener los bloques). Las entidades mismas (con sus inserts y
+//! bloques) quedan aquí: cuando el portapapeles aún tiene lo copiado, se pegan esas.
+//! Pegar el JSON de otro GambasCAD pega sus entidades; el de sumi-e es 3D: se pega su "planta" (líneas vistas desde
+//! arriba, en metros, llevadas a las unidades de este dibujo). Un texto con tabulaciones o varias líneas (celdas de
+//! una planilla) pasa a ser una tabla de líneas y textos, un bloque; una línea de texto, un MTEXT.
+//! Lo que se pega queda seleccionado y sigue al mouse (la herramienta Mover) hasta que un clic lo deja.
 
 use glam::{DVec2, DVec3};
 use serde_json::{json, Value};
@@ -21,33 +21,33 @@ use crate::doc::Doc;
 use crate::tools::new_entity;
 use crate::i18n::tr;
 
-/// The "format" of what Copy puts on the clipboard.
+/// El "format" de lo que Copiar pone en el portapapeles.
 pub const CLIP_FORMAT: &str = "gambascad";
-/// Cell margins and row height of a pasted table, in text heights.
+/// Márgenes de celda y altura de fila de una tabla pegada, en alturas de texto.
 const TABLE_MARGIN: f64 = 0.5;
 const TABLE_ROW_HEIGHT: f64 = 2.0;
 
-/// What was copied here.
+/// Lo que se copió aquí.
 #[derive(Default)]
 pub struct Clipboard {
     copied: Vec<Entity>,
-    /// The blocks of the inserts copied, and their inserts' blocks
+    /// Los bloques de los inserts copiados, y los bloques de sus inserts
     blocks: Vec<Block>,
-    /// The lower left corner of what was copied
+    /// La esquina inferior izquierda de lo copiado
     base: DVec2,
-    /// The text put on the clipboard
+    /// El texto puesto en el portapapeles
     text: String,
 }
 
-/// What a paste added: its entities and the point that follows the mouse.
+/// Lo que agregó un pegado: sus entidades y el punto que sigue al mouse.
 pub struct Pasted {
     pub handles: Vec<Handle>,
     pub base: DVec2,
 }
 
 impl Clipboard {
-    /// Copies the selection (the text for the system's clipboard, None when nothing is selected), with the point that will follow the mouse when it is pasted (`cadCopyBase`); None:
-    /// its lower left corner, as a plain copy.
+    /// Copia la selección (el texto para el portapapeles del sistema, None cuando no hay nada seleccionado), con el
+    /// punto que seguirá al mouse al pegarla (`cadCopyBase`); None: su esquina inferior izquierda, como una copia común.
     pub fn copy_with_base(&mut self, doc: &mut Doc, base: Option<DVec2>) -> Option<String> {
         let sel = doc.selected();
         if sel.is_empty() {
@@ -63,7 +63,7 @@ impl Clipboard {
         Some(self.text.clone())
     }
 
-    /// An insert's block, and the blocks of the inserts inside it.
+    /// El bloque de un insert, y los bloques de los inserts que tiene dentro.
     fn add_blocks(&mut self, drw: &Drawing, e: &Entity) {
         let (EntityKind::Insert(i) | EntityKind::Table(i)) = &e.kind else { return };
         if self.blocks.iter().any(|b| b.name == i.block) {
@@ -76,7 +76,7 @@ impl Clipboard {
         }
     }
 
-    /// Pastes the clipboard's text (`Paste`); `at` is where the mouse is. Err says why nothing was pasted.
+    /// Pega el texto del portapapeles (`Paste`); `at` es donde está el mouse. Err dice por qué no se pegó nada.
     pub fn paste(&self, doc: &mut Doc, text: &str, at: DVec2) -> Result<Pasted, String> {
         if text.trim().is_empty() {
             return Err(tr("The clipboard is empty"));
@@ -92,8 +92,9 @@ impl Clipboard {
     }
 }
 
-/// The selected entities as rows for a spreadsheet, separated by tabs (Gambas' `EntitiesTable`): type, handle,
-/// layer, colour, line type, the first point, a line's second point, length, radius, area, text and block.
+/// Las entidades seleccionadas como filas para una planilla, separadas por tabulaciones (el `EntitiesTable` de Gambas):
+/// tipo, handle, capa, color, tipo de línea, el primer punto, el segundo punto de una línea, longitud, radio, área,
+/// texto y bloque.
 pub fn entities_table(drw: &Drawing, entities: &[Entity]) -> String {
     let num = |x: f64| {
         let s = format!("{x:.6}");
@@ -138,7 +139,7 @@ pub fn entities_table(drw: &Drawing, entities: &[Entity]) -> String {
                 length = Some(a.radius * sweep);
             }
             EntityKind::LwPolyline(p) => {
-                // along what is drawn (arcs as their pieces), the area of a closed one
+                // a lo largo de lo dibujado (los arcos como sus tramos), el área de una cerrada
                 let pts: Vec<DVec2> = s2d_core::geometry::entity_shapes(drw, e).strokes.into_iter().flat_map(|st| st.points).collect();
                 length = Some(pts.windows(2).map(|w| w[0].distance(w[1])).sum());
                 if p.closed {
@@ -175,7 +176,7 @@ pub fn entities_table(drw: &Drawing, entities: &[Entity]) -> String {
     rows.join("\n") + "\n"
 }
 
-/// The JSON of the copy, with its base point when one was given.
+/// El JSON de la copia, con su punto base cuando se dio uno.
 fn copy_json(doc: &mut Doc, entities: &[Entity], base: Option<DVec2>) -> String {
     let mut list = Vec::new();
     for e in entities {
@@ -189,8 +190,8 @@ fn copy_json(doc: &mut Doc, entities: &[Entity], base: Option<DVec2>) -> String 
     v.to_string()
 }
 
-/// An entity's JSON; an insert's, its parts' (moved, turned and scaled, the inserts inside exploded too), with
-/// the insert's layer and its colour and width where they are ByBlock (`AddExploded`).
+/// El JSON de una entidad; el de un insert, el de sus partes (movidas, giradas y escaladas, los inserts de adentro
+/// también explotados), con la capa del insert y su color y ancho donde son PorBloque (`AddExploded`).
 fn add_exploded(doc: &mut Doc, e: &Entity, list: &mut Vec<Value>, depth: usize) {
     let is_insert = matches!(e.kind, EntityKind::Insert(_) | EntityKind::Table(_));
     if !is_insert {
@@ -207,7 +208,7 @@ fn add_exploded(doc: &mut Doc, e: &Entity, list: &mut Vec<Value>, depth: usize) 
     }
 }
 
-/// How many meters a unit of $INSUNITS is; 0 when not known.
+/// Cuántos metros es una unidad de $INSUNITS; 0 cuando no se conoce.
 fn meters_per(units: i32) -> f64 {
     match units {
         1 => 0.0254,
@@ -232,14 +233,14 @@ pub fn unit_name(units: i32) -> &'static str {
     }
 }
 
-/// The lower left corner of what the entities draw.
+/// La esquina inferior izquierda de lo que dibujan las entidades.
 fn lower_left(drw: &Drawing, entities: &[Entity]) -> Option<DVec2> {
     let strokes: Vec<_> = entities.iter().flat_map(|e| geometry::entity_shapes(drw, e).strokes).collect();
     geometry::bounds(&strokes).map(|(lo, _)| lo)
 }
 
-/// Puts the entities in the drawing in one undo step, with new handles: the blocks the drawing lacks come
-/// too, a layer or line type it hasn't becomes the current one, dimensions get their own block.
+/// Pone las entidades en el dibujo en un paso de deshacer, con handles nuevos: vienen también los bloques que el
+/// dibujo no tiene, una capa o tipo de línea que no tiene pasa a ser el actual, las cotas reciben su propio bloque.
 fn add_pasted(doc: &mut Doc, entities: Vec<Entity>, blocks: Vec<Block>) -> Vec<Handle> {
     let current = doc.current_layer();
     let paper = doc.is_paper();
@@ -266,7 +267,7 @@ fn add_pasted(doc: &mut Doc, entities: Vec<Entity>, blocks: Vec<Block>) -> Vec<H
     handles
 }
 
-/// The entities of another GambasCAD's JSON (`PasteJson`); None when the text isn't that.
+/// Las entidades del JSON de otro GambasCAD (`PasteJson`); None cuando el texto no es eso.
 fn paste_json(doc: &mut Doc, text: &str) -> Option<Result<Pasted, String>> {
     let text = text.trim();
     if !text.starts_with('{') {
@@ -276,7 +277,7 @@ fn paste_json(doc: &mut Doc, text: &str) -> Option<Result<Pasted, String>> {
     let list = v.get("entities")?.as_array()?;
     let mut scale = 1.0;
     let list = if v.get("format").and_then(Value::as_str) == Some("sumi-e") {
-        // 3D with Y up: what it brings seen from above ("plan": LINEs in XY, in meters)
+        // 3D con Y arriba: lo que trae visto desde arriba ("plan": LINEs en XY, en metros)
         let plan = v.get("plan").and_then(Value::as_array).filter(|p| !p.is_empty());
         let Some(plan) = plan else { return Some(Err(tr("What was copied in sumi has nothing to show in plan"))) };
         let m = meters_per(doc.drawing.settings.units);
@@ -298,7 +299,7 @@ fn paste_json(doc: &mut Doc, text: &str) -> Option<Result<Pasted, String>> {
         }
     }
     let mut base = lower_left(&doc.drawing, &entities).unwrap_or_default();
-    // the base point marked when copying
+    // el punto base marcado al copiar
     if let Some(b) = v.get("base").and_then(Value::as_array) {
         if let (Some(x), Some(y)) = (b.first().and_then(Value::as_f64), b.get(1).and_then(Value::as_f64)) {
             base = DVec2::new(x, y) * scale;
@@ -308,7 +309,7 @@ fn paste_json(doc: &mut Doc, text: &str) -> Option<Result<Pasted, String>> {
     Some(Ok(Pasted { handles, base }))
 }
 
-/// Text: a table when it has tabs or several lines, else an MTEXT (`PasteText`).
+/// Texto: una tabla cuando tiene tabulaciones o varias líneas, si no un MTEXT (`PasteText`).
 fn paste_text(doc: &mut Doc, text: &str, at: DVec2) -> Result<Pasted, String> {
     let mut rows: Vec<&str> = text.split('\n').map(|r| r.trim_end_matches('\r')).collect();
     while rows.last().is_some_and(|r| r.trim().is_empty()) {
@@ -335,19 +336,21 @@ fn paste_text(doc: &mut Doc, text: &str, at: DVec2) -> Result<Pasted, String> {
     Ok(Pasted { handles: vec![h], base: at })
 }
 
+// La altura de texto del dibujo, o 2.5 si no tiene.
 fn text_height(doc: &Doc) -> f64 {
     let h = doc.drawing.settings.text_height;
     if h > 0.0 { h } else { 2.5 }
 }
 
+// El estilo de texto actual en minúsculas, o "standard".
 fn style(doc: &Doc) -> String {
     let s = &doc.drawing.settings.current_text_style;
     if s.is_empty() { "standard".into() } else { s.to_lowercase() }
 }
 
-/// A table of lines and texts as a block (TABLE1, TABLE2...) and its insert at `p`, its top left corner
-/// (`MakeTable`). Each column as wide as its longest text; numbers to the right, the rest to the left. The
-/// parts take the insert's colour and width (ByBlock).
+/// Una tabla de líneas y textos como un bloque (TABLE1, TABLE2...) y su insert en `p`, su esquina superior izquierda
+/// (`MakeTable`). Cada columna tan ancha como su texto más largo; los números a la derecha, el resto a la izquierda. Las
+/// partes toman el color y ancho del insert (PorBloque).
 pub fn make_table(doc: &mut Doc, cells: &[Vec<String>], p: DVec2) -> Option<(Entity, Block)> {
     let h = text_height(doc);
     let (row_h, margin) = (h * TABLE_ROW_HEIGHT, h * TABLE_MARGIN);
@@ -358,7 +361,7 @@ pub fn make_table(doc: &mut Doc, cells: &[Vec<String>], p: DVec2) -> Option<(Ent
     let style = style(doc);
     let font = geometry::style_font(&doc.drawing, &style).to_string();
     let mut widths = vec![0.0f64; cols];
-    // the texts first, to measure them
+    // los textos primero, para medirlos
     let mut texts: Vec<Vec<Option<MText>>> = Vec::new();
     for row in cells {
         let mut out = Vec::new();
@@ -374,7 +377,7 @@ pub fn make_table(doc: &mut Doc, cells: &[Vec<String>], p: DVec2) -> Option<(Ent
             let shapes = text_layout::mtext_shapes(&m, &font);
             let xs = shapes.strokes.iter().flatten().chain(shapes.letters.iter().flatten().flatten()).map(|q| q.x);
             let (lo, hi) = xs.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
-            // no shapes (a font without those letters): as Gambas guesses
+            // sin formas (una fuente sin esas letras): como lo estima Gambas
             let w = if hi > lo && hi - lo < 1e10 { hi - lo } else { h * cell.chars().count() as f64 * 0.7 };
             widths[j] = widths[j].max(w);
             out.push(Some(m));
@@ -394,7 +397,7 @@ pub fn make_table(doc: &mut Doc, cells: &[Vec<String>], p: DVec2) -> Option<(Ent
         for (j, m) in row.into_iter().enumerate() {
             if let Some(mut m) = m {
                 let number = is_number(cells[i][j].trim());
-                // middle left, or middle right for numbers
+                // centro a la izquierda, o centro a la derecha para los números
                 m.content.set_attachment(if number { 6 } else { 4 });
                 m.at = DVec3::new(if number { x + widths[j] - margin } else { x + margin }, y, 0.0);
                 parts.push(EntityKind::MText(m));
@@ -403,7 +406,7 @@ pub fn make_table(doc: &mut Doc, cells: &[Vec<String>], p: DVec2) -> Option<(Ent
         }
         y -= row_h;
     }
-    // the grid
+    // la grilla
     let line = |a: DVec2, b: DVec2| EntityKind::Line(Line { start: a.extend(0.0), end: b.extend(0.0) });
     for i in 0..=cells.len() {
         let y = -(i as f64) * row_h;
@@ -436,11 +439,12 @@ pub fn make_table(doc: &mut Doc, cells: &[Vec<String>], p: DVec2) -> Option<(Ent
     Some((e, block))
 }
 
+// La capa donde van las partes de lo pegado: la actual, o la primera si no existe.
 fn doc_layer(drw: &Drawing) -> String {
     drw.layers.keys().next().cloned().unwrap_or_default()
 }
 
-/// A number as a spreadsheet writes it: digits with a point or comma, a sign, an exponent, a percent.
+/// Un número como lo escribe una planilla: dígitos con punto o coma, un signo, un exponente, un porcentaje.
 fn is_number(s: &str) -> bool {
     let t = s.trim_end_matches('%').replace(',', ".").replace(' ', "");
     !t.is_empty() && t.parse::<f64>().is_ok()
@@ -500,12 +504,12 @@ mod tests {
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["format"], "gambascad");
         assert_eq!(v["entities"][0]["entity"], "LINE");
-        // here: what was copied, its corner the base
+        // aquí: lo copiado, su esquina la base
         let p = clip.paste(&mut doc, &text, DVec2::ZERO).unwrap();
         assert_eq!(p.base, DVec2::new(2.0, 3.0));
         assert_eq!(sheet(&doc).len(), 2);
         assert_ne!(p.handles[0], h);
-        // another drawing: from the JSON
+        // otro dibujo: desde el JSON
         let mut other = Doc::new(Drawing::blank(), None);
         let p = Clipboard::default().paste(&mut other, &text, DVec2::ZERO).unwrap();
         assert_eq!(p.base, DVec2::new(2.0, 3.0));
@@ -534,7 +538,7 @@ mod tests {
         doc.selection.insert(h);
         let text = clip.copy_with_base(&mut doc, Some(DVec2::new(10.0, 5.0))).unwrap();
         assert_eq!(clip.paste(&mut doc, &text, DVec2::ZERO).unwrap().base, DVec2::new(10.0, 5.0));
-        // in another drawing, from the JSON
+        // en otro dibujo, desde el JSON
         let mut other = Doc::new(Drawing::blank(), None);
         assert_eq!(Clipboard::default().paste(&mut other, &text, DVec2::ZERO).unwrap().base, DVec2::new(10.0, 5.0));
     }
@@ -553,27 +557,27 @@ mod tests {
         let b = &doc.drawing.blocks["TABLE1"];
         let lines = b.entities.values().filter(|e| matches!(e.kind, EntityKind::Line(_))).count();
         let texts = b.entities.values().filter(|e| matches!(e.kind, EntityKind::MText(_))).count();
-        // 4 rows' lines and 3 columns', 6 texts
+        // las líneas de 4 filas y de 3 columnas, 6 textos
         assert_eq!((lines, texts), (7, 6));
         assert!(is_number("3,5") && is_number("-1e3") && !is_number("Qty"));
     }
 }
 
-/// What the clipboard's text is.
+/// Qué es el texto del portapapeles.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
     Empty,
-    /// Entities copied from sumi-2d or sumi-e (JSON)
+    /// Entidades copiadas de sumi-2d o sumi-e (JSON)
     Entities,
-    /// Image files named one per line
+    /// Archivos de imagen nombrados uno por línea
     Files(Vec<std::path::PathBuf>),
-    /// Cells: rows and columns
+    /// Celdas: filas y columnas
     Table { rows: usize, cols: usize },
-    /// One line of text
+    /// Una línea de texto
     Text,
 }
 
-/// Recognizes the text: entities, image files, cells (tabs, or several lines) or plain text.
+/// Reconoce el texto: entidades, archivos de imagen, celdas (tabulaciones, o varias líneas) o texto simple.
 pub fn classify(text: &str) -> Content {
     let t = text.trim();
     if t.is_empty() {
@@ -594,7 +598,7 @@ pub fn classify(text: &str) -> Content {
     Content::Text
 }
 
-/// The cells of an HTML table (what a spreadsheet offers besides its text) as tab separated rows, if it has any.
+/// Las celdas de una tabla HTML (lo que ofrece una planilla además de su texto) como filas separadas por tabulaciones, si tiene.
 pub fn html_table(html: &str) -> Option<String> {
     let lower = html.to_lowercase();
     let mut rows = Vec::new();
@@ -631,18 +635,18 @@ pub fn html_table(html: &str) -> Option<String> {
     (!rows.is_empty()).then(|| rows.join("\n"))
 }
 
-/// The text on the system's clipboard, read by arboard (egui-winit's read can fail where this one works).
+/// El texto del portapapeles del sistema, leído por arboard (la lectura de egui-winit puede fallar donde esta funciona).
 pub fn clipboard_text() -> Option<String> {
     let mut cb = arboard::Clipboard::new().ok()?;
     if let Some(t) = cb.get_text().ok().filter(|t| !t.trim().is_empty()) {
         return Some(t.replace("\r\n", "\n"));
     }
-    // a spreadsheet's cells may come as HTML only
+    // las celdas de una planilla pueden venir sólo como HTML
     cb.get().html().ok().and_then(|h| html_table(&h))
 }
 
-/// Image files named by the text (one path or file:// address per line, all existing images): what a file
-/// manager copies (`ImageFilesIn`).
+/// Archivos de imagen nombrados por el texto (una ruta o dirección file:// por línea, todos imágenes existentes): lo
+/// que copia un administrador de archivos (`ImageFilesIn`).
 pub fn image_files_in(text: &str) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
@@ -657,7 +661,7 @@ pub fn image_files_in(text: &str) -> Vec<std::path::PathBuf> {
     out
 }
 
-/// Pictures on the clipboard as files: image files copied in a file manager, or a picture saved in `dir`.
+/// Imágenes del portapapeles como archivos: archivos de imagen copiados en un administrador de archivos, o una imagen guardada en `dir`.
 pub fn clipboard_pictures(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let Ok(mut cb) = arboard::Clipboard::new() else { return vec![] };
     if let Ok(files) = cb.get().file_list() {
@@ -670,7 +674,7 @@ pub fn clipboard_pictures(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     save_picture(dir, img.width, img.height, img.bytes.into_owned().into_iter()).into_iter().collect()
 }
 
-/// Saves RGBA pixels as a new PNG in `dir`.
+/// Guarda píxeles RGBA como un PNG nuevo en `dir`.
 pub fn save_picture(dir: &std::path::Path, w: usize, h: usize, rgba: impl Iterator<Item = u8>) -> Option<std::path::PathBuf> {
     let buf = image::RgbaImage::from_raw(w as u32, h as u32, rgba.collect())?;
     std::fs::create_dir_all(dir).ok()?;
@@ -680,8 +684,8 @@ pub fn save_picture(dir: &std::path::Path, w: usize, h: usize, rgba: impl Iterat
     Some(path)
 }
 
-/// IMAGEs for picture files, side by side from `at`, each `width` wide (drawing units): the pasted ones, which
-/// then follow the mouse as any paste.
+/// IMAGEs para archivos de imagen, lado a lado desde `at`, cada una de ancho `width` (unidades del dibujo): las pegadas, que
+/// luego siguen al mouse como cualquier pegado.
 pub fn paste_pictures(doc: &mut Doc, files: &[std::path::PathBuf], at: DVec2, width: f64) -> Result<Pasted, String> {
     let mut entities = Vec::new();
     let mut x = at.x;

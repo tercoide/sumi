@@ -1,6 +1,6 @@
-//! `SUMI_BENCH=file.dxf cargo test --release -p s2d-app bench_gpu -- --ignored --nocapture`: a big drawing on
-//! the GPU without a window (the real adapter, which Xvfb can't give): the first upload, a frame of the whole
-//! drawing and of a tenth of it, and the upload after one entity moved.
+//! `SUMI_BENCH=archivo.dxf cargo test --release -p s2d-app bench_gpu -- --ignored --nocapture`: un dibujo grande en la
+//! GPU sin ventana (el adaptador real, que Xvfb no puede dar): la primera subida, un cuadro del dibujo entero y de
+//! una décima parte, y la subida tras mover una entidad.
 
 use std::time::Instant;
 
@@ -10,6 +10,7 @@ use s2d_render::{DrawCall, PartIn, Renderer, View};
 
 use crate::doc::Doc;
 
+// Las partes a subir: un trozo (chunk) del dibujo por parte, con su versión como clave.
 fn parts(c: &s2d_core::chunks::Chunked) -> Vec<PartIn<'_>> {
     c.chunks.iter().map(|k| PartIn { key: k.version * 2, lo: k.lo, hi: k.hi, shapes: &k.shapes }).collect()
 }
@@ -40,7 +41,7 @@ fn bench_gpu() {
     let full = DVec2::new(size[0] as f64, size[1] as f64);
     let mut frame = |view: View, label: &str| {
         let calls = [DrawCall { mesh: 0, view, clip: None, paper: false, px_per_mm: 0.0 }];
-        // twice: the first frame also makes the target
+        // dos veces: el primer cuadro también crea el destino
         for i in 0..2 {
             let t = Instant::now();
             r.draw(&rs, &calls, size, [0, 0, 0]);
@@ -48,7 +49,7 @@ fn bench_gpu() {
             if i == 1 {
                 eprintln!("frame of {label}: {:.1?}", t.elapsed());
             }
-            // a view a hair off, so that the frame is drawn again
+            // una vista apenas desplazada, para que el cuadro se dibuje de nuevo
             let mut v = view;
             v.center.x += 1e-9;
             let calls2 = [DrawCall { mesh: 0, view: v, clip: None, paper: false, px_per_mm: 0.0 }];
@@ -60,7 +61,7 @@ fn bench_gpu() {
     frame(all, "the whole drawing");
     frame(View { center: all.center, zoom: all.zoom * 10.0 }, "a tenth of it");
     frame(View { center: all.center, zoom: all.zoom * 100.0 }, "a hundredth");
-    // one entity moved: one chunk built and uploaded again
+    // una entidad movida: un trozo se arma y se sube otra vez
     let h = *doc.drawing.blocks[&block].entities.keys().nth(doc.drawing.blocks[&block].entities.len() / 2).unwrap();
     doc.selection = [h].into();
     let t = Instant::now();
@@ -71,7 +72,7 @@ fn bench_gpu() {
     eprintln!("first: {} chunks in {chunked:.2?}, uploaded ({n}) in {upload:.2?}; one entity moved: {m} chunk built and uploaded in {:.2?}", p.len(), t.elapsed());
 }
 
-/// A RAY (drawn 1e6 units long) on the real GPU: is it drawn where it is, and nothing elsewhere?
+/// Un RAY (dibujado de 1e6 unidades de largo) en la GPU real: ¿se dibuja donde está y nada en otro lado?
 #[test]
 #[ignore]
 fn ray_on_the_gpu() {
@@ -88,7 +89,7 @@ fn ray_on_the_gpu() {
         r.draw(&rs, &[DrawCall { mesh: 0, view, clip: None, paper: false, px_per_mm: 4.0 }], [400, 300], [0, 0, 0]);
         let (_, px) = r.pixels(&rs).unwrap();
         let lit: Vec<(i32, i32)> = (0..300).flat_map(|y| (0..400).map(move |x| (x, y))).filter(|(x, y)| px[((y * 400 + x) * 4) as usize] > 100).collect();
-        // where the ray should be: within 2 px of its line
+        // dónde debería estar el rayo: a 2 px de su recta
         let on = |(x, y): (i32, i32)| {
             let w = view.center + DVec2::new(x as f64 - 200.0, 150.0 - y as f64) / zoom;
             let t = w.dot(d);

@@ -1,8 +1,8 @@
-//! The open drawing: its file, what each sheet draws (cached until something changes), the selection, and the
-//! undo history.
+//! El dibujo abierto: su archivo, lo que dibuja cada hoja (en caché hasta que algo cambia), la selección y el historial
+//! de deshacer.
 //!
-//! Every edit is a command: the entities it changed, as they were and as they are (one undo step per command, as
-//! Gambas' `Cmd`). Undo puts back the "before" copies, redo the "after" ones.
+//! Toda edición es un comando: las entidades que cambió, como eran y como son (un paso de deshacer por comando, como el
+//! `Cmd` de Gambas). Deshacer pone las copias de "antes", rehacer las de "después".
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -17,8 +17,8 @@ use s2d_core::transform::{self, Similarity};
 use s2d_core::{Drawing, Entity, EntityKind, Handle};
 use s2d_render::View;
 
-/// One entity changed by a command: its block, its place there, and the entity before and after (None: it
-/// didn't exist / doesn't any more).
+/// Una entidad que cambió un comando: su bloque, su lugar allí, y la entidad antes y después (None: no existía /
+/// ya no existe).
 #[derive(Clone)]
 pub struct Change {
     pub block: String,
@@ -27,39 +27,41 @@ pub struct Change {
     pub after: Option<Entity>,
 }
 
+// Un comando: su nombre (el del paso de deshacer), sus cambios y los bloques que agrega.
 pub struct Command {
     pub name: String,
     pub changes: Vec<Change>,
-    /// Blocks the command adds (a copied dimension's own block): removed by undo
+    /// Bloques que agrega el comando (el bloque propio de una cota copiada): deshacer los quita
     pub blocks: Vec<Block>,
 }
 
+// El documento: el dibujo con su ruta, la hoja que se muestra, las cachés de lo que dibuja, la selección y las pilas de deshacer y rehacer.
 pub struct Doc {
     pub path: Option<PathBuf>,
     pub drawing: Drawing,
-    /// Saved since the last change
+    /// Guardado desde el último cambio
     pub saved: bool,
-    /// The sheet shown (index in `drawing.sheets`)
+    /// La hoja que se muestra (índice en `drawing.sheets`)
     pub sheet: usize,
-    /// Each sheet's view, once shown
+    /// La vista de cada hoja, una vez mostrada
     pub views: HashMap<usize, View>,
-    /// What each sheet draws (and without a viewport's frozen layers), in chunks, built when needed and then
-    /// kept up to date chunk by chunk
+    /// Lo que dibuja cada hoja (y sin las capas congeladas de una vista), en trozos, construido cuando hace falta y luego
+    /// mantenido al día trozo a trozo
     chunked: HashMap<String, Chunked>,
-    /// What a block definition draws, whole (the blocks' previews), built when needed
+    /// Lo que dibuja la definición de un bloque, entera (las vistas previas de bloques), construido cuando hace falta
     shapes: HashMap<String, Shapes>,
-    /// Selected entities of the shown sheet's block
+    /// Entidades seleccionadas del bloque de la hoja que se muestra
     pub selection: BTreeSet<Handle>,
     undo: Vec<Command>,
     redo: Vec<Command>,
-    /// Counts changes, so that the screen knows when to upload again
+    /// Cuenta los cambios, para que la pantalla sepa cuándo subir de nuevo
     pub revision: u64,
     pub load_seconds: f64,
 }
 
 impl Doc {
     pub fn new(mut drawing: Drawing, path: Option<PathBuf>) -> Doc {
-        // a drawing opened or new starts with ByLayer line type (`UpdateLTypeButton`)
+        // un dibujo abierto o nuevo parte con el tipo de línea PorCapa (`UpdateLTypeButton`)
         drawing.settings.current_line_type = "BYLAYER".into();
         let sheet = drawing.sheets.iter().position(|s| s.is_model).unwrap_or(0);
         Doc {
@@ -90,7 +92,7 @@ impl Doc {
         self.drawing.sheets.get(self.sheet).is_some_and(|s| !s.is_model)
     }
 
-    /// What a block draws, whole (built the first time, or after a change): for small blocks, as the previews'.
+    /// Lo que dibuja un bloque, entero (construido la primera vez, o tras un cambio): para bloques chicos, como las vistas previas.
     pub fn shapes(&mut self, block: &str) -> &Shapes {
         if !self.shapes.contains_key(block) {
             let s = geometry::shapes(&self.drawing, block);
@@ -99,12 +101,12 @@ impl Doc {
         &self.shapes[block]
     }
 
-    /// What a sheet draws, in chunks (built the first time, then kept up to date).
+    /// Lo que dibuja una hoja, en trozos (construido la primera vez, luego mantenido al día).
     pub fn chunks(&mut self, block: &str) -> &Chunked {
         self.chunks_hiding(block, &[])
     }
 
-    /// What a sheet draws without some layers (a viewport's frozen ones), in chunks, cached by that list.
+    /// Lo que dibuja una hoja sin algunas capas (las congeladas de una vista), en trozos, en caché por esa lista.
     pub fn chunks_hiding(&mut self, block: &str, hidden: &[String]) -> &Chunked {
         let key = if hidden.is_empty() { block.to_string() } else { format!("{block}\u{0}{}", hidden.join("\u{0}")) };
         if !self.chunked.contains_key(&key) {
@@ -114,12 +116,12 @@ impl Doc {
         &self.chunked[&key]
     }
 
-    /// Where the mouse snaps on a sheet (the shown one), with the modes that are on: only the chunks near it.
+    /// Dónde engancha el mouse en una hoja (la que se muestra), con los modos activados: sólo los trozos cercanos.
     pub fn snap(&mut self, block: &str, p: DVec2, tolerance: f64, modes: u32, from: Option<DVec2>) -> Option<SnapPoint> {
         let c = self.chunks(block);
         let parts: Vec<(&[SnapPoint], &Shapes)> = c.chunks.iter().filter(|k| k.near(p, tolerance)).map(|k| (k.snaps.as_slice(), &k.shapes)).collect();
         let mut best = snap::find_parts(&parts, p, tolerance, modes, from);
-        // tangents: from the last point to the circles and arcs (exact, not on the drawn polygon)
+        // tangentes: desde el último punto a los círculos y arcos (exactas, no sobre el polígono dibujado)
         if let (true, Some(f)) = (modes & SnapKind::Tangent.bit() != 0, from) {
             let mut d_best = best.map_or(f64::MAX, |b| b.at.distance(p));
             if let Some(b) = self.drawing.blocks.get(block) {
@@ -145,15 +147,15 @@ impl Doc {
         best
     }
 
-    /// The entity of a sheet nearest to `p` within `tolerance` (`pick::nearest` over the chunks near it).
+    /// La entidad de una hoja más cercana a `p` dentro de `tolerance` (`pick::nearest` sobre los trozos cercanos).
     pub fn pick_nearest(&mut self, block: &str, p: DVec2, tolerance: f64) -> Option<Handle> {
         let c = self.chunks(block);
         let parts: Vec<&Shapes> = c.chunks.iter().filter(|k| k.near(p, tolerance)).map(|k| &k.shapes).collect();
         crate::pick::nearest_in(&parts, p, tolerance)
     }
 
-    /// The strokes and dots of the selection (only the chunks holding it are looked at), up to about
-    /// `max_points` points.
+    /// Los trazos y puntos de la selección (sólo se miran los trozos que la contienen), hasta unos `max_points`
+    /// puntos.
     pub fn selected_shapes(&mut self, block: &str, max_points: usize) -> Shapes {
         let selection = self.selection.clone();
         let c = self.chunks(block);
@@ -176,7 +178,7 @@ impl Doc {
         out
     }
 
-    /// What one entity of a sheet draws, from its chunk (up to about `max_points` points)
+    /// Lo que dibuja una entidad de una hoja, desde su trozo (hasta unos `max_points` puntos)
     pub fn entity_drawn(&mut self, block: &str, h: Handle, max_points: usize) -> Shapes {
         let c = self.chunks(block);
         let mut out = Shapes::default();
@@ -192,13 +194,13 @@ impl Doc {
         out
     }
 
-    /// The entities of a sheet a window selects (`pick::window` over the chunks it touches).
+    /// Las entidades de una hoja que selecciona una ventana (`pick::window` sobre los trozos que toca).
     pub fn pick_window(&mut self, block: &str, lo: DVec2, hi: DVec2, crossing: bool) -> BTreeSet<Handle> {
         let c = self.chunks(block);
         c.chunks.iter().filter(|k| k.touches(lo, hi)).flat_map(|k| crate::pick::window(&k.shapes, lo, hi, crossing)).collect()
     }
 
-    /// What a polygon selects (Select with polyline)
+    /// Lo que selecciona un polígono (Seleccionar con polilínea)
     pub fn pick_polygon(&mut self, block: &str, poly: &[DVec2], crossing: bool) -> BTreeSet<Handle> {
         let Some((lo, hi)) = poly.iter().fold(None, |b: Option<(DVec2, DVec2)>, p| Some(b.map_or((*p, *p), |(a, c)| (a.min(*p), c.max(*p))))) else {
             return BTreeSet::new();
@@ -207,44 +209,44 @@ impl Doc {
         c.chunks.iter().filter(|k| k.touches(lo, hi)).flat_map(|k| crate::pick::polygon(&k.shapes, poly, crossing)).collect()
     }
 
-    /// Whether an entity of the shown sheet can be selected: not on a locked layer.
+    /// Si una entidad de la hoja que se muestra se puede seleccionar: no en una capa bloqueada.
     pub fn selectable(&self, h: &Handle) -> bool {
         let block = self.sheet_block();
         self.drawing.blocks.get(&block).and_then(|b| b.entities.get(h)).is_some_and(|e| self.drawing.layers.get(&e.layer).is_none_or(|l| !l.locked))
     }
 
-    /// Selects every entity of the shown sheet that is not on a locked layer.
+    /// Selecciona toda entidad de la hoja que se muestra que no esté en una capa bloqueada.
     pub fn select_all(&mut self) {
         let block = self.sheet_block();
         let all: Vec<Handle> = self.drawing.blocks.get(&block).map_or_else(Vec::new, |b| b.entities.keys().copied().collect());
         self.selection = all.into_iter().filter(|h| self.selectable(h)).collect();
     }
 
-    /// The drawing changed in a way that alters what is drawn (a layer, a style): draw everything again.
+    /// El dibujo cambió de modo que altera lo dibujado (una capa, un estilo): se dibuja todo de nuevo.
     pub fn redraw_all(&mut self) {
         self.chunked.clear();
         self.shapes.clear();
         self.revision += 1;
     }
 
-    /// Box around what a sheet draws.
+    /// Caja alrededor de lo que dibuja una hoja.
     pub fn bounds(&mut self, block: &str) -> Option<(DVec2, DVec2)> {
         self.chunks(block).bounds()
     }
 
-    /// Some entities of a sheet changed (and nothing else did): only their chunks are built again.
+    /// Algunas entidades de una hoja cambiaron (y nada más): sólo se rehacen sus trozos.
     pub fn entities_changed(&mut self, block: &str, handles: &[Handle]) {
         for (key, c) in self.chunked.iter_mut() {
             if key.split('\u{0}').next() == Some(block) {
                 c.update(&self.drawing, handles);
             }
         }
-        // a block's preview could show it (a sheet's own block, seldom): built again when asked
+        // la vista previa de un bloque podría mostrarla (el bloque propio de una hoja, rara vez): se rehace al pedirla
         self.shapes.remove(block);
         self.revision += 1;
     }
 
-    /// Applies a command and keeps it for undo.
+    /// Aplica un comando y lo guarda para deshacer.
     pub fn run(&mut self, cmd: Command) {
         if cmd.changes.is_empty() {
             return;
@@ -289,13 +291,13 @@ impl Doc {
         !self.redo.is_empty()
     }
 
-    /// How many steps undo has (a mark for `merge_undo`)
+    /// Cuántos pasos tiene deshacer (una marca para `merge_undo`)
     pub fn undo_len(&self) -> usize {
         self.undo.len()
     }
 
-    /// The commands run since `mark` become one undo step named `name` (the assistant's request, as Gambas'
-    /// `uUndo.BeginGroup`): their changes in order, so that undo takes them back in reverse.
+    /// Los comandos ejecutados desde `mark` pasan a ser un solo paso de deshacer llamado `name` (el pedido del asistente,
+    /// como el `uUndo.BeginGroup` de Gambas): sus cambios en orden, para que deshacer los revierta al revés.
     pub fn merge_undo(&mut self, mark: usize, name: &str) {
         if mark >= self.undo.len() {
             return;
@@ -309,8 +311,8 @@ impl Doc {
         self.undo.push(all);
     }
 
-    /// The entities a command changes, by sheet; None if it changes more than sheets' entities (blocks: what
-    /// INSERTs show, dimensions' own blocks), which needs everything drawn again.
+    /// Las entidades que cambia un comando, por hoja; None si cambia más que entidades de hojas (bloques: lo que
+    /// muestran los INSERT, los bloques propios de las cotas), lo que obliga a dibujar todo de nuevo.
     fn touched(&self, cmd: &Command) -> Option<Vec<(String, Vec<Handle>)>> {
         if !cmd.blocks.is_empty() {
             return None;
@@ -333,7 +335,7 @@ impl Doc {
         Some(out)
     }
 
-    /// After a command: what it touched drawn again (only its chunks if it changed only sheets' entities)
+    /// Tras un comando: lo que tocó se dibuja de nuevo (sólo sus trozos si cambió sólo entidades de hojas)
     fn changed(&mut self, touched: Option<Vec<(String, Vec<Handle>)>>) {
         self.saved = false;
         let block = self.sheet_block();
@@ -348,11 +350,11 @@ impl Doc {
         }
     }
 
-    /// Deletes the selected entities (one command).
+    /// Borra las entidades seleccionadas (un comando).
     pub fn delete_selection(&mut self) {
         let block = self.sheet_block();
         let Some(b) = self.drawing.blocks.get(&block) else { return };
-        // from the last so that each index is still right when undone in reverse
+        // desde la última, para que cada índice siga siendo el correcto al deshacer al revés
         let mut changes: Vec<Change> = b
             .entities
             .iter()
@@ -366,19 +368,19 @@ impl Doc {
         self.run(Command { name: format!("Delete {n}"), changes, blocks: vec![] });
     }
 
-    /// Adds an entity at the end of the shown sheet (one command).
+    /// Agrega una entidad al final de la hoja que se muestra (un comando).
     pub fn add_entity(&mut self, name: &str, e: Entity) {
         let block = self.sheet_block();
         let index = self.drawing.blocks.get(&block).map_or(0, |b| b.entities.len());
         self.run(Command { name: name.to_string(), changes: vec![Change { block, index, before: None, after: Some(e) }], blocks: vec![] });
     }
 
-    /// One command on the shown sheet: entities changed (in place, by handle), deleted and added (at the end).
+    /// Un comando sobre la hoja que se muestra: entidades cambiadas (en su lugar, por handle), borradas y agregadas (al final).
     pub fn edit(&mut self, name: &str, changed: Vec<Entity>, deleted: Vec<Handle>, added: Vec<Entity>) {
         self.edit_with_blocks(name, changed, deleted, added, vec![]);
     }
 
-    /// As `edit`, adding blocks too (copied dimensions' own blocks), which undo takes away.
+    /// Como `edit`, agregando también bloques (los bloques propios de cotas copiadas), que deshacer quita.
     pub fn edit_with_blocks(&mut self, name: &str, changed: Vec<Entity>, deleted: Vec<Handle>, added: Vec<Entity>, blocks: Vec<Block>) {
         let block = self.sheet_block();
         let Some(b) = self.drawing.blocks.get(&block) else { return };
@@ -390,7 +392,7 @@ impl Doc {
                 }
             }
         }
-        // deleted from the last, so that each index is still right when undone in reverse
+        // borradas desde la última, para que cada índice siga siendo el correcto al deshacer al revés
         let mut gone: Vec<(usize, Entity)> = deleted.iter().filter_map(|h| b.entities.get_full(h).map(|(i, _, e)| (i, e.clone()))).collect();
         gone.sort_by_key(|g| std::cmp::Reverse(g.0));
         let end = b.entities.len() - gone.len();
@@ -403,8 +405,8 @@ impl Doc {
         self.run(Command { name: name.to_string(), changes, blocks });
     }
 
-    /// Changes every entity kept for undo and redo, after a rename in the tables (a layer, a dimension style):
-    /// undoing brings back entities that name what exists.
+    /// Cambia toda entidad guardada para deshacer y rehacer, tras un renombrado en las tablas (una capa, un estilo de
+    /// cota): deshacer trae entidades que nombran lo que existe.
     pub fn rename_in_history(&mut self, f: impl Fn(&mut Entity)) {
         for cmd in self.undo.iter_mut().chain(self.redo.iter_mut()) {
             for c in &mut cmd.changes {
@@ -416,7 +418,7 @@ impl Doc {
         }
     }
 
-    /// The dimensions of every block (that can be built), with their block; only those of `style` when given.
+    /// Las cotas de cada bloque (que se pueden construir), con su bloque; sólo las de `style` cuando se da.
     pub fn dimensions(&self, style: Option<&str>) -> Vec<(String, Entity)> {
         let mut out = Vec::new();
         for (name, b) in &self.drawing.blocks {
@@ -431,8 +433,8 @@ impl Doc {
         out
     }
 
-    /// Dimensions as they will be (each in its block), their blocks built again from them (one undo step):
-    /// the parts of each one's block are replaced.
+    /// Cotas como serán (cada una en su bloque), sus bloques construidos de nuevo a partir de ellas (un paso de
+    /// deshacer): las partes del bloque de cada una se reemplazan.
     pub fn rebuild_dimensions(&mut self, name: &str, dims: Vec<(String, Entity)>) {
         let mut changes = Vec::new();
         let mut blocks = Vec::new();
@@ -443,7 +445,7 @@ impl Doc {
             let own = self.drawing.blocks.get(&d.block).filter(|_| d.block.starts_with('*')).cloned();
             match own {
                 Some(db) => {
-                    // the old parts out, from the last, then the new ones
+                    // las partes viejas afuera, desde la última, luego las nuevas
                     for (i, x) in db.entities.values().enumerate().rev() {
                         changes.push(Change { block: db.name.clone(), index: i, before: Some(x.clone()), after: None });
                     }
@@ -454,7 +456,7 @@ impl Doc {
                     }
                     e.kind = EntityKind::Dimension(d);
                 }
-                // without a block of its own yet: a new one
+                // sin bloque propio todavía: uno nuevo
                 None => blocks.extend(dimension::new_block(&mut self.drawing, &mut e)),
             }
             changes.push(Change { block, index, before: Some(before), after: Some(e) });
@@ -462,7 +464,7 @@ impl Doc {
         self.run(Command { name: name.to_string(), changes, blocks });
     }
 
-    /// Copies of the selection, each moved by one of `moves` (one command; Array).
+    /// Copias de la selección, cada una movida por uno de `moves` (un comando; Matriz).
     pub fn copy_selection(&mut self, name: &str, moves: &[Similarity]) {
         let chosen = self.selected();
         let (mut added, mut blocks) = (Vec::new(), Vec::new());
@@ -480,8 +482,8 @@ impl Doc {
         self.edit_with_blocks(name, vec![], vec![], added, blocks);
     }
 
-    /// Stretch: the selected entities' points `caught` move by `d` (one command). An entity that moves whole takes
-    /// its dimension block along.
+    /// Estirar: los puntos `caught` de las entidades seleccionadas se mueven `d` (un comando). Una entidad que se mueve
+    /// entera lleva su bloque de cota consigo.
     pub fn stretch_selection(&mut self, caught: &dyn Fn(DVec2) -> bool, d: DVec2) {
         let block = self.sheet_block();
         let Some(b) = self.drawing.blocks.get(&block) else { return };
@@ -511,20 +513,20 @@ impl Doc {
         self.run(Command { name: "Stretch entities".into(), changes, blocks: vec![] });
     }
 
-    /// The selected entities of the shown sheet, in the sheet's order.
+    /// Las entidades seleccionadas de la hoja que se muestra, en el orden de la hoja.
     pub fn selected(&self) -> Vec<Entity> {
         let Some(b) = self.drawing.blocks.get(&self.sheet_block()) else { return vec![] };
         b.entities.values().filter(|e| self.selection.contains(&e.handle)).cloned().collect()
     }
 
-    /// The layer new entities go on: the current one, if it exists.
+    /// La capa donde van las entidades nuevas: la actual, si existe.
     pub fn current_layer(&self) -> String {
         let l = &self.drawing.settings.current_layer;
         if self.drawing.layers.contains_key(l) { l.clone() } else { self.drawing.layers.keys().next().cloned().unwrap_or("0".into()) }
     }
 
-    /// A new entity as the user makes it (`EntityBase.NewEntity`, `cadEntityBuilder`): on the current layer, with
-    /// the current colour, line type and line width.
+    /// Una entidad nueva como la hace el usuario (`EntityBase.NewEntity`, `cadEntityBuilder`): en la capa actual, con el
+    /// color, tipo de línea y ancho de línea actuales.
     pub fn new_entity(&self, handle: Handle, kind: EntityKind) -> Entity {
         let st = &self.drawing.settings;
         let mut e = crate::tools::new_entity(handle, &self.current_layer(), self.is_paper(), kind);
@@ -539,7 +541,7 @@ impl Doc {
         e
     }
 
-    /// Changes the selected entities with `f` (one command).
+    /// Cambia las entidades seleccionadas con `f` (un comando).
     pub fn modify_selection(&mut self, name: &str, f: impl Fn(&mut Entity)) {
         let block = self.sheet_block();
         let Some(b) = self.drawing.blocks.get(&block) else { return };
@@ -558,8 +560,8 @@ impl Doc {
         self.run(Command { name: name.to_string(), changes, blocks: vec![] });
     }
 
-    /// Hides an entity of the shown sheet while it is being edited, or shows it again (not a change of the
-    /// drawing: no undo step).
+    /// Oculta una entidad de la hoja que se muestra mientras se edita, o la muestra otra vez (no es un cambio del
+    /// dibujo: sin paso de deshacer).
     pub fn set_hidden(&mut self, h: Handle, hidden: bool) {
         let block = self.sheet_block();
         if let Some(e) = self.drawing.blocks.get_mut(&block).and_then(|b| b.entities.get_mut(&h)) {
@@ -568,7 +570,7 @@ impl Doc {
         }
     }
 
-    /// Puts an edited entity of the shown sheet in place of the one with its handle (one command).
+    /// Pone una entidad editada de la hoja que se muestra en lugar de la que tiene su handle (un comando).
     pub fn replace_entity(&mut self, name: &str, e: Entity) {
         let block = self.sheet_block();
         let Some((index, _, before)) = self.drawing.blocks.get(&block).and_then(|b| b.entities.get_full(&e.handle)) else { return };
@@ -579,8 +581,8 @@ impl Doc {
         self.run(Command { name: name.to_string(), changes: vec![Change { block, index, before: Some(before), after: Some(e) }], blocks: vec![] });
     }
 
-    /// Moves, turns, scales or mirrors the selection (one command); with `copy`, copies it so and selects the
-    /// copies. A dimension's own block goes with it.
+    /// Mueve, gira, escala o refleja la selección (un comando); con `copy`, la copia así y selecciona las copias. El
+    /// bloque propio de una cota va con ella.
     pub fn transform_selection(&mut self, name: &str, t: &Similarity, copy: bool) {
         let block = self.sheet_block();
         let Some(b) = self.drawing.blocks.get(&block) else { return };
@@ -625,13 +627,14 @@ impl Doc {
     }
 }
 
+// Agrega al dibujo los bloques que se dan (reemplaza los del mismo nombre).
 fn add_blocks(drw: &mut Drawing, blocks: &[Block]) {
     for b in blocks {
         drw.blocks.insert(b.name.clone(), b.clone());
     }
 }
 
-/// Puts the "after" of each change in the drawing, or with `undo` the "before", in reverse order.
+/// Pone el "después" de cada cambio en el dibujo, o con `undo` el "antes", en orden inverso.
 fn apply(drw: &mut Drawing, changes: &[Change], undo: bool) {
     let order: Box<dyn Iterator<Item = &Change>> = if undo { Box::new(changes.iter().rev()) } else { Box::new(changes.iter()) };
     for c in order {
@@ -659,8 +662,8 @@ fn apply(drw: &mut Drawing, changes: &[Change], undo: bool) {
 mod tests {
     use super::*;
 
-    /// `SUMI_BENCH=file.dxf cargo test --release -p s2d-app bench_big -- --ignored --nocapture`: what a big
-    /// drawing costs to open, draw the first time, edit, undo and pick.
+    /// `SUMI_BENCH=file.dxf cargo test --release -p s2d-app bench_big -- --ignored --nocapture`: lo que cuesta un
+    /// dibujo grande al abrirlo, dibujarlo la primera vez, editar, deshacer y elegir.
     #[test]
     #[ignore]
     fn bench_big() {
@@ -682,7 +685,7 @@ mod tests {
         let build = t.elapsed();
         let (lo, hi) = doc.bounds(&block).unwrap();
         let mid = (lo + hi) / 2.0;
-        // one entity moved: a command as Move makes it
+        // una entidad movida: un comando como lo hace Mover
         let h = *doc.drawing.blocks[&block].entities.keys().nth(n / 2).unwrap();
         doc.selection = [h].into();
         let t = Instant::now();
@@ -718,7 +721,7 @@ mod tests {
         st.current_line_width = 50;
         let e = doc.new_entity(Handle(1), kind());
         assert_eq!((e.color, e.line_type.as_str(), e.line_width), (1, "BYBLOCK", 50));
-        // a line type the drawing doesn't have: ByLayer
+        // un tipo de línea que el dibujo no tiene: PorCapa
         doc.drawing.settings.current_line_type = "NOSUCH".into();
         assert_eq!(doc.new_entity(Handle(1), kind()).line_type, "BYLAYER");
     }
