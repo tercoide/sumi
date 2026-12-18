@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: dims codes | code <id> | (a .dims-proj can be given where a model <file> is) | dxf <file> -o out.dxf | joints <file> [--grade g] [--e mm] [--fc MPa] [--no-moment] | rebar <file> [--code id|file.json] | columns <file> [--fc MPa] | schedule <file> [-o marks.csv] | project <model> -o file.dims-proj [--code id] [--grade g] [--e mm] [--fc MPa] [--no-moment] | tab <Vu kN> [--web mm] [--grade A325] [--e mm] [--code id]");
+    eprintln!("usage: dims codes | code <id> | (a .dims-proj can be given where a model <file> is) | dxf <file> -o out.dxf | joints <file> [--grade g] [--e mm] [--fc MPa] [--no-moment] | rebar <file> [--code id|file.json] | columns <file> [--fc MPa] | schedule <file> [--by-storey] [-o marks.csv] | project <model> -o file.dims-proj [--code id] [--grade g] [--e mm] [--fc MPa] [--no-moment] | tab <Vu kN> [--web mm] [--grade A325] [--e mm] [--code id]");
     ExitCode::from(2)
 }
 
@@ -85,6 +85,13 @@ fn main() -> ExitCode {
     let ecc = take_opt(&mut args, "--e");
     let fc = take_opt(&mut args, "--fc");
     let out = take_opt(&mut args, "-o");
+    let by_storey = match args.iter().position(|a| a == "--by-storey") {
+        Some(i) => {
+            args.remove(i);
+            true
+        }
+        None => false,
+    };
     let no_moment = match args.iter().position(|a| a == "--no-moment") {
         Some(i) => {
             args.remove(i);
@@ -205,23 +212,31 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            let st = e3d_design::Settings { fy: c.fy, cover_beam: c.cover_beam + 10.0 + 8.0, ..Default::default() };
-            let (beams, slabs) = match e3d_design::run(&model, &lib, &Options::default(), &st) {
-                Ok(d) => (bridge::detail_beams(&c, &d, &model), bridge::detail_slabs(&c, &d, &model)),
-                Err(_) => (vec![], vec![]),
-            };
-            let columns = dims_core::columns::design(&model, &lib, &c, &base().columns).map(|c| c.columns).unwrap_or_default();
-            let s = dims_core::schedule::build(&c, &beams, &slabs, &columns);
+            let mut st = base();
+            st.do_joints = false; // joints are not in the schedule
+            let s = dims_core::analysis::analyze(&model, &lib, &c, &st).schedule;
             if let Some(path) = &out {
                 if let Err(e) = std::fs::write(path, s.csv()) {
                     eprintln!("{path}: {e}");
                     return ExitCode::FAILURE;
                 }
                 println!("{}", tr!("{}: {} marks, {} lines", path, s.marks.len(), s.lines.len()));
-            } else {
+            } else if !by_storey {
                 println!("{:>5} {:>10} {:>5} {:>8} {:>6} {:>9} {:>9}", tl("mark"), tl("shape"), "Ø", tl("length"), tl("n"), tl("total m"), "kg");
                 for k in &s.marks {
                     println!("{:>5} {:>10} {:>5.0} {:>8.0} {:>6} {:>9.1} {:>9.1}", k.mark, k.shape.name(), k.db, k.length, k.n, k.n as f64 * k.length / 1000.0, k.weight());
+                }
+            }
+            if by_storey {
+                for st in s.storeys() {
+                    println!("\n== {} — {:.0} kg ==", s.storey_name(st), s.storey_weight(st));
+                    println!("{:>5} {:>10} {:>5} {:>8} {:>6} {:>9} {:>9}", tl("mark"), tl("shape"), "Ø", tl("length"), tl("n"), tl("total m"), "kg");
+                    for (k, n) in s.storey_rows(st) {
+                        println!("{:>5} {:>10} {:>5.0} {:>8.0} {:>6} {:>9.1} {:>9.1}", k.mark, k.shape.name(), k.db, k.length, n, n as f64 * k.length / 1000.0, n as f64 * k.length / 1000.0 * dims_core::schedule::Mark::kg_per_m(k.db));
+                    }
+                    for (d, l, w) in s.storey_by_diameter(st) {
+                        println!("  Ø{d:<4} {l:>9.1} m {w:>9.1} kg");
+                    }
                 }
             }
             println!("\n{}", tl("by diameter:"));
@@ -378,3 +393,4 @@ fn main() -> ExitCode {
     }
     ExitCode::SUCCESS
 }
+

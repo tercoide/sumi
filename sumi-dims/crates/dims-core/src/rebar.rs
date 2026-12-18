@@ -140,6 +140,8 @@ pub fn choose_stirrup(c: &CodeSet, av_s: f64, s_max: f64) -> Stirrup {
 /// Detail of one beam span.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BeamDetail {
+    /// Storey: index in [`crate::bridge::levels`] of the floor the span belongs to.
+    pub storey: Option<usize>,
     pub beam: String,
     pub span: usize,
     /// Span between the supports' faces / centres as given by the analysis (mm), b and h (mm).
@@ -257,6 +259,7 @@ pub struct SlabDirDetail {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlabDetail {
+    pub storey: Option<usize>,
     pub name: String,
     /// Thickness (mm).
     pub h: f64,

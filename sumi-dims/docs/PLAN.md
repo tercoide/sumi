@@ -75,6 +75,12 @@ T-stub model, the K.1.2 exemption for loads shorter than 0,15 b and the reductio
   wherever a model goes (its code set and options are the defaults, flags override) and `dims project <model> -o x.dims-proj` writes one; the window
   opens it, has Save project / Save project as, and marks a changed project with * in the title.
 
+- Per-storey schedule (2026-12-18): a storey is a floor level as in sumi-struct3d (the elevations of the horizontal bars, `bridge::levels`). A beam
+  span and a slab belong to the level of their first node, a column to the level it reaches from below. Every line of the schedule carries its storey;
+  marks stay project-wide (a bar shape has one mark on every floor). `Schedule::storeys / storey_rows / storey_by_diameter / storey_weight`;
+  `dims schedule --by-storey`, the CSV has the storey in every line and a table per storey, the window picks the whole project or a storey. A model
+  that models stairs with horizontal bars has a level per step: those levels hold only short columns and show as small storeys.
+
 ## CIRSOC 201-2005 check (2026-12-18)
 Read from INTI's `reglamento201completo.pdf` (downloaded to the scratchpad, 11.7 MB, `pdftotext -layout`). The ACI-based figures
 were wrong in several places; fixed:

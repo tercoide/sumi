@@ -104,5 +104,7 @@ pub fn analyze(m: &Model, lib: &MaterialLibrary, c: &CodeSet, s: &Settings) -> A
         }
     }
     a.schedule = schedule::build(c, &a.beams, &a.slabs, &a.columns);
+    let mm = bridge::unit_factors(m).0;
+    a.schedule.levels = bridge::levels(m).into_iter().map(|y| y * mm).collect();
     a
 }

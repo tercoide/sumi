@@ -14,7 +14,6 @@
 use dims_i18n::{t as tl, tr};
 use crate::code::CodeSet;
 use crate::columns::ColumnDetail;
-use crate::draw::group_columns;
 use crate::rebar::{hook_main, stirrup_positions, BeamDetail, SlabDetail};
 use std::collections::BTreeMap;
 
@@ -43,6 +42,8 @@ impl Shape {
 /// One line of an element: `n` bars of a mark.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
+    /// Index of the floor level (see [`crate::bridge::levels`]); `None` when the element could not be placed.
+    pub storey: Option<usize>,
     pub element: String,
     pub what: String,
     pub mark: u32,
@@ -75,6 +76,8 @@ impl Mark {
 pub struct Schedule {
     pub lines: Vec<Line>,
     pub marks: Vec<Mark>,
+    /// Elevations of the floor levels (mm), lowest first: the names of the storeys.
+    pub levels: Vec<f64>,
 }
 
 impl Schedule {
@@ -89,6 +92,50 @@ impl Schedule {
         m.into_iter().map(|(d, (l, w))| (d as f64 / 10.0, l, w)).collect()
     }
 
+    /// The storeys present, lowest first; the elements that could not be placed last.
+    pub fn storeys(&self) -> Vec<Option<usize>> {
+        let mut v: Vec<Option<usize>> = self.lines.iter().map(|l| l.storey).collect();
+        v.sort_by_key(|s| s.unwrap_or(usize::MAX));
+        v.dedup();
+        v
+    }
+
+    /// "Level 2 (y = 6.20 m)": the name of a storey.
+    pub fn storey_name(&self, storey: Option<usize>) -> String {
+        match storey {
+            Some(k) => match self.levels.get(k) {
+                Some(y) => tr!("Level {} (y = {:.2} m)", k, y / 1000.0),
+                None => tr!("Level {}", k),
+            },
+            None => tl("Unassigned").to_string(),
+        }
+    }
+
+    /// The marks used in a storey with their quantity there: (mark, quantity).
+    pub fn storey_rows(&self, storey: Option<usize>) -> Vec<(&Mark, u32)> {
+        let mut q: BTreeMap<u32, u32> = BTreeMap::new();
+        for l in self.lines.iter().filter(|l| l.storey == storey) {
+            *q.entry(l.mark).or_default() += l.n;
+        }
+        q.into_iter().filter_map(|(m, n)| self.marks.iter().find(|k| k.mark == m).map(|k| (k, n))).collect()
+    }
+
+    /// Length (m) and weight (kg) per diameter in a storey: (diameter, length, weight).
+    pub fn storey_by_diameter(&self, storey: Option<usize>) -> Vec<(f64, f64, f64)> {
+        let mut m: BTreeMap<u32, (f64, f64)> = BTreeMap::new();
+        for (k, n) in self.storey_rows(storey) {
+            let e = m.entry((k.db * 10.0) as u32).or_default();
+            let len = n as f64 * k.length / 1000.0;
+            e.0 += len;
+            e.1 += len * Mark::kg_per_m(k.db);
+        }
+        m.into_iter().map(|(d, (l, w))| (d as f64 / 10.0, l, w)).collect()
+    }
+
+    pub fn storey_weight(&self, storey: Option<usize>) -> f64 {
+        self.storey_by_diameter(storey).iter().map(|d| d.2).sum::<f64>() + 0.0
+    }
+
     pub fn total_weight(&self) -> f64 {
         self.marks.iter().map(Mark::weight).sum::<f64>() + 0.0
     }
@@ -99,9 +146,16 @@ impl Schedule {
         for k in &self.marks {
             s += &format!("{},{},{},{:.0},{},{:.2},{:.2}\n", k.mark, k.shape.name(), k.db, k.length, k.n, k.n as f64 * k.length / 1000.0, k.weight());
         }
-        s += &format!("\n{}\n", tl("element,what,mark,quantity"));
+        s += &format!("\n{}\n", tl("storey,element,what,mark,quantity"));
         for l in &self.lines {
-            s += &format!("{},{},{},{}\n", l.element, l.what, l.mark, l.n);
+            s += &format!("\"{}\",{},{},{},{}\n", self.storey_name(l.storey), l.element, l.what, l.mark, l.n);
+        }
+        s += &format!("\n{}\n", tl("storey,mark,quantity,total_length_m,weight_kg"));
+        for st in self.storeys() {
+            for (k, n) in self.storey_rows(st) {
+                let len = n as f64 * k.length / 1000.0;
+                s += &format!("\"{}\",{},{},{:.2},{:.2}\n", self.storey_name(st), k.mark, n, len, len * Mark::kg_per_m(k.db));
+            }
         }
         s
     }
@@ -110,6 +164,7 @@ impl Schedule {
 struct Builder {
     lines: Vec<Line>,
     marks: Vec<Mark>,
+    storey: Option<usize>,
 }
 
 impl Builder {
@@ -129,7 +184,7 @@ impl Builder {
                 mark
             }
         };
-        self.lines.push(Line { element: element.into(), what: what.into(), mark, n });
+        self.lines.push(Line { storey: self.storey, element: element.into(), what: what.into(), mark, n });
     }
 }
 
@@ -143,9 +198,10 @@ fn closed_len(w: f64, h: f64, cover: f64, db: f64) -> f64 {
 }
 
 pub fn build(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], columns: &[ColumnDetail]) -> Schedule {
-    let mut b = Builder { lines: vec![], marks: vec![] };
+    let mut b = Builder { lines: vec![], marks: vec![], storey: None };
     let cv = c.cover_beam;
     for bd in beams {
+        b.storey = bd.storey;
         let el = format!("{} span {}", bd.beam, bd.span);
         if let Some(x) = bd.bottom.as_ref().filter(|x| x.n > 0) {
             b.add(&el, tl("bottom bars"), Shape::Straight, x.db, bd.length + 2.0 * bd.bottom_anchor, x.n);
@@ -166,6 +222,7 @@ pub fn build(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], columns: &
         }
     }
     for s in slabs {
+        b.storey = s.storey;
         let tail = (s.h - 2.0 * cv).max(50.0);
         for (dir, name, along, across) in [(&s.x, "x", s.x.span, s.z.span), (&s.z, "z", s.z.span, s.x.span)] {
             let count = |sp: f64| (across / sp).ceil() as u32;
@@ -179,17 +236,18 @@ pub fn build(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], columns: &
             }
         }
     }
-    for (names, col) in group_columns(columns) {
-        let k = names.split(", ").count() as u32;
+    for col in columns {
+        b.storey = col.storey;
+        let names = col.bar.as_str();
         let t = col.ties.db;
-        b.add(&names, tl("longitudinal bars"), Shape::Straight, col.db, col.lu + col.lap_compression, col.bars.len() as u32 * k);
+        b.add(names, tl("longitudinal bars"), Shape::Straight, col.db, col.lu + col.lap_compression, col.bars.len() as u32);
         let n_ties = (col.lu / col.ties.s).ceil() as u32 + 1;
-        b.add(&names, tl("ties"), Shape::Closed, t, closed_len(col.dz, col.dy, cv, t), n_ties * k);
+        b.add(names, tl("ties"), Shape::Closed, t, closed_len(col.dz, col.dy, cv, t), n_ties);
         // cross-ties: parallel to y span the depth, parallel to z the width
-        b.add(&names, tl("cross-ties (parallel to y)"), Shape::Cross, t, col.dy - 2.0 * cv + 2.0 * hook_ext(t), col.ties.cross_y as u32 * n_ties * k);
-        b.add(&names, tl("cross-ties (parallel to z)"), Shape::Cross, t, col.dz - 2.0 * cv + 2.0 * hook_ext(t), col.ties.cross_z as u32 * n_ties * k);
+        b.add(names, tl("cross-ties (parallel to y)"), Shape::Cross, t, col.dy - 2.0 * cv + 2.0 * hook_ext(t), col.ties.cross_y as u32 * n_ties);
+        b.add(names, tl("cross-ties (parallel to z)"), Shape::Cross, t, col.dz - 2.0 * cv + 2.0 * hook_ext(t), col.ties.cross_z as u32 * n_ties);
     }
-    Schedule { lines: b.lines, marks: b.marks }
+    Schedule { lines: b.lines, marks: b.marks, levels: vec![] }
 }
 
 #[cfg(test)]
@@ -199,6 +257,7 @@ mod tests {
 
     fn beam() -> BeamDetail {
         BeamDetail {
+            storey: None,
             beam: "V1".into(),
             span: 1,
             length: 4000.0,
@@ -262,7 +321,7 @@ mod tests {
     fn slab_and_column() {
         let c = CodeSet::argentina();
         let dd = |bottom: Option<SlabBars>| SlabDirDetail { span: 4000.0, bottom, top_i: Some(SlabBars { db: 8.0, s: 150.0, area: 335.0 }), top_f: None, ext_i: 1250.0, ext_f: 0.0, shear_ratio: 0.4 };
-        let sl = SlabDetail { name: "L1".into(), h: 120.0, fc: 21.0, x: dd(Some(SlabBars { db: 8.0, s: 200.0, area: 251.0 })), z: dd(Some(SlabBars { db: 10.0, s: 250.0, area: 314.0 })), ld_top: 600.0, ldh: 250.0, notes: vec![] };
+        let sl = SlabDetail { storey: None, name: "L1".into(), h: 120.0, fc: 21.0, x: dd(Some(SlabBars { db: 8.0, s: 200.0, area: 251.0 })), z: dd(Some(SlabBars { db: 10.0, s: 250.0, area: 314.0 })), ld_top: 600.0, ldh: 250.0, notes: vec![] };
         let cd = crate::columns::choose(&c, 300.0, 300.0, 25.0, 2800.0, &[("a".into(), 800e3, (10e6, 20e6), (0.0, 0.0), 0.0, 0.0)], &Default::default()).unwrap();
         let n = cd.bars.len() as u32;
         let s = build(&c, &[], &[sl], &[cd.clone(), cd.clone()]);
@@ -273,5 +332,28 @@ mod tests {
         let lb = s.marks.iter().find(|m| m.db == cd.db && m.shape == Shape::Straight && m.length >= 2800.0).unwrap();
         assert_eq!(lb.n, 2 * n);
         assert_eq!(lb.length, ((2800.0 + cd.lap_compression) / 10.0f64).ceil() * 10.0);
+    }
+
+    #[test]
+    fn storeys_split_the_schedule_and_add_up() {
+        let c = CodeSet::argentina();
+        let (mut a, mut b, mut z) = (beam(), beam(), beam());
+        a.storey = Some(1);
+        b.storey = Some(2);
+        z.storey = None;
+        let mut s = build(&c, &[a, b.clone(), b, z], &[], &[]);
+        s.levels = vec![0.0, 3050.0, 6100.0];
+        assert_eq!(s.storeys(), vec![Some(1), Some(2), None]);
+        assert!(s.storey_name(Some(2)).contains("6.10"));
+        assert_eq!(s.storey_name(None), "Unassigned");
+        // equal beams share marks; the second storey has two of them, the first one
+        let m16 = s.marks.iter().find(|m| m.db == 16.0).unwrap().mark;
+        let q = |st: Option<usize>| s.storey_rows(st).iter().find(|(k, _)| k.mark == m16).map(|x| x.1).unwrap();
+        assert_eq!((q(Some(1)), q(Some(2)), q(None)), (3, 6, 3));
+        // the storeys add up to the project
+        let sum: f64 = s.storeys().into_iter().map(|st| s.storey_weight(st)).sum();
+        assert!((sum - s.total_weight()).abs() < 1e-6, "{sum} {}", s.total_weight());
+        let csv = s.csv();
+        assert!(csv.contains("\"Level 2 (y = 6.10 m)\""));
     }
 }

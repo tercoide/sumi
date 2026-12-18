@@ -38,6 +38,8 @@ struct App {
     running: Option<Receiver<Result<Analysis, String>>>,
     tab: Tab,
     selected: usize,
+    /// The schedule shown: the whole project (`None`) or one storey.
+    sched: Option<Option<usize>>,
     message: String,
     /// A tab asked for on the command line stays when the first results arrive.
     pin_tab: bool,
@@ -53,7 +55,7 @@ fn code_of(arg: &str) -> Result<CodeSet, String> {
 
 impl App {
     fn new(file: Option<PathBuf>, code: CodeSet, tab: Option<Tab>) -> App {
-        let mut a = App { file: None, project: None, saved: String::new(), code, settings: Settings::default(), analysis: None, running: None, tab: Tab::Beams, selected: 0, pin_tab: false, message: tl("Open a sumi-struct3d model (.struc3d-proj, .std, .ce5)").into() };
+        let mut a = App { file: None, project: None, saved: String::new(), code, settings: Settings::default(), analysis: None, running: None, tab: Tab::Beams, selected: 0, sched: None, pin_tab: false, message: tl("Open a sumi-struct3d model (.struc3d-proj, .std, .ce5)").into() };
         if let Some(t) = tab {
             a.tab = t;
             a.pin_tab = true;
@@ -331,6 +333,7 @@ impl App {
         };
         let cover = self.code.cover_beam;
         let sel = self.selected;
+        let mut view = self.sched;
         egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
             Tab::Beams => match a.beams.get(sel) {
                 Some(b) => {
@@ -376,7 +379,7 @@ impl App {
                     ui.label(tl("Joints were not designed."));
                 }
             },
-            Tab::Schedule => schedule(ui, a),
+            Tab::Schedule => schedule(ui, a, &mut view),
             Tab::Notes => {
                 if a.notes.is_empty() {
                     ui.label(tl("Nothing to report."));
@@ -386,6 +389,7 @@ impl App {
                 }
             }
         });
+        self.sched = view;
     }
 }
 
@@ -399,30 +403,63 @@ fn lines(ui: &mut egui::Ui, v: &[String]) {
     }
 }
 
-fn schedule(ui: &mut egui::Ui, a: &Analysis) {
+fn schedule(ui: &mut egui::Ui, a: &Analysis, view: &mut Option<Option<usize>>) {
     let s = &a.schedule;
+    let storeys = s.storeys();
+    // a view that no longer exists (after recalculating another model) falls back to the whole project
+    if view.is_some_and(|v| !storeys.contains(&v)) {
+        *view = None;
+    }
+    ui.horizontal(|ui| {
+        ui.label(tl("Show:"));
+        let shown = match view {
+            None => tl("Whole project").to_string(),
+            Some(st) => s.storey_name(*st),
+        };
+        egui::ComboBox::from_id_salt("storey").width(260.0).selected_text(shown).show_ui(ui, |ui| {
+            ui.selectable_value(view, None, tl("Whole project"));
+            for st in &storeys {
+                ui.selectable_value(view, Some(*st), s.storey_name(*st));
+            }
+        });
+    });
     egui::Grid::new("marks").striped(true).num_columns(7).show(ui, |ui| {
         for h in [tl("mark"), tl("shape"), "Ø", tl("length (mm)"), tl("quantity"), tl("total (m)"), tl("weight (kg)")] {
             ui.label(RichText::new(h).strong());
         }
         ui.end_row();
-        for k in &s.marks {
+        let rows: Vec<(&dims_core::schedule::Mark, u32)> = match view {
+            None => s.marks.iter().map(|k| (k, k.n)).collect(),
+            Some(st) => s.storey_rows(*st),
+        };
+        for (k, n) in rows {
             ui.label(k.mark.to_string());
             ui.label(k.shape.name());
             ui.label(format!("{:.0}", k.db));
             ui.label(format!("{:.0}", k.length));
-            ui.label(k.n.to_string());
-            ui.label(format!("{:.1}", k.n as f64 * k.length / 1000.0));
-            ui.label(format!("{:.1}", k.weight()));
+            ui.label(n.to_string());
+            ui.label(format!("{:.1}", n as f64 * k.length / 1000.0));
+            ui.label(format!("{:.1}", n as f64 * k.length / 1000.0 * dims_core::schedule::Mark::kg_per_m(k.db)));
             ui.end_row();
         }
     });
     ui.separator();
     ui.label(RichText::new(tl("By diameter")).strong());
-    for (d, l, w) in s.by_diameter() {
+    let (by_d, total) = match view {
+        None => (s.by_diameter(), s.total_weight()),
+        Some(st) => (s.storey_by_diameter(*st), s.storey_weight(*st)),
+    };
+    for (d, l, w) in by_d {
         ui.label(tr!("Ø{}: {:.1} m, {:.1} kg", d, l, w));
     }
-    ui.label(RichText::new(tr!("Total: {:.1} kg", s.total_weight())).strong());
+    ui.label(RichText::new(tr!("Total: {:.1} kg", total)).strong());
+    if view.is_none() && storeys.len() > 1 {
+        ui.separator();
+        ui.label(RichText::new(tl("By storey")).strong());
+        for st in storeys {
+            ui.label(tr!("{}: {:.0} kg", s.storey_name(st), s.storey_weight(st)));
+        }
+    }
 }
 
 impl eframe::App for App {

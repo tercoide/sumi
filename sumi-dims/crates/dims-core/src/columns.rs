@@ -12,7 +12,7 @@
 //! elsewhere; the notes say so.
 
 use dims_i18n::{t as tl, tr};
-use crate::bridge::unit_factors;
+use crate::bridge::{levels, storey_of, unit_factors};
 use crate::code::CodeSet;
 use crate::rebar::{bar_area, dev_tension, lap_compression, lap_tension, up50, Position};
 use crate::section::{Bar, Section, Surface};
@@ -48,6 +48,8 @@ pub struct Ties {
 
 #[derive(Debug, Clone)]
 pub struct ColumnDetail {
+    /// Storey: the floor the column reaches from below (index in [`crate::bridge::levels`]).
+    pub storey: Option<usize>,
     pub bar: String,
     pub nodes: (String, String),
     /// Section: depth along local y, width along local z (mm).
@@ -256,6 +258,7 @@ pub fn choose(c: &CodeSet, dy: f64, dz: f64, fc: f64, lu: f64, demand: &[(String
     let s_tie = ((s_max.min(s_shear) / 25.0).floor() * 25.0).max(50.0);
     let lap_t = lap_tension(dev_tension(c, fc, db, Position::Other, true), true);
     Ok(ColumnDetail {
+        storey: None,
         bar: String::new(),
         nodes: (String::new(), String::new()),
         dy,
@@ -303,6 +306,7 @@ pub fn design(m: &Model, lib: &MaterialLibrary, c: &CodeSet, o: &Options3) -> Re
         res.push(r.map_err(|e| e.to_string())?);
     }
     let (mm, n) = unit_factors(m);
+    let levels = levels(m);
     let mut out = Columns::default();
     out.notes.push(tl("first-order analysis, braced frame (10.12, k = 1): in a frame that sways, add the second-order sway moments (10.13) to M2").into());
     for (bi, bar) in m.bars.iter().enumerate() {
@@ -338,6 +342,7 @@ pub fn design(m: &Model, lib: &MaterialLibrary, c: &CodeSet, o: &Options3) -> Re
         match choose(c, dy, dz, fc, l, &demand, o) {
             Ok(mut d) => {
                 d.bar = bar.handle.clone();
+                d.storey = storey_of(&levels, ni.y.max(nf.y));
                 d.nodes = (bar.ni.clone(), bar.nf.clone());
                 out.columns.push(d);
             }

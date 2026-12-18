@@ -383,4 +383,13 @@ static ES: &[(&str, &str)] = &[
     ("sumi-dims project, model", "proyecto de sumi-dims, modelo"),
     ("Save project", "Guardar proyecto"),
     ("Save project as…", "Guardar proyecto como…"),
+    ("Level {} (y = {:.2} m)", "Nivel {} (cota {:.2} m)"),
+    ("Level {}", "Nivel {}"),
+    ("Unassigned", "Sin asignar"),
+    ("storey,element,what,mark,quantity", "nivel,elemento,que,marca,cantidad"),
+    ("storey,mark,quantity,total_length_m,weight_kg", "nivel,marca,cantidad,largo_total_m,peso_kg"),
+    ("Show:", "Mostrar:"),
+    ("Whole project", "Todo el proyecto"),
+    ("By storey", "Por nivel"),
+    ("{}: {:.0} kg", "{}: {:.0} kg"),
 ];

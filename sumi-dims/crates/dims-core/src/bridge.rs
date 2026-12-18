@@ -80,6 +80,7 @@ pub fn detail_span(c: &CodeSet, r: &SpanResult, mm: f64, n: f64, cover_to_centro
         .map(|x| dev_tension(c, r.fc, x.db, Position::Other, true))
         .unwrap_or(0.0);
     Some(BeamDetail {
+        storey: None,
         beam: r.beam.clone(),
         span: r.span,
         length,
@@ -103,13 +104,22 @@ pub fn detail_span(c: &CodeSet, r: &SpanResult, mm: f64, n: f64, cover_to_centro
 /// Detail of every rectangular span of a design.
 pub fn detail_beams(c: &CodeSet, d: &Design, m: &Model) -> Vec<BeamDetail> {
     let (mm, n) = unit_factors(m);
-    d.beams.iter().filter_map(|r| detail_span(c, r, mm, n, d.settings.cover_beam)).collect()
+    let levels = levels(m);
+    d.beams
+        .iter()
+        .filter_map(|r| {
+            let mut b = detail_span(c, r, mm, n, d.settings.cover_beam)?;
+            b.storey = m.node(&r.from).and_then(|nd| storey_of(&levels, nd.y));
+            Some(b)
+        })
+        .collect()
 }
 
 /// Detail of every slab of a design (CIRSOC 201: spacing 7.6.5 and 13.3.2, positive bars to the supports 13.3.3,
 /// negative bars past the support's face the larger of 0,3 of the span, d and 12 db).
 pub fn detail_slabs(c: &CodeSet, d: &Design, m: &Model) -> Vec<SlabDetail> {
     let (mm, _) = unit_factors(m);
+    let levels = levels(m);
     d.slabs
         .iter()
         .filter_map(|r| {
@@ -134,6 +144,14 @@ pub fn detail_slabs(c: &CodeSet, d: &Design, m: &Model) -> Vec<SlabDetail> {
             }
             notes.push(tl("the bars of the shorter span go in the lower layer; d is taken to the centroid of one layer").into());
             Some(SlabDetail {
+                // e3d-design names an unnamed slab "L<number>"
+                storey: m
+                    .slabs
+                    .iter()
+                    .enumerate()
+                    .find(|(i, s)| if s.name.trim().is_empty() { format!("L{}", i + 1) == r.name } else { s.name == r.name })
+                    .and_then(|(_, s)| m.node(&s.nodes[0]))
+                    .and_then(|n| storey_of(&levels, n.y)),
                 name: r.name.clone(),
                 h,
                 fc: r.fc,
@@ -145,4 +163,25 @@ pub fn detail_slabs(c: &CodeSet, d: &Design, m: &Model) -> Vec<SlabDetail> {
             })
         })
         .collect()
+}
+
+/// The floor levels of a model: the elevations (Y, model units) of its horizontal bars, rounded to a thousandth, lowest
+/// first. A storey is the index in this list.
+pub fn levels(m: &Model) -> Vec<f64> {
+    let mut v: Vec<i64> = Vec::new();
+    for b in &m.bars {
+        let (Some(a), Some(c)) = (m.node(&b.ni), m.node(&b.nf)) else { continue };
+        let l = ((c.x - a.x).powi(2) + (c.y - a.y).powi(2) + (c.z - a.z).powi(2)).sqrt();
+        if (c.y - a.y).abs() <= 1e-3 * l.max(1e-9) {
+            v.push((a.y * 1000.0).round() as i64);
+        }
+    }
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as f64 / 1000.0).collect()
+}
+
+/// The index of the level at elevation `y` (within a thousandth of a model unit), if there is one.
+pub fn storey_of(levels: &[f64], y: f64) -> Option<usize> {
+    levels.iter().position(|l| (l - y).abs() <= 1.5e-3)
 }

@@ -444,6 +444,7 @@ mod tests {
         use crate::rebar::*;
         let c = CodeSet::argentina();
         let bd = BeamDetail {
+            storey: None,
             beam: "V1".into(),
             span: 1,
             length: 4000.0,
@@ -476,7 +477,7 @@ mod tests {
         use crate::rebar::*;
         let c = CodeSet::argentina();
         let dd = |bottom: Option<SlabBars>| SlabDirDetail { span: 4000.0, bottom, top_i: Some(SlabBars { db: 8.0, s: 150.0, area: 335.0 }), top_f: None, ext_i: 1250.0, ext_f: 0.0, shear_ratio: 0.4 };
-        let sl = SlabDetail { name: "L1".into(), h: 120.0, fc: 21.0, x: dd(Some(SlabBars { db: 8.0, s: 200.0, area: 251.0 })), z: dd(Some(SlabBars { db: 10.0, s: 250.0, area: 314.0 })), ld_top: 600.0, ldh: 250.0, notes: vec![] };
+        let sl = SlabDetail { storey: None, name: "L1".into(), h: 120.0, fc: 21.0, x: dd(Some(SlabBars { db: 8.0, s: 200.0, area: 251.0 })), z: dd(Some(SlabBars { db: 10.0, s: 250.0, area: 314.0 })), ld_top: 600.0, ldh: 250.0, notes: vec![] };
         let d = sheet(&c, &[], &[sl], &[], None);
         let text = d.finish();
         assert!(s2d_dxf::read_dxf_bytes(text.as_bytes()).is_ok());
