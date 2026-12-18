@@ -284,6 +284,43 @@ impl App {
                 ui.checkbox(&mut s.do_joints, tl("design joints"));
             });
             ui.label(RichText::new(tl("Press Recalculate after changing them.")).small().weak());
+            ui.separator();
+            // storeys: which floor levels count; applied at once, nothing is calculated again
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                use dims_core::analysis::Floors;
+                ui.label(tl("Storeys:"));
+                let (mut all, mut auto, mut list) = (s.floors == Floors::All, s.floors == Floors::Auto, matches!(s.floors, Floors::List(_)));
+                if ui.radio_value(&mut all, true, tl("every level")).clicked() {
+                    s.floors = Floors::All;
+                    changed = true;
+                }
+                if ui.radio_value(&mut auto, true, tl("levels with slabs or beams")).clicked() {
+                    s.floors = Floors::Auto;
+                    changed = true;
+                }
+                if ui.radio_value(&mut list, true, tl("chosen")).clicked() {
+                    if let Some(a) = &self.analysis {
+                        s.floors = Floors::List(a.levels.iter().filter(|l| l.floor).map(|l| l.y).collect());
+                    }
+                    changed = true;
+                }
+            });
+            if let Some(a) = &mut self.analysis {
+                egui::ScrollArea::vertical().max_height(180.0).id_salt("levels").show(ui, |ui| {
+                    let mut flags: Vec<bool> = a.levels.iter().map(|l| l.floor).collect();
+                    for (k, l) in a.levels.iter().enumerate() {
+                        let label = tr!("y = {:.2} m: {} beams, {} slabs, {} columns", l.y / 1000.0, l.beams, l.slabs, l.columns);
+                        if ui.checkbox(&mut flags[k], label).changed() {
+                            s.floors = dims_core::analysis::Floors::List(a.levels.iter().zip(&flags).filter(|x| *x.1).map(|x| x.0.y).collect());
+                            changed = true;
+                        }
+                    }
+                });
+                if changed {
+                    a.set_floors(&s.floors, &self.code);
+                }
+            }
         });
     }
 

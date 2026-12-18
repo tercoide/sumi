@@ -79,7 +79,11 @@ T-stub model, the K.1.2 exemption for loads shorter than 0,15 b and the reductio
   span and a slab belong to the level of their first node, a column to the level it reaches from below. Every line of the schedule carries its storey;
   marks stay project-wide (a bar shape has one mark on every floor). `Schedule::storeys / storey_rows / storey_by_diameter / storey_weight`;
   `dims schedule --by-storey`, the CSV has the storey in every line and a table per storey, the window picks the whole project or a storey. A model
-  that models stairs with horizontal bars has a level per step: those levels hold only short columns and show as small storeys.
+  that models stairs with horizontal bars has a level per step.
+  Choosing the storeys (2026-12-18): `Settings.floors` = `all`, `auto` (default: the levels that hold a slab or a beam span) or `{"list": [mm, ...]}`, saved in the
+  `.dims-proj`. An element on a level that is not a floor goes to the floor above it (the highest one if it is above all of them). `Analysis::set_floors`
+  re-maps and rebuilds the schedule without calculating again: the window's Options has the mode and a checklist of the levels with what each holds;
+  `dims levels <file>` lists them, `--floors all|auto|3.05,6.10,...` (metres) on `schedule` and `project`.
 
 ## CIRSOC 201-2005 check (2026-12-18)
 Read from INTI's `reglamento201completo.pdf` (downloaded to the scratchpad, 11.7 MB, `pdftotext -layout`). The ACI-based figures

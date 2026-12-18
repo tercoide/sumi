@@ -198,10 +198,16 @@ fn closed_len(w: f64, h: f64, cover: f64, db: f64) -> f64 {
 }
 
 pub fn build(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], columns: &[ColumnDetail]) -> Schedule {
+    build_with(c, beams, slabs, columns, None)
+}
+
+/// Like [`build`], with the storeys of the details (levels) mapped to the chosen storeys: `map[level] = storey`.
+pub fn build_with(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], columns: &[ColumnDetail], map: Option<&[usize]>) -> Schedule {
+    let st = |k: Option<usize>| k.and_then(|k| map.map_or(Some(k), |m| m.get(k).copied()));
     let mut b = Builder { lines: vec![], marks: vec![], storey: None };
     let cv = c.cover_beam;
     for bd in beams {
-        b.storey = bd.storey;
+        b.storey = st(bd.storey);
         let el = format!("{} span {}", bd.beam, bd.span);
         if let Some(x) = bd.bottom.as_ref().filter(|x| x.n > 0) {
             b.add(&el, tl("bottom bars"), Shape::Straight, x.db, bd.length + 2.0 * bd.bottom_anchor, x.n);
@@ -222,7 +228,7 @@ pub fn build(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], columns: &
         }
     }
     for s in slabs {
-        b.storey = s.storey;
+        b.storey = st(s.storey);
         let tail = (s.h - 2.0 * cv).max(50.0);
         for (dir, name, along, across) in [(&s.x, "x", s.x.span, s.z.span), (&s.z, "z", s.z.span, s.x.span)] {
             let count = |sp: f64| (across / sp).ceil() as u32;
@@ -237,7 +243,7 @@ pub fn build(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], columns: &
         }
     }
     for col in columns {
-        b.storey = col.storey;
+        b.storey = st(col.storey);
         let names = col.bar.as_str();
         let t = col.ties.db;
         b.add(names, tl("longitudinal bars"), Shape::Straight, col.db, col.lu + col.lap_compression, col.bars.len() as u32);
@@ -355,5 +361,41 @@ mod tests {
         assert!((sum - s.total_weight()).abs() < 1e-6, "{sum} {}", s.total_weight());
         let csv = s.csv();
         assert!(csv.contains("\"Level 2 (y = 6.10 m)\""));
+    }
+
+    #[test]
+    fn floors_merge_the_levels_that_are_not_storeys() {
+        use crate::analysis::{Analysis, Floors, LevelInfo};
+        let c = CodeSet::argentina();
+        let (mut b1, mut b3) = (beam(), beam());
+        b1.storey = Some(1);
+        b3.storey = Some(3);
+        let mut col = crate::columns::choose(&c, 300.0, 300.0, 25.0, 1500.0, &[("a".into(), 800e3, (10e6, 20e6), (0.0, 0.0), 0.0, 0.0)], &Default::default()).unwrap();
+        col.storey = Some(2); // reaches a stair landing, between the floors at 3000 and 6000
+        let lv = |y: f64, beams, columns| LevelInfo { y, beams, slabs: 0, columns, floor: true };
+        let mut a = Analysis { beams: vec![b1, b3], columns: vec![col], levels: vec![lv(0.0, 0, 0), lv(3000.0, 1, 0), lv(4500.0, 0, 1), lv(6000.0, 1, 0)], ..Default::default() };
+        // automatic: the levels with a beam or a slab; the landing's column goes to the floor above it
+        a.set_floors(&Floors::Auto, &c);
+        assert_eq!(a.levels.iter().map(|l| l.floor).collect::<Vec<_>>(), vec![false, true, false, true]);
+        assert_eq!(a.schedule.levels, vec![3000.0, 6000.0]);
+        assert_eq!(a.schedule.storeys(), vec![Some(0), Some(1)]);
+        let col_line = a.schedule.lines.iter().find(|l| l.what.contains("longitudinal")).unwrap();
+        assert_eq!(col_line.storey, Some(1));
+        // every level: as the levels are
+        a.set_floors(&Floors::All, &c);
+        assert_eq!(a.schedule.storeys().len(), 3);
+        // a list: only the roof; everything below it belongs to it
+        a.set_floors(&Floors::List(vec![6000.0]), &c);
+        assert_eq!(a.schedule.storeys(), vec![Some(0)]);
+        assert!((a.schedule.storey_weight(Some(0)) - a.schedule.total_weight()).abs() < 1e-9);
+        // a list that matches nothing falls back to every level
+        a.set_floors(&Floors::List(vec![123.0]), &c);
+        assert_eq!(a.levels.iter().filter(|l| l.floor).count(), 4);
+        // and the setting survives a round trip in the project file
+        let mut st = crate::analysis::Settings::default();
+        st.floors = Floors::List(vec![3000.0, 6000.0]);
+        let back: crate::analysis::Settings = serde_json::from_str(&serde_json::to_string(&st).unwrap()).unwrap();
+        assert_eq!(back.floors, st.floors);
+        assert_eq!(serde_json::to_string(&Floors::Auto).unwrap(), "\"auto\"");
     }
 }

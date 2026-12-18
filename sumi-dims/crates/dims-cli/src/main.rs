@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: dims codes | code <id> | (a .dims-proj can be given where a model <file> is) | dxf <file> -o out.dxf | joints <file> [--grade g] [--e mm] [--fc MPa] [--no-moment] | rebar <file> [--code id|file.json] | columns <file> [--fc MPa] | schedule <file> [--by-storey] [-o marks.csv] | project <model> -o file.dims-proj [--code id] [--grade g] [--e mm] [--fc MPa] [--no-moment] | tab <Vu kN> [--web mm] [--grade A325] [--e mm] [--code id]");
+    eprintln!("usage: dims codes | code <id> | (a .dims-proj can be given where a model <file> is) | dxf <file> -o out.dxf | joints <file> [--grade g] [--e mm] [--fc MPa] [--no-moment] | rebar <file> [--code id|file.json] | columns <file> [--fc MPa] | levels <file> [--floors all|auto|3.05,6.10,..] | schedule <file> [--by-storey] [--floors ...] [-o marks.csv] | project <model> -o file.dims-proj [--code id] [--grade g] [--e mm] [--fc MPa] [--no-moment] | tab <Vu kN> [--web mm] [--grade A325] [--e mm] [--code id]");
     ExitCode::from(2)
 }
 
@@ -32,6 +32,16 @@ fn take_opt(args: &mut Vec<String>, name: &str) -> Option<String> {
 
 /// The project given as the file of the command, if any: its code set and options are the defaults.
 static PROJECT: std::sync::OnceLock<dims_core::project::Project> = std::sync::OnceLock::new();
+
+/// `--floors all|auto|3.05,6.10,...` (metres).
+fn floors_of(arg: &str) -> Result<dims_core::analysis::Floors, String> {
+    use dims_core::analysis::Floors;
+    match arg.to_lowercase().as_str() {
+        "all" => Ok(Floors::All),
+        "auto" => Ok(Floors::Auto),
+        list => list.split(',').map(|v| v.trim().parse::<f64>().map(|m| m * 1000.0).map_err(|_| tr!("--floors: '{}' is not a number of metres", v))).collect::<Result<Vec<_>, _>>().map(Floors::List),
+    }
+}
 
 fn base() -> dims_core::analysis::Settings {
     PROJECT.get().map(|p| p.settings.clone()).unwrap_or_default()
@@ -85,6 +95,7 @@ fn main() -> ExitCode {
     let ecc = take_opt(&mut args, "--e");
     let fc = take_opt(&mut args, "--fc");
     let out = take_opt(&mut args, "-o");
+    let floors = take_opt(&mut args, "--floors");
     let by_storey = match args.iter().position(|a| a == "--by-storey") {
         Some(i) => {
             args.remove(i);
@@ -112,6 +123,40 @@ fn main() -> ExitCode {
         }
     }
     match cmd.as_str() {
+        "levels" => {
+            let Some(file) = args.get(1) else { return usage() };
+            let c = match code_of(code) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let (model, lib) = match load(file) {
+                Ok(x) => x,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let mut st = base();
+            st.do_joints = false;
+            st.do_columns = true;
+            if let Some(f) = &floors {
+                match floors_of(f) {
+                    Ok(f) => st.floors = f,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            let a = dims_core::analysis::analyze(&model, &lib, &c, &st);
+            println!("{:>5} {:>9} {:>7} {:>7} {:>9}  {}", tl("level"), "y (m)", tl("beams"), tl("slabs"), tl("columns"), tl("storey"));
+            for (k, l) in a.levels.iter().enumerate() {
+                println!("{:>5} {:>9.2} {:>7} {:>7} {:>9}  {}", k, l.y / 1000.0, l.beams, l.slabs, l.columns, if l.floor { "*" } else { "" });
+            }
+        }
         "project" => {
             let (Some(model), Some(path)) = (args.get(1), out.as_ref()) else { return usage() };
             let c = match code_of(code) {
@@ -134,6 +179,15 @@ fn main() -> ExitCode {
             }
             if no_moment {
                 st.steel.moment = false;
+            }
+            if let Some(f) = &floors {
+                match floors_of(f) {
+                    Ok(f) => st.floors = f,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
             }
             if let Err(e) = dims_core::analysis::load(Path::new(model)) {
                 eprintln!("{e}");
@@ -214,6 +268,15 @@ fn main() -> ExitCode {
             };
             let mut st = base();
             st.do_joints = false; // joints are not in the schedule
+            if let Some(f) = &floors {
+                match floors_of(f) {
+                    Ok(f) => st.floors = f,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
             let s = dims_core::analysis::analyze(&model, &lib, &c, &st).schedule;
             if let Some(path) = &out {
                 if let Err(e) = std::fs::write(path, s.csv()) {

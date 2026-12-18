@@ -47,9 +47,39 @@ pub fn load(path: &Path) -> Result<(Model, MaterialLibrary), String> {
     }
 }
 
+/// Which floor levels count as storeys.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Floors {
+    /// Every level where the model has a horizontal bar.
+    All,
+    /// The levels that hold a slab or a beam span: stair steps and landings that only hold columns are not storeys.
+    Auto,
+    /// Exactly these elevations (mm).
+    List(Vec<f64>),
+}
+
+impl Default for Floors {
+    fn default() -> Self {
+        Floors::Auto
+    }
+}
+
+/// What a level of the model holds, and whether it counts as a storey.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LevelInfo {
+    /// Elevation (mm).
+    pub y: f64,
+    pub beams: usize,
+    pub slabs: usize,
+    pub columns: usize,
+    pub floor: bool,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub floors: Floors,
     pub steel: steel::Options2,
     pub columns: columns::Options3,
     /// Joints and columns can be left out: they are the slow part on a big model.
@@ -59,7 +89,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { steel: Default::default(), columns: Default::default(), do_joints: true, do_columns: true }
+        Settings { floors: Floors::default(), steel: Default::default(), columns: Default::default(), do_joints: true, do_columns: true }
     }
 }
 
@@ -70,6 +100,8 @@ pub struct Analysis {
     pub columns: Vec<ColumnDetail>,
     pub joints: Option<Joints>,
     pub schedule: Schedule,
+    /// Every floor level of the model with what it holds; the storeys of the schedule are those marked as floors.
+    pub levels: Vec<LevelInfo>,
     /// What could not be done or deserves a look (an analysis that failed, columns not designed).
     pub notes: Vec<String>,
 }
@@ -103,8 +135,37 @@ pub fn analyze(m: &Model, lib: &MaterialLibrary, c: &CodeSet, s: &Settings) -> A
             Err(e) => a.notes.push(tr!("joints: {}", e)),
         }
     }
-    a.schedule = schedule::build(c, &a.beams, &a.slabs, &a.columns);
     let mm = bridge::unit_factors(m).0;
-    a.schedule.levels = bridge::levels(m).into_iter().map(|y| y * mm).collect();
+    let count = |f: &dyn Fn(usize) -> usize| -> Vec<usize> { (0..bridge::levels(m).len()).map(f).collect() };
+    let (nb, ns, nc) = (
+        count(&|k| a.beams.iter().filter(|x| x.storey == Some(k)).count()),
+        count(&|k| a.slabs.iter().filter(|x| x.storey == Some(k)).count()),
+        count(&|k| a.columns.iter().filter(|x| x.storey == Some(k)).count()),
+    );
+    a.levels = bridge::levels(m).into_iter().enumerate().map(|(k, y)| LevelInfo { y: y * mm, beams: nb[k], slabs: ns[k], columns: nc[k], floor: true }).collect();
+    a.set_floors(&s.floors, c);
     a
+}
+
+impl Analysis {
+    /// Chooses the storeys and builds the schedule again (no new calculation): an element on a level that is not a
+    /// floor belongs to the floor above it (or the highest floor when it is above all of them).
+    pub fn set_floors(&mut self, floors: &Floors, c: &CodeSet) {
+        let n = self.levels.len();
+        let mut flag: Vec<bool> = match floors {
+            Floors::All => vec![true; n],
+            Floors::Auto => self.levels.iter().map(|l| l.beams + l.slabs > 0).collect(),
+            Floors::List(v) => self.levels.iter().map(|l| v.iter().any(|y| (y - l.y).abs() <= 1.5)).collect(),
+        };
+        if !flag.iter().any(|&f| f) {
+            flag = vec![true; n];
+        }
+        for (l, f) in self.levels.iter_mut().zip(&flag) {
+            l.floor = *f;
+        }
+        let floor_idx: Vec<usize> = (0..n).filter(|&k| flag[k]).collect();
+        let map: Vec<usize> = (0..n).map(|k| floor_idx.iter().position(|&f| f >= k).unwrap_or(floor_idx.len().saturating_sub(1))).collect();
+        self.schedule = schedule::build_with(c, &self.beams, &self.slabs, &self.columns, Some(&map));
+        self.schedule.levels = floor_idx.iter().map(|&k| self.levels[k].y).collect();
+    }
 }
