@@ -13,6 +13,8 @@ pub struct Profile {
     pub family: &'static str,
     pub h: f64,
     pub b: f64,
+    /// Web thickness (cm), the table's `e`.
+    pub tw: f64,
     pub area: f64,
     pub it: f64,
     pub iy: f64,
@@ -45,7 +47,7 @@ pub fn all() -> &'static Vec<Profile> {
                 }
                 let n = |i: usize| c[i].trim().replace(',', ".").parse::<f64>().unwrap_or(0.0);
                 // Nombre h b e A It Iy Iz Wt Wy Wz
-                out.push(Profile { name: c[0].trim().to_string(), family, h: n(1), b: n(2), area: n(4), it: n(5), iy: n(6), iz: n(7), wy: n(9), wz: n(10) });
+                out.push(Profile { name: c[0].trim().to_string(), family, h: n(1), b: n(2), tw: n(3), area: n(4), it: n(5), iy: n(6), iz: n(7), wy: n(9), wz: n(10) });
             }
         }
         out

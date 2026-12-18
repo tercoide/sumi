@@ -10,6 +10,7 @@ One cargo workspace: `cargo build --workspace` and `cargo test --workspace --rel
 | `shared/sumi-launcher/` | The launcher: lists the programs and opens each one's latest build (`cargo run --release -p sumi-launcher`); see its README |
 | `sumi-designer/` | BIM (ported from the Gambas sumi-designer, retired 2026-12-01); see its README |
 | `sumi-struct3d/` | Structures (port of estru3D, `~/estru3d`); see its README |
+| `sumi-dims/` | Rebar and joints from sumi-struct3d's results by the rules of a country (code sets; Argentina first); see its README |
 | `sumi-2d/` | 2D CAD (port of GambasCAD, `~/GambasCAD`, frozen as the reference); see its README |
 | `sumi-e/` | 3D design and renders, being ported from the Gambas sumi-e (`~/sumi-e`, frozen as the reference); see its README |
 | `sumi-contract/` | Paperwork web program (TypeScript, Node, React): tasks, budget, contractors, progress, payments; see its README (was `~/sumi-contract-web`) |

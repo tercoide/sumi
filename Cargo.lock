@@ -860,6 +860,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "dims-cli"
+version = "0.1.0"
+dependencies = [
+ "dims-core",
+ "e3d-core",
+ "e3d-design",
+ "e3d-solver",
+]
+
+[[package]]
+name = "dims-core"
+version = "0.1.0"
+dependencies = [
+ "e3d-core",
+ "e3d-design",
+ "e3d-solver",
+ "s2d-core",
+ "s2d-dxf",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -4,5 +4,6 @@
   { "name": "sumi-designer", "package": "sumi-app",    "bin": "sumi-designer", "dir": "sumi-designer",   "description": "BIM", "description_en": "BIM" },
   { "name": "sumi-struct3d", "package": "e3d-app",     "bin": "estru3d",       "dir": "sumi-struct3d",   "description": "Estructuras (estru3D)", "description_en": "Structures (estru3D)" },
   { "name": "sumi-struct3d (CLI)", "package": "e3d-cli", "bin": "e3d",         "dir": "sumi-struct3d",   "description": "Cálculo estructural por línea de comandos", "description_en": "Structural analysis from the command line", "gui": false },
+  { "name": "sumi-dims (CLI)", "package": "dims-cli", "bin": "dims", "dir": "sumi-dims", "description": "Armaduras y uniones desde los resultados de sumi-struct3d", "description_en": "Rebar and joints from sumi-struct3d's results", "gui": false },
   { "name": "sumi (CLI)",    "package": "sumi-cli",    "bin": "sumi",          "dir": "shared/sumi-cli", "description": "Info y conversión de proyectos", "description_en": "Project info and conversion", "gui": false }
 ]
