@@ -107,6 +107,20 @@ fn file_stem(p: &Path) -> String {
 /// Convierte un DWG a DXF (`ODA_DWGtoDXF`, `LibreDWGtoDXF`); `work` es la carpeta de configuración (dwgin, dxfin). El
 /// DXF escrito, o por qué no.
 pub fn dwg_to_dxf(c: &Converter, dwg: &Path, work: &Path) -> Result<PathBuf, String> {
+    let first = convert(c, dwg, work);
+    // si ODA no puede con el archivo (un nombre de tabla inválido, por ejemplo), se prueba con LibreDWG si está
+    if first.is_err() && c.kind == Kind::Oda {
+        if let Some(l) = find("LibreDWG", None).filter(|l| l.kind == Kind::LibreDwg) {
+            if let Ok(dxf) = convert(&l, dwg, work) {
+                return Ok(dxf);
+            }
+        }
+    }
+    first
+}
+
+// Una conversión con el conversor dado.
+fn convert(c: &Converter, dwg: &Path, work: &Path) -> Result<PathBuf, String> {
     let dxf_dir = work.join("dxfin");
     std::fs::create_dir_all(&dxf_dir).map_err(|e| format!("{}: {e}", dxf_dir.display()))?;
     let dxf = dxf_dir.join(format!("{}.dxf", file_stem(dwg)));
@@ -133,8 +147,30 @@ pub fn dwg_to_dxf(c: &Converter, dwg: &Path, work: &Path) -> Result<PathBuf, Str
         let _ = std::fs::remove_file(&dxf);
         return Err(if said.trim().is_empty() { "The converter wrote no DXF".into() } else { format!("The converter wrote no DXF: {}", said.trim()) });
     }
+    // ODA puede terminar "bien" y dejar un DXF cortado: el error va en `<dxf>.err` y al archivo le falta el EOF final
+    // (un DWG con un nombre de tabla de símbolos inválido se corta en TABLES, sin entidades): no se abre un dibujo vacío
+    let err = dxf.with_extension("dxf.err");
+    let cut = !ends_with_eof(&dxf);
+    if err.is_file() || cut {
+        let why = std::fs::read_to_string(&err).unwrap_or_default();
+        let _ = std::fs::remove_file(&dxf);
+        let _ = std::fs::remove_file(&err);
+        return Err(format!("The converter could not write the whole DXF (the DWG may be damaged): {}", why.split_whitespace().collect::<Vec<_>>().join(" ")));
+    }
     let _ = std::fs::write(&src, st);
     Ok(dxf)
+}
+
+// Si el DXF termina con su par "0 / EOF" (se mira sólo el final del archivo).
+fn ends_with_eof(p: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(p) else { return false };
+    let Ok(len) = f.metadata().map(|m| m.len()) else { return false };
+    let mut tail = Vec::new();
+    if f.seek(SeekFrom::Start(len.saturating_sub(64))).is_err() || f.read_to_end(&mut tail).is_err() {
+        return false;
+    }
+    String::from_utf8_lossy(&tail).trim_end().ends_with("EOF")
 }
 
 /// Convierte un DXF a un DWG de AutoCAD 2010 en `dwg` (`ODA_DXFtoDWG`); `work` es la carpeta de configuración (dxfout,
