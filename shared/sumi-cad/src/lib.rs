@@ -1,7 +1,7 @@
-//! Editing shared by sumi-designer and sumi-e (one copy, a fix reaches both):
-//! - [`history`]: the changes to a Model's entities and their Undo / Redo;
-//! - [`xform`]: moving, turning, scaling and mirroring entities as each Gambas class does it (`Transform`);
-//! - [`select`]: which entities a window or a crossing box on the screen takes (`ScreenSelect`).
+//! Edición compartida por sumi-designer y sumi-e (una sola copia, una corrección llega a ambos):
+//! - [`history`]: los cambios a las entidades de un Modelo y su Deshacer / Rehacer;
+//! - [`xform`]: mover, girar, escalar y reflejar entidades como lo hace cada clase de Gambas (`Transform`);
+//! - [`select`]: qué entidades toma una ventana o una caja de cruce en la pantalla (`ScreenSelect`).
 
 pub mod history;
 pub mod select;

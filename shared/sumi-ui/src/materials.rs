@@ -1,8 +1,8 @@
-//! The Materials tab (`fMaterials`), something like Gambas': a tree of materials, coats and finishes, each "In
-//! this design" and "Library", with the chosen one's values edited by section (a design one changes at once; a
-//! library one is copied in with Use in design). The library is the suite's `materials.json`, else Gambas'
-//! defaults (`Materials.Defaults`, `Coats.DefaultCoats`, `DefaultFinishes`). Shared by sumi-designer and sumi-e: each
-//! gives the tab its design through a [`Host`].
+//! La pestaña Materiales (`fMaterials`), algo como la de Gambas: un árbol de materiales, revestimientos y acabados, cada
+//! uno "En este diseño" y "Biblioteca", con los valores del elegido editados por sección (uno del diseño cambia
+//! enseguida; uno de la biblioteca se copia con Usar en el diseño). La biblioteca es el `materials.json` de la suite, si
+//! no los valores por omisión de Gambas (`Materials.Defaults`, `Coats.DefaultCoats`, `DefaultFinishes`). Compartida por
+//! sumi-designer y sumi-e: cada uno le da a la pestaña su diseño a través de un [`Host`].
 
 use std::path::PathBuf;
 
@@ -11,77 +11,82 @@ use serde_json::{json, Value};
 use sumi_file::model::{Finish, Material, Project};
 use sumi_i18n::{t, tf};
 
-/// What is chosen in the tree: (0 materials / 1 coats / 2 finishes, from the library, name).
+/// Lo que está elegido en el árbol: (0 materiales / 1 revestimientos / 2 acabados, de la biblioteca, nombre).
 pub type MatSel = (u8, bool, String);
 
 pub use sumi_file::library::Library;
 
-/// What the tab needs of the program that shows it.
+/// Lo que necesita la pestaña del programa que la muestra.
 pub trait Host {
-    /// The design's tables.
+    /// Las tablas del diseño.
     fn project(&mut self) -> &mut Project;
-    /// The design's textures (name, its colour map's file for the thumbnail), the ones a material can name.
+    /// Las texturas del diseño (nombre, el archivo de su mapa de color para la miniatura), las que un material puede nombrar.
     fn textures(&self) -> Vec<(String, Option<PathBuf>)>;
-    /// Who uses a material (0), coat (1) or finish (2) of the design: how many (it can't be deleted while any) and
-    /// what the sheet says of them.
+    /// Quién usa un material (0), revestimiento (1) o acabado (2) del diseño: cuántos (no se puede borrar mientras haya
+    /// alguno) y lo que dice la hoja de ellos.
     fn users(&self, g: u8, name: &str) -> (usize, String);
-    /// A table of the design was edited: save state, redraw.
+    /// Se editó una tabla del diseño: guardar el estado, redibujar.
     fn changed(&mut self);
-    /// A refusal, to show the user.
+    /// Una negativa, para mostrar al usuario.
     fn refuse(&mut self, text: String);
-    /// News, for the status line.
+    /// Novedades, para la línea de estado.
     fn tell(&mut self, text: String);
-    /// Whether this program can put the chosen material (0) or finish (2) on the selection.
+    /// Si este programa puede poner el material (0) o acabado (2) elegido en la selección.
     fn can_apply(&self, _g: u8) -> bool {
         false
     }
-    /// Puts a material (0) or finish (2) of the design on the selection ("" takes it away): what was done.
+    /// Pone un material (0) o acabado (2) del diseño en la selección ("" lo quita): lo que se hizo.
     fn apply(&mut self, _g: u8, _name: &str) -> String {
         String::new()
     }
-    /// The icon of a delete button (a small text button without one).
+    /// El ícono de un botón de borrar (un botón de texto pequeño si no tiene).
     fn delete_icon(&self) -> Option<egui::ImageSource<'static>> {
         None
     }
 }
 
-/// The tab's own state: what is chosen, the library (read once) and the thumbnails.
+/// El estado propio de la pestaña: lo que está elegido, la biblioteca (leída una vez) y las miniaturas.
 #[derive(Default)]
 pub struct MaterialsTab {
     pub sel: Option<MatSel>,
     library: Option<Library>,
     thumbs: Thumbs,
-    /// The file the library is read from (None: the factory one).
+    /// El archivo del que se lee la biblioteca (None: la de fábrica).
     pub library_file: Option<PathBuf>,
-    /// A library entry was edited and not saved.
+    /// Se editó una entrada de la biblioteca y no se guardó.
     pub dirty: bool,
-    /// Asking before deleting from the library: (part, name).
+    /// Preguntando antes de borrar de la biblioteca: (parte, nombre).
     ask_delete: Option<(u8, String)>,
 }
 
+// Las categorías de material y los tipos de revestimiento que se ofrecen.
 const CATEGORIES: [&str; 11] = ["concrete", "masonry", "wood", "metal", "plaster", "insulation", "glass", "plastic", "stone", "soil", "other"];
 const COAT_KINDS: [&str; 8] = ["render", "screed", "tiles", "membrane", "paint", "varnish", "cladding", "other"];
 
+// Lee un texto de un valor JSON ("" si falta).
 fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
+// Lee un número de un valor JSON (0 si falta).
 fn f(v: &Value, k: &str) -> f64 {
     v.get(k).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
+// Un color entero 0xRRGGBB de Gambas como color de egui.
 fn colour32(c: i64) -> Color32 {
     let c = c.max(0) as u32;
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
+// Una muestra de color cuadrada.
 fn swatch(ui: &mut egui::Ui, c: Color32, size: f32) {
     let (r, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
     ui.painter().rect_filled(r, 2.0, c);
     ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.0, Color32::from_gray(90)), egui::StrokeKind::Inside);
 }
 
-/// A property row: its name and help on the left, its editor on the right (`fMaterials` from `Schema`).
+/// Una fila de propiedad: su nombre y ayuda a la izquierda, su editor a la derecha (`fMaterials` desde `Schema`).
 fn prop(ui: &mut egui::Ui, name: &str, help: &str, edit: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
@@ -101,13 +106,14 @@ impl MaterialsTab {
         MaterialsTab { library_file, ..Default::default() }
     }
 
+    // La biblioteca, leída la primera vez que se necesita.
     fn lib(&mut self) -> &mut Library {
         let file = self.library_file.clone();
         self.library.get_or_insert_with(|| sumi_file::library::load(file.as_deref()))
     }
 
-    /// A design's material (0), coat (1) or finish (2) into the user's library, as the tab's button does (for a
-    /// program's assistant): whether the design has it
+    /// Un material (0), revestimiento (1) o acabado (2) del diseño a la biblioteca del usuario, como lo hace el botón de la
+    /// pestaña (para el asistente de un programa): si el diseño lo tiene
     pub fn save_named(&mut self, host: &mut dyn Host, g: u8, name: &str) -> bool {
         let p = host.project();
         let have = match g {
@@ -123,7 +129,7 @@ impl MaterialsTab {
         have
     }
 
-    /// Takes one out of the user's library: whether it was there
+    /// Saca uno de la biblioteca del usuario: si estaba allí
     pub fn delete_named(&mut self, host: &mut dyn Host, g: u8, name: &str) -> bool {
         let lib = self.lib();
         let have = match g {
@@ -137,7 +143,7 @@ impl MaterialsTab {
         have
     }
 
-    /// The Materials tab.
+    /// La pestaña Materiales.
     pub fn show(&mut self, ui: &mut egui::Ui, host: &mut dyn Host) {
         let lib = self.lib();
         let lib_names: [Vec<(String, Color32)>; 3] = [
@@ -176,6 +182,7 @@ impl MaterialsTab {
         egui::CentralPanel::default().show(ui, |ui| self.sheet(ui, host));
     }
 
+    // Los botones de la parte elegida: nuevo, copiar, usar en el diseño, guardar en la biblioteca, borrar.
     fn buttons(&mut self, ui: &mut egui::Ui, host: &mut dyn Host) {
         let sel = self.sel.clone();
         let from_lib = sel.as_ref().is_some_and(|x| x.1);
@@ -236,14 +243,14 @@ impl MaterialsTab {
         }
     }
 
-    /// The library written to its file, the part `g`.
+    /// La biblioteca escrita en su archivo, la parte `g`.
     fn write_library(&mut self, g: u8) -> Result<(), String> {
         let Some(file) = self.library_file.clone() else { return Err(t("There is no library file").to_string()) };
         let rows = self.lib().rows(g);
         sumi_file::library::save_part(&file, Library::key(g), rows)
     }
 
-    /// `SaveLibrary`: the chosen one into the user's library (a design one replaces the library's of its name).
+    /// `SaveLibrary`: el elegido en la biblioteca del usuario (uno del diseño reemplaza al de la biblioteca con su nombre).
     fn save_to_library(&mut self, host: &mut dyn Host) {
         let Some((g, from_lib, name)) = self.sel.clone() else { return };
         if !from_lib {
@@ -285,6 +292,7 @@ impl MaterialsTab {
         }
     }
 
+    // Borra de la biblioteca (después de preguntar).
     fn delete_from_library(&mut self, host: &mut dyn Host, g: u8, name: &str) {
         let lib = self.lib();
         match g {
@@ -299,7 +307,7 @@ impl MaterialsTab {
         self.sel = None;
     }
 
-    /// A new one (or a copy of the chosen one) in the design, named so no other has its name.
+    /// Uno nuevo (o una copia del elegido) en el diseño, con un nombre que ningún otro tiene.
     fn new_one(&mut self, host: &mut dyn Host, g: u8, from: Option<(bool, String)>) {
         let lib = self.lib().clone();
         let p = host.project();
@@ -347,7 +355,7 @@ impl MaterialsTab {
         self.sel = Some((g, false, name));
     }
 
-    /// Refused while something uses it (as Gambas).
+    /// Rechazado mientras algo lo use (como Gambas).
     fn delete(&mut self, host: &mut dyn Host, g: u8, name: &str) {
         let (users, _) = host.users(g, name);
         if users > 0 {
@@ -364,7 +372,7 @@ impl MaterialsTab {
         self.sel = None;
     }
 
-    /// A library one into the design (one with that name is updated in place), with what it names.
+    /// Uno de la biblioteca al diseño (uno con ese nombre se actualiza en su lugar), con lo que nombra.
     fn use_in_design(&mut self, host: &mut dyn Host, g: u8, name: &str) {
         let lib = self.lib().clone();
         let p = host.project();
@@ -418,7 +426,7 @@ impl MaterialsTab {
         host.tell(tf("{0} is in the design", &[&name]));
     }
 
-    /// The chosen one's values.
+    /// Los valores del elegido.
     fn sheet(&mut self, ui: &mut egui::Ui, host: &mut dyn Host) {
         let Some((g, from_lib, name)) = self.sel.clone() else {
             ui.label(t("Choose a material, a coat or a finish on the left."));
@@ -434,7 +442,7 @@ impl MaterialsTab {
         let texture_of = |tex: &str| textures.iter().find(|l| l.0 == tex).and_then(|l| l.1.clone());
         let lib = self.library.get_or_insert_with(|| sumi_file::library::load(self.library_file.as_deref()));
         let mut changed = false;
-        // the header: thumbnail, name, where it is, who uses it
+        // el encabezado: miniatura, nombre, dónde está, quién lo usa
         let (tex, colour) = match g {
             0 => {
                 let m = if from_lib { lib.materials.iter().find(|m| m.name == name) } else { p.materials.iter().find(|m| m.name == name) };
@@ -650,11 +658,12 @@ impl MaterialsTab {
     }
 }
 
-/// Texture thumbnails, read once each (decoded here, so a program needs no image loaders installed).
+/// Miniaturas de texturas, leídas una vez cada una (decodificadas aquí, para que un programa no necesite cargadores de imágenes instalados).
 #[derive(Default)]
 pub struct Thumbs(std::collections::HashMap<PathBuf, Option<egui::TextureHandle>>);
 
 impl Thumbs {
+    // La miniatura de una textura, cargada la primera vez.
     fn get_or_load(&mut self, ctx: &egui::Context, p: &PathBuf) -> Option<egui::TextureHandle> {
         self.0
             .entry(p.clone())

@@ -1,4 +1,4 @@
-//! The suite's egui pieces that more than one program shows.
+//! Las piezas de egui de la suite que muestra más de un programa.
 
 pub mod materials;
 pub mod icons;

@@ -1,14 +1,15 @@
-//! `sumi info <project>`: what a project holds.
-//! `sumi convert <in> <out>`: reads any project file and writes it by the out file's extension
-//! (.designer-proj, .designer-projz, or a .designer-projx with the texture maps and mesh files it uses, found next to
-//! the input and in the libraries of `SUMI_CONFIG` or ~/.config/sumi-designer/config.json).
-//! `sumi import-ifc <in.ifc> <out>`: an IFC file (IFC4.3, IFC4, IFC2x3) as a project, and what came in.
-//! `sumi export-ifc <project> <out.ifc> [--ifc4x3]`: a project as an IFC4 file (IFC4.3 with `--ifc4x3`).
+//! `sumi info <project>`: lo que tiene un proyecto.
+//! `sumi convert <in> <out>`: lee cualquier archivo de proyecto y lo escribe según la extensión del archivo de salida
+//! (.designer-proj, .designer-projz, o un .designer-projx con los mapas de textura y archivos de malla que usa, que se
+//! buscan junto a la entrada y en las bibliotecas de `SUMI_CONFIG` o ~/.config/sumi-designer/config.json).
+//! `sumi import-ifc <in.ifc> <out>`: un archivo IFC (IFC4.3, IFC4, IFC2x3) como proyecto, y lo que entró.
+//! `sumi export-ifc <project> <out.ifc> [--ifc4x3]`: un proyecto como archivo IFC4 (IFC4.3 con `--ifc4x3`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
+// El punto de entrada: elige la orden por el primer argumento y devuelve un código de salida distinto de cero si falla.
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args
@@ -36,6 +37,7 @@ fn main() -> ExitCode {
     }
 }
 
+// `info`: muestra qué tiene el proyecto (conteos por tipo de entidad y recursos).
 fn info(path: &Path) -> sumi_file::Result<()> {
     let t = std::time::Instant::now();
     let (p, info) = sumi_file::load(path)?;
@@ -75,6 +77,7 @@ fn info(path: &Path) -> sumi_file::Result<()> {
     Ok(())
 }
 
+// `import-ifc`: lee un IFC y escribe el proyecto, informando lo que entró.
 fn import_ifc(a: &Path, b: &Path) -> sumi_file::Result<()> {
     let t = std::time::Instant::now();
     let bytes = std::fs::read(a)?;
@@ -87,6 +90,7 @@ fn import_ifc(a: &Path, b: &Path) -> sumi_file::Result<()> {
     Ok(())
 }
 
+// `export-ifc`: escribe el proyecto como IFC4 (o IFC4.3 con `--ifc4x3`).
 fn export_ifc(a: &Path, b: &Path, schema: sumi_ifc::export::Schema) -> sumi_file::Result<()> {
     let t = std::time::Instant::now();
     let (p, _) = sumi_file::load(a)?;
@@ -101,6 +105,7 @@ fn export_ifc(a: &Path, b: &Path, schema: sumi_ifc::export::Schema) -> sumi_file
     Ok(())
 }
 
+// `convert`: lee cualquier proyecto y lo escribe según la extensión de salida.
 fn convert(a: &Path, b: &Path) -> sumi_file::Result<()> {
     let (p, _) = sumi_file::load(a)?;
     if sumi_file::Kind::of(b) == sumi_file::Kind::Pack {

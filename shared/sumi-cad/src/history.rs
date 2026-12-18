@@ -1,17 +1,17 @@
-//! The Undo: each step is the changes one action made to the entities of a Model, undone in reverse.
-//! Moved here from sumi-designer (`tools.rs`); the program says what a change means for it ([`Target`]).
+//! El Deshacer: cada paso son los cambios que hizo una acción a las entidades de un Modelo, deshechos en orden inverso.
+//! Movido aquí desde sumi-designer (`tools.rs`); el programa dice qué significa un cambio para él ([`Target`]).
 
 use sumi_file::Entity;
 
-/// What changes are applied to: the entities, and what to do once they changed (rebuild the geometry...).
+/// Sobre qué se aplican los cambios: las entidades, y qué hacer una vez que cambiaron (rehacer la geometría...).
 pub trait Target {
     fn entities_mut(&mut self) -> &mut Vec<Entity>;
-    /// After changes: `structural` if entities were inserted or removed (indices moved), else `touched` are the
-    /// ones set.
+    /// Tras los cambios: `structural` si se insertaron o quitaron entidades (los índices se movieron), si no `touched` son
+    /// las que se modificaron.
     fn changed(&mut self, structural: bool, touched: &[usize]);
 }
 
-/// One change to the entities of the main Model.
+/// Un cambio a las entidades del Modelo principal.
 #[derive(Debug, Clone)]
 pub enum Change {
     Insert { at: usize, e: Box<Entity> },
@@ -19,6 +19,7 @@ pub enum Change {
     Set { at: usize, old: Box<Entity>, new: Box<Entity> },
 }
 
+// Las pilas de pasos hechos y de pasos deshechos (cada paso, una lista de cambios).
 #[derive(Default)]
 pub struct History {
     undo: Vec<Vec<Change>>,
@@ -34,7 +35,7 @@ impl History {
         self.undo.is_empty()
     }
 
-    /// The steps from the k-th on become one (an assistant's request)
+    /// Los pasos desde el k-ésimo en adelante pasan a ser uno (el pedido de un asistente)
     pub fn merge_from(&mut self, k: usize) {
         if self.undo.len() > k + 1 {
             let merged: Vec<Change> = self.undo.drain(k..).flatten().collect();
@@ -81,6 +82,7 @@ impl History {
     }
 }
 
+// El cambio que deshace a `c` (insertar <-> quitar, y el cambio de valor al revés).
 fn invert(c: &Change) -> Change {
     match c {
         Change::Insert { at, e } => Change::Remove { at: *at, e: e.clone() },
@@ -89,7 +91,7 @@ fn invert(c: &Change) -> Change {
     }
 }
 
-/// Applies changes in order, then tells the target what they touched.
+/// Aplica los cambios en orden, luego dice al destino qué tocaron.
 pub fn apply<T: Target + ?Sized>(d: &mut T, changes: &[Change]) {
     let mut structural = false;
     let mut touched = Vec::new();
@@ -117,11 +119,11 @@ pub fn apply<T: Target + ?Sized>(d: &mut T, changes: &[Change]) {
     d.changed(structural, &touched);
 }
 
-/// Deletes entities (by index) in one step; the Undo puts them back where they were. How many.
+/// Borra entidades (por índice) en un solo paso; el Deshacer las devuelve donde estaban. Cuántas.
 pub fn delete<T: Target + ?Sized>(d: &mut T, hist: &mut History, mut which: Vec<usize>) -> usize {
     which.sort_unstable();
     which.dedup();
-    // from the end, so indices stay valid; the Undo puts them back from the start
+    // desde el final, para que los índices sigan valiendo; el Deshacer las devuelve desde el principio
     let mut step = Vec::new();
     let ents = d.entities_mut();
     for &i in which.iter().rev() {

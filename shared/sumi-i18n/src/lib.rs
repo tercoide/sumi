@@ -1,16 +1,17 @@
-//! Translations, as estru3D's `e3d-i18n`: the program is written with English texts and shown in Spanish by
-//! default (Argentine usage, like the Gambas program's `.lang/es.po`).
+//! Traducciones, como el `e3d-i18n` de estru3D: el programa se escribe con textos en inglés y se muestra en español por
+//! omisión (uso argentino, como el `.lang/es.po` del programa de Gambas).
 //!
-//! * `t("English text")` -> the text in the current language;
-//! * `tf("Wall {0}", &[&id])` -> the same with numbered placeholders.
+//! * `t("English text")` -> el texto en el idioma actual;
+//! * `tf("Wall {0}", &[&id])` -> lo mismo con marcadores numerados.
 //!
-//! Spanish unless `SUMI_LANG=en` (or [`set`]).
+//! Español salvo que `SUMI_LANG=en` (o [`set`]).
 
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
+// Los idiomas disponibles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
     Es,
@@ -19,10 +20,12 @@ pub enum Lang {
 
 static LANG: AtomicU8 = AtomicU8::new(0);
 
+// Cambia el idioma actual.
 pub fn set(lang: Lang) {
     LANG.store(u8::from(lang == Lang::En), Ordering::Relaxed);
 }
 
+// El idioma actual (español por omisión).
 pub fn get() -> Lang {
     if LANG.load(Ordering::Relaxed) == 1 {
         Lang::En
@@ -31,6 +34,7 @@ pub fn get() -> Lang {
     }
 }
 
+// Lee `SUMI_LANG` del entorno: "en..." inglés, cualquier otra cosa español.
 pub fn init_from_env() {
     let en = std::env::var("SUMI_LANG")
         .map(|v| v.to_lowercase().starts_with("en"))
@@ -38,12 +42,13 @@ pub fn init_from_env() {
     set(if en { Lang::En } else { Lang::Es });
 }
 
+// La tabla inglés -> español, armada una sola vez desde `ES`.
 fn table() -> &'static HashMap<&'static str, &'static str> {
     static T: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
     T.get_or_init(|| ES.iter().copied().collect())
 }
 
-/// The text in the current language (the English one if there is no translation).
+/// El texto en el idioma actual (el inglés si no hay traducción).
 pub fn t(s: &str) -> &str {
     match get() {
         Lang::En => s,
@@ -51,7 +56,7 @@ pub fn t(s: &str) -> &str {
     }
 }
 
-/// Like [`t`], with `{0}`, `{1}`... replaced.
+/// Como [`t`], reemplazando `{0}`, `{1}`...
 pub fn tf(s: &str, args: &[&dyn Display]) -> String {
     let mut out = t(s).to_string();
     for (i, a) in args.iter().enumerate() {
@@ -60,13 +65,14 @@ pub fn tf(s: &str, args: &[&dyn Display]) -> String {
     out
 }
 
-/// Whether a text has a Spanish translation (for the tests).
+/// Si un texto tiene traducción al español (para las pruebas).
 pub fn has(s: &str) -> bool {
     table().contains_key(s)
 }
 
+// La tabla de traducciones (inglés, español), agrupada por temas.
 static ES: &[(&str, &str)] = &[
-    // menus
+    // menús
     ("File", "Archivo"),
     ("New", "Nuevo"),
     ("Open…", "Abrir…"),
@@ -100,9 +106,9 @@ static ES: &[(&str, &str)] = &[
     ("X-ray", "Rayos X"),
     ("Recent", "Recientes"),
     ("Language", "Idioma"),
-    // views
+    // vistas
     ("3D", "3D"),
-    // panels
+    // paneles
     ("Parts", "Partes"),
     ("Storeys", "Pisos"),
     ("Drawn", "Dibujado"),
@@ -137,7 +143,7 @@ static ES: &[(&str, &str)] = &[
     ("Points", "Puntos"),
     ("Show all", "Mostrar todo"),
     ("Hide all", "Ocultar todo"),
-    // status and messages
+    // estado y mensajes
     ("No project open", "No hay un proyecto abierto"),
     ("Open a project with File > Open, or the example project.", "Abrí un proyecto con Archivo > Abrir, o el proyecto de ejemplo."),
     ("{0} entities, {1} shown", "{0} entidades, {1} a la vista"),
@@ -145,7 +151,7 @@ static ES: &[(&str, &str)] = &[
     ("Saved {0}", "Guardado {0}"),
     ("Could not open {0}: {1}", "No se pudo abrir {0}: {1}"),
     ("Could not save {0}: {1}", "No se pudo guardar {0}: {1}"),
-    // IFC import
+    // importación de IFC
     ("IFC (Revit, ArchiCAD, Allplan...)", "IFC (Revit, ArchiCAD, Allplan...)"),
     ("Imported {0} in {1} s", "Importado {0} en {1} s"),
     ("{0} from {1}", "{0} de {1}"),
@@ -187,7 +193,7 @@ static ES: &[(&str, &str)] = &[
         "Drag: pan · wheel: zoom · click: select (Shift adds) · click on empty space: window",
         "Arrastrar: desplazar · rueda: acercar · clic: seleccionar (Mayús agrega) · clic en el vacío: ventana",
     ),
-    // tools
+    // herramientas
     ("Tools", "Herramientas"),
     ("Select", "Seleccionar"),
     ("Wall", "Muro"),
@@ -218,7 +224,7 @@ static ES: &[(&str, &str)] = &[
     ("Nothing to undo", "No hay nada para deshacer"),
     ("Nothing to redo", "No hay nada para rehacer"),
     ("Esc: back to Select", "Esc: volver a Seleccionar"),
-    // from sumi-designer's .lang/es.po (the window as Gambas lays it out)
+    // del .lang/es.po de sumi-designer (la ventana como la dispone Gambas)
     ("3D text", "Texto 3D"),
     ("Add floor", "Agregar piso"),
     ("Aligned dimension", "Cota alineada"),
@@ -661,7 +667,7 @@ static ES: &[(&str, &str)] = &[
     ("View: {0}", "Vista: {0}"),
     ("Waiting for the assistant… {0} s", "Esperando al asistente… {0} s"),
     ("What would you like to see? (Ctrl+Enter sends)", "¿Qué querés ver? (Ctrl+Enter envía)"),
-    // the designer's assistant asking before it throws away or writes over something
+    // el asistente de designer preguntando antes de tirar o escribir encima de algo
     ("What would you like to do? (Ctrl+Enter sends)", "¿Qué querés hacer? (Ctrl+Enter envía)"),
     ("Allow", "Permitir"),
     ("Don't allow", "No permitir"),
@@ -1022,7 +1028,7 @@ static ES: &[(&str, &str)] = &[
     ("{0} meshes lost their material", "{0} mallas perdieron su material"),
     ("{0} elements got {1}", "{0} elementos recibieron {1}"),
     ("{0} skipped ({1})", "{0} salteados ({1})"),
-    // entity types
+    // tipos de entidad
     ("WALL", "Muro"),
     ("COLUMN", "Columna"),
     ("BEAM", "Viga"),
@@ -1045,7 +1051,7 @@ static ES: &[(&str, &str)] = &[
     ("CIRCLE", "Círculo"),
     ("MESH", "Malla"),
     ("3DFACE", "Cara 3D"),
-    // parts (the Gambas parts panel)
+    // partes (el panel de partes de Gambas)
     ("Structure", "Estructura"),
     ("Columns", "Columnas"),
     ("Beams", "Vigas"),

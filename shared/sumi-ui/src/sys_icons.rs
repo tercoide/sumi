@@ -1,12 +1,13 @@
-//! The desktop's own icons for the common actions (new, open, save, undo...), looked up as the freedesktop icon
-//! theme spec says: the user's theme (GNOME's or KDE's setting, or SUMI_ICON_THEME), the themes it inherits,
-//! then hicolor. Where there is none (Windows, macOS, or a theme without that icon) the built-in icon is used.
+//! Los íconos propios del escritorio para las acciones comunes (nuevo, abrir, guardar, deshacer...), buscados como dice
+//! la especificación de temas de íconos de freedesktop: el tema del usuario (el ajuste de GNOME o KDE, o
+//! SUMI_ICON_THEME), los temas que hereda, luego hicolor. Donde no hay ninguno (Windows, macOS, o un tema sin ese ícono)
+//! se usa el ícono incluido.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-/// The freedesktop name of a built-in icon that has a standard one.
+/// El nombre de freedesktop de un ícono incluido que tiene uno estándar.
 pub fn standard_name(path: &str) -> Option<&'static str> {
     Some(match path {
         "actions/document-new.svg" => "document-new",
@@ -27,14 +28,14 @@ pub fn standard_name(path: &str) -> Option<&'static str> {
     })
 }
 
-/// A found icon: its file and contents.
+/// Un ícono encontrado: su archivo y contenido.
 #[derive(Clone)]
 pub struct Found {
     pub file: PathBuf,
     pub bytes: std::sync::Arc<[u8]>,
 }
 
-/// The icon file for `name` (sized near `size` pixels), once per name.
+/// El archivo de ícono para `name` (de tamaño cercano a `size` píxeles), una vez por nombre.
 pub fn lookup(name: &str, size: u32) -> Option<Found> {
     static CACHE: OnceLock<Mutex<HashMap<String, Option<Found>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
@@ -49,7 +50,7 @@ pub fn lookup(name: &str, size: u32) -> Option<Found> {
     found
 }
 
-/// The folders themes are in: ~/.icons, then each XDG data folder's icons, then /usr/share/pixmaps.
+/// Las carpetas donde hay temas: ~/.icons, luego los íconos de cada carpeta de datos XDG, luego /usr/share/pixmaps.
 fn bases() -> Vec<PathBuf> {
     let mut v = Vec::new();
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -70,7 +71,7 @@ fn bases() -> Vec<PathBuf> {
     v
 }
 
-/// The user's icon theme.
+/// El tema de íconos del usuario.
 fn user_theme() -> Option<String> {
     if let Ok(t) = std::env::var("SUMI_ICON_THEME") {
         return Some(t);
@@ -97,6 +98,7 @@ fn user_theme() -> Option<String> {
     }
 }
 
+// Un valor de un archivo .ini / .theme dentro de su sección.
 fn ini_value(text: &str, section: &str, key: &str) -> Option<String> {
     let mut inside = false;
     for line in text.lines().map(str::trim) {
@@ -113,7 +115,7 @@ fn ini_value(text: &str, section: &str, key: &str) -> Option<String> {
     None
 }
 
-/// A theme's folders as its index.theme gives them.
+/// Las carpetas de un tema como las da su index.theme.
 struct Theme {
     dirs: Vec<Dir>,
     inherits: Vec<String>,
@@ -130,7 +132,7 @@ struct Dir {
 }
 
 impl Dir {
-    /// How far its icons are from `size` (the spec's DirectorySizeDistance).
+    /// Qué tan lejos están sus íconos de `size` (la DirectorySizeDistance de la especificación).
     fn distance(&self, size: u32) -> u32 {
         let (s, sc) = (size, 1);
         match self.kind.as_str() {
@@ -159,6 +161,7 @@ impl Dir {
     }
 }
 
+// Lee el index.theme de un tema desde las carpetas base.
 fn read_theme(bases: &[PathBuf], name: &str) -> Option<Theme> {
     let text = bases.iter().find_map(|b| std::fs::read_to_string(b.join(name).join("index.theme")).ok())?;
     let mut sections: HashMap<String, HashMap<String, String>> = HashMap::new();
@@ -194,12 +197,13 @@ fn read_theme(bases: &[PathBuf], name: &str) -> Option<Theme> {
     Some(Theme { dirs, inherits: list("Inherits") })
 }
 
+// Busca un ícono por nombre: el tema del usuario y lo que hereda, a lo ancho, luego hicolor.
 fn find(name: &str, size: u32) -> Option<PathBuf> {
     let bases = bases();
     if bases.is_empty() {
         return None;
     }
-    // the user's theme and what it inherits, breadth first, then hicolor
+    // el tema del usuario y lo que hereda, a lo ancho primero, luego hicolor
     let mut queue: Vec<String> = user_theme().into_iter().collect();
     let mut i = 0;
     let mut seen = std::collections::HashSet::new();
@@ -225,7 +229,7 @@ fn find(name: &str, size: u32) -> Option<PathBuf> {
     None
 }
 
-/// The closest size of the icon (or its symbolic one) in one theme.
+/// El tamaño más cercano del ícono (o su versión simbólica) en un tema.
 fn in_theme(bases: &[PathBuf], theme: &str, th: &Theme, name: &str, size: u32) -> Option<PathBuf> {
     let symbolic = format!("{name}-symbolic");
     for n in [name, symbolic.as_str()] {
@@ -250,7 +254,7 @@ fn in_theme(bases: &[PathBuf], theme: &str, th: &Theme, name: &str, size: u32) -
     None
 }
 
-/// A symbolic icon (one colour, grey in the file) drawn in `hex`, as GTK draws them in the text's colour.
+/// Un ícono simbólico (un color, gris en el archivo) dibujado en `hex`, como los dibuja GTK en el color del texto.
 pub fn recolor(svg: &str, hex: &str) -> String {
     let mut s = svg.to_string();
     for c in ["#808080", "gray", "#666666", "#666", "#2e3436", "#2E3436", "#222222", "#232323", "#474747", "#bebebe", "#BEBEBE", "currentColor"] {
@@ -258,7 +262,7 @@ pub fn recolor(svg: &str, hex: &str) -> String {
             s = s.replace(&format!("{a}{c}{b}"), &format!("{a}{hex}{b}"));
         }
     }
-    // what has no colour of its own is black: the root's fill makes it the colour
+    // lo que no tiene color propio es negro: el relleno de la raíz lo hace del color
     s.replacen("<svg ", &format!("<svg fill=\"{hex}\" "), 1)
 }
 

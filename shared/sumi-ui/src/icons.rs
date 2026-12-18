@@ -1,7 +1,7 @@
-//! The icons, Gambas' own (`.hidden/svg` and `.hidden/png`, the files `Utils.SetIcon`, `tbnCreator` and the parts
-//! panel load), built into the program.
+//! Los íconos, los propios de Gambas (`.hidden/svg` y `.hidden/png`, los archivos que cargan `Utils.SetIcon`,
+//! `tbnCreator` y el panel de partes), incluidos en el programa.
 
-/// An icon by its path under `icons/` (as in Gambas: `"cad/bim-column.svg"`); a missing one shows nothing.
+/// Un ícono por su ruta bajo `icons/` (como en Gambas: `"cad/bim-column.svg"`); uno que falta no muestra nada.
 pub fn icon(path: &str) -> egui::ImageSource<'static> {
     if let Some(f) = system(path) {
         if crate::sys_icons::is_symbolic(&f) {
@@ -25,12 +25,12 @@ pub fn icon(path: &str) -> egui::ImageSource<'static> {
 
 static SYSTEM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Whether the common actions take the desktop's icons (Settings).
+/// Si las acciones comunes toman los íconos del escritorio (Configuración).
 pub fn set_system(on: bool) {
     SYSTEM.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The desktop theme's icon for a built-in one, when it has a standard name and the theme has it.
+/// El ícono del tema del escritorio para uno incluido, cuando tiene un nombre estándar y el tema lo tiene.
 fn system(path: &str) -> Option<crate::sys_icons::Found> {
     if !SYSTEM.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
@@ -57,7 +57,7 @@ fn from_system(f: &crate::sys_icons::Found, colour: Option<&str>) -> egui::Image
 
 static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Whether the icons are drawn for a dark theme (the app sets it with its visuals).
+/// Si los íconos se dibujan para un tema oscuro (la aplicación lo fija con sus visuales).
 pub fn set_dark(dark: bool) {
     DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
 }
@@ -66,9 +66,9 @@ pub fn is_dark() -> bool {
     DARK.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Gambas' icons are made for a light background: on a dark one their blue (#0066b3) is lightened, and the thin
-/// default lines of the 48-unit icons (1 unit, a third of a pixel at toolbar size) are made thicker. A light theme
-/// gets the files as they are.
+/// Los íconos de Gambas están hechos para un fondo claro: en uno oscuro su azul (#0066b3) se aclara, y las líneas finas
+/// por omisión de los íconos de 48 unidades (1 unidad, un tercio de píxel al tamaño de la barra) se engrosan. Un tema
+/// claro recibe los archivos tal cual.
 pub fn for_dark(svg: &str) -> String {
     let mut s = svg.replace("#0066b3", "#5aaaf0").replace("#0066B3", "#5aaaf0");
     if s.contains("viewBox=\"0 0 48 48\"") {
@@ -82,8 +82,8 @@ pub fn for_dark(svg: &str) -> String {
     s
 }
 
-/// An SVG icon drawn in `color`: every `currentColor` in it takes that colour, so one file serves the light and
-/// the dark theme and any state (pass a colour from `ui.visuals()`). Each colour is its own image in egui's cache.
+/// Un ícono SVG dibujado en `color`: todo `currentColor` en él toma ese color, así un archivo sirve a los temas claro y
+/// oscuro y a cualquier estado (pasar un color de `ui.visuals()`). Cada color es su propia imagen en la caché de egui.
 pub fn icon_colored(path: &str, color: egui::Color32) -> egui::ImageSource<'static> {
     let [r, g, b, a] = color.to_srgba_unmultiplied();
     let hex = format!("#{r:02x}{g:02x}{b:02x}");
@@ -104,6 +104,7 @@ pub fn icon_colored(path: &str, color: egui::Color32) -> egui::ImageSource<'stat
     }
 }
 
+// Los bytes del ícono incluido en el programa (vacío si no existe).
 fn bytes(path: &str) -> &'static [u8] {
     match path {
         "actions/bug-report.svg" => include_bytes!("../icons/actions/bug-report.svg"),
