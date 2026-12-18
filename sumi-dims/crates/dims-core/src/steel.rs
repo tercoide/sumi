@@ -1,6 +1,7 @@
 //! Steel connections of a sumi-struct3d model: solves the strength combinations, takes the envelope of the end
 //! forces of every steel beam and of the reactions under the columns, and designs the joint at each.
 
+use dims_i18n::{t as tl, tr};
 use crate::bridge::unit_factors;
 use crate::code::CodeSet;
 use crate::joints::{self, BasePlate, EndPlate, ISection, ShearTab, TabInput};
@@ -141,7 +142,7 @@ pub fn design(m: &Model, lib: &MaterialLibrary, c: &CodeSet, o: &Options2) -> Re
             }
             // the same member split by a node: a splice or nothing, not a framed connection
             if others.iter().all(|&j| !is_column(m, j) && collinear(m, bi, j)) {
-                out.notes.push(format!("{} {end} (node {node}): continues in {}: no framed connection (splice, if the member is spliced there)", bar.handle, m.bars[others[0]].handle));
+                out.notes.push(tr!("{} {} (node {}): continues in {}: no framed connection (splice, if the member is spliced there)", bar.handle, tl(end), node, m.bars[others[0]].handle));
                 continue;
             }
             let mut d = Demand { vu: 0.0, nu: 0.0, mu: 0.0, combo: String::new() };
@@ -168,7 +169,7 @@ pub fn design(m: &Model, lib: &MaterialLibrary, c: &CodeSet, o: &Options2) -> Re
                 moment = Some(joints::end_plate(c, d.mu, d.vu, &beam_sec, col_sec.as_ref(), &o.grade));
             } else {
                 if !simple && d.mu > 0.0 {
-                    notes.push(format!(
+                    notes.push(tr!(
                         "the analysis has Mu = {:.1} kN·m at this end, {:.0} % of the beam's Mp: designed as a simple joint; release the end in the model if that is the intent",
                         d.mu / 1e6,
                         100.0 * d.mu / mp
@@ -207,14 +208,14 @@ pub fn design(m: &Model, lib: &MaterialLibrary, c: &CodeSet, o: &Options2) -> Re
             }
             let mut notes = vec![];
             if d.mu > 0.0 {
-                notes.push(format!("the support is fixed (Mu = {:.1} kN·m): the plate is sized for the axial load only; the moment needs a larger plate and anchors", d.mu / 1e6));
+                notes.push(tr!("the support is fixed (Mu = {:.1} kN·m): the plate is sized for the axial load only; the moment needs a larger plate and anchors", d.mu / 1e6));
             }
             let result = joints::base_plate(c, d.nu, d.vu, prof.h * 10.0, prof.b * 10.0, o.pedestal_fc, 0.0);
             out.bases.push(BaseJoint { node: node.clone(), column: bar.handle.clone(), profile: prof.name.clone(), section: ISection::of_profile(&prof.name, prof.h, prof.b, prof.tw, prof.area), demand: d, p_min, result, notes });
         }
     }
     if out.tabs.is_empty() && out.bases.is_empty() {
-        out.notes.push("no steel profile bars found (sections of kind 'Perfil': pick them from the tables or import a STAAD TABLE)".into());
+        out.notes.push(tl("no steel profile bars found (sections of kind 'Perfil': pick them from the tables or import a STAAD TABLE)").into());
     }
     Ok(out)
 }

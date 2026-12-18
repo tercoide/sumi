@@ -7,6 +7,7 @@ Plan, decisions and what is left: `docs/PLAN.md`.
 |---|---|
 | `dims-core` | `code` (a country's rules as a JSON-serialisable set; Argentina built in), `rebar` (development, laps, hooks, bar and stirrup selection, beam-span, slab and column detail), `joints` (bolts, fillet welds, single-plate shear connection), `steel` (solves the strength combinations of a model and designs a shear tab (simple ends) or an extended end plate (rigid ends) at each steel beam end and a base plate under each column), `dxf` + `draw` (the results as a DXF sheet, 1:1 in mm: beam elevations and sections, shear tabs, end plates, base plates), `bridge` (from `e3d-design`'s results to the detail of each beam span) |
 | `dims-app` | the window (`sumi-dims`, egui): open a model (or drop it on the window), pick the code set, tabs for beams (elevation), slabs (plan), columns (section), joints, the bar schedule and the notes; export the DXF sheet and the schedule CSV; the calculation runs in a thread |
+| `dims-i18n` | translations: English source strings, Spanish table; Spanish by default, `SUMI_LANG=en` for English |
 | `dims-cli` | `dims codes / code <id> / rebar <file> / joints <file> / dxf <file> -o out.dxf / tab <Vu kN>` |
 
 ```sh

@@ -1,0 +1,379 @@
+//! Translations. The code is written with English source strings; the programs show Spanish by default
+//! (`SUMI_LANG=en` for English). As a library the language starts as English, so the tests of the other crates
+//! read the source strings; the programs call [`init_from_env`].
+//!
+//! * `t("English text")` -> the text in the current language;
+//! * `tr!("pitch {:.0}, edge {}", p, e)` -> the translated format string filled in with the arguments. Placeholders are
+//!   `{}` / `{:.N}` in order, or `{0}` / `{1:.2}` by position (a translation may reorder them); `{:.N}` rounds numbers.
+
+use std::collections::HashMap;
+use std::fmt::Display;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::OnceLock;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    Es,
+    En,
+}
+
+static LANG: AtomicU8 = AtomicU8::new(1);
+
+pub fn set(lang: Lang) {
+    LANG.store(if lang == Lang::En { 1 } else { 0 }, Ordering::Relaxed);
+}
+
+pub fn get() -> Lang {
+    if LANG.load(Ordering::Relaxed) == 1 { Lang::En } else { Lang::Es }
+}
+
+/// Spanish unless the environment says `SUMI_LANG=en`.
+pub fn init_from_env() {
+    let en = std::env::var("SUMI_LANG").map(|v| v.to_lowercase().starts_with("en")).unwrap_or(false);
+    set(if en { Lang::En } else { Lang::Es });
+}
+
+fn table() -> &'static HashMap<&'static str, &'static str> {
+    static T: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    T.get_or_init(|| ES.iter().copied().collect())
+}
+
+/// Text in the current language (the English text if there is no translation).
+pub fn t(s: &'static str) -> &'static str {
+    match get() {
+        Lang::En => s,
+        Lang::Es => table().get(s).copied().unwrap_or(s),
+    }
+}
+
+/// Fills the placeholders of `fmt` (already in the right language) with `args`.
+pub fn fill(fmt: &str, args: &[&dyn Display]) -> String {
+    let mut out = String::with_capacity(fmt.len() + 16);
+    let mut next = 0usize;
+    let mut chars = fmt.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
+        if ch != '{' {
+            out.push(ch);
+            continue;
+        }
+        let Some(end) = fmt[i..].find('}') else {
+            out.push(ch);
+            continue;
+        };
+        let spec = &fmt[i + 1..i + end];
+        let (idx, prec) = match spec.split_once(':') {
+            Some((a, b)) => (a, b.strip_prefix('.').and_then(|p| p.parse::<usize>().ok())),
+            None => (spec, None),
+        };
+        let n = match idx.parse::<usize>() {
+            Ok(n) => n,
+            Err(_) => {
+                let n = next;
+                next += 1;
+                n
+            }
+        };
+        match args.get(n) {
+            Some(a) => {
+                let s = a.to_string();
+                match (prec, s.parse::<f64>()) {
+                    (Some(p), Ok(v)) => out.push_str(&format!("{v:.p$}")),
+                    _ => out.push_str(&s),
+                }
+            }
+            None => out.push_str(&fmt[i..=i + end]),
+        }
+        while chars.peek().is_some_and(|(j, _)| *j <= i + end) {
+            chars.next();
+        }
+    }
+    out
+}
+
+/// The translated format string filled in with the arguments.
+pub fn tf(fmt: &'static str, args: &[&dyn Display]) -> String {
+    fill(t(fmt), args)
+}
+
+#[macro_export]
+macro_rules! tr {
+    ($s:expr $(, $a:expr)* $(,)?) => {
+        $crate::tf($s, &[$(&$a as &dyn ::std::fmt::Display),*])
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placeholders() {
+        assert_eq!(fill("pitch {:.0}, edge {}", &[&70.4, &"x"]), "pitch 70, edge x");
+        assert_eq!(fill("{1:.1} / {0}", &[&"a", &2.345]), "2.3 / a");
+        assert_eq!(fill("no args {}", &[]), "no args {}");
+        assert_eq!(fill("ratio {:.2} %", &[&0.5f64]), "ratio 0.50 %");
+        // integers keep their value under a precision they do not need
+        assert_eq!(fill("{:.0} bars", &[&3u32]), "3 bars");
+    }
+
+    #[test]
+    fn spanish_table_has_no_duplicates() {
+        let mut seen = std::collections::HashSet::new();
+        for (k, _) in ES {
+            assert!(seen.insert(*k), "duplicate: {k}");
+        }
+    }
+
+    /// Every literal passed to `tl("...")` or `tr!("...")` in the workspace's dims crates has a Spanish text.
+    #[test]
+    fn every_string_in_the_sources_is_translated() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut missing = Vec::new();
+        for krate in std::fs::read_dir(&root).unwrap().flatten() {
+            if krate.file_name() == "dims-i18n" {
+                continue;
+            }
+            let Ok(files) = std::fs::read_dir(krate.path().join("src")) else { continue };
+            for f in files.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs")) {
+                let src = std::fs::read_to_string(f.path()).unwrap();
+                for pat in ["tl(\"", "tr!(\"", "tr!(\n"] {
+                    let mut rest = src.as_str();
+                    while let Some(i) = rest.find(pat) {
+                        let after = &rest[i + pat.len()..];
+                        let prev = rest[..i].chars().last();
+                        rest = after;
+                        // `include_str!(` and the like end in `tr!(`
+                        if prev.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                            continue;
+                        }
+                        // `tr!(` followed by a newline: the literal starts at the next quote
+                        let body = if pat.ends_with('\n') {
+                            match after.trim_start().strip_prefix('"') {
+                                Some(b) => b,
+                                None => continue,
+                            }
+                        } else {
+                            after
+                        };
+                        // up to the closing quote (skipping escaped ones)
+                        let mut end = 0;
+                        let bytes = body.as_bytes();
+                        while end < bytes.len() && !(bytes[end] == b'"' && (end == 0 || bytes[end - 1] != b'\\')) {
+                            end += 1;
+                        }
+                        let lit = body[..end].replace("\\'", "'").replace("\\\"", "\"");
+                        if !ES.iter().any(|(k, _)| *k == lit) {
+                            missing.push(format!("{}: {lit}", f.path().file_name().unwrap().to_string_lossy()));
+                        }
+                    }
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "not translated:\n{}", missing.join("\n"));
+    }
+
+    #[test]
+    fn translations_keep_their_placeholders() {
+        for (k, v) in ES {
+            let count = |s: &str| s.matches('{').count();
+            assert_eq!(count(k), count(v), "{k}");
+        }
+    }
+}
+
+/// English -> Spanish. Engineering terms as in CIRSOC.
+static ES: &[(&str, &str)] = &[
+    ("{}: {} marks", "{}: {} marcas"),
+    ("bolts (shear, bearing)", "pernos (corte, aplastamiento)"),
+    ("plate shear yielding", "fluencia por corte de la chapa"),
+    ("plate shear rupture", "rotura por corte de la chapa"),
+    ("plate flexure + shear", "flexión + corte de la chapa"),
+    ("plate block shear", "bloque de corte de la chapa"),
+    ("fillet welds", "soldaduras de filete"),
+    ("the axial force is added to the bolt shear (conservative)", "la fuerza axial se suma al corte de los pernos (del lado seguro)"),
+    ("no shear tab of up to 8 bolts M16..M24 holds this (best ratio {:.2}, {}): use a deeper beam, a double plate or an end plate", "ninguna chapa de corte de hasta 8 pernos M16..M24 lo resiste (mejor relación {:.2}, {}): usar una viga más alta, una chapa doble o una chapa de extremo"),
+    ("no compression on the base: uplift or zero axial force, the anchors have to be designed", "no hay compresión en la base: levantamiento o axil nulo, hay que dimensionar los anclajes"),
+    ("the plate would be thicker than 50 mm", "la chapa pasaría de 50 mm de espesor"),
+    ("the shear exceeds the friction: anchor bolts in shear or a shear key are needed", "el corte supera el rozamiento: hacen falta pernos de anclaje a corte o un diente de corte"),
+    ("anchor bolts: minimum two per side, sized for erection and any uplift or moment (not designed here)", "pernos de anclaje: mínimo dos por lado, para el montaje y cualquier levantamiento o momento (no se dimensionan aquí)"),
+    ("the pedestal's bearing cannot take this load with a plate up to 2 m: raise f'c or enlarge the pedestal", "el aplastamiento del pedestal no resiste esta carga con una placa de hasta 2 m: aumentar f'c o agrandar el pedestal"),
+    ("continuity plates {:.0} x {:.0} do not carry {:.0} kN: a heavier column is needed", "las placas de continuidad {:.0} x {:.0} no resisten {:.0} kN: hace falta una columna más pesada"),
+    ("bolts in tension ({}, with prying)", "pernos a tracción ({}, con efecto palanca)"),
+    ("end plate bending (T-stub)", "flexión de la chapa de extremo (T-stub)"),
+    ("bolts in shear / bearing", "pernos a corte / aplastamiento"),
+    ("the tension flange needs a full-penetration weld", "el ala traccionada necesita soldadura de penetración completa"),
+    ("column flange local bending", "flexión local del ala de la columna"),
+    ("column web local yielding", "fluencia local del alma de la columna"),
+    ("column web crippling (compression flange)", "pandeo local del alma de la columna (ala comprimida)"),
+    ("column panel zone shear", "corte de la zona del panel de la columna"),
+    ("the support is not a rolled I profile: the column's flange and web were not checked", "el apoyo no es un perfil I laminado: no se verificaron el ala y el alma de la columna"),
+    ("prying is a 20 % reduction of the bolts and the plate a T-stub (stiffened outer row twice as strong): check against the code's end-plate method", "el efecto palanca se toma como una reducción del 20 % de los pernos y la chapa como un T-stub (fila exterior rigidizada con el doble de resistencia): verificar con el método del reglamento para chapas de extremo"),
+    ("no extended end plate up to 8 bolts holds this (best ratio {:.2}, {}): use a deeper beam or flange-plate connection", "ninguna chapa de extremo extendida de hasta 8 pernos lo resiste (mejor relación {:.2}, {}): usar una viga más alta o una unión con cubrejuntas de ala"),
+    ("no bolt grade {}", "no existe la calidad de bulón {}"),
+    ("{}: the section cannot take the moment, enlarge it", "{}: la sección no resiste el momento, agrandarla"),
+    ("{}: {:.0} mm² do not fit in two layers", "{}: {:.0} mm² no entran en dos capas"),
+    ("bottom steel: the section is not tension controlled (c/d > 0.375)", "armadura inferior: la sección no está controlada por tracción (c/d > 0,375)"),
+    ("a slab direction cannot take the moment: thicken the slab", "una dirección de la losa no resiste el momento: aumentar el espesor"),
+    ("the bars of the shorter span go in the lower layer; d is taken to the centroid of one layer", "las barras del tramo más corto van en la capa inferior; d se toma al baricentro de una capa"),
+    ("bottom", "inferior"),
+    ("top, start", "superior, inicio"),
+    ("top, end", "superior, fin"),
+    ("{} {} (node {}): continues in {}: no framed connection (splice, if the member is spliced there)", "{} {} (nudo {}): continúa en {}: no es una unión de nudo (empalme, si el elemento se empalma allí)"),
+    ("the analysis has Mu = {:.1} kN·m at this end, {:.0} % of the beam's Mp: designed as a simple joint; release the end in the model if that is the intent", "el análisis da Mu = {:.1} kN·m en este extremo, {:.0} % del Mp de la viga: se diseñó como unión simple; liberar el extremo en el modelo si esa es la intención"),
+    ("the support is fixed (Mu = {:.1} kN·m): the plate is sized for the axial load only; the moment needs a larger plate and anchors", "el apoyo es empotrado (Mu = {:.1} kN·m): la placa se dimensiona solo para el axil; el momento necesita una placa mayor y anclajes"),
+    ("no steel profile bars found (sections of kind 'Perfil': pick them from the tables or import a STAAD TABLE)", "no hay barras de perfiles de acero (secciones de tipo 'Perfil': elegirlas de las tablas o importar una TABLE de STAAD)"),
+    ("start", "inicio"),
+    ("end", "fin"),
+    ("k lu / r > 100: 10.11.5 asks for a second-order analysis; the amplified-moment method is not valid", "k lu / r > 100: el artículo 10.11.5 pide un análisis de segundo orden; el método de momentos amplificados no es válido"),
+    ("Pu reaches 0,75 Pc: the column is unstable at that load, enlarge the section", "Pu alcanza 0,75 Pc: la columna es inestable con esa carga, agrandar la sección"),
+    ("the section is too small for 1 % of steel in bars of 12 to 32 mm within the clear spacing", "la sección es muy chica para el 1 % de armadura con barras de 12 a 32 mm dentro de la separación libre"),
+    ("no layout up to 8 % of steel carries the demand (best ratio {:.2}): enlarge the section", "ninguna disposición de hasta 8 % de armadura resiste la solicitación (mejor relación {:.2}): agrandar la sección"),
+    ("shear exceeds Vs,max (11.5.7.9): enlarge the section", "el corte supera Vs,máx (11.5.7.9): agrandar la sección"),
+    ("first-order analysis, braced frame (10.12, k = 1): in a frame that sways, add the second-order sway moments (10.13) to M2", "análisis de primer orden, pórtico indesplazable (10.12, k = 1): en un pórtico desplazable, sumar a M2 los momentos de segundo orden (10.13)"),
+    ("{}: only rectangular concrete columns are designed (section {})", "{}: solo se dimensionan columnas de hormigón rectangulares (sección {})"),
+    ("{}: {}", "{}: {}"),
+    ("reinforced concrete design: {}", "diseño de hormigón armado: {}"),
+    ("columns: {}", "columnas: {}"),
+    ("joints: {}", "uniones: {}"),
+    ("{} {} (node {}, {}) to {}: Vu {:.1} kN, Nu {:.1} kN [{}]", "{} {} (nudo {}, {}) a {}: Vu {:.1} kN, Nu {:.1} kN [{}]"),
+    ("  shear tab: {} x M{} {}, pitch {:.0}, edge {:.0}; plate {:.0} x {:.0} x {:.0} mm; fillet {:.0} mm both sides; governs: {} {:.2}", "  chapa de corte: {} x M{} {}, paso {:.0}, borde {:.0}; chapa {:.0} x {:.0} x {:.0} mm; filete {:.0} mm de ambos lados; gobierna: {} {:.2}"),
+    (", rows {:.0} apart", ", filas separadas {:.0}"),
+    ("  moment end plate {}: {} x M{} {} ({} in tension, {} in shear); plate {:.0} x {:.0} x {:.0} mm, gauge {:.0}, bolt lines {:.0} mm from the flange{}; Ff {:.0} kN", "  chapa de extremo por momento {}: {} x M{} {} ({} a tracción, {} a corte); chapa {:.0} x {:.0} x {:.0} mm, gramil {:.0}, filas de pernos a {:.0} mm del ala{}; Ff {:.0} kN"),
+    ("  stiffener: triangular {:.0} mm thick, {:.0} high x {:.0} long, on the tension flange", "  rigidizador: triangular de {:.0} mm de espesor, {:.0} de alto x {:.0} de largo, en el ala traccionada"),
+    ("fillet {:.0} mm both faces", "filete de {:.0} mm en ambas caras"),
+    ("full penetration", "penetración completa"),
+    ("  welds: flange {}, web fillet {:.0} mm; governs: {} {:.2}", "  soldaduras: ala {}, filete en el alma {:.0} mm; gobierna: {} {:.2}"),
+    ("  column: {} {:.2}", "  columna: {} {:.2}"),
+    ("  column fix: continuity plates {:.0} mm x {:.0} mm wide, a pair at each beam flange", "  refuerzo de la columna: placas de continuidad de {:.0} mm x {:.0} mm de ancho, un par en cada ala de la viga"),
+    ("  column fix: web doubler plate(s) {:.0} mm thick in total", "  refuerzo de la columna: chapa(s) de refuerzo del alma, {:.0} mm de espesor en total"),
+    ("base of {} at node {} ({}): Pu {:.1} kN, min {:.1} kN, Vu {:.1} kN [{}]", "base de {} en el nudo {} ({}): Pu {:.1} kN, mín {:.1} kN, Vu {:.1} kN [{}]"),
+    ("  plate {:.0} x {:.0} x {:.0} mm; φPp {:.0} kN; friction {:.1} kN", "  placa {:.0} x {:.0} x {:.0} mm; φPp {:.0} kN; rozamiento {:.1} kN"),
+    (" (2 layers)", " (2 c.)"),
+    ("straight", "recta"),
+    ("L", "L"),
+    ("closed", "cerrado"),
+    ("cross-tie", "gancho suplementario"),
+    ("mark,shape,diameter_mm,length_mm,quantity,total_length_m,weight_kg", "marca,forma,diametro_mm,largo_mm,cantidad,largo_total_m,peso_kg"),
+    ("element,what,mark,quantity", "elemento,que,marca,cantidad"),
+    ("bottom bars", "barras inferiores"),
+    ("top bars, start", "barras superiores, inicio"),
+    ("top bars, end", "barras superiores, fin"),
+    ("stirrups, start zone", "estribos, zona de inicio"),
+    ("stirrups, end zone", "estribos, zona de fin"),
+    ("stirrups, middle", "estribos, zona central"),
+    ("bottom bars along {}", "barras inferiores según {}"),
+    ("top bars along {}, {}", "barras superiores según {}, {}"),
+    ("longitudinal bars", "barras longitudinales"),
+    ("ties", "estribos"),
+    ("cross-ties (parallel to y)", "ganchos suplementarios (paralelos a y)"),
+    ("cross-ties (parallel to z)", "ganchos suplementarios (paralelos a z)"),
+    ("section at the start support", "sección en el apoyo inicial"),
+    ("section at midspan", "sección en el centro del tramo"),
+    ("section at the end support", "sección en el apoyo final"),
+    ("{} span {}: {:.0} x {:.0}, L = {:.0} mm", "{} tramo {}: {:.0} x {:.0}, L = {:.0} mm"),
+    ("bottom {}  (anchor {:.0})", "inferior {}  (anclaje {:.0})"),
+    ("top {} for {:.0} mm", "superior {} en {:.0} mm"),
+    ("{} for {:.0} mm", "{} en {:.0} mm"),
+    ("middle {}", "centro {}"),
+    ("{}: shear tab, {} x M{} {}", "{}: chapa de corte, {} x M{} {}"),
+    ("plate {:.0} x {:.0} x {:.0}", "chapa {:.0} x {:.0} x {:.0}"),
+    ("pitch {:.0}, edge {:.0}, eccentricity {:.0}", "paso {:.0}, borde {:.0}, excentricidad {:.0}"),
+    ("fillet {:.0} mm both sides", "filete {:.0} mm de ambos lados"),
+    ("{}: end plate {}, {} x M{} {}, plate {:.0} x {:.0} x {:.0}", "{}: chapa de extremo {}, {} x M{} {}, chapa {:.0} x {:.0} x {:.0}"),
+    ("stiffener", "rigidizador"),
+    ("Ff = {:.0} kN, bolt lines {:.0} mm from the flange, gauge {:.0}", "Ff = {:.0} kN, filas de pernos a {:.0} mm del ala, gramil {:.0}"),
+    ("flange weld: fillet {:.0} mm both faces, web fillet {:.0} mm", "soldadura del ala: filete de {:.0} mm en ambas caras, filete del alma {:.0} mm"),
+    ("flange weld: full penetration, web fillet {:.0} mm", "soldadura del ala: penetración completa, filete del alma {:.0} mm"),
+    ("stiffener {:.0} mm thick, {:.0} high x {:.0} long", "rigidizador de {:.0} mm de espesor, {:.0} de alto x {:.0} de largo"),
+    ("column: continuity plates {:.0} x {:.0}, a pair at each beam flange", "columna: placas de continuidad {:.0} x {:.0}, un par en cada ala de la viga"),
+    ("column: web doubler {:.0} mm", "columna: refuerzo del alma {:.0} mm"),
+    ("governs: {} {:.2}", "gobierna: {} {:.2}"),
+    ("{}: base plate {:.0} x {:.0} x {:.0}", "{}: placa base {:.0} x {:.0} x {:.0}"),
+    ("φPp = {:.0} kN for Pu = {:.0} kN", "φPp = {:.0} kN para Pu = {:.0} kN"),
+    ("anchor bolts: not designed", "pernos de anclaje: no se dimensionan"),
+    ("{}: slab {:.0} x {:.0} mm, h = {:.0} mm, f'c {:.0} MPa", "{}: losa {:.0} x {:.0} mm, h = {:.0} mm, f'c {:.0} MPa"),
+    ("{}: bottom {}; top {} ({:.0} mm) / {} ({:.0} mm); Vu/phiVc {:.2}", "{}: inferior {}; superior {} ({:.0} mm) / {} ({:.0} mm); Vu/phiVc {:.2}"),
+    ("top bars: ld = {:.0} mm, ldh = {:.0} mm", "barras superiores: ld = {:.0} mm, ldh = {:.0} mm"),
+    ("{}: {:.0} x {:.0} mm, f'c {:.0} MPa", "{}: {:.0} x {:.0} mm, f'c {:.0} MPa"),
+    ("{} %%c{:.0}  ({:.0} mm2, {:.2} %)", "{} %%c{:.0}  ({:.0} mm2, {:.2} %)"),
+    ("ties %%c{:.0} c/{:.0}, {} + {} cross-tie(s)", "estribos %%c{:.0} c/{:.0}, {} + {} gancho(s) suplementario(s)"),
+    ("Pu {:.0} kN, Mz {:.1} My {:.1} kN.m, ratio {:.2}", "Pu {:.0} kN, Mz {:.1} My {:.1} kN.m, relación {:.2}"),
+    ("lap: compression {:.0} mm, tension {:.0} mm", "empalme: compresión {:.0} mm, tracción {:.0} mm"),
+    ("{} {} (node {}, {})", "{} {} (nudo {}, {})"),
+    ("{}: no connection found", "{}: no se encontró una unión"),
+    ("{} base at node {} ({})", "base de {} en el nudo {} ({})"),
+    ("{} span {}: {:.0} x {:.0} mm, L {:.0} mm", "{} tramo {}: {:.0} x {:.0} mm, L {:.0} mm"),
+    ("  bottom {} (anchorage {:.0} mm into each support)", "  inferior {} (anclaje {:.0} mm en cada apoyo)"),
+    ("  top at the start {} for {:.0} mm past the face; at the end {} for {:.0} mm", "  superior al inicio {} en {:.0} mm desde la cara; al final {} en {:.0} mm"),
+    ("  stirrups {} for {:.0} mm at the start, {} in the middle, {} for {:.0} mm at the end", "  estribos {} en {:.0} mm al inicio, {} en el centro, {} en {:.0} mm al final"),
+    ("{}: slab {:.0} x {:.0} mm, h {:.0} mm, f'c {:.0} MPa", "{}: losa {:.0} x {:.0} mm, h {:.0} mm, f'c {:.0} MPa"),
+    ("  {}: bottom {}; top {} past the face {:.0} mm / {} {:.0} mm; Vu/φVc {:.2}", "  {}: inferior {}; superior {} a {:.0} mm de la cara / {} {:.0} mm; Vu/φVc {:.2}"),
+    ("  top bars: ld {:.0} mm, with a hook {:.0} mm", "  barras superiores: ld {:.0} mm, con gancho {:.0} mm"),
+    ("{} ({}-{}): {:.0} x {:.0} mm, f'c {:.0} MPa, lu {:.0} mm", "{} ({}-{}): {:.0} x {:.0} mm, f'c {:.0} MPa, lu {:.0} mm"),
+    ("  {} Ø{:.0} ({:.0} mm², {:.2} %), ties Ø{:.0} c/{:.0} + {} cross-tie(s) in y, {} in z", "  {} Ø{:.0} ({:.0} mm², {:.2} %), estribos Ø{:.0} c/{:.0} + {} gancho(s) suplementario(s) en y, {} en z"),
+    ("  Pu {:.0} kN, Mz {:.1} / My {:.1} kN·m magnified (δ {:.2} / {:.2}{}), demand/capacity {:.2} ({})", "  Pu {:.0} kN, Mz {:.1} / My {:.1} kN·m amplificados (δ {:.2} / {:.2}{}), solicitación/capacidad {:.2} ({})"),
+    (", slender", ", esbelta"),
+    ("  laps: compression {:.0} mm, tension (class B) {:.0} mm", "  empalmes: compresión {:.0} mm, tracción (clase B) {:.0} mm"),
+    ("no rectangular beam spans in {}", "no hay tramos de vigas rectangulares en {}"),
+    ("{}: {} marks, {} lines", "{}: {} marcas, {} líneas"),
+    ("mark", "marca"),
+    ("shape", "forma"),
+    ("length", "largo"),
+    ("n", "cant."),
+    ("total m", "total m"),
+    ("by diameter:", "por diámetro:"),
+    ("total", "total"),
+    ("no rectangular concrete columns", "no hay columnas de hormigón rectangulares"),
+    ("{}: {} entities, {} beam spans, {} slabs, {} columns, {} joints, {} bases", "{}: {} entidades, {} tramos de viga, {} losas, {} columnas, {} uniones, {} bases"),
+    ("Beams", "Vigas"),
+    ("Slabs", "Losas"),
+    ("Columns", "Columnas"),
+    ("Joints", "Uniones"),
+    ("Schedule", "Planilla"),
+    ("Notes", "Notas"),
+    ("no code set '{}'", "no existe el reglamento '{}'"),
+    ("Open a sumi-struct3d model (.struc3d-proj, .std, .ce5)", "Abrir un modelo de sumi-struct3d (.struc3d-proj, .std, .ce5)"),
+    ("calculating {} ...", "calculando {} ..."),
+    ("the calculation stopped unexpectedly", "el cálculo se detuvo inesperadamente"),
+    ("{}: {} beam spans, {} slabs, {} columns, {} joints, {:.0} kg of steel", "{}: {} tramos de viga, {} losas, {} columnas, {} uniones, {:.0} kg de acero"),
+    ("{}: {} entities", "{}: {} entidades"),
+    ("Open…", "Abrir…"),
+    ("Recalculate", "Recalcular"),
+    ("Code set:", "Reglamento:"),
+    ("Load JSON…", "Cargar JSON…"),
+    ("Export DXF…", "Exportar DXF…"),
+    ("Export schedule (CSV)…", "Exportar planilla (CSV)…"),
+    ("Options", "Opciones"),
+    ("bolts", "bulones"),
+    ("shear tab e (mm)", "e de la chapa de corte (mm)"),
+    ("footing f'c (MPa)", "f'c de la fundación (MPa)"),
+    ("moment end plates", "chapas de extremo por momento"),
+    ("above Mu/Mp", "si Mu/Mp supera"),
+    ("columns: f'c if not named (MPa)", "columnas: f'c si el material no lo dice (MPa)"),
+    ("design columns", "dimensionar columnas"),
+    ("design joints", "dimensionar uniones"),
+    ("Press Recalculate after changing them.", "Recalcular después de cambiarlas."),
+    ("moment", "momento"),
+    ("shear", "corte"),
+    ("{} {} ({})", "{} {} ({})"),
+    ("base of {}", "base de {}"),
+    ("No results yet.", "Todavía no hay resultados."),
+    ("No concrete beams.", "No hay vigas de hormigón."),
+    ("bottom x", "inferior x"),
+    ("bottom z", "inferior z"),
+    ("top", "superior"),
+    ("No slabs.", "No hay losas."),
+    ("No rectangular concrete columns.", "No hay columnas de hormigón rectangulares."),
+    ("Joints were not designed.", "No se dimensionaron las uniones."),
+    ("Nothing to report.", "Nada para informar."),
+    ("length (mm)", "largo (mm)"),
+    ("quantity", "cantidad"),
+    ("total (m)", "total (m)"),
+    ("weight (kg)", "peso (kg)"),
+    ("By diameter", "Por diámetro"),
+    ("Total: {:.1} kg", "Total: {:.1} kg"),
+    ("Ø{}: {:.1} m, {:.1} kg", "Ø{}: {:.1} m, {:.1} kg"),
+    ("bottom {}", "inferior {}"),
+];

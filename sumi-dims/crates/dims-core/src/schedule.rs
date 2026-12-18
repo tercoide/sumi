@@ -11,6 +11,7 @@
 //! Bends add no allowance (a hook's centreline is slightly longer than its straight tail): the weights are those of the
 //! straight developed lengths, nominal 7850 kg/m³. A bar over an edge shared by two slabs is counted once per slab.
 
+use dims_i18n::{t as tl, tr};
 use crate::code::CodeSet;
 use crate::columns::ColumnDetail;
 use crate::draw::group_columns;
@@ -31,10 +32,10 @@ pub enum Shape {
 impl Shape {
     pub fn name(&self) -> &'static str {
         match self {
-            Shape::Straight => "straight",
-            Shape::L => "L",
-            Shape::Closed => "closed",
-            Shape::Cross => "cross-tie",
+            Shape::Straight => tl("straight"),
+            Shape::L => tl("L"),
+            Shape::Closed => tl("closed"),
+            Shape::Cross => tl("cross-tie"),
         }
     }
 }
@@ -94,11 +95,11 @@ impl Schedule {
 
     /// CSV of the marks: mark, shape, diameter, length, quantity, total length (m), weight (kg).
     pub fn csv(&self) -> String {
-        let mut s = String::from("mark,shape,diameter_mm,length_mm,quantity,total_length_m,weight_kg\n");
+        let mut s = format!("{}\n", tl("mark,shape,diameter_mm,length_mm,quantity,total_length_m,weight_kg"));
         for k in &self.marks {
             s += &format!("{},{},{},{:.0},{},{:.2},{:.2}\n", k.mark, k.shape.name(), k.db, k.length, k.n, k.n as f64 * k.length / 1000.0, k.weight());
         }
-        s += "\nelement,what,mark,quantity\n";
+        s += &format!("\n{}\n", tl("element,what,mark,quantity"));
         for l in &self.lines {
             s += &format!("{},{},{},{}\n", l.element, l.what, l.mark, l.n);
         }
@@ -147,9 +148,9 @@ pub fn build(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], columns: &
     for bd in beams {
         let el = format!("{} span {}", bd.beam, bd.span);
         if let Some(x) = bd.bottom.as_ref().filter(|x| x.n > 0) {
-            b.add(&el, "bottom bars", Shape::Straight, x.db, bd.length + 2.0 * bd.bottom_anchor, x.n);
+            b.add(&el, tl("bottom bars"), Shape::Straight, x.db, bd.length + 2.0 * bd.bottom_anchor, x.n);
         }
-        for (x, len, side) in [(&bd.top_i, bd.top_len_i, "top bars, start"), (&bd.top_f, bd.top_len_f, "top bars, end")] {
+        for (x, len, side) in [(&bd.top_i, bd.top_len_i, tl("top bars, start")), (&bd.top_f, bd.top_len_f, tl("top bars, end"))] {
             if let Some(x) = x.as_ref().filter(|x| x.n > 0) {
                 b.add(&el, side, Shape::L, x.db, len + hook_main(x.db).1, x.n);
             }
@@ -157,9 +158,9 @@ pub fn build(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], columns: &
         let pos = stirrup_positions(bd);
         let (l, zi, zf) = (bd.length, bd.zone_i.max(50.0), bd.zone_f.max(50.0));
         for (name, st, count) in [
-            ("stirrups, start zone", bd.stirrup_i, pos.iter().filter(|&&p| p <= zi + 1e-6).count()),
-            ("stirrups, end zone", bd.stirrup_f, pos.iter().filter(|&&p| p >= l - zf - 1e-6 && p > zi + 1e-6).count()),
-            ("stirrups, middle", bd.stirrup_mid, pos.iter().filter(|&&p| p > zi + 1e-6 && p < l - zf - 1e-6).count()),
+            (tl("stirrups, start zone"), bd.stirrup_i, pos.iter().filter(|&&p| p <= zi + 1e-6).count()),
+            (tl("stirrups, end zone"), bd.stirrup_f, pos.iter().filter(|&&p| p >= l - zf - 1e-6 && p > zi + 1e-6).count()),
+            (tl("stirrups, middle"), bd.stirrup_mid, pos.iter().filter(|&&p| p > zi + 1e-6 && p < l - zf - 1e-6).count()),
         ] {
             b.add(&el, name, Shape::Closed, st.db, closed_len(bd.b, bd.h, cv, st.db), count as u32);
         }
@@ -169,11 +170,11 @@ pub fn build(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], columns: &
         for (dir, name, along, across) in [(&s.x, "x", s.x.span, s.z.span), (&s.z, "z", s.z.span, s.x.span)] {
             let count = |sp: f64| (across / sp).ceil() as u32;
             if let Some(x) = dir.bottom {
-                b.add(&s.name, &format!("bottom bars along {name}"), Shape::Straight, x.db, along, count(x.s));
+                b.add(&s.name, &tr!("bottom bars along {}", name), Shape::Straight, x.db, along, count(x.s));
             }
             for (x, ext, side) in [(dir.top_i, dir.ext_i, "start"), (dir.top_f, dir.ext_f, "end")] {
                 if let Some(x) = x {
-                    b.add(&s.name, &format!("top bars along {name}, {side}"), Shape::L, x.db, ext + tail, count(x.s));
+                    b.add(&s.name, &tr!("top bars along {}, {}", name, tl(side)), Shape::L, x.db, ext + tail, count(x.s));
                 }
             }
         }
@@ -181,12 +182,12 @@ pub fn build(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], columns: &
     for (names, col) in group_columns(columns) {
         let k = names.split(", ").count() as u32;
         let t = col.ties.db;
-        b.add(&names, "longitudinal bars", Shape::Straight, col.db, col.lu + col.lap_compression, col.bars.len() as u32 * k);
+        b.add(&names, tl("longitudinal bars"), Shape::Straight, col.db, col.lu + col.lap_compression, col.bars.len() as u32 * k);
         let n_ties = (col.lu / col.ties.s).ceil() as u32 + 1;
-        b.add(&names, "ties", Shape::Closed, t, closed_len(col.dz, col.dy, cv, t), n_ties * k);
+        b.add(&names, tl("ties"), Shape::Closed, t, closed_len(col.dz, col.dy, cv, t), n_ties * k);
         // cross-ties: parallel to y span the depth, parallel to z the width
-        b.add(&names, "cross-ties (parallel to y)", Shape::Cross, t, col.dy - 2.0 * cv + 2.0 * hook_ext(t), col.ties.cross_y as u32 * n_ties * k);
-        b.add(&names, "cross-ties (parallel to z)", Shape::Cross, t, col.dz - 2.0 * cv + 2.0 * hook_ext(t), col.ties.cross_z as u32 * n_ties * k);
+        b.add(&names, tl("cross-ties (parallel to y)"), Shape::Cross, t, col.dy - 2.0 * cv + 2.0 * hook_ext(t), col.ties.cross_y as u32 * n_ties * k);
+        b.add(&names, tl("cross-ties (parallel to z)"), Shape::Cross, t, col.dz - 2.0 * cv + 2.0 * hook_ext(t), col.ties.cross_z as u32 * n_ties * k);
     }
     Schedule { lines: b.lines, marks: b.marks }
 }

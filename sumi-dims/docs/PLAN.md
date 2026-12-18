@@ -66,7 +66,7 @@ T-stub model, the K.1.2 exemption for loads shorter than 0,15 b and the reductio
   slabs is counted once per slab; columns' bars are lu + one compression lap.
 
 - Window (2026-12-18): `dims-app` (binary `sumi-dims`). `analysis::analyze` runs the whole pipeline (shared with the CLI), `report` holds the joint
-  texts. Figures are drawn with the painter at scale. Not yet: i18n (English only), recent files, editing the code set in the window, a
+  texts. Figures are drawn with the painter at scale. i18n (2026-12-18): `dims-i18n` (`t`, `tl`, `tr!("{} {:.0}", ...)` with `{:.N}` rounding and positional placeholders), English source strings and a Spanish table; Spanish by default in the programs, `SUMI_LANG=en` for English, a selector in the window (it recalculates, as the notes are written at calculation time); a test fails if a string in the sources has no Spanish text. Not translated: the notes that come from `e3d-design` (Spanish already), the `dims tab`/`code`/usage output of the CLI. Not yet: recent files, editing the code set in the window, a
   `.dims-proj` file, the DXF preview inside the window.
 
 ## CIRSOC 201-2005 check (2026-12-18)

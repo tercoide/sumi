@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 dims-core = { path = "../dims-core" }
+dims-i18n = { path = "../dims-i18n" }
 e3d-core = { path = "../../../sumi-struct3d/crates/e3d-core" }
 e3d-solver = { path = "../../../sumi-struct3d/crates/e3d-solver" }
 e3d-design = { path = "../../../sumi-struct3d/crates/e3d-design" }

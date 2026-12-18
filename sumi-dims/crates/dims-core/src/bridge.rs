@@ -1,5 +1,6 @@
 //! From `e3d-design`'s beam results to the detail of each span.
 
+use dims_i18n::{t as tl, tr};
 use crate::code::CodeSet;
 use crate::rebar::*;
 use e3d_core::Model;
@@ -48,7 +49,7 @@ pub fn detail_span(c: &CodeSet, r: &SpanResult, mm: f64, n: f64, cover_to_centro
 
     let mut pick = |f: &e3d_design::cirsoc::Flexure, what: &str| -> Option<Bars> {
         if f.insufficient {
-            notes.push(format!("{what}: the section cannot take the moment, enlarge it"));
+            notes.push(tr!("{}: the section cannot take the moment, enlarge it", what));
             return None;
         }
         if f.as_req <= 0.0 {
@@ -57,16 +58,16 @@ pub fn detail_span(c: &CodeSet, r: &SpanResult, mm: f64, n: f64, cover_to_centro
         match choose_bars(c, f.as_req, b, dst) {
             Some(x) => Some(x),
             None => {
-                notes.push(format!("{what}: {:.0} mm² do not fit in two layers", f.as_req));
+                notes.push(tr!("{}: {:.0} mm² do not fit in two layers", what, f.as_req));
                 None
             }
         }
     };
-    let bottom = pick(&r.bottom, "bottom");
-    let top_i = pick(&r.top_i, "top, start");
-    let top_f = pick(&r.top_f, "top, end");
+    let bottom = pick(&r.bottom, tl("bottom"));
+    let top_i = pick(&r.top_i, tl("top, start"));
+    let top_f = pick(&r.top_f, tl("top, end"));
     if r.bottom.c_over_d > 0.375 && !r.bottom.insufficient {
-        notes.push("bottom steel: the section is not tension controlled (c/d > 0.375)".into());
+        notes.push(tl("bottom steel: the section is not tension controlled (c/d > 0.375)").into());
     }
     let _ = conc;
 
@@ -129,9 +130,9 @@ pub fn detail_slabs(c: &CodeSet, d: &Design, m: &Model) -> Vec<SlabDetail> {
             let db = top_db.max(c.bar_diameters[0]);
             let mut notes = r.warnings.clone();
             if r.x.bottom.insufficient || r.z.bottom.insufficient {
-                notes.push("a slab direction cannot take the moment: thicken the slab".into());
+                notes.push(tl("a slab direction cannot take the moment: thicken the slab").into());
             }
-            notes.push("the bars of the shorter span go in the lower layer; d is taken to the centroid of one layer".into());
+            notes.push(tl("the bars of the shorter span go in the lower layer; d is taken to the centroid of one layer").into());
             Some(SlabDetail {
                 name: r.name.clone(),
                 h,

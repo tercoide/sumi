@@ -1,6 +1,7 @@
 //! Bolted and welded joints under CIRSOC 301-2005 (the AISC LRFD 1999 family), clauses as printed in that code.
 //! Units: N, mm, MPa.
 
+use dims_i18n::{t as tl, tr};
 use crate::code::CodeSet;
 use crate::rebar::bar_area;
 
@@ -100,7 +101,7 @@ impl ShearTab {
 /// treated with the elastic method (conservative against the instant-centre method); the axial force goes on the
 /// bolts as a shear parallel to the plate's width.
 pub fn shear_tab(c: &CodeSet, inp: &TabInput, grade: &str) -> Result<ShearTab, String> {
-    c.bolt(grade).ok_or_else(|| format!("no bolt grade {grade}"))?;
+    c.bolt(grade).ok_or_else(|| tr!("no bolt grade {}", grade))?;
     let phi = c.phi_connection;
     let mut best_ratio = f64::INFINITY;
     let mut worst_name = String::new();
@@ -155,12 +156,12 @@ pub fn shear_tab(c: &CodeSet, inp: &TabInput, grade: &str) -> Result<ShearTab, S
                     leg += 1.0;
                 }
                 let checks = vec![
-                    ("bolts (shear, bearing)".to_string(), demand / cap),
-                    ("plate shear yielding".to_string(), inp.vu / v_yield),
-                    ("plate shear rupture".to_string(), inp.vu / v_rupt),
-                    ("plate flexure + shear".to_string(), interaction),
-                    ("plate block shear".to_string(), inp.vu / block),
-                    ("fillet welds".to_string(), res / fillet_per_mm(c, leg)),
+                    (tl("bolts (shear, bearing)").to_string(), demand / cap),
+                    (tl("plate shear yielding").to_string(), inp.vu / v_yield),
+                    (tl("plate shear rupture").to_string(), inp.vu / v_rupt),
+                    (tl("plate flexure + shear").to_string(), interaction),
+                    (tl("plate block shear").to_string(), inp.vu / block),
+                    (tl("fillet welds").to_string(), res / fillet_per_mm(c, leg)),
                 ];
                 let worst = checks.iter().map(|x| x.1).fold(0.0, f64::max);
                 if worst < best_ratio {
@@ -170,14 +171,14 @@ pub fn shear_tab(c: &CodeSet, inp: &TabInput, grade: &str) -> Result<ShearTab, S
                 if worst <= 1.0 {
                     let mut notes = vec![];
                     if inp.nu > 0.0 {
-                        notes.push("the axial force is added to the bolt shear (conservative)".into());
+                        notes.push(tl("the axial force is added to the bolt shear (conservative)").into());
                     }
                     return Ok(ShearTab { grade: grade.into(), d, n, pitch, edge, plate_t: t, plate_h, plate_w, e: inp.e, bolt_demand: demand, bolt_capacity: cap, weld_leg: leg, checks, notes });
                 }
             }
         }
     }
-    Err(format!("no shear tab of up to 8 bolts M16..M24 holds this (best ratio {best_ratio:.2}, {worst_name}): use a deeper beam, a double plate or an end plate"))
+    Err(tr!("no shear tab of up to 8 bolts M16..M24 holds this (best ratio {:.2}, {}): use a deeper beam, a double plate or an end plate", best_ratio, worst_name))
 }
 
 /// Base plate under a column in compression (AISC Design Guide 1 / J8 bearing); N, mm, MPa.
@@ -200,7 +201,7 @@ pub struct BasePlate {
 /// plan size (mm, square) or 0 to take the plate plus 100 mm each side.
 pub fn base_plate(c: &CodeSet, pu: f64, vu: f64, d: f64, bf: f64, fc: f64, pedestal: f64) -> Result<BasePlate, String> {
     if pu <= 0.0 {
-        return Err("no compression on the base: uplift or zero axial force, the anchors have to be designed".into());
+        return Err(tl("no compression on the base: uplift or zero axial force, the anchors have to be designed").into());
     }
     let mut n = ((d + 100.0) / 10.0).ceil() * 10.0;
     let mut b = ((bf + 100.0) / 10.0).ceil() * 10.0;
@@ -213,19 +214,19 @@ pub fn base_plate(c: &CodeSet, pu: f64, vu: f64, d: f64, bf: f64, fc: f64, pedes
             let nn = (b - 0.8 * bf) / 2.0;
             let l = m.max(nn);
             let t_req = l * (2.0 * pu / (0.9 * c.plate_fy * b * n)).sqrt();
-            let t = [10.0, 12.0, 16.0, 20.0, 25.0, 32.0, 38.0, 50.0].into_iter().find(|&x| x >= t_req).ok_or("the plate would be thicker than 50 mm")?;
+            let t = [10.0, 12.0, 16.0, 20.0, 25.0, 32.0, 38.0, 50.0].into_iter().find(|&x| x >= t_req).ok_or(tl("the plate would be thicker than 50 mm"))?;
             let friction = 0.75 * 0.55 * pu;
             let mut notes = vec![];
             if vu > friction {
-                notes.push("the shear exceeds the friction: anchor bolts in shear or a shear key are needed".into());
+                notes.push(tl("the shear exceeds the friction: anchor bolts in shear or a shear key are needed").into());
             }
-            notes.push("anchor bolts: minimum two per side, sized for erection and any uplift or moment (not designed here)".into());
+            notes.push(tl("anchor bolts: minimum two per side, sized for erection and any uplift or moment (not designed here)").into());
             return Ok(BasePlate { n, b, t, phi_pp, pu, friction, vu, notes });
         }
         n += 25.0;
         b += 25.0;
     }
-    Err("the pedestal's bearing cannot take this load with a plate up to 2 m: raise f'c or enlarge the pedestal".into())
+    Err(tl("the pedestal's bearing cannot take this load with a plate up to 2 m: raise f'c or enlarge the pedestal").into())
 }
 
 /// Section data of a rolled I profile (mm), for the moment connections. The flange thickness is not in the tables:
@@ -364,7 +365,7 @@ fn column_fix(c: &CodeSet, ff: f64, tf_b: f64, col: &ISection, checks: &[(String
         let need = (ff - r_min).max(0.0);
         let area = 2.0 * w * t; // a pair at the level
         if 0.9 * c.plate_fy * area < need {
-            return Err(format!("continuity plates {t:.0} x {w:.0} do not carry {:.0} kN: a heavier column is needed", need / 1e3));
+            return Err(tr!("continuity plates {:.0} x {:.0} do not carry {:.0} kN: a heavier column is needed", t, w, need / 1e3));
         }
         fix.continuity = Some((t, w));
     }
@@ -385,7 +386,7 @@ fn column_fix(c: &CodeSet, ff: f64, tf_b: f64, col: &ISection, checks: &[(String
 /// is a T-stub (mode 1, φ b t² Fy / m), and where a stiffener is present the outer row is taken as twice as strong
 /// (the plate is held at both the flange and the stiffener). Simplified: compare with the code's yield-line method.
 pub fn end_plate(c: &CodeSet, mu: f64, vu: f64, beam: &ISection, column: Option<&ISection>, grade: &str) -> Result<EndPlate, String> {
-    c.bolt(grade).ok_or_else(|| format!("no bolt grade {grade}"))?;
+    c.bolt(grade).ok_or_else(|| tr!("no bolt grade {}", grade))?;
     let ff = mu / (beam.h - beam.tf);
     let mut best = (f64::INFINITY, String::new());
     for kind in [Plate::Unstiffened4, Plate::Stiffened4, Plate::Stiffened8] {
@@ -423,9 +424,9 @@ pub fn end_plate(c: &CodeSet, mu: f64, vu: f64, beam: &ISection, column: Option<
                 let web_len = beam.h - 2.0 * beam.tf;
                 let web_leg = (vu / (2.0 * web_len) / (c.phi_weld * 0.6 * c.fexx * 0.707)).ceil().max(fillet_min(beam.tw.max(t)));
                 let checks = vec![
-                    (format!("bolts in tension ({}, with prying)", kind.tension_bolts()), ff / (nb * tb)),
-                    ("end plate bending (T-stub)".to_string(), plate_ratio),
-                    ("bolts in shear / bearing".to_string(), vu / (shear_bolts as f64 * cap_v)),
+                    (tr!("bolts in tension ({}, with prying)", kind.tension_bolts()), ff / (nb * tb)),
+                    (tl("end plate bending (T-stub)").to_string(), plate_ratio),
+                    (tl("bolts in shear / bearing").to_string(), vu / (shear_bolts as f64 * cap_v)),
                 ];
                 let worst = checks.iter().map(|x| x.1).fold(0.0, f64::max);
                 if worst < best.0 {
@@ -436,7 +437,7 @@ pub fn end_plate(c: &CodeSet, mu: f64, vu: f64, beam: &ISection, column: Option<
                 }
                 let mut notes = vec![];
                 if flange_weld.is_none() {
-                    notes.push("the tension flange needs a full-penetration weld".into());
+                    notes.push(tl("the tension flange needs a full-penetration weld").into());
                 }
                 let stiffener = stiff.then(|| {
                     let h = pf + edge;
@@ -451,10 +452,10 @@ pub fn end_plate(c: &CodeSet, mu: f64, vu: f64, beam: &ISection, column: Option<
                     let panel = 0.9 * 0.6 * c.plate_fy * col.h * col.tw;
                     let crippling = 0.75 * 0.80 * col.tw * col.tw * (1.0 + 3.0 * (n_len / col.h) * (col.tw / col.tf).powf(1.5)) * (200_000.0 * c.plate_fy * col.tf / col.tw).sqrt();
                     column_checks = vec![
-                        ("column flange local bending".to_string(), ff / flange_bend),
-                        ("column web local yielding".to_string(), ff / web_yield),
-                        ("column web crippling (compression flange)".to_string(), ff / crippling),
-                        ("column panel zone shear".to_string(), ff / panel),
+                        (tl("column flange local bending").to_string(), ff / flange_bend),
+                        (tl("column web local yielding").to_string(), ff / web_yield),
+                        (tl("column web crippling (compression flange)").to_string(), ff / crippling),
+                        (tl("column panel zone shear").to_string(), ff / panel),
                     ];
                     if column_checks.iter().any(|x| x.1 > 1.0) {
                         match column_fix(c, ff, beam.tf, col, &column_checks) {
@@ -463,14 +464,14 @@ pub fn end_plate(c: &CodeSet, mu: f64, vu: f64, beam: &ISection, column: Option<
                         }
                     }
                 } else {
-                    notes.push("the support is not a rolled I profile: the column's flange and web were not checked".into());
+                    notes.push(tl("the support is not a rolled I profile: the column's flange and web were not checked").into());
                 }
-                notes.push("prying is a 20 % reduction of the bolts and the plate a T-stub (stiffened outer row twice as strong): check against the code's end-plate method".into());
+                notes.push(tl("prying is a 20 % reduction of the bolts and the plate a T-stub (stiffened outer row twice as strong): check against the code's end-plate method").into());
                 return Ok(EndPlate { kind, grade: grade.into(), d, plate_t: t, plate_w, plate_h, gauge, pf, pitch, stiffener, shear_bolts, ff, flange_weld, web_weld: web_leg, checks, column_checks, column_fix: fix, notes });
             }
         }
     }
-    Err(format!("no extended end plate up to 8 bolts holds this (best ratio {:.2}, {}): use a deeper beam or flange-plate connection", best.0, best.1))
+    Err(tr!("no extended end plate up to 8 bolts holds this (best ratio {:.2}, {}): use a deeper beam or flange-plate connection", best.0, best.1))
 }
 
 #[cfg(test)]

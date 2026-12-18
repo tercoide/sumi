@@ -1,5 +1,6 @@
 //! The whole pipeline in one call: load a sumi-struct3d model, solve it and detail beams, slabs, columns and joints.
 
+use dims_i18n::tr;
 use crate::bridge;
 use crate::code::CodeSet;
 use crate::columns::{self, ColumnDetail};
@@ -14,14 +15,14 @@ pub fn load(path: &Path) -> Result<(Model, MaterialLibrary), String> {
     let name = path.display();
     let mut lib = MaterialLibrary::builtin();
     if e3d_core::staad::is_staad_path(path) {
-        let l = e3d_core::staad::read_file(path, &mut lib).map_err(|e| format!("{name}: {e}"))?;
+        let l = e3d_core::staad::read_file(path, &mut lib).map_err(|e| tr!("{}: {}", name, e))?;
         Ok((l.model, lib))
     } else if e3d_core::project::is_project_path(path) {
-        let (p, _) = e3d_core::project::load(path).map_err(|e| format!("{name}: {e}"))?;
+        let (p, _) = e3d_core::project::load(path).map_err(|e| tr!("{}: {}", name, e))?;
         let lib = p.library();
         Ok((p.model, lib))
     } else {
-        let l = ce5::read_file_with(path, &lib, ce5::ReadMode::Fixed).map_err(|e| format!("{name}: {e}"))?;
+        let l = ce5::read_file_with(path, &lib, ce5::ReadMode::Fixed).map_err(|e| tr!("{}: {}", name, e))?;
         Ok((l.model, lib))
     }
 }
@@ -61,7 +62,7 @@ pub fn analyze(m: &Model, lib: &MaterialLibrary, c: &CodeSet, s: &Settings) -> A
             a.beams = bridge::detail_beams(c, &d, m);
             a.slabs = bridge::detail_slabs(c, &d, m);
         }
-        Err(e) => a.notes.push(format!("reinforced concrete design: {e}")),
+        Err(e) => a.notes.push(tr!("reinforced concrete design: {}", e)),
     }
     if s.do_columns {
         match columns::design(m, lib, c, &s.columns) {
@@ -69,7 +70,7 @@ pub fn analyze(m: &Model, lib: &MaterialLibrary, c: &CodeSet, s: &Settings) -> A
                 a.columns = cols.columns;
                 a.notes.extend(cols.notes);
             }
-            Err(e) => a.notes.push(format!("columns: {e}")),
+            Err(e) => a.notes.push(tr!("columns: {}", e)),
         }
     }
     if s.do_joints {
@@ -78,7 +79,7 @@ pub fn analyze(m: &Model, lib: &MaterialLibrary, c: &CodeSet, s: &Settings) -> A
                 a.notes.extend(j.notes.iter().cloned());
                 a.joints = Some(j);
             }
-            Err(e) => a.notes.push(format!("joints: {e}")),
+            Err(e) => a.notes.push(tr!("joints: {}", e)),
         }
     }
     a.schedule = schedule::build(c, &a.beams, &a.slabs, &a.columns);

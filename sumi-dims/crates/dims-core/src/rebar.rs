@@ -1,5 +1,6 @@
 //! Rebar detailing under the ACI 318-05 family (CIRSOC 201-2005 chapters 7 and 12). Units: mm, MPa.
 
+use dims_i18n::t as tl;
 use crate::code::CodeSet;
 
 /// Position of a bar for the development length.
@@ -77,7 +78,7 @@ impl Bars {
         if self.n == 0 {
             String::new()
         } else {
-            format!("{}Ø{}{}", self.n, self.db as u32, if self.layers > 1 { " (2 c.)" } else { "" })
+            format!("{}Ø{}{}", self.n, self.db as u32, if self.layers > 1 { tl(" (2 layers)") } else { "" })
         }
     }
 }

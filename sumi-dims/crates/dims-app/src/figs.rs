@@ -2,6 +2,7 @@
 
 use dims_core::columns::ColumnDetail;
 use dims_core::rebar::{stirrup_positions, BeamDetail, SlabDetail};
+use dims_i18n::tr;
 use eframe::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
 
 const CONCRETE: Color32 = Color32::from_gray(150);
@@ -66,9 +67,9 @@ pub fn beam(ui: &mut egui::Ui, bd: &BeamDetail, cover: f64) {
         }
     }
     let lab = |b: &Option<dims_core::rebar::Bars>| b.as_ref().map(|b| b.label()).filter(|s| !s.is_empty()).unwrap_or_else(|| "-".into());
-    cv.text(l / 2.0, -20.0, Align2::CENTER_TOP, &format!("bottom {}", lab(&bd.bottom)), BAR);
-    cv.text(0.0, h + 20.0, Align2::LEFT_BOTTOM, &format!("top {} for {:.0} mm", lab(&bd.top_i), bd.top_len_i), TOP);
-    cv.text(l, h + 20.0, Align2::RIGHT_BOTTOM, &format!("top {} for {:.0} mm", lab(&bd.top_f), bd.top_len_f), TOP);
+    cv.text(l / 2.0, -20.0, Align2::CENTER_TOP, &tr!("bottom {}", lab(&bd.bottom)), BAR);
+    cv.text(0.0, h + 20.0, Align2::LEFT_BOTTOM, &tr!("top {} for {:.0} mm", lab(&bd.top_i), bd.top_len_i), TOP);
+    cv.text(l, h + 20.0, Align2::RIGHT_BOTTOM, &tr!("top {} for {:.0} mm", lab(&bd.top_f), bd.top_len_f), TOP);
 }
 
 pub fn slab(ui: &mut egui::Ui, s: &SlabDetail) {

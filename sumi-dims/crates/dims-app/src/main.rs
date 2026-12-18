@@ -8,9 +8,8 @@
 mod figs;
 
 use dims_core::analysis::{self, Analysis, Settings};
-use dims_core::columns::ColumnDetail;
-use dims_core::rebar::{BeamDetail, SlabDetail};
 use dims_core::CodeSet;
+use dims_i18n::{t as tl, tr};
 use eframe::egui::{self, Color32, RichText};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
@@ -45,12 +44,12 @@ fn code_of(arg: &str) -> Result<CodeSet, String> {
         let s = std::fs::read_to_string(arg).map_err(|e| format!("{arg}: {e}"))?;
         return CodeSet::from_json(&s).map_err(|e| format!("{arg}: {e}"));
     }
-    CodeSet::by_id(arg).ok_or_else(|| format!("no code set '{arg}'"))
+    CodeSet::by_id(arg).ok_or_else(|| tr!("no code set '{}'", arg))
 }
 
 impl App {
     fn new(file: Option<PathBuf>, code: CodeSet, tab: Option<Tab>) -> App {
-        let mut a = App { file: None, code, settings: Settings::default(), analysis: None, running: None, tab: Tab::Beams, selected: 0, pin_tab: false, message: "Open a sumi-struct3d model (.struc3d-proj, .std, .ce5)".into() };
+        let mut a = App { file: None, code, settings: Settings::default(), analysis: None, running: None, tab: Tab::Beams, selected: 0, pin_tab: false, message: tl("Open a sumi-struct3d model (.struc3d-proj, .std, .ce5)").into() };
         if let Some(t) = tab {
             a.tab = t;
             a.pin_tab = true;
@@ -72,7 +71,7 @@ impl App {
         let (code, settings) = (self.code.clone(), self.settings.clone());
         let (tx, rx) = channel();
         self.running = Some(rx);
-        self.message = format!("calculating {} ...", path.display());
+        self.message = tr!("calculating {} ...", path.display());
         std::thread::spawn(move || {
             let r = analysis::load(&path).map(|(m, lib)| analysis::analyze(&m, &lib, &code, &settings));
             let _ = tx.send(r);
@@ -83,7 +82,7 @@ impl App {
         let Some(rx) = &self.running else { return };
         match rx.try_recv() {
             Ok(Ok(a)) => {
-                self.message = format!(
+                self.message = tr!(
                     "{}: {} beam spans, {} slabs, {} columns, {} joints, {:.0} kg of steel",
                     self.file.as_ref().map(|f| f.display().to_string()).unwrap_or_default(),
                     a.beams.len(),
@@ -109,7 +108,7 @@ impl App {
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
             Err(_) => {
-                self.message = "the calculation stopped unexpectedly".into();
+                self.message = tl("the calculation stopped unexpectedly").into();
                 self.running = None;
             }
         }
@@ -120,7 +119,7 @@ impl App {
         let Some(path) = rfd::FileDialog::new().add_filter("DXF", &["dxf"]).set_file_name("sumi-dims.dxf").save_file() else { return };
         let sheet = dims_core::draw::sheet(&self.code, &a.beams, &a.slabs, &a.columns, a.joints.as_ref());
         self.message = match std::fs::write(&path, sheet.finish()) {
-            Ok(()) => format!("{}: {} entities", path.display(), sheet.entity_count()),
+            Ok(()) => tr!("{}: {} entities", path.display(), sheet.entity_count()),
             Err(e) => format!("{}: {e}", path.display()),
         };
     }
@@ -129,25 +128,25 @@ impl App {
         let Some(a) = &self.analysis else { return };
         let Some(path) = rfd::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name("bar-schedule.csv").save_file() else { return };
         self.message = match std::fs::write(&path, a.schedule.csv()) {
-            Ok(()) => format!("{}: {} marks", path.display(), a.schedule.marks.len()),
+            Ok(()) => tr!("{}: {} marks", path.display(), a.schedule.marks.len()),
             Err(e) => format!("{}: {e}", path.display()),
         };
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Open…").clicked() {
+            if ui.button(tl("Open…")).clicked() {
                 if let Some(p) = rfd::FileDialog::new().add_filter("sumi-struct3d / STAAD / estru3D", &["struc3d-proj", "struc3d-projz", "std", "ce5"]).pick_file() {
                     self.open(p);
                 }
             }
             ui.add_enabled_ui(self.file.is_some() && self.running.is_none(), |ui| {
-                if ui.button("Recalculate").clicked() {
+                if ui.button(tl("Recalculate")).clicked() {
                     self.calculate();
                 }
             });
             ui.separator();
-            ui.label("Code set:");
+            ui.label(tl("Code set:"));
             let mut chosen = None;
             egui::ComboBox::from_id_salt("code").selected_text(format!("{} ({})", self.code.country, self.code.id)).show_ui(ui, |ui| {
                 for c in CodeSet::builtin() {
@@ -156,7 +155,7 @@ impl App {
                     }
                 }
             });
-            if ui.button("Load JSON…").clicked() {
+            if ui.button(tl("Load JSON…")).clicked() {
                 if let Some(p) = rfd::FileDialog::new().add_filter("code set", &["json"]).pick_file() {
                     match code_of(&p.to_string_lossy()) {
                         Ok(c) => chosen = Some(c),
@@ -169,42 +168,53 @@ impl App {
                 self.calculate();
             }
             ui.separator();
+            let mut lang = dims_i18n::get();
+            egui::ComboBox::from_id_salt("lang").selected_text(if lang == dims_i18n::Lang::Es { "Español" } else { "English" }).show_ui(ui, |ui| {
+                ui.selectable_value(&mut lang, dims_i18n::Lang::Es, "Español");
+                ui.selectable_value(&mut lang, dims_i18n::Lang::En, "English");
+            });
+            if lang != dims_i18n::get() {
+                dims_i18n::set(lang);
+                // the notes of the calculation are written in the language of the moment: calculate again
+                self.calculate();
+            }
+            ui.separator();
             let has = self.analysis.is_some();
             ui.add_enabled_ui(has, |ui| {
-                if ui.button("Export DXF…").clicked() {
+                if ui.button(tl("Export DXF…")).clicked() {
                     self.export_dxf();
                 }
-                if ui.button("Export schedule (CSV)…").clicked() {
+                if ui.button(tl("Export schedule (CSV)…")).clicked() {
                     self.export_csv();
                 }
             });
         });
-        egui::CollapsingHeader::new("Options").show(ui, |ui| {
+        egui::CollapsingHeader::new(tl("Options")).show(ui, |ui| {
             let s = &mut self.settings;
             ui.horizontal_wrapped(|ui| {
-                ui.label("bolts");
+                ui.label(tl("bolts"));
                 egui::ComboBox::from_id_salt("grade").selected_text(&s.steel.grade).show_ui(ui, |ui| {
                     for g in ["A307", "A325", "A490"] {
                         ui.selectable_value(&mut s.steel.grade, g.to_string(), g);
                     }
                 });
-                ui.label("shear tab e (mm)");
+                ui.label(tl("shear tab e (mm)"));
                 ui.add(egui::DragValue::new(&mut s.steel.e).range(30.0..=100.0));
-                ui.label("footing f'c (MPa)");
+                ui.label(tl("footing f'c (MPa)"));
                 ui.add(egui::DragValue::new(&mut s.steel.pedestal_fc).range(8.0..=60.0));
-                ui.checkbox(&mut s.steel.moment, "moment end plates");
-                ui.label("above Mu/Mp");
+                ui.checkbox(&mut s.steel.moment, tl("moment end plates"));
+                ui.label(tl("above Mu/Mp"));
                 ui.add(egui::DragValue::new(&mut s.steel.moment_ratio).range(0.0..=1.0).speed(0.01));
                 ui.separator();
-                ui.label("columns: f'c if not named (MPa)");
+                ui.label(tl("columns: f'c if not named (MPa)"));
                 ui.add(egui::DragValue::new(&mut s.columns.fc_default).range(8.0..=60.0));
                 ui.label("βd");
                 ui.add(egui::DragValue::new(&mut s.columns.beta_d).range(0.0..=1.0).speed(0.01));
                 ui.separator();
-                ui.checkbox(&mut s.do_columns, "design columns");
-                ui.checkbox(&mut s.do_joints, "design joints");
+                ui.checkbox(&mut s.do_columns, tl("design columns"));
+                ui.checkbox(&mut s.do_joints, tl("design joints"));
             });
-            ui.label(RichText::new("Press Recalculate after changing them.").small().weak());
+            ui.label(RichText::new(tl("Press Recalculate after changing them.")).small().weak());
         });
     }
 
@@ -234,11 +244,11 @@ impl App {
             Tab::Joints => {
                 if let Some(j) = &a.joints {
                     for (i, t) in j.tabs.iter().enumerate() {
-                        let kind = if t.moment.is_some() { "moment" } else { "shear" };
-                        ui.selectable_value(&mut sel, i, format!("{} {} ({kind})", t.beam, t.end));
+                        let kind = if t.moment.is_some() { tl("moment") } else { tl("shear") };
+                        ui.selectable_value(&mut sel, i, tr!("{} {} ({})", t.beam, tl(t.end), kind));
                     }
                     for (i, b) in j.bases.iter().enumerate() {
-                        ui.selectable_value(&mut sel, j.tabs.len() + i, format!("base of {}", b.column));
+                        ui.selectable_value(&mut sel, j.tabs.len() + i, tr!("base of {}", b.column));
                     }
                 }
             }
@@ -249,7 +259,7 @@ impl App {
 
     fn detail(&mut self, ui: &mut egui::Ui) {
         let Some(a) = &self.analysis else {
-            ui.label("No results yet.");
+            ui.label(tl("No results yet."));
             return;
         };
         let cover = self.code.cover_beam;
@@ -258,33 +268,33 @@ impl App {
             Tab::Beams => match a.beams.get(sel) {
                 Some(b) => {
                     figs::beam(ui, b, cover);
-                    lines(ui, &beam_lines(b));
+                    lines(ui, &dims_core::report::beam_lines(b));
                 }
                 None => {
-                    ui.label("No concrete beams.");
+                    ui.label(tl("No concrete beams."));
                 }
             },
             Tab::Slabs => match a.slabs.get(sel) {
                 Some(s) => {
                     figs::slab(ui, s);
                     ui.horizontal(|ui| {
-                        ui.colored_label(Color32::from_rgb(230, 70, 60), "bottom x");
-                        ui.colored_label(Color32::from_rgb(200, 90, 200), "bottom z");
-                        ui.colored_label(Color32::from_rgb(90, 140, 255), "top");
+                        ui.colored_label(Color32::from_rgb(230, 70, 60), tl("bottom x"));
+                        ui.colored_label(Color32::from_rgb(200, 90, 200), tl("bottom z"));
+                        ui.colored_label(Color32::from_rgb(90, 140, 255), tl("top"));
                     });
-                    lines(ui, &slab_lines(s));
+                    lines(ui, &dims_core::report::slab_lines(s));
                 }
                 None => {
-                    ui.label("No slabs.");
+                    ui.label(tl("No slabs."));
                 }
             },
             Tab::Columns => match a.columns.get(sel) {
                 Some(c) => {
                     figs::column(ui, c, cover);
-                    lines(ui, &column_lines(c));
+                    lines(ui, &dims_core::report::column_lines(c));
                 }
                 None => {
-                    ui.label("No rectangular concrete columns.");
+                    ui.label(tl("No rectangular concrete columns."));
                 }
             },
             Tab::Joints => match &a.joints {
@@ -296,13 +306,13 @@ impl App {
                     }
                 }
                 None => {
-                    ui.label("Joints were not designed.");
+                    ui.label(tl("Joints were not designed."));
                 }
             },
             Tab::Schedule => schedule(ui, a),
             Tab::Notes => {
                 if a.notes.is_empty() {
-                    ui.label("Nothing to report.");
+                    ui.label(tl("Nothing to report."));
                 }
                 for n in &a.notes {
                     ui.label(format!("• {n}"));
@@ -322,44 +332,10 @@ fn lines(ui: &mut egui::Ui, v: &[String]) {
     }
 }
 
-fn beam_lines(d: &BeamDetail) -> Vec<String> {
-    let bars = |b: &Option<dims_core::rebar::Bars>| b.as_ref().map(|x| x.label()).filter(|s| !s.is_empty()).unwrap_or_else(|| "-".into());
-    let mut v = vec![
-        format!("{} span {}: {:.0} x {:.0} mm, L {:.0} mm", d.beam, d.span, d.b, d.h, d.length),
-        format!("bottom {} (anchorage {:.0} mm)", bars(&d.bottom), d.bottom_anchor),
-        format!("top at the start {} for {:.0} mm; at the end {} for {:.0} mm", bars(&d.top_i), d.top_len_i, bars(&d.top_f), d.top_len_f),
-        format!("stirrups {} for {:.0} mm at the start, {} in the middle, {} for {:.0} mm at the end", d.stirrup_i.label(), d.zone_i, d.stirrup_mid.label(), d.stirrup_f.label(), d.zone_f),
-    ];
-    v.extend(d.notes.iter().map(|n| format!("! {n}")));
-    v
-}
-
-fn slab_lines(s: &SlabDetail) -> Vec<String> {
-    let lab = |b: &Option<dims_core::rebar::SlabBars>| b.map(|b| b.label()).unwrap_or_else(|| "-".into());
-    let mut v = vec![format!("{}: {:.0} x {:.0} mm, h {:.0} mm, f'c {:.0} MPa", s.name, s.x.span, s.z.span, s.h, s.fc)];
-    for (n, d) in [("x", &s.x), ("z", &s.z)] {
-        v.push(format!("{n}: bottom {}; top {} past the face {:.0} mm / {} {:.0} mm; Vu/φVc {:.2}", lab(&d.bottom), lab(&d.top_i), d.ext_i, lab(&d.top_f), d.ext_f, d.shear_ratio));
-    }
-    v.push(format!("top bars: ld {:.0} mm, with a hook {:.0} mm", s.ld_top, s.ldh));
-    v.extend(s.notes.iter().map(|n| format!("! {n}")));
-    v
-}
-
-fn column_lines(d: &ColumnDetail) -> Vec<String> {
-    let mut v = vec![
-        format!("{} ({}-{}): {:.0} x {:.0} mm, f'c {:.0} MPa, lu {:.0} mm", d.bar, d.nodes.0, d.nodes.1, d.dy, d.dz, d.fc, d.lu),
-        format!("{} Ø{:.0} ({:.0} mm², {:.2} %), ties Ø{:.0} c/{:.0} + {} cross-tie(s) in y, {} in z", d.bars.len(), d.db, d.ast, 100.0 * d.rho, d.ties.db, d.ties.s, d.ties.cross_y, d.ties.cross_z),
-        format!("Pu {:.0} kN, Mz {:.1} / My {:.1} kN·m magnified (δ {:.2} / {:.2}{}), demand/capacity {:.2} ({})", d.pu / 1e3, d.mz / 1e6, d.my / 1e6, d.delta_z, d.delta_y, if d.slender { ", slender" } else { "" }, d.ratio, d.combo),
-        format!("laps: compression {:.0} mm, tension (class B) {:.0} mm", d.lap_compression, d.lap_tension),
-    ];
-    v.extend(d.notes.iter().map(|n| format!("! {n}")));
-    v
-}
-
 fn schedule(ui: &mut egui::Ui, a: &Analysis) {
     let s = &a.schedule;
     egui::Grid::new("marks").striped(true).num_columns(7).show(ui, |ui| {
-        for h in ["mark", "shape", "Ø", "length (mm)", "quantity", "total (m)", "weight (kg)"] {
+        for h in [tl("mark"), tl("shape"), "Ø", tl("length (mm)"), tl("quantity"), tl("total (m)"), tl("weight (kg)")] {
             ui.label(RichText::new(h).strong());
         }
         ui.end_row();
@@ -375,11 +351,11 @@ fn schedule(ui: &mut egui::Ui, a: &Analysis) {
         }
     });
     ui.separator();
-    ui.label(RichText::new("By diameter").strong());
+    ui.label(RichText::new(tl("By diameter")).strong());
     for (d, l, w) in s.by_diameter() {
-        ui.label(format!("Ø{d}: {l:.1} m, {w:.1} kg"));
+        ui.label(tr!("Ø{}: {:.1} m, {:.1} kg", d, l, w));
     }
-    ui.label(RichText::new(format!("Total: {:.1} kg", s.total_weight())).strong());
+    ui.label(RichText::new(tr!("Total: {:.1} kg", s.total_weight())).strong());
 }
 
 impl eframe::App for App {
@@ -405,7 +381,7 @@ impl eframe::App for App {
         egui::Panel::top("tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
                 for (t, name) in TABS {
-                    if ui.selectable_label(self.tab == t, name).clicked() {
+                    if ui.selectable_label(self.tab == t, tl(name)).clicked() {
                         self.tab = t;
                         self.selected = 0;
                     }
@@ -420,6 +396,7 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+    dims_i18n::init_from_env();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.iter().position(|a| a == "--code") {
         Some(i) if i + 1 < args.len() => {

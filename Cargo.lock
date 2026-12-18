@@ -864,6 +864,7 @@ name = "dims-app"
 version = "0.1.0"
 dependencies = [
  "dims-core",
+ "dims-i18n",
  "eframe",
  "rfd",
  "sumi-version",
@@ -874,6 +875,7 @@ name = "dims-cli"
 version = "0.1.0"
 dependencies = [
  "dims-core",
+ "dims-i18n",
  "e3d-core",
  "e3d-design",
  "e3d-solver",
@@ -883,6 +885,7 @@ dependencies = [
 name = "dims-core"
 version = "0.1.0"
 dependencies = [
+ "dims-i18n",
  "e3d-core",
  "e3d-design",
  "e3d-solver",
@@ -891,6 +894,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "dims-i18n"
+version = "0.1.0"
 
 [[package]]
 name = "dispatch"

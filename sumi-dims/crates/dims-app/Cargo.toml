@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 dims-core = { path = "../dims-core" }
+dims-i18n = { path = "../dims-i18n" }
 eframe = "0.37"
 rfd = "0.18"
 

@@ -1,6 +1,7 @@
 //! Drawings of the results, 1:1 in millimetres, one under another on a single sheet: each function draws at the
 //! given origin (`x`, top `y`), going down, and returns the height it used.
 
+use dims_i18n::{t as tl, tr};
 use crate::code::CodeSet;
 use crate::dxf::*;
 use crate::joints::{BasePlate, EndPlate, ISection, Plate, ShearTab};
@@ -54,7 +55,7 @@ fn section(d: &mut Dxf, x: f64, y: f64, c: &CodeSet, b: f64, h: f64, st_db: f64,
 /// Longitudinal elevation of a beam span, with its bars, stirrups by zones, and the two end sections.
 pub fn beam(d: &mut Dxf, x: f64, y: f64, c: &CodeSet, bd: &BeamDetail) -> f64 {
     let (l, h, b) = (bd.length, bd.h, bd.b);
-    title(d, x, y, &format!("{} span {}: {:.0} x {:.0}, L = {:.0} mm", bd.beam, bd.span, b, h, l));
+    title(d, x, y, &tr!("{} span {}: {:.0} x {:.0}, L = {:.0} mm", bd.beam, bd.span, b, h, l));
     let y0 = y - 200.0; // top of the beam
     d.layer("CONCRETE", WHITE);
     d.rect(x, y0 - h, l, h);
@@ -85,17 +86,17 @@ pub fn beam(d: &mut Dxf, x: f64, y: f64, c: &CodeSet, bd: &BeamDetail) -> f64 {
     // labels
     d.layer("TEXT", WHITE);
     let lab = |bs: &Option<Bars>| bs.as_ref().map(|b| b.label()).filter(|s| !s.is_empty()).unwrap_or_else(|| "-".into());
-    d.text(x + l / 2.0 - 400.0, y0 - h - 90.0, 40.0, &format!("bottom {}  (anchor {:.0})", lab(&bd.bottom), bd.bottom_anchor));
-    d.text(x + 20.0, y0 + 90.0, 40.0, &format!("top {} for {:.0} mm", lab(&bd.top_i), bd.top_len_i));
-    d.text(x + l - 700.0, y0 + 90.0, 40.0, &format!("top {} for {:.0} mm", lab(&bd.top_f), bd.top_len_f));
-    d.text(x + 20.0, y0 - h - 170.0, 40.0, &format!("{} for {:.0} mm", bd.stirrup_i.label(), bd.zone_i));
-    d.text(x + l / 2.0 - 100.0, y0 - h - 170.0, 40.0, &format!("middle {}", bd.stirrup_mid.label()));
-    d.text(x + l - 600.0, y0 - h - 170.0, 40.0, &format!("{} for {:.0} mm", bd.stirrup_f.label(), bd.zone_f));
+    d.text(x + l / 2.0 - 400.0, y0 - h - 90.0, 40.0, &tr!("bottom {}  (anchor {:.0})", lab(&bd.bottom), bd.bottom_anchor));
+    d.text(x + 20.0, y0 + 90.0, 40.0, &tr!("top {} for {:.0} mm", lab(&bd.top_i), bd.top_len_i));
+    d.text(x + l - 700.0, y0 + 90.0, 40.0, &tr!("top {} for {:.0} mm", lab(&bd.top_f), bd.top_len_f));
+    d.text(x + 20.0, y0 - h - 170.0, 40.0, &tr!("{} for {:.0} mm", bd.stirrup_i.label(), bd.zone_i));
+    d.text(x + l / 2.0 - 100.0, y0 - h - 170.0, 40.0, &tr!("middle {}", bd.stirrup_mid.label()));
+    d.text(x + l - 600.0, y0 - h - 170.0, 40.0, &tr!("{} for {:.0} mm", bd.stirrup_f.label(), bd.zone_f));
     // sections: at the start support (top bars) and at midspan (bottom bars)
     let sy = y0 - h - 400.0;
-    section(d, x, sy, c, b, h, dst, bd.top_i.as_ref(), true, "section at the start support");
-    section(d, x + b + 300.0, sy, c, b, h, dst, bd.bottom.as_ref(), false, "section at midspan");
-    section(d, x + 2.0 * (b + 300.0), sy, c, b, h, dst, bd.top_f.as_ref(), true, "section at the end support");
+    section(d, x, sy, c, b, h, dst, bd.top_i.as_ref(), true, tl("section at the start support"));
+    section(d, x + b + 300.0, sy, c, b, h, dst, bd.bottom.as_ref(), false, tl("section at midspan"));
+    section(d, x + 2.0 * (b + 300.0), sy, c, b, h, dst, bd.top_f.as_ref(), true, tl("section at the end support"));
     for (i, note) in bd.notes.iter().enumerate() {
         d.text(x + 3.0 * (b + 300.0), sy - 40.0 - 60.0 * i as f64, 35.0, &format!("! {note}"));
     }
@@ -104,7 +105,7 @@ pub fn beam(d: &mut Dxf, x: f64, y: f64, c: &CodeSet, bd: &BeamDetail) -> f64 {
 
 /// A beam end with its shear tab, seen from the side of the web: the support face at the left.
 pub fn shear_tab(d: &mut Dxf, x: f64, y: f64, label: &str, beam: &ISection, t: &ShearTab) -> f64 {
-    title(d, x, y, &format!("{label}: shear tab, {} x M{} {}", t.n, t.d, t.grade));
+    title(d, x, y, &tr!("{}: shear tab, {} x M{} {}", label, t.n, t.d, t.grade));
     let top = y - 150.0;
     let h = beam.h;
     d.layer("SUPPORT", GREY);
@@ -130,15 +131,15 @@ pub fn shear_tab(d: &mut Dxf, x: f64, y: f64, label: &str, beam: &ISection, t: &
     d.layer("WELD", GREEN);
     d.line(x - 8.0, py, x - 8.0, py - t.plate_h);
     d.layer("TEXT", WHITE);
-    d.text(x + 430.0, cy + 40.0, 40.0, &format!("plate {:.0} x {:.0} x {:.0}", t.plate_t, t.plate_h, t.plate_w));
-    d.text(x + 430.0, cy - 20.0, 40.0, &format!("pitch {:.0}, edge {:.0}, eccentricity {:.0}", t.pitch, t.edge, t.e));
-    d.text(x + 430.0, cy - 80.0, 40.0, &format!("fillet {:.0} mm both sides", t.weld_leg));
+    d.text(x + 430.0, cy + 40.0, 40.0, &tr!("plate {:.0} x {:.0} x {:.0}", t.plate_t, t.plate_h, t.plate_w));
+    d.text(x + 430.0, cy - 20.0, 40.0, &tr!("pitch {:.0}, edge {:.0}, eccentricity {:.0}", t.pitch, t.edge, t.e));
+    d.text(x + 430.0, cy - 80.0, 40.0, &tr!("fillet {:.0} mm both sides", t.weld_leg));
     150.0 + h + GAP
 }
 
 /// A beam end with its extended end plate: the plate seen from the beam, and the side elevation next to it.
 pub fn end_plate(d: &mut Dxf, x: f64, y: f64, label: &str, beam: &ISection, col: Option<&ISection>, p: &EndPlate) -> f64 {
-    title(d, x, y, &format!("{label}: end plate {}, {} x M{} {}, plate {:.0} x {:.0} x {:.0}", p.kind.label(), p.bolts(), p.d, p.grade, p.plate_t, p.plate_w, p.plate_h));
+    title(d, x, y, &tr!("{}: end plate {}, {} x M{} {}, plate {:.0} x {:.0} x {:.0}", label, p.kind.label(), p.bolts(), p.d, p.grade, p.plate_t, p.plate_w, p.plate_h));
     let top = y - 150.0;
     // plate front view, centred on x + w/2; the beam's tension flange is at the top
     let (w, ph) = (p.plate_w, p.plate_h);
@@ -174,7 +175,7 @@ pub fn end_plate(d: &mut Dxf, x: f64, y: f64, label: &str, beam: &ISection, col:
     if let Some(s) = &p.stiffener {
         d.layer("STIFFENER", YELLOW);
         d.line(cx, y_flange_out, cx, y_flange_out + s.h);
-        d.text(cx + 10.0, y_flange_out + s.h / 2.0, 30.0, "stiffener");
+        d.text(cx + 10.0, y_flange_out + s.h / 2.0, 30.0, tl("stiffener"));
     }
     // side view, to the right: column flange at the left, plate, beam flanges and web, stiffener
     let sx = x + w + 400.0;
@@ -215,30 +216,30 @@ pub fn end_plate(d: &mut Dxf, x: f64, y: f64, label: &str, beam: &ISection, col:
         d.text(tx, ty, 38.0, &s);
         ty -= 60.0;
     };
-    say(d, format!("Ff = {:.0} kN, bolt lines {:.0} mm from the flange, gauge {:.0}", p.ff / 1e3, p.pf, p.gauge));
+    say(d, tr!("Ff = {:.0} kN, bolt lines {:.0} mm from the flange, gauge {:.0}", p.ff / 1e3, p.pf, p.gauge));
     say(d, match p.flange_weld {
-        Some(l) => format!("flange weld: fillet {l:.0} mm both faces, web fillet {:.0} mm", p.web_weld),
-        None => format!("flange weld: full penetration, web fillet {:.0} mm", p.web_weld),
+        Some(l) => tr!("flange weld: fillet {:.0} mm both faces, web fillet {:.0} mm", l, p.web_weld),
+        None => tr!("flange weld: full penetration, web fillet {:.0} mm", p.web_weld),
     });
     if let Some(s) = &p.stiffener {
-        say(d, format!("stiffener {:.0} mm thick, {:.0} high x {:.0} long", s.t, s.h, s.l));
+        say(d, tr!("stiffener {:.0} mm thick, {:.0} high x {:.0} long", s.t, s.h, s.l));
     }
     if let Some(f) = &p.column_fix {
         if let Some((t, wd)) = f.continuity {
-            say(d, format!("column: continuity plates {t:.0} x {wd:.0}, a pair at each beam flange"));
+            say(d, tr!("column: continuity plates {:.0} x {:.0}, a pair at each beam flange", t, wd));
         }
         if let Some(t) = f.doubler {
-            say(d, format!("column: web doubler {t:.0} mm"));
+            say(d, tr!("column: web doubler {:.0} mm", t));
         }
     }
     let (g, r) = p.governing();
-    say(d, format!("governs: {g} {r:.2}"));
+    say(d, tr!("governs: {} {:.2}", g, r));
     ph + 150.0 + GAP
 }
 
 /// Plan of a column on its base plate.
 pub fn base_plate(d: &mut Dxf, x: f64, y: f64, label: &str, col: &ISection, p: &BasePlate) -> f64 {
-    title(d, x, y, &format!("{label}: base plate {:.0} x {:.0} x {:.0}", p.n, p.b, p.t));
+    title(d, x, y, &tr!("{}: base plate {:.0} x {:.0} x {:.0}", label, p.n, p.b, p.t));
     let top = y - 150.0;
     d.layer("PLATE", CYAN);
     d.rect(x, top - p.n, p.b, p.n);
@@ -251,15 +252,15 @@ pub fn base_plate(d: &mut Dxf, x: f64, y: f64, label: &str, col: &ISection, p: &
     d.line(cx - col.tw / 2.0, cy - col.h / 2.0 + col.tf, cx - col.tw / 2.0, cy + col.h / 2.0 - col.tf);
     d.line(cx + col.tw / 2.0, cy - col.h / 2.0 + col.tf, cx + col.tw / 2.0, cy + col.h / 2.0 - col.tf);
     d.layer("TEXT", WHITE);
-    d.text(x + p.b + 60.0, cy + 40.0, 40.0, &format!("φPp = {:.0} kN for Pu = {:.0} kN", p.phi_pp / 1e3, p.pu / 1e3));
-    d.text(x + p.b + 60.0, cy - 20.0, 40.0, "anchor bolts: not designed");
+    d.text(x + p.b + 60.0, cy + 40.0, 40.0, &tr!("φPp = {:.0} kN for Pu = {:.0} kN", p.phi_pp / 1e3, p.pu / 1e3));
+    d.text(x + p.b + 60.0, cy - 20.0, 40.0, tl("anchor bolts: not designed"));
     p.n + 150.0 + GAP
 }
 
 /// Plan of a slab: the bottom bars of both directions and the top bars at the supports, with their callouts.
 pub fn slab(d: &mut Dxf, x: f64, y: f64, sl: &SlabDetail) -> f64 {
     let (lx, lz) = (sl.x.span, sl.z.span);
-    title(d, x, y, &format!("{}: slab {:.0} x {:.0} mm, h = {:.0} mm, f'c {:.0} MPa", sl.name, lx, lz, sl.h, sl.fc));
+    title(d, x, y, &tr!("{}: slab {:.0} x {:.0} mm, h = {:.0} mm, f'c {:.0} MPa", sl.name, lx, lz, sl.h, sl.fc));
     let top = y - 200.0;
     let y0 = top - lz; // bottom edge of the plan
     d.layer("SLAB", WHITE);
@@ -295,11 +296,11 @@ pub fn slab(d: &mut Dxf, x: f64, y: f64, sl: &SlabDetail) -> f64 {
         ty -= 70.0;
     };
     let line = |name: &str, dd: &SlabDirDetail| {
-        format!("{name}: bottom {}; top {} ({:.0} mm) / {} ({:.0} mm); Vu/phiVc {:.2}", lab(&dd.bottom), lab(&dd.top_i), dd.ext_i, lab(&dd.top_f), dd.ext_f, dd.shear_ratio)
+        tr!("{}: bottom {}; top {} ({:.0} mm) / {} ({:.0} mm); Vu/phiVc {:.2}", name, lab(&dd.bottom), lab(&dd.top_i), dd.ext_i, lab(&dd.top_f), dd.ext_f, dd.shear_ratio)
     };
     say(d, line("x", &sl.x));
     say(d, line("z", &sl.z));
-    say(d, format!("top bars: ld = {:.0} mm, ldh = {:.0} mm", sl.ld_top, sl.ldh));
+    say(d, tr!("top bars: ld = {:.0} mm, ldh = {:.0} mm", sl.ld_top, sl.ldh));
     for n in &sl.notes {
         say(d, format!("! {n}"));
     }
@@ -308,7 +309,7 @@ pub fn slab(d: &mut Dxf, x: f64, y: f64, sl: &SlabDetail) -> f64 {
 
 /// Cross-section of a column at 1:1: outline, ties (closed, with cross-ties) and bars, with the callout.
 pub fn column(d: &mut Dxf, x: f64, y: f64, col: &ColumnDetail, names: &str, cover: f64) -> f64 {
-    title(d, x, y, &format!("{names}: {:.0} x {:.0} mm, f'c {:.0} MPa", col.dy, col.dz, col.fc));
+    title(d, x, y, &tr!("{}: {:.0} x {:.0} mm, f'c {:.0} MPa", names, col.dy, col.dz, col.fc));
     let top = y - 200.0;
     // z across (width), y up (depth); origin at the lower-left corner of the outline
     let (ox, oy) = (x, top - col.dy);
@@ -349,10 +350,10 @@ pub fn column(d: &mut Dxf, x: f64, y: f64, col: &ColumnDetail, names: &str, cove
         d.text(ox + col.dz + 100.0, ty - 40.0, 40.0, &s);
         ty -= 70.0;
     };
-    say(d, format!("{} %%c{:.0}  ({:.0} mm2, {:.2} %)", col.bars.len(), col.db, col.ast, 100.0 * col.rho));
-    say(d, format!("ties %%c{:.0} c/{:.0}, {} + {} cross-tie(s)", col.ties.db, col.ties.s, col.ties.cross_y, col.ties.cross_z));
-    say(d, format!("Pu {:.0} kN, Mz {:.1} My {:.1} kN.m, ratio {:.2}", col.pu / 1e3, col.mz / 1e6, col.my / 1e6, col.ratio));
-    say(d, format!("lap: compression {:.0} mm, tension {:.0} mm", col.lap_compression, col.lap_tension));
+    say(d, tr!("{} %%c{:.0}  ({:.0} mm2, {:.2} %)", col.bars.len(), col.db, col.ast, 100.0 * col.rho));
+    say(d, tr!("ties %%c{:.0} c/{:.0}, {} + {} cross-tie(s)", col.ties.db, col.ties.s, col.ties.cross_y, col.ties.cross_z));
+    say(d, tr!("Pu {:.0} kN, Mz {:.1} My {:.1} kN.m, ratio {:.2}", col.pu / 1e3, col.mz / 1e6, col.my / 1e6, col.ratio));
+    say(d, tr!("lap: compression {:.0} mm, tension {:.0} mm", col.lap_compression, col.lap_tension));
     200.0 + col.dy.max(300.0) + GAP
 }
 
@@ -387,22 +388,22 @@ pub fn sheet(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], columns: &
     }
     if let Some(j) = joints {
         for t in &j.tabs {
-            let label = format!("{} {} (node {}, {})", t.beam, t.end, t.node, t.profile);
+            let label = tr!("{} {} (node {}, {})", t.beam, tl(t.end), t.node, t.profile);
             match (&t.result, &t.moment) {
                 (Some(Ok(s)), _) => y -= shear_tab(&mut d, 0.0, y, &label, &t.section, s),
                 (_, Some(Ok(p))) => y -= end_plate(&mut d, 0.0, y, &label, &t.section, t.column_section.as_ref(), p),
                 _ => {
-                    title(&mut d, 0.0, y, &format!("{label}: no connection found"));
+                    title(&mut d, 0.0, y, &tr!("{}: no connection found", label));
                     y -= 300.0;
                 }
             }
         }
         for b in &j.bases {
-            let label = format!("{} base at node {} ({})", b.column, b.node, b.profile);
+            let label = tr!("{} base at node {} ({})", b.column, b.node, b.profile);
             match &b.result {
                 Ok(p) => y -= base_plate(&mut d, 0.0, y, &label, &b.section, p),
                 Err(e) => {
-                    title(&mut d, 0.0, y, &format!("{label}: {e}"));
+                    title(&mut d, 0.0, y, &tr!("{}: {}", label, e));
                     y -= 300.0;
                 }
             }

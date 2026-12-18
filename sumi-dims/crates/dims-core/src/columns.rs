@@ -11,6 +11,7 @@
 //! The analysis of sumi-struct3d is first order: a frame that sways needs its second-order effects (10.13) from
 //! elsewhere; the notes say so.
 
+use dims_i18n::{t as tl, tr};
 use crate::bridge::unit_factors;
 use crate::code::CodeSet;
 use crate::rebar::{bar_area, dev_tension, lap_compression, lap_tension, up50, Position};
@@ -162,10 +163,10 @@ pub fn choose(c: &CodeSet, dy: f64, dz: f64, fc: f64, lu: f64, demand: &[(String
         .collect();
     let mut notes = Vec::new();
     if lu / (0.3 * dy.min(dz)) > 100.0 {
-        notes.push("k lu / r > 100: 10.11.5 asks for a second-order analysis; the amplified-moment method is not valid".into());
+        notes.push(tl("k lu / r > 100: 10.11.5 asks for a second-order analysis; the amplified-moment method is not valid").into());
     }
     if ms.iter().any(|m| m.dz_.is_infinite() || m.dy_.is_infinite()) {
-        notes.push("Pu reaches 0,75 Pc: the column is unstable at that load, enlarge the section".into());
+        notes.push(tl("Pu reaches 0,75 Pc: the column is unstable at that load, enlarge the section").into());
     }
     let dbe_for = |db: f64| tie_diameter(c, db);
     // candidate layouts, smallest steel first
@@ -189,7 +190,7 @@ pub fn choose(c: &CodeSet, dy: f64, dz: f64, fc: f64, lu: f64, demand: &[(String
     }
     cands.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then((a.2 + a.3).cmp(&(b.2 + b.3))).then(b.1.partial_cmp(&a.1).unwrap()));
     if cands.is_empty() {
-        return Err("the section is too small for 1 % of steel in bars of 12 to 32 mm within the clear spacing".into());
+        return Err(tl("the section is too small for 1 % of steel in bars of 12 to 32 mm within the clear spacing").into());
     }
     let mut pick = None;
     let mut worst_last = f64::INFINITY;
@@ -221,7 +222,7 @@ pub fn choose(c: &CodeSet, dy: f64, dz: f64, fc: f64, lu: f64, demand: &[(String
     }
     let _ = tried;
     let Some((ast, db, ny, nz, s, worst, gov)) = pick else {
-        return Err(format!("no layout up to 8 % of steel carries the demand (best ratio {worst_last:.2}): enlarge the section"));
+        return Err(tr!("no layout up to 8 % of steel carries the demand (best ratio {:.2}): enlarge the section", worst_last));
     };
     let g = &ms[gov];
     // ties
@@ -243,7 +244,7 @@ pub fn choose(c: &CodeSet, dy: f64, dz: f64, fc: f64, lu: f64, demand: &[(String
                 s_shear = s_shear.min(legs as f64 * ab * fyt * d / vs);
             }
             if v > 0.75 * vc + 1.0 && vs > 0.66 * fc.sqrt() * bw * d {
-                shear_note = Some("shear exceeds Vs,max (11.5.7.9): enlarge the section");
+                shear_note = Some(tl("shear exceeds Vs,max (11.5.7.9): enlarge the section"));
             }
         }
     }
@@ -302,14 +303,14 @@ pub fn design(m: &Model, lib: &MaterialLibrary, c: &CodeSet, o: &Options3) -> Re
     }
     let (mm, n) = unit_factors(m);
     let mut out = Columns::default();
-    out.notes.push("first-order analysis, braced frame (10.12, k = 1): in a frame that sways, add the second-order sway moments (10.13) to M2".into());
+    out.notes.push(tl("first-order analysis, braced frame (10.12, k = 1): in a frame that sways, add the second-order sway moments (10.13) to M2").into());
     for (bi, bar) in m.bars.iter().enumerate() {
         if !is_column(m, bi) || !e3d_design::is_concrete(&bar.material) {
             continue;
         }
         let Some(sec) = bar.section.and_then(|s| m.sections.get(s)) else { continue };
         if sec.kind != "G-Rectangular" || sec.a <= 0.0 || sec.b <= 0.0 {
-            out.notes.push(format!("{}: only rectangular concrete columns are designed (section {})", bar.handle, sec.name));
+            out.notes.push(tr!("{}: only rectangular concrete columns are designed (section {})", bar.handle, sec.name));
             continue;
         }
         let (Some(ni), Some(nf)) = (m.node(&bar.ni), m.node(&bar.nf)) else { continue };
@@ -339,7 +340,7 @@ pub fn design(m: &Model, lib: &MaterialLibrary, c: &CodeSet, o: &Options3) -> Re
                 d.nodes = (bar.ni.clone(), bar.nf.clone());
                 out.columns.push(d);
             }
-            Err(e) => out.notes.push(format!("{}: {e}", bar.handle)),
+            Err(e) => out.notes.push(tr!("{}: {}", bar.handle, e)),
         }
     }
     Ok(out)

@@ -1,0 +1,9 @@
+[package]
+name = "dims-i18n"
+description = "sumi-dims translations (Spanish by default in the programs, English)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
