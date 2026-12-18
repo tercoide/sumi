@@ -1,9 +1,10 @@
-//! The HEADER section: only the variables GambasCAD uses (`DrawingSettings.SetFromDxf`); the rest is dropped.
+//! La sección HEADER: sólo las variables que usa GambasCAD (`DrawingSettings.SetFromDxf`); el resto se descarta.
 
 use s2d_core::{lineweights, Settings};
 
 use crate::tags::Tag;
 
+// Recorre las variables ($NOMBRE) y aplica las conocidas a la configuración del dibujo.
 pub fn read(tags: &[Tag], settings: &mut Settings) {
     let mut i = 0;
     while i < tags.len() {
@@ -12,7 +13,7 @@ pub fn read(tags: &[Tag], settings: &mut Settings) {
             continue;
         }
         let name = tags[i].value.trim_start_matches('$');
-        // the values up to the next variable (a point has several)
+        // los valores hasta la próxima variable (un punto tiene varios)
         let mut end = i + 1;
         while end < tags.len() && tags[end].code != 9 && tags[end].code != 0 {
             end += 1;
@@ -24,6 +25,7 @@ pub fn read(tags: &[Tag], settings: &mut Settings) {
     }
 }
 
+// Fija una variable del encabezado en la configuración (se ignoran las que no usamos).
 pub(crate) fn set(s: &mut Settings, name: &str, v: &Tag) {
     match name.to_ascii_uppercase().as_str() {
         "INSUNITS" => s.units = v.i32(),

@@ -1,8 +1,8 @@
-//! Entities as GambasCAD writes them in its JSON (`JsonFile.EntityToJson` and each class's `SaveJsonData`): what
-//! the clipboard carries between drawings. `gcd::read_entities` reads them back.
+//! Las entidades como las escribe GambasCAD en su JSON (`JsonFile.EntityToJson` y el `SaveJsonData` de cada clase):
+//! lo que el portapapeles lleva entre dibujos. `gcd::read_entities` las lee de vuelta.
 //!
-//! Not written: INSERT, TABLE, ATTDEF, ATTRIB, MULTILEADER, VIEWPORT (the clipboard explodes inserts first);
-//! a LEADER loses the text it points to.
+//! No se escriben: INSERT, TABLE, ATTDEF, ATTRIB, MULTILEADER, VIEWPORT (el portapapeles explota antes los inserts);
+//! una LEADER pierde el texto al que apunta.
 
 use glam::DVec3;
 use serde_json::{json, Map, Value};
@@ -11,13 +11,14 @@ use s2d_core::entity::*;
 use s2d_core::text::TextFrame;
 use s2d_core::{geometry, Drawing, Entity, EntityKind};
 
-/// x, y, z of each point, one after the other (`puntos.ToXYZ`).
+/// x, y, z de cada punto, uno tras otro (`puntos.ToXYZ`).
 fn xyz(points: &[DVec3]) -> Value {
     json!(points.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<f64>>())
 }
 
-/// The JSON of one entity; None for those it doesn't write.
+/// El JSON de una entidad; None para las que no escribe.
 pub fn entity_json(drw: &Drawing, e: &Entity) -> Option<Value> {
+    // las propiedades comunes de toda entidad
     let mut j = Map::new();
     j.insert("entity".into(), json!(gender(&e.kind)?));
     j.insert("id".into(), json!(format!("{:X}", e.handle.0)));
@@ -34,13 +35,14 @@ pub fn entity_json(drw: &Drawing, e: &Entity) -> Option<Value> {
     if e.extrusion != DVec3::Z {
         j.insert("extrusion".into(), json!([e.extrusion.x, e.extrusion.y, e.extrusion.z]));
     }
-    // pts, fparam, iparam, sparam as each class keeps them
+    // pts, fparam, iparam, sparam como los guarda cada clase
     let mut params = |pts: &[DVec3], fp: Vec<f64>, ip: Vec<i32>, sp: Vec<String>| {
         j.insert("pts".into(), xyz(pts));
         j.insert("fparam".into(), json!(fp));
         j.insert("iparam".into(), json!(ip));
         j.insert("sparam".into(), json!(sp));
     };
+    // lo propio de cada clase
     match &e.kind {
         EntityKind::Line(l) => params(&[l.start, l.end], vec![], vec![], vec![]),
         EntityKind::Ray(r) => params(&[r.base, r.through], vec![], vec![], vec![]),
@@ -77,7 +79,7 @@ pub fn entity_json(drw: &Drawing, e: &Entity) -> Option<Value> {
         EntityKind::MText(m) => {
             let t = &m.content;
             let dir = DVec3::new(t.rotation.cos(), t.rotation.sin(), 0.0);
-            // the two points of each mode (`cadMText`): a box from its left to its right end
+            // los dos puntos de cada modo (`cadMText`): una caja de su extremo izquierdo al derecho
             let (mode, pts) = match &t.frame {
                 TextFrame::Box { width } => {
                     let p0 = m.at - dir * *width * t.attach_col as f64 / 2.0;
@@ -125,7 +127,7 @@ pub fn entity_json(drw: &Drawing, e: &Entity) -> Option<Value> {
         EntityKind::Dimension(d) => {
             j.insert("dimstyle".into(), json!(d.style));
             j.insert("pts".into(), xyz(&d.points));
-            // regen 1: GambasCAD builds its block; the others carry it
+            // regen 1: GambasCAD arma su bloque; las otras lo llevan
             let keep = d.keep_file_block || d.kind == DimensionKind::LargeRadial;
             j.insert(
                 "dim".into(),
@@ -151,7 +153,7 @@ pub fn entity_json(drw: &Drawing, e: &Entity) -> Option<Value> {
     Some(Value::Object(j))
 }
 
-/// The class names (`Gender`).
+/// Los nombres de clase (`Gender`).
 fn gender(k: &EntityKind) -> Option<&'static str> {
     Some(match k {
         EntityKind::Line(_) => "LINE",
@@ -184,7 +186,7 @@ fn gender(k: &EntityKind) -> Option<&'static str> {
     })
 }
 
-/// pts (the first point again at the end when closed, as Gambas), fparam the bulges, iparam closed.
+/// pts (el primer punto otra vez al final cuando es cerrada, como Gambas), fparam los bulges, iparam si es cerrada.
 fn lwpolyline(v: Vec<(glam::DVec2, f64)>, closed: bool, z: f64) -> (Vec<DVec3>, Vec<f64>, Vec<i32>) {
     let mut pts: Vec<DVec3> = v.iter().map(|(p, _)| p.extend(z)).collect();
     let mut fp: Vec<f64> = v.iter().map(|(_, b)| *b).collect();
@@ -195,7 +197,7 @@ fn lwpolyline(v: Vec<(glam::DVec2, f64)>, closed: bool, z: f64) -> (Vec<DVec3>, 
     (pts, fp, vec![closed as i32])
 }
 
-/// Gambas' `SPline` object.
+/// El objeto `SPline` de Gambas.
 fn spline(s: &Spline) -> Value {
     let flat = |p: &[DVec3]| p.iter().flat_map(|q| [q.x, q.y, q.z]).collect::<Vec<f64>>();
     let tangent = |t: Option<DVec3>| t.map_or(vec![], |q| vec![q.x, q.y, q.z]);
@@ -207,7 +209,7 @@ fn spline(s: &Spline) -> Value {
     })
 }
 
-/// A hatch edge as the entity Gambas keeps for it.
+/// Una arista de achurado como la entidad que Gambas guarda para ella.
 fn hatch_edge(e: &HatchEdge) -> Value {
     let p3 = |p: glam::DVec2| p.extend(0.0);
     match e {
@@ -268,7 +270,7 @@ mod tests {
             EntityKind::MText(MText { at: DVec3::new(5.0, 5.0, 0.0), content }),
         ];
         let list: Vec<Value> = kinds.iter().map(|k| entity_json(&drw, &ent(k.clone())).unwrap()).collect();
-        // through text, as the clipboard carries it
+        // por texto, como lo lleva el portapapeles
         let text = serde_json::to_string(&list).unwrap();
         let list: Vec<Value> = serde_json::from_str(&text).unwrap();
         let (back, _) = crate::gcd::read_entities(&drw, &list);

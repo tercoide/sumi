@@ -1,5 +1,5 @@
-//! Reading a DXF: the sections in file order (`dxf.LoadFile`), then the second pass that places what had
-//! nowhere to go while reading (`FinishEntities`, `LinkSheets`).
+//! Lectura de un DXF: las secciones en el orden del archivo (`dxf.LoadFile`), y luego la segunda pasada que ubica lo
+//! que no tenía dónde ir mientras se leía (`FinishEntities`, `LinkSheets`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -11,17 +11,18 @@ use crate::tags::{self, records, Record, Tag};
 use crate::objects::{self, Layout, Objects};
 use crate::{header, tables, Loaded};
 
+// Los nombres de los bloques de los espacios modelo y papel.
 pub const MODEL: &str = "*Model_Space";
 pub const PAPER: &str = "*Paper_Space";
 
-/// Where an entity was put: a block (by name) or the orphans.
+/// Dónde se puso una entidad: un bloque (por nombre) o los huérfanos.
 #[derive(Clone)]
 enum Place {
     Block(String),
     Orphan,
 }
 
-/// The POLYLINE or INSERT whose VERTEX or ATTRIB records may follow.
+/// El POLYLINE o INSERT al que pueden seguir registros VERTEX o ATTRIB.
 #[derive(Clone)]
 struct Open {
     handle: Handle,
@@ -29,22 +30,23 @@ struct Open {
     attribs: bool,
 }
 
-/// The state of one read.
+/// El estado de una lectura.
 struct Reader {
     drw: Drawing,
-    /// Block name by its BLOCK_RECORD handle: entities name their block by it (330)
+    /// Nombre del bloque por el handle de su BLOCK_RECORD: las entidades nombran su bloque con él (330)
     by_record: HashMap<u64, String>,
-    /// Entities without a block yet
+    /// Entidades que todavía no tienen bloque
     orphans: Vec<Entity>,
-    /// What OBJECTS gave: the sheets waiting for their blocks, the image files
+    /// Lo que dio OBJECTS: las hojas que esperan sus bloques, los archivos de imagen
     objects: Objects,
-    /// Where each POLYLINE and INSERT went, by handle: their VERTEX and ATTRIB records find them by 330
+    /// Adónde fue cada POLYLINE e INSERT, por handle: sus registros VERTEX y ATTRIB los hallan por el 330
     containers: HashMap<u64, Place>,
+    // entidades no soportadas, contadas por tipo, para avisar al final
     unsupported: BTreeMap<String, usize>,
     warnings: Vec<String>,
 }
 
-/// `dir`: the DXF's folder, where image files are looked for when they aren't where the file says.
+/// `dir`: la carpeta del DXF, donde se buscan los archivos de imagen cuando no están donde dice el archivo.
 pub fn read(tags: &[Tag], dir: Option<&Path>) -> Loaded {
     let mut rd = Reader {
         drw: Drawing::new(),
@@ -55,9 +57,11 @@ pub fn read(tags: &[Tag], dir: Option<&Path>) -> Loaded {
         unsupported: BTreeMap::new(),
         warnings: Vec::new(),
     };
+    // el handle más alto del archivo, para que los nuevos queden por encima
     let mut max_handle = 0;
     let mut entities_started = false;
     let mut block_records: Vec<Record> = Vec::new();
+    // las secciones, una por una, en el orden del archivo
     for (name, section) in sections(tags) {
         match name {
             "HEADER" => header::read(section, &mut rd.drw.settings),
@@ -65,7 +69,7 @@ pub fn read(tags: &[Tag], dir: Option<&Path>) -> Loaded {
             "BLOCKS" | "ENTITIES" => {
                 if !entities_started {
                     entities_started = true;
-                    // a DXF with only ENTITIES: the entities need at least a layer and a line type
+                    // un DXF con sólo ENTITIES: las entidades necesitan al menos una capa y un tipo de línea
                     if rd.drw.layers.is_empty() {
                         tables::read(&[], &mut rd.drw);
                     }
@@ -78,14 +82,14 @@ pub fn read(tags: &[Tag], dir: Option<&Path>) -> Loaded {
                 }
             }
             "OBJECTS" => rd.objects = objects::read(section, &mut rd.drw, &mut rd.warnings),
-            // CLASSES are written anew from what the drawing has; THUMBNAILIMAGE and others aren't used
+            // CLASSES se escriben de nuevo con lo que tiene el dibujo; THUMBNAILIMAGE y otras no se usan
             _ => {}
         }
         max_handle = max_handle.max(highest_handle(section));
     }
     rd.finish();
     rd.resolve_images(dir);
-    // handles asked for from now on are above every handle in the file
+    // los handles que se pidan de ahora en más quedan por encima de todos los del archivo
     rd.drw.next_handle = rd.drw.next_handle.max(max_handle);
     for (gender, n) in rd.unsupported {
         rd.warnings.push(format!("{n} {gender} not read (GambasCAD doesn't use this entity)"));
@@ -94,8 +98,8 @@ pub fn read(tags: &[Tag], dir: Option<&Path>) -> Loaded {
 }
 
 impl Reader {
-    /// An empty block for each BLOCK_RECORD, so that an INSERT or a dimension can name a block defined further
-    /// on, and the entities of ENTITIES find their sheet by the record's handle (`StartEntities`).
+    /// Un bloque vacío por cada BLOCK_RECORD, para que un INSERT o una cota pueda nombrar un bloque definido más
+    /// adelante, y las entidades de ENTITIES hallen su hoja por el handle del registro (`StartEntities`).
     fn block_shells(&mut self, records: &[Record]) {
         for r in records {
             let (Some(name), Some(h)) = (r.get(2), r.get(5)) else { continue };
@@ -111,7 +115,7 @@ impl Reader {
         }
     }
 
-    /// Each BLOCK header and its entities up to ENDBLK (`Load4Blocks`, `StartBlock`).
+    /// Cada encabezado BLOCK y sus entidades hasta ENDBLK (`Load4Blocks`, `StartBlock`).
     fn blocks(&mut self, section: &[Tag]) {
         let recs = records(section);
         let mut i = 0;
@@ -126,8 +130,8 @@ impl Reader {
                 end += 1;
             }
             self.add_entities(&recs[i + 1..end], Some(&name));
-            // a block without its ENDBLK (some old files): the next BLOCK starts a new one. Gambas read the
-            // next block's entities into this one and lost its header.
+            // un bloque sin su ENDBLK (algunos archivos viejos): el próximo BLOCK empieza uno nuevo. Gambas leía las
+            // entidades del bloque siguiente en éste y perdía su encabezado.
             if end < recs.len() && recs[end].kind == "BLOCK" {
                 self.warnings.push(format!("The block {name} has no ENDBLK"));
                 i = end;
@@ -137,12 +141,12 @@ impl Reader {
         }
     }
 
-    /// The block of a BLOCK header: the shell made for its BLOCK_RECORD, or a new one (R12, no record).
+    /// El bloque de un encabezado BLOCK: la cáscara hecha para su BLOCK_RECORD, o uno nuevo (R12, sin registro).
     fn start_block(&mut self, h: &Record) -> String {
         let name = h.str(2).to_string();
         let record = tags::handle(h.str(330));
         let mut block = match self.by_record.get(&record).cloned() {
-            // the record and the block may write the name differently (case): the block's wins
+            // el registro y el bloque pueden escribir el nombre distinto (mayúsculas): gana el del bloque
             Some(shell_name) => {
                 let b = self.drw.blocks.shift_remove(&shell_name).unwrap_or_default();
                 self.by_record.insert(record, name.clone());
@@ -156,19 +160,20 @@ impl Reader {
         block.base = entities::point(h, 10);
         block.flags = h.i32(70);
         block.description = h.str(4).to_string();
-        // a block repeated in the file replaces the earlier one, as a Gambas Collection does
+        // un bloque repetido en el archivo reemplaza al anterior, como hace una Collection de Gambas
         self.drw.blocks.insert(name.clone(), block);
         name
     }
 
+    // Lee las entidades de una sección y las pone en su bloque.
     fn entities(&mut self, section: &[Tag], block: Option<&str>) {
         let recs = records(section);
         self.add_entities(&recs, block);
     }
 
-    /// Reads each record and puts the entity in its block: the one being read (BLOCKS), else the one its 330
-    /// names; without either it waits for `finish` (`AddDxfEntity`). VERTEX and ATTRIB records go into the
-    /// POLYLINE or INSERT (with 66 = 1) they follow, or the one their 330 names.
+    /// Lee cada registro y pone la entidad en su bloque: el que se está leyendo (BLOCKS), si no el que nombra su 330;
+    /// sin ninguno espera a `finish` (`AddDxfEntity`). Los registros VERTEX y ATTRIB van al POLYLINE o INSERT (con
+    /// 66 = 1) que siguen, o al que nombra su 330.
     fn add_entities(&mut self, recs: &[Record], block: Option<&str>) {
         let mut open: Option<Open> = None;
         for r in recs {
@@ -228,12 +233,13 @@ impl Reader {
         }
     }
 
-    /// The POLYLINE or INSERT a 330 names.
+    /// El POLYLINE o INSERT que nombra un 330.
     fn container(&self, handle: u64) -> Option<Open> {
         let place = self.containers.get(&handle)?.clone();
         Some(Open { handle: Handle(handle), place, attribs: false })
     }
 
+    // La entidad abierta (POLYLINE o INSERT) para agregarle vértices o atributos.
     fn entity_mut(&mut self, o: &Open) -> Option<&mut Entity> {
         match &o.place {
             Place::Block(name) => self.drw.blocks.get_mut(name)?.entities.get_mut(&o.handle),
@@ -241,8 +247,8 @@ impl Reader {
         }
     }
 
-    /// The second pass: records without a BLOCK aren't blocks, the Model exists, entities without a block go to
-    /// their sheet (`FinishEntities`, `LinkSheets`).
+    /// La segunda pasada: los registros sin BLOCK no son bloques, existe el Model, las entidades sin bloque van a su
+    /// hoja (`FinishEntities`, `LinkSheets`).
     fn finish(&mut self) {
         self.drw.blocks.retain(|_, b| b.handle.0 != 0 || !b.entities.is_empty() || b.name == MODEL);
         if !self.drw.blocks.contains_key(MODEL) {
@@ -252,7 +258,7 @@ impl Reader {
         }
         self.link_sheets();
         for e in std::mem::take(&mut self.orphans) {
-            // paper space without an owner (old DXF): the paper sheet's block, if there is one
+            // espacio papel sin dueño (DXF viejo): el bloque de la hoja de papel, si hay uno
             let name = if e.paper_space && self.drw.blocks.contains_key(PAPER) { PAPER } else { MODEL };
             self.drw.blocks.get_mut(name).unwrap().entities.insert(e.handle, e);
         }
@@ -260,7 +266,7 @@ impl Reader {
 }
 
 impl Reader {
-    /// Each IMAGE holds its IMAGEDEF's handle until here: now its file (`FinishEntities`, `ResolveImagePath`).
+    /// Cada IMAGE tiene hasta aquí el handle de su IMAGEDEF: ahora su archivo (`FinishEntities`, `ResolveImagePath`).
     fn resolve_images(&mut self, dir: Option<&Path>) {
         let defs = &self.objects.image_defs;
         let images = self.drw.blocks.values_mut().flat_map(|b| b.entities.values_mut());
@@ -272,7 +278,7 @@ impl Reader {
         }
     }
 
-    /// `*Paper_Space`, else the first free `*Paper_SpaceN`.
+    /// `*Paper_Space`, si no el primer `*Paper_SpaceN` libre.
     fn free_paper_block_name(&self) -> String {
         std::iter::once(PAPER.to_string())
             .chain((0..).map(|n| format!("{PAPER}{n}")))
@@ -280,8 +286,8 @@ impl Reader {
             .unwrap()
     }
 
-    /// Each sheet gets its block: the one whose BLOCK_RECORD names its LAYOUT (340), or the record its LAYOUT
-    /// names (330). Then the Model first, the paper sheets in tab order (`LinkSheets`).
+    /// Cada hoja recibe su bloque: el que el BLOCK_RECORD nombra a su LAYOUT (340), o el registro que nombra su
+    /// LAYOUT (330). Luego el Model primero, las hojas de papel en el orden de sus pestañas (`LinkSheets`).
     fn link_sheets(&mut self) {
         let mut unlinked = Vec::new();
         for Layout { mut sheet, record } in std::mem::take(&mut self.objects.layouts) {
@@ -294,8 +300,8 @@ impl Reader {
                 None => unlinked.push(sheet),
             }
         }
-        // no block names them (broken files): the Model's; a paper block no sheet took; else an empty one, as
-        // Gambas keeps the sheet
+        // ningún bloque las nombra (archivos rotos): el del Model; un bloque de papel que ninguna hoja tomó; si no
+        // uno vacío, como Gambas conserva la hoja
         for mut sheet in unlinked {
             let taken = |name: &str, sheets: &[Sheet]| sheets.iter().any(|s| s.block == name);
             sheet.block = if sheet.is_model {
@@ -320,8 +326,8 @@ impl Reader {
     }
 }
 
-/// The file as written (with `\` turned into `/`) if it exists; else relative to the DXF's folder; else the
-/// file name alone in that folder; else as written.
+/// El archivo como está escrito (con `\` pasada a `/`) si existe; si no relativo a la carpeta del DXF; si no el
+/// nombre del archivo solo en esa carpeta; si no como está escrito.
 fn resolve_image_path(written: &str, dir: Option<&Path>) -> String {
     let path = written.replace('\\', "/");
     if path.is_empty() || Path::new(&path).exists() {
@@ -342,7 +348,7 @@ fn resolve_image_path(written: &str, dir: Option<&Path>) -> String {
     path
 }
 
-/// Each section's name and its tags between `2 <name>` and `0 ENDSEC`.
+/// El nombre de cada sección y sus tags entre `2 <nombre>` y `0 ENDSEC`.
 fn sections(tags: &[Tag]) -> Vec<(&str, &[Tag])> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -363,8 +369,8 @@ fn sections(tags: &[Tag]) -> Vec<(&str, &[Tag])> {
     out
 }
 
-/// The highest handle (codes 5 and 105) of a section. In the HEADER a variable's code 5 (`$HANDSEED`) isn't a
-/// handle.
+/// El handle más alto (códigos 5 y 105) de una sección. En el HEADER el código 5 de una variable (`$HANDSEED`) no es
+/// un handle.
 fn highest_handle(tags: &[Tag]) -> u64 {
     let mut max = 0;
     let mut after_variable = false;
@@ -430,7 +436,7 @@ mod tests {
         let model = &d.blocks["*Model_Space"].entities;
         assert_eq!(model.len(), 3, "the CIRCLE without radius is left out");
         assert!(loaded.warnings.iter().any(|w| w.contains("CIRCLE without radius")));
-        // a layer that isn't in the table is created
+        // una capa que no está en la tabla se crea
         assert!(d.layers.contains_key("WALLS"));
         let line = model.values().find(|e| e.handle.0 == 0x2A).unwrap();
         assert_eq!(line.color, 256);
@@ -441,7 +447,7 @@ mod tests {
         assert!(p.closed);
         assert_eq!(p.vertices.len(), 2, "the repeated first vertex is dropped");
         assert_eq!(p.vertices[0].bulge, 0.5);
-        // new handles start above every handle in the file
+        // los handles nuevos empiezan por encima de todos los del archivo
         assert!(d.next_handle >= 0x2D);
     }
 
@@ -507,7 +513,7 @@ mod tests {
         let EntityKind::Insert(ins) = &model[&s2d_core::Handle(0x30)].kind else { panic!() };
         assert!((ins.rotation - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
         let EntityKind::Attrib(a) = &ins.attribs[0].kind else { panic!() };
-        // R12: no subclass markers, the tag is read anyway
+        // R12: sin marcadores de subclase, el tag se lee igual
         assert_eq!((a.tag.as_str(), a.text.as_str()), ("MARK", "D-1"));
     }
 
@@ -552,14 +558,14 @@ mod tests {
             EntityKind::MText(m) => m.clone(),
             _ => panic!("not an MTEXT"),
         };
-        // bottom center: anchored at the second point, a third of the height up, on the baseline row
+        // abajo al centro: anclado en el segundo punto, un tercio de la altura arriba, en la fila de la línea base
         let m = mtext(0x40);
         assert_eq!((m.at.x, m.at.y), (10.0, 1.0));
         assert_eq!(m.content.attachment(), 8);
         assert_eq!(m.content.plain(), "\u{2205}12 {plain}", "a TEXT has no MTEXT codes");
         let m = mtext(0x41);
         assert!(matches!(m.content.frame, s2d_core::text::TextFrame::Fit { end } if end.x == 8.0));
-        // MTEXT: 3 comes before 1; the box width and attachment
+        // MTEXT: el 3 viene antes que el 1; el ancho de la caja y el anclaje
         let m = mtext(0x42);
         assert_eq!(m.content.plain(), "first \npart, second");
         assert_eq!(m.content.attachment(), 5);
@@ -620,7 +626,7 @@ mod tests {
         assert_eq!((paper.name.as_str(), paper.block.as_str()), ("Plano", "*Paper_Space"));
         assert_eq!(d.settings.plot_color_style, 0);
         let EntityKind::Viewport(v) = &d.blocks["*Paper_Space"].entities[&s2d_core::Handle(0x30)].kind else { panic!() };
-        // 100 paper units show 50 model units: scale 2; the view center (10, 20) lands on the rectangle's center
+        // 100 unidades de papel muestran 50 del modelo: escala 2; el centro de la vista (10, 20) cae en el centro del rectángulo
         assert_eq!(v.scale, 2.0);
         assert_eq!(v.pan, glam::DVec2::new(100.0 - 20.0, 50.0 - 40.0));
         assert!(v.visible());
@@ -662,12 +668,12 @@ mod tests {
         let model = &loaded.drawing.blocks["*Model_Space"].entities;
         let EntityKind::Dimension(d) = &model[&s2d_core::Handle(0x50)].kind else { panic!() };
         assert_eq!(d.kind, s2d_core::entity::DimensionKind::Angular3Point);
-        // the lines 13-14 and 15-10 meet at the origin: 15 is the vertex, 13 and 14 the far ends, 10 the arc's place
+        // las líneas 13-14 y 15-10 se encuentran en el origen: el 15 es el vértice, 13 y 14 los extremos lejanos, 10 el lugar del arco
         assert_eq!(d.points[5].truncate(), glam::DVec2::ZERO);
         assert_eq!(d.points[3].truncate(), glam::DVec2::new(10.0, 0.0));
         assert_eq!(d.points[4].truncate(), glam::DVec2::new(0.0, 10.0));
         assert_eq!(d.points[0].truncate(), glam::DVec2::new(3.0, 3.0));
-        // an unknown style is the drawing's first; only known variables become overrides; the block doesn't exist
+        // un estilo desconocido es el primero del dibujo; sólo las variables conocidas son sobrescrituras; el bloque no existe
         assert_eq!(d.style, "standard");
         assert_eq!(d.overrides, vec![("dimasz".to_string(), "0.25".to_string())]);
         assert!(d.block.is_empty() && !d.keep_file_block);
@@ -724,7 +730,7 @@ mod tests {
         let EntityKind::Table(t) = &model[&s2d_core::Handle(0x60)].kind else { panic!() };
         assert_eq!((t.block.as_str(), t.at.x), ("*T1", 5.0), "only what comes before AcDbTable");
         let EntityKind::Image(i) = &model[&s2d_core::Handle(0x61)].kind else { panic!() };
-        // not found anywhere: the path as written, with / instead of \\
+        // no se halla en ningún lado: la ruta como está escrita, con / en lugar de \\
         assert_eq!(i.path, "C:/pics/photo.png");
         let m = &d.mline_styles["TWO"];
         assert!(m.fill_on);

@@ -1,7 +1,7 @@
-//! The TABLES section (`Load3Tables`, `ReadLTypes`, `ReadLayers`, `ReadStyles`).
+//! La sección TABLES (`Load3Tables`, `ReadLTypes`, `ReadLayers`, `ReadStyles`).
 //!
-//! Names are keyed as Gambas keys them: line types in upper case, text styles in lower case, layers and
-//! dimension styles as they come.
+//! Los nombres se guardan como los guarda Gambas: los tipos de línea en mayúsculas, los estilos de texto en
+//! minúsculas, las capas y estilos de cota como vienen.
 
 use std::collections::HashMap;
 
@@ -10,10 +10,10 @@ use s2d_core::{lineweights, Drawing, Handle};
 
 use crate::tags::{self, records, Record, Tag};
 
-/// The tables the program doesn't use: kept raw and written back.
+/// Las tablas que el programa no usa: se guardan crudas y se escriben de vuelta.
 const RAW_TABLES: [&str; 4] = ["VPORT", "VIEW", "UCS", "APPID"];
 
-/// Fills the drawing's tables; gives back the BLOCK_RECORD entries, which the blocks need.
+/// Llena las tablas del dibujo; devuelve las entradas BLOCK_RECORD, que los bloques necesitan.
 pub fn read<'a>(section: &'a [Tag], drw: &mut Drawing) -> Vec<Record<'a>> {
     let mut tables = group(section);
     let empty = Vec::new();
@@ -33,7 +33,7 @@ pub fn read<'a>(section: &'a [Tag], drw: &mut Drawing) -> Vec<Record<'a>> {
     tables.remove("BLOCK_RECORD").unwrap_or_default()
 }
 
-/// Each table's entries by the table's name.
+/// Las entradas de cada tabla por el nombre de la tabla.
 fn group(section: &[Tag]) -> HashMap<String, Vec<Record<'_>>> {
     let mut out: HashMap<String, Vec<Record>> = HashMap::new();
     let mut current: Option<String> = None;
@@ -55,10 +55,12 @@ fn group(section: &[Tag]) -> HashMap<String, Vec<Record<'_>>> {
     out
 }
 
+// El handle (hexadecimal) de un registro en un código.
 fn handle(r: &Record, code: i32) -> Handle {
     Handle(tags::handle(r.str(code)))
 }
 
+// Tipos de línea: nombre, descripción y trazos (49), cada uno con su forma o texto si lo tiene.
 fn read_line_types(recs: &[Record], drw: &mut Drawing) {
     for r in recs {
         let mut lt = LineType {
@@ -69,7 +71,7 @@ fn read_line_types(recs: &[Record], drw: &mut Drawing) {
             dashes: Vec::new(),
             shapes: Vec::new(),
         };
-        // each dash (49) is followed by its shape or text codes, if it has one
+        // cada trazo (49) va seguido de los códigos de su forma o texto, si tiene
         for t in r.tags {
             match t.code {
                 49 => {
@@ -108,6 +110,7 @@ fn read_line_types(recs: &[Record], drw: &mut Drawing) {
         }
         drw.line_types.insert(lt.name.clone(), lt);
     }
+    // un dibujo sin tipos de línea recibe CONTINUOUS
     if drw.line_types.is_empty() {
         let h = drw.new_handle();
         drw.line_types.insert(
@@ -117,6 +120,7 @@ fn read_line_types(recs: &[Record], drw: &mut Drawing) {
     }
 }
 
+// Capas: color (negativo = apagada), tipo de línea, ancho, bloqueada (flag 4 del 70).
 fn read_layers(recs: &[Record], drw: &mut Drawing) {
     let first_line_type = drw.line_types.keys().next().cloned().unwrap_or_default();
     for r in recs {
@@ -125,7 +129,7 @@ fn read_layers(recs: &[Record], drw: &mut Drawing) {
         let mut layer = Layer {
             handle: handle(r, 5),
             name: r.str(2).to_string(),
-            // a negative colour means off
+            // un color negativo significa apagada
             visible: color >= 0,
             color: color.abs(),
             line_type: if drw.line_types.contains_key(&line_type) { line_type } else { first_line_type.clone() },
@@ -134,7 +138,7 @@ fn read_layers(recs: &[Record], drw: &mut Drawing) {
             locked: r.i32(70) & 4 != 0,
             printable: true,
         };
-        // 0 (ByBlock) and 256 (ByLayer) aren't colours of a layer
+        // 0 (PorBloque) y 256 (PorCapa) no son colores de una capa
         if !(1..=255).contains(&layer.color) {
             layer.color = 7;
         }
@@ -143,6 +147,7 @@ fn read_layers(recs: &[Record], drw: &mut Drawing) {
         }
         drw.layers.insert(layer.name.clone(), layer);
     }
+    // un dibujo sin capas recibe la capa 0
     if drw.layers.is_empty() {
         let h = drw.new_handle();
         drw.layers.insert(
@@ -162,6 +167,7 @@ fn read_layers(recs: &[Record], drw: &mut Drawing) {
     }
 }
 
+// Arma un estilo de texto con sus valores por omisión.
 fn text_style(name: &str, font_file: &str, fixed_height: f64, handle: Handle) -> TextStyle {
     TextStyle {
         handle,
@@ -180,10 +186,10 @@ fn text_style(name: &str, font_file: &str, fixed_height: f64, handle: Handle) ->
     }
 }
 
-/// Only the name, font file and fixed height are read, as Gambas does.
+/// Sólo se leen el nombre, el archivo de fuente y la altura fija, como hace Gambas.
 fn read_text_styles(recs: Option<&Vec<Record>>, drw: &mut Drawing) {
     let Some(recs) = recs else {
-        // no STYLE table at all: Gambas' standard style
+        // ninguna tabla STYLE: el estilo estándar de Gambas
         let mut ts = text_style("standard", "romans", 0.10, Handle(0x50));
         ts.font_name = "romans".into();
         drw.text_styles.insert(ts.name.clone(), ts);
@@ -207,13 +213,15 @@ fn read_text_styles(recs: Option<&Vec<Record>>, drw: &mut Drawing) {
     }
 }
 
+// El nombre de un archivo sin carpeta ni extensión.
 fn file_stem(path: &str) -> &str {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
+// Estilos de cota: cada variable por su código de grupo; las flechas y el estilo de texto vienen como handles.
 fn read_dim_styles(recs: &[Record], block_records: &[Record], styles: &[Record], drw: &mut Drawing) {
-    // arrows come as handles of BLOCK_RECORDs, the text style as the handle of a STYLE
+    // las flechas vienen como handles de BLOCK_RECORD, el estilo de texto como el handle de un STYLE
     let block_name = |h: &str| block_records.iter().find(|b| tags::handle(b.str(5)) == tags::handle(h)).map(|b| b.str(2).to_string());
     for r in recs {
         if !r.has(2) {
@@ -224,7 +232,7 @@ fn read_dim_styles(recs: &[Record], block_records: &[Record], styles: &[Record],
         ds.name = r.str(2).to_string();
         ds.flags = r.i32(70);
         ds.handle = if r.has(105) { handle(r, 105) } else { drw.new_handle() };
-        // a repeated code isn't the style's: only the first of each counts
+        // un código repetido no es del estilo: sólo cuenta el primero de cada uno
         let mut seen = Vec::new();
         for t in r.tags {
             let var = DimStyle::var_for_code(t.code);
@@ -244,7 +252,7 @@ fn read_dim_styles(recs: &[Record], block_records: &[Record], styles: &[Record],
         if let Some(name) = r.get(344).and_then(block_name) {
             ds.dimblk2 = DimStyle::normalize_marker(&name);
         }
-        // neither a handle nor the old name (5): the header's arrow
+        // ni un handle ni el nombre viejo (5): la flecha del encabezado
         if !r.has(342) && !r.has(5) {
             ds.dimblk = DimStyle::normalize_marker(&format!("_{}", drw.settings.dim_arrow));
         }
@@ -259,6 +267,7 @@ fn read_dim_styles(recs: &[Record], block_records: &[Record], styles: &[Record],
         }
         drw.dim_styles.insert(ds.name.clone(), ds);
     }
+    // un dibujo sin estilos de cota recibe "standard"
     if drw.dim_styles.is_empty() {
         let ds = DimStyle { name: "standard".into(), handle: Handle(0x40), ..Default::default() };
         drw.dim_styles.insert(ds.name.clone(), ds);

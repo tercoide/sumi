@@ -1,10 +1,10 @@
-//! GambasCAD's own `.gcd` files (`JsonFile.module`): one JSON object, `"format": "GambasCAD"`.
+//! Los archivos `.gcd` propios de GambasCAD (`JsonFile.module`): un objeto JSON, `"format": "GambasCAD"`.
 //!
-//! Tables, blocks and sheets are saved by reflection, under their Gambas field names (`ObjectToJson`); entities
-//! as Gambas holds them in memory after loading: `pts` (x, y, z…), `fparam`, `iparam`, `sparam` by each class's
-//! slot constants, plus the extras some classes add. This module turns each of them into the typed data. What
-//! Gambas loses when it saves (each hatch loop's own flags, a POLYLINE's elevation, an MLINE's per-vertex
-//! parameters, LWPOLYLINE widths) can't come back.
+//! Las tablas, bloques y hojas se guardan por reflexión, con los nombres de campo de Gambas (`ObjectToJson`); las
+//! entidades como Gambas las tiene en memoria tras cargar: `pts` (x, y, z…), `fparam`, `iparam`, `sparam` según las
+//! constantes de ranura de cada clase, más los extras que agregan algunas clases. Este módulo convierte cada una en
+//! datos tipados. Lo que Gambas pierde al guardar (los flags propios de cada lazo de achurado, la elevación de una
+//! POLYLINE, los parámetros por vértice de una MLINE, los anchos de LWPOLYLINE) no puede volver.
 
 use std::collections::HashMap;
 
@@ -18,10 +18,11 @@ use s2d_core::{lineweights, Block, Drawing, Entity, EntityKind, Handle, Sheet};
 
 use crate::{header, tags, Error, Loaded};
 
+// La marca que identifica el formato.
 pub const FORMAT: &str = "GambasCAD";
 
-/// Reads a `.gcd` from memory. Text that isn't UTF-8 (Gambas passes a DXF's bytes through) is read as
-/// Windows-1252, as the DXF reader does.
+/// Lee un `.gcd` desde memoria. El texto que no es UTF-8 (Gambas pasa los bytes de un DXF) se lee como Windows-1252,
+/// como hace el lector de DXF.
 pub fn read(bytes: &[u8]) -> Result<Loaded, Error> {
     let text = decode(bytes);
     let root: Value = serde_json::from_str(&text).map_err(|e| Error::Gcd(e.to_string()))?;
@@ -39,6 +40,7 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Error> {
     Ok(Loaded { drawing: drw, warnings })
 }
 
+// Decodifica los bytes: UTF-8 donde es válido, Windows-1252 en los bytes inválidos.
 fn decode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len());
     for chunk in bytes.utf8_chunks() {
@@ -48,8 +50,10 @@ fn decode(bytes: &[u8]) -> String {
     out
 }
 
-// --- reading values -------------------------------------------------------------------------------------------
+// --- lectura de valores ---------------------------------------------------------------------------------------
 
+// Los lectores JSON tolerantes: faltante o de otro tipo da 0, falso o vacío (como Gambas). Real, número, entero, bool,
+// texto, listas y handle, por clave.
 fn f(v: &Value, key: &str) -> f64 {
     v.get(key).and_then(num).unwrap_or(0.0)
 }
@@ -71,7 +75,7 @@ fn b(v: &Value, key: &str) -> bool {
     v.get(key).and_then(num).is_some_and(|x| x != 0.0)
 }
 
-/// A text; JSON null (Gambas' empty string) is "".
+/// Un texto; el null del JSON (la cadena vacía de Gambas) es "".
 fn s(v: &Value, key: &str) -> String {
     match v.get(key) {
         Some(Value::String(s)) => s.clone(),
@@ -98,12 +102,12 @@ fn handle(v: &Value, key: &str) -> Handle {
     Handle(tags::handle(&s(v, key)))
 }
 
-/// `n`-th value of an array, 0 when it is shorter.
+/// El `n`-ésimo valor de un arreglo, 0 cuando es más corto.
 fn at(a: &[f64], n: usize) -> f64 {
     a.get(n).copied().unwrap_or(0.0)
 }
 
-/// Points from x, y, z triples.
+/// Puntos a partir de ternas x, y, z.
 fn xyz(a: &[f64]) -> Vec<DVec3> {
     a.chunks(3).map(|c| DVec3::new(at(c, 0), at(c, 1), at(c, 2))).collect()
 }
@@ -112,6 +116,7 @@ fn xy(a: &[f64]) -> Vec<DVec2> {
     a.chunks(2).map(|c| DVec2::new(at(c, 0), at(c, 1))).collect()
 }
 
+// El lector: acumula el dibujo, los avisos y las entidades omitidas por género.
 struct Reader {
     drw: Drawing,
     warnings: Vec<String>,
@@ -119,11 +124,12 @@ struct Reader {
 }
 
 impl Reader {
+    // Orden: configuración, tablas, bloques, hojas, plumas de trazado y semilla de handles.
     fn read(&mut self, root: &Value) {
         if let Some(settings) = root.get("settings") {
             self.settings(settings);
         } else if let Some(Value::Object(headers)) = root.get("headers") {
-            // an old .gcd: the AutoCAD header names (`FromOldHeaders`)
+            // un .gcd viejo: los nombres de encabezado de AutoCAD (`FromOldHeaders`)
             for (name, value) in headers {
                 let text = match value {
                     Value::String(s) => s.clone(),
@@ -153,7 +159,7 @@ impl Reader {
             self.drw.sheets.push(Sheet { name: "Model".into(), is_model: true, block: "*Model_Space".into(), layout_flags: 1, ..Default::default() });
         }
         self.drw.sheets.sort_by_key(|s| (!s.is_model, s.tab_order));
-        // the plot pens: colour -> mm, only those set (`PlotPens.FromJson`)
+        // las plumas de trazado: color -> mm, sólo las fijadas (`PlotPens.FromJson`)
         if let Some(d) = root.get("drawing") {
             if let Some(pens) = d.get("plotpens").and_then(|p| p.as_object()) {
                 let mut all = vec![0.0; 256];
@@ -171,6 +177,7 @@ impl Reader {
         self.drw.next_handle = self.drw.next_handle.max(seed).max(max);
     }
 
+    // El handle más alto en uso (tablas, bloques y entidades), para que los nuevos queden por encima.
     fn max_handle(&self) -> u64 {
         let d = &self.drw;
         let tables = d.layers.values().map(|x| x.handle.0).chain(d.line_types.values().map(|x| x.handle.0));
@@ -178,7 +185,7 @@ impl Reader {
         tables.chain(blocks).max().unwrap_or(0)
     }
 
-    /// `DrawingSettings`, saved by its field names.
+    /// `DrawingSettings`, guardada por sus nombres de campo.
     fn settings(&mut self, c: &Value) {
         let st = &mut self.drw.settings;
         let has = |k: &str| c.get(k).is_some();
@@ -204,7 +211,7 @@ impl Reader {
         if has("Guid") { st.guid = s(c, "Guid"); }
     }
 
-    /// `"current"`: what was chosen when the file was saved (`LoadCurrent`), over the settings.
+    /// `"current"`: lo elegido cuando se guardó el archivo (`LoadCurrent`), por encima de la configuración.
     fn current(&mut self, c: Option<&Value>) {
         let Some(c) = c else { return };
         let st = &mut self.drw.settings;
@@ -216,14 +223,15 @@ impl Reader {
         if c.get("linewidth").is_some() { st.current_line_width = lineweights::snap(i(c, "linewidth")); }
     }
 
+    // Las tablas: tipos de línea, capas, estilos de texto, de cota y de multilínea; cada una con su valor por omisión si queda vacía.
     fn tables(&mut self, root: &Value) {
-        // tables skip empty or repeated names (`AddToTable`)
+        // las tablas saltan los nombres vacíos o repetidos (`AddToTable`)
         for c in list(root, "linetypes") {
             let name = s(c, "Name");
             if name.is_empty() || self.drw.line_types.contains_key(&name) { continue; }
             let mut dashes = floats(c, "Pattern");
             if dashes.is_empty() {
-                // old files kept the dashes already scaled (`TrameLength`)
+                // los archivos viejos guardaban los trazos ya escalados (`TrameLength`)
                 let scale = self.drw.settings.line_type_scale;
                 if scale != 0.0 {
                     dashes = floats(c, "TrameLength").iter().map(|d| d / scale).collect();
@@ -267,7 +275,7 @@ impl Reader {
         for c in list(root, "textstyles") {
             let font_file = s(c, "sFont_3");
             let name = s(c, "name");
-            // without a name, the font's (as the DXF reader)
+            // sin nombre, el de la fuente (como el lector de DXF)
             let key = if name.is_empty() { file_stem(&font_file).to_string() } else { name.clone() };
             if key.is_empty() || self.drw.text_styles.contains_key(&key) { continue; }
             self.drw.text_styles.insert(key, TextStyle {
@@ -347,7 +355,7 @@ impl Reader {
         }
     }
 
-    /// A block's data (`Block.ImportJson`) and its entities.
+    /// Los datos de un bloque (`Block.ImportJson`) y sus entidades.
     fn block(&mut self, c: &Value) -> Block {
         let mut b = Block {
             handle: handle(c, "id"),
@@ -374,7 +382,7 @@ impl Reader {
         b
     }
 
-    /// A sheet and its block (`SheetFromJson`). Auxiliary sheets use the Model's block and aren't kept.
+    /// Una hoja y su bloque (`SheetFromJson`). Las hojas auxiliares usan el bloque del Model y no se conservan.
     fn sheet(&mut self, c: &Value) {
         if b(c, "IsAuxiliar") {
             return;
@@ -406,9 +414,9 @@ impl Reader {
         self.drw.sheets.push(sheet);
     }
 
-    // --- entities ---------------------------------------------------------------------------------------------
+    // --- entidades --------------------------------------------------------------------------------------------
 
-    /// One entity: the common data (`JsonToEntity`) and its own (`ImportJson` of its class).
+    /// Una entidad: los datos comunes (`JsonToEntity`) y los propios (el `ImportJson` de su clase).
     fn entity(&mut self, c: &Value) -> Option<Entity> {
         let gender = s(c, "entity");
         let Some(kind) = self.kind(&gender, c) else {
@@ -428,8 +436,8 @@ impl Reader {
         if h.0 == 0 {
             h = self.drw.new_handle();
         }
-        // Gambas turned the Model's entities seen from below at loading (`DeExtrude`); block definitions kept
-        // their extrusion
+        // Gambas giraba al cargar las entidades del Model vistas desde abajo (`DeExtrude`); las definiciones de
+        // bloque conservaban su extrusión
         let mut e = Entity {
             handle: h,
             layer,
@@ -446,6 +454,7 @@ impl Reader {
         Some(e)
     }
 
+    // El tipo de entidad según su género, leyendo pts / fparam / iparam / sparam como las ranuras de su clase.
     fn kind(&mut self, gender: &str, c: &Value) -> Option<EntityKind> {
         let p = xyz(&floats(c, "pts"));
         let fp = floats(c, "fparam");
@@ -457,9 +466,9 @@ impl Reader {
             "RAY" => EntityKind::Ray(Ray { base: pt(0), through: pt(1) }),
             "POINT" => EntityKind::Point(Point { at: pt(0), thickness: at(&fp, 0) }),
             "CIRCLE" => EntityKind::Circle(Circle { center: pt(0), radius: at(&fp, 0) }),
-            // fparam: radius, start and end in degrees
+            // fparam: radio, inicio y fin en grados
             "ARC" => EntityKind::Arc(Arc { center: pt(0), radius: at(&fp, 0), start_angle: at(&fp, 1).to_radians(), end_angle: at(&fp, 2).to_radians() }),
-            // the second point is the end of the major axis (absolute); fparam: ratio, start and end in degrees
+            // el segundo punto es el extremo del eje mayor (absoluto); fparam: razón, inicio y fin en grados
             "ELLIPSE" => EntityKind::Ellipse(Ellipse {
                 center: pt(0),
                 major_axis: pt(1) - pt(0),
@@ -496,7 +505,7 @@ impl Reader {
                 annotation: Handle(tags::handle(sp.first().map_or("", String::as_str))),
             }),
             "MULTILEADER" => EntityKind::MultiLeader(multileader(c.get("mleader").unwrap_or(&Value::Null), &p)?),
-            // pts: the vertices; fparam: scale, justification, flags; sparam: the style
+            // pts: los vértices; fparam: escala, justificación, flags; sparam: el estilo
             "MLINE" => EntityKind::MLine(MLine {
                 style: sp.first().cloned().unwrap_or_default(),
                 scale: if at(&fp, 0) > 0.0 { at(&fp, 0) } else { 1.0 },
@@ -504,7 +513,7 @@ impl Reader {
                 flags: at(&fp, 2) as i32,
                 vertices: p.iter().map(|&a| MLineVertex { at: a, direction: DVec3::ZERO, miter: DVec3::ZERO, element_params: vec![], fill_params: vec![] }).collect(),
             }),
-            // pts: the corner, the ends of U and V over the whole image; iparam: width, height, flags
+            // pts: la esquina, los extremos de U y V sobre toda la imagen; iparam: ancho, alto, flags
             "IMAGE" => {
                 let (w, h) = (at(&ip, 0), at(&ip, 1));
                 EntityKind::Image(Image {
@@ -526,7 +535,7 @@ impl Reader {
         })
     }
 
-    /// fparam: scale X, Y, Z, rotation in degrees; the block by name; its ATTRIBs.
+    /// fparam: escala X, Y, Z, rotación en grados; el bloque por nombre; sus ATTRIB.
     fn insert(&mut self, c: &Value, p: &[DVec3], fp: &[f64]) -> Insert {
         let scale = |n: usize| if fp.len() > n { fp[n] } else { 1.0 };
         let attribs = list(c, "attribs").iter().filter_map(|a| self.entity(a)).collect();
@@ -543,7 +552,7 @@ impl Reader {
         }
     }
 
-    /// Gambas' `Viewport`: its rectangle, pan and zoom already worked out, and the layers it shows.
+    /// El `Viewport` de Gambas: su rectángulo, desplazamiento y zoom ya calculados, y las capas que muestra.
     fn viewport(&self, v: &Value) -> Viewport {
         let shown = strings(v, "visiblelayers");
         let frozen_layers = if v.get("visiblelayers").is_some() {
@@ -563,8 +572,8 @@ impl Reader {
         }
     }
 
-    /// fparam: solid, associative, loops, rotation (degrees), scale, style, pattern type; sparam: the pattern;
-    /// `loops` of edge entities, `seedpoints`, `patterns`. Each loop's own flags aren't saved: only the last one's.
+    /// fparam: sólido, asociativo, lazos, rotación (grados), escala, estilo, tipo de patrón; sparam: el patrón;
+    /// `loops` de entidades arista, `seedpoints`, `patterns`. Los flags propios de cada lazo no se guardan: sólo los del último.
     fn hatch(&mut self, c: &Value, fp: &[f64], sp: &[String]) -> Hatch {
         let flag = i(c, "flag");
         let loops = list(c, "loops")
@@ -589,7 +598,7 @@ impl Reader {
             solid: at(fp, 0) != 0.0,
             associative: at(fp, 1) != 0.0,
             angle: at(fp, 3).to_radians(),
-            // a solid hatch has no scale (0 in the file); 1 as the DXF reader
+            // un achurado sólido no tiene escala (0 en el archivo); 1 como el lector de DXF
             scale: if at(fp, 4) == 0.0 { 1.0 } else { at(fp, 4) },
             style: at(fp, 5) as i32,
             pattern_type: at(fp, 6) as i32,
@@ -599,8 +608,8 @@ impl Reader {
         }
     }
 
-    /// The dimension's points, `rdim` (`dim`), its overrides and, when the file's block is kept, the block
-    /// itself (`blockdata`), which goes into the drawing's blocks.
+    /// Los puntos de la cota, `rdim` (`dim`), sus sobrescrituras y, cuando se conserva el bloque del archivo, el
+    /// bloque mismo (`blockdata`), que va a los bloques del dibujo.
     fn dimension(&mut self, gender: &str, c: &Value, p: &[DVec3]) -> Dimension {
         let kind = match gender {
             "DIMENSION_ALIGNED" => DimensionKind::Aligned,
@@ -670,24 +679,25 @@ impl Reader {
     }
 }
 
+// El nombre de un archivo sin carpeta ni extensión.
 fn file_stem(path: &str) -> &str {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
-/// pts with the first point repeated at the end when closed; fparam: each vertex's bulge; iparam: closed, bulged.
+/// pts con el primer punto repetido al final cuando es cerrada; fparam: el bulge de cada vértice; iparam: cerrada, con bulge.
 fn lwpolyline(p: &[DVec3], fp: &[f64], ip: &[f64]) -> LwPolyline {
-    // iparam 0 is DXF 70 whole: only bit 1 means closed
+    // el iparam 0 es el 70 del DXF entero: sólo el bit 1 significa cerrada
     let closed = at(ip, 0) as i32 & 1 != 0;
     let mut vertices: Vec<LwVertex> = p.iter().enumerate().map(|(n, q)| LwVertex { at: q.truncate(), bulge: at(fp, n), ..Default::default() }).collect();
-    // Gambas repeats the first point at the end of a closed one, and of any with flags (it took 128 for closed)
+    // Gambas repite el primer punto al final de una cerrada, y de cualquiera con flags (tomaba 128 por cerrada)
     if at(ip, 0) != 0.0 && vertices.len() > 1 && vertices.last().unwrap().at == vertices[0].at {
         vertices.pop();
     }
     LwPolyline { vertices, closed, elevation: p.first().map_or(0.0, |q| q.z), constant_width: 0.0 }
 }
 
-/// VERTEX: fparam start width, end width, bulge, flags, curve direction (degrees), the faces' 4 indexes.
+/// VERTEX: fparam ancho inicial, ancho final, bulge, flags, dirección de la curva (grados), los 4 índices de las caras.
 fn vertex(c: &Value) -> PolyVertex {
     let p = xyz(&floats(c, "pts"));
     let fp = floats(c, "fparam");
@@ -702,7 +712,7 @@ fn vertex(c: &Value) -> PolyVertex {
     }
 }
 
-/// Gambas' `SPline` object; points as x, y, z (or x, y when `Dims` is 2). `Periodic` holds DXF 70 whole.
+/// El objeto `SPline` de Gambas; puntos como x, y, z (o x, y cuando `Dims` es 2). `Periodic` guarda el 70 del DXF entero.
 fn spline(c: &Value) -> Option<Spline> {
     let dims = if i(c, "Dims") == 2 { 2 } else { 3 };
     let pts = |key: &str| -> Vec<DVec3> {
@@ -714,7 +724,7 @@ fn spline(c: &Value) -> Option<Spline> {
         return None;
     }
     let tangent = |key: &str| pts(key).first().copied();
-    // one weight per control point or none: Gambas' hatch reader took the next edges' bulges as weights
+    // un peso por punto de control o ninguno: el lector de achurados de Gambas tomaba los bulges de las aristas siguientes como pesos
     let mut weights = floats(c, "Weigths");
     if weights.len() != control_points.len() {
         weights.clear();
@@ -734,8 +744,8 @@ fn spline(c: &Value) -> Option<Spline> {
     })
 }
 
-/// A hatch edge as Gambas keeps it: an entity. ARC fparam radius, start, end (as the DXF had them) and iparam 1
-/// when clockwise; ELLIPSE center and absolute axis end, fparam ratio, start, end; LWPOLYLINE as above.
+/// Una arista de achurado como la guarda Gambas: una entidad. ARC fparam radio, inicio, fin (como los tenía el DXF) e
+/// iparam 1 cuando es horaria; ELLIPSE centro y extremo absoluto del eje, fparam razón, inicio, fin; LWPOLYLINE como arriba.
 fn hatch_edge(c: &Value) -> Option<HatchEdge> {
     let p = xyz(&floats(c, "pts"));
     let fp = floats(c, "fparam");
@@ -767,8 +777,8 @@ fn hatch_edge(c: &Value) -> Option<HatchEdge> {
     })
 }
 
-/// `cadDxfText` slots: fparam height, angle (degrees), generation flags, horizontal and vertical justification,
-/// width factor, oblique (degrees), flags; sparam text, style, tag, prompt; pts the point and the alignment one.
+/// Ranuras de `cadDxfText`: fparam altura, ángulo (grados), flags de generación, justificación horizontal y vertical,
+/// factor de ancho, oblicuo (grados), flags; sparam texto, estilo, tag, prompt; pts el punto y el de alineación.
 fn attribute(p: &[DVec3], fp: &[f64], sp: &[String]) -> Attribute {
     let st = |n: usize| sp.get(n).cloned().unwrap_or_default();
     Attribute {
@@ -789,8 +799,8 @@ fn attribute(p: &[DVec3], fp: &[f64], sp: &[String]) -> Attribute {
     }
 }
 
-/// MTEXT: two points and a mode (0 box: P0 is the box's left, P1 its right end; 1 free: P0; 5 fit: from P0 to
-/// P1), the text with its codes, height, angle (radians), attachment. Old files kept them in fparam / sparam.
+/// MTEXT: dos puntos y un modo (0 caja: P0 es la izquierda de la caja, P1 su extremo derecho; 1 libre: P0; 5 ajustado:
+/// de P0 a P1), el texto con sus códigos, altura, ángulo (radianes), anclaje. Los archivos viejos los guardaban en fparam / sparam.
 fn mtext(c: &Value, p: &[DVec3], fp: &[f64], sp: &[String]) -> MText {
     let mut t = RichText::new();
     let (text, mode);
@@ -831,9 +841,9 @@ fn mtext(c: &Value, p: &[DVec3], fp: &[f64], sp: &[String]) -> MText {
     MText { at: at_point, content: t }
 }
 
-/// GambasCAD's own TEXT becomes an MTEXT (`cadText.ToMText`): its lines as paragraphs, width factor and oblique
-/// in every run, the font around all of it. fparam height, angle, thickness, width factor, oblique (radians),
-/// horizontal and vertical justification; sparam text, font ("Family,Bold,Italic").
+/// El TEXT propio de GambasCAD pasa a MTEXT (`cadText.ToMText`): sus líneas como párrafos, factor de ancho y oblicuo
+/// en cada tramo, la fuente alrededor de todo. fparam altura, ángulo, espesor, factor de ancho, oblicuo (radianes),
+/// justificación horizontal y vertical; sparam texto, fuente ("Familia,Negrita,Cursiva").
 fn text_to_mtext(p: &[DVec3], fp: &[f64], sp: &[String]) -> MText {
     let mut t = RichText::new();
     t.height = if at(fp, 0) > 0.0 { at(fp, 0) } else { 1.0 };
@@ -862,8 +872,8 @@ fn text_to_mtext(p: &[DVec3], fp: &[f64], sp: &[String]) -> MText {
     MText { at: p.first().copied().unwrap_or(DVec3::ZERO), content: t }
 }
 
-/// Gambas' `MLeader`; pts: the text's point, then each leader line's points with its branch's connection at the
-/// end (`LeaderCounts` per line, `LineBranch` its branch; dogleg per branch).
+/// El `MLeader` de Gambas; pts: el punto del texto, luego los puntos de cada línea de guía con la conexión de su rama
+/// al final (`LeaderCounts` por línea, `LineBranch` su rama; dogleg por rama).
 fn multileader(m: &Value, p: &[DVec3]) -> Option<MultiLeader> {
     let counts = floats(m, "LeaderCounts");
     let line_branch = floats(m, "LineBranch");
@@ -905,9 +915,9 @@ fn multileader(m: &Value, p: &[DVec3]) -> Option<MultiLeader> {
     })
 }
 
-/// Entities of GambasCAD's JSON (`JsonToEntity`), as the clipboard brings them, read for `drw` (its layers,
-/// line types and styles): one that names a layer `drw` hasn't comes with an empty layer, for the caller to put
-/// on the current one. Handles are new; the blocks of dimensions that bring theirs come apart.
+/// Entidades del JSON de GambasCAD (`JsonToEntity`), como las trae el portapapeles, leídas para `drw` (sus capas, tipos
+/// de línea y estilos): la que nombra una capa que `drw` no tiene viene con la capa vacía, para que quien llama la ponga
+/// en la actual. Los handles son nuevos; los bloques de las cotas que traen el suyo se devuelven aparte.
 pub fn read_entities(drw: &Drawing, list: &[Value]) -> (Vec<Entity>, Vec<Block>) {
     let mut base = Drawing::new();
     base.layers = drw.layers.clone();

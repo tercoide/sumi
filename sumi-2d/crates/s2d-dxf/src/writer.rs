@@ -1,10 +1,11 @@
-//! Writing a DXF (`dxf.SaveFile`): AutoCAD 2010 (AC1024), laid out as GambasCAD writes it, so that the ezdxf
-//! audit finds nothing to fix.
+//! Escritura de un DXF (`dxf.SaveFile`): AutoCAD 2010 (AC1024), dispuesto como lo escribe GambasCAD, para que la
+//! auditoría de ezdxf no encuentre nada que arreglar.
 //!
-//! Entities keep their handles (leaders and hatches refer to entities by them); everything else (tables, their
-//! records, block records, dictionaries, layouts, styles' objects) gets new ones above every entity handle.
-//! The Model's entities and the first paper sheet's go in ENTITIES; the other sheets' in their blocks, named
-//! `*Paper_Space0`, `*Paper_Space1`... in tab order.
+//! Las entidades conservan sus handles (las guías y achurados se refieren a entidades por ellos); todo lo demás
+//! (tablas, sus registros, registros de bloque, diccionarios, layouts, objetos de los estilos) recibe handles nuevos
+//! por encima de todos los de las entidades. Las entidades del Model y las de la primera hoja de papel van en
+//! ENTITIES; las de las otras hojas, en sus bloques, llamados `*Paper_Space0`, `*Paper_Space1`... en el orden de las
+//! pestañas.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -16,10 +17,11 @@ use s2d_core::tables::DimStyle;
 use s2d_core::text::TextFrame;
 use s2d_core::{Drawing, Entity, EntityKind};
 
+// Los nombres de los bloques del espacio modelo y papel.
 const MODEL: &str = "*Model_Space";
 const PAPER: &str = "*Paper_Space";
 
-/// A number as DXF wants it: as short as it reads back exactly, no NaN or −0.
+/// Un número como lo quiere el DXF: tan corto como para leerse de vuelta exacto, sin NaN ni −0.
 fn num(x: f64) -> String {
     if !x.is_finite() || x == 0.0 {
         return "0".into();
@@ -31,17 +33,20 @@ fn num(x: f64) -> String {
     format!("{x}")
 }
 
+// Un handle en hexadecimal.
 fn hex(h: u64) -> String {
     format!("{h:X}")
 }
 
+// El escritor: acumula el texto del DXF; `handle` es el de la entidad que se está escribiendo.
 struct Out {
     s: String,
-    /// The handle of the entity being written
+    /// El handle de la entidad que se está escribiendo
     handle: u64,
 }
 
 impl Out {
+    // Escritores de pares (código, valor): texto, entero, real, punto 2D y 3D, handle.
     fn tag(&mut self, code: i32, value: impl AsRef<str>) {
         let _ = write!(self.s, "{code:>3}\n{}\n", value.as_ref());
     }
@@ -63,7 +68,7 @@ impl Out {
     fn h(&mut self, code: i32, h: u64) {
         self.tag(code, hex(h));
     }
-    /// A long text in pieces of 250: 3 for all but the last, 1 for the last.
+    /// Un texto largo en trozos de 250: el 3 para todos menos el último, el 1 para el último.
     fn long_text(&mut self, text: &str) {
         let chars: Vec<char> = text.chars().collect();
         let mut pieces: Vec<String> = chars.chunks(250).map(|c| c.iter().collect()).collect();
@@ -75,10 +80,10 @@ impl Out {
     }
 }
 
-/// Handles of everything that isn't an entity, and of entities that had none or a repeated one.
+/// Los handles de todo lo que no es entidad, y de las entidades que no tenían o tenían uno repetido.
 struct Handles {
     next: u64,
-    /// Entity handles already written: a repeated one (the same handle in two blocks) gets a new one
+    /// Handles de entidades ya escritos: uno repetido (el mismo handle en dos bloques) recibe uno nuevo
     written: HashSet<u64>,
 }
 
@@ -88,7 +93,7 @@ impl Handles {
         self.next
     }
 
-    /// The entity's own handle, unless it is 0 or was already written.
+    /// El handle propio de la entidad, a menos que sea 0 o ya se haya escrito.
     fn entity(&mut self, h: u64) -> u64 {
         if h != 0 && self.written.insert(h) {
             h
@@ -98,22 +103,23 @@ impl Handles {
     }
 }
 
-/// What the entities refer to while writing.
+/// A qué se refieren las entidades al escribirse.
 struct Ctx {
-    /// Block name in the drawing → the record's handle and the name written
+    /// Nombre de bloque en el dibujo → el handle del registro y el nombre escrito
     records: HashMap<String, (u64, String)>,
     text_styles: HashMap<String, u64>,
     layers: HashMap<String, u64>,
     mline_styles: HashMap<String, u64>,
     mleader_style: u64,
-    /// image path → IMAGEDEF handle; and each IMAGE's reactor: image handle → reactor handle
+    /// ruta de imagen → handle del IMAGEDEF; y el reactor de cada IMAGE: handle de la imagen → handle del reactor
     image_defs: Vec<(String, u64, (i32, i32))>,
     image_reactors: HashMap<u64, u64>,
-    /// dimensions without a block of their own get an empty one: entity handle → block name
+    /// las cotas sin bloque propio reciben uno vacío: handle de la entidad → nombre del bloque
     dim_blocks: HashMap<u64, String>,
 }
 
-/// The drawing as DXF text.
+/// El dibujo como texto DXF.
+// El orden de las secciones: HEADER, CLASSES, TABLES, BLOCKS, ENTITIES, OBJECTS, EOF.
 pub fn write(drw: &Drawing) -> String {
     let mut out = Out { s: String::with_capacity(1 << 20), handle: 0 };
     let max_entity = all_entities(drw).map(|e| e.handle.0).max().unwrap_or(0);
@@ -128,21 +134,22 @@ pub fn write(drw: &Drawing) -> String {
     entities_section(&mut out, drw, &ctx, &layout, &mut hs);
     objects(&mut out, drw, &ctx, &layout, &mut hs);
     out.tag(0, "EOF");
-    // $HANDSEED: above every handle written
+    // $HANDSEED: por encima de todos los handles escritos
     let seed = format!("{:X}", hs.next + 1);
     out.s.replacen("HANDSEED_PLACEHOLDER", &seed, 1)
 }
 
+// Todas las entidades de todos los bloques.
 fn all_entities(drw: &Drawing) -> impl Iterator<Item = &Entity> {
     drw.blocks.values().flat_map(|b| b.entities.values())
 }
 
-/// The sheets as written: the Model, then the paper sheets in tab order with their records, blocks and layouts.
+/// Las hojas como se escriben: el Model, luego las hojas de papel en el orden de las pestañas con sus registros, bloques y layouts.
 struct Layout {
     model_record: u64,
     model_block_handle: u64,
     model_layout: u64,
-    /// (sheet index, record handle, block handle, layout handle, name written for its block)
+    /// (índice de la hoja, handle del registro, handle del bloque, handle del layout, nombre escrito para su bloque)
     papers: Vec<(usize, u64, u64, u64, String)>,
     root_dict: u64,
     layout_dict: u64,
@@ -151,6 +158,7 @@ struct Layout {
     image_dict: u64,
 }
 
+// Reparte los handles de registros, bloques, layouts, diccionarios, estilos e imágenes antes de escribir nada.
 fn prepare(drw: &Drawing, hs: &mut Handles) -> (Ctx, Layout) {
     let model_sheet = drw.sheets.iter().position(|s| s.is_model);
     let mut papers = Vec::new();
@@ -179,13 +187,13 @@ fn prepare(drw: &Drawing, hs: &mut Handles) -> (Ctx, Layout) {
     }
     let sheet_blocks: HashSet<&str> = drw.sheets.iter().map(|s| s.block.as_str()).collect();
     for b in drw.blocks.values() {
-        // a *Paper_Space… block that is no sheet's would be an orphaned layout
+        // un bloque *Paper_Space… que no es de ninguna hoja sería un layout huérfano
         let stray_sheet = b.name.to_ascii_lowercase().starts_with("*paper_space") || b.name.eq_ignore_ascii_case(MODEL);
         if !sheet_blocks.contains(b.name.as_str()) && !b.name.is_empty() && !stray_sheet {
             records.insert(b.name.clone(), (hs.take(), b.name.clone()));
         }
     }
-    // dimensions whose block is missing get an empty anonymous one, *D<n>
+    // las cotas sin bloque reciben uno anónimo vacío, *D<n>
     let mut dim_blocks = HashMap::new();
     let mut n = 0;
     for e in all_entities(drw) {
@@ -221,6 +229,7 @@ fn prepare(drw: &Drawing, hs: &mut Handles) -> (Ctx, Layout) {
     (ctx, layout)
 }
 
+// La sección HEADER: sólo las variables que GambasCAD usa (las que lee `header::read`).
 fn header(out: &mut Out, drw: &Drawing) {
     let s = &drw.settings;
     out.tag(999, "GambasCAD");
@@ -289,7 +298,7 @@ fn header(out: &mut Out, drw: &Drawing) {
     out.tag(0, "ENDSEC");
 }
 
-/// MULTILEADER and IMAGE aren't fixed DXF types: they need their CLASS.
+/// MULTILEADER e IMAGE no son tipos fijos del DXF: necesitan su CLASS.
 fn classes(out: &mut Out, drw: &Drawing) {
     let count = |f: fn(&EntityKind) -> bool| all_entities(drw).filter(|e| f(&e.kind)).count() as i64;
     let mleaders = count(|k| matches!(k, EntityKind::MultiLeader(_)));
@@ -318,7 +327,7 @@ fn classes(out: &mut Out, drw: &Drawing) {
     out.tag(0, "ENDSEC");
 }
 
-/// The handles of the tables themselves.
+/// Los handles de las tablas mismas.
 struct Tables {
     vport: u64,
     ltype: u64,
@@ -347,6 +356,7 @@ impl Tables {
     }
 }
 
+// El encabezado de una tabla y de uno de sus registros (el DIMSTYLE usa el código 105 para su handle).
 fn table_head(out: &mut Out, name: &str, handle: u64, count: usize) {
     out.tag(0, "TABLE");
     out.tag(2, name);
@@ -364,13 +374,14 @@ fn record_head(out: &mut Out, kind: &str, handle: u64, owner: u64, subclass: &st
     out.tag(100, subclass);
 }
 
+// La sección TABLES: VPORT, LTYPE, LAYER, STYLE, VIEW, APPID, UCS, DIMSTYLE y BLOCK_RECORD.
 fn write_tables(out: &mut Out, drw: &Drawing, ctx: &Ctx, layout: &Layout, t: &Tables, hs: &mut Handles) {
     out.tag(0, "SECTION");
     out.tag(2, "TABLES");
     table_head(out, "VPORT", t.vport, 0);
     out.tag(0, "ENDTAB");
 
-    // LTYPE: BYBLOCK, BYLAYER and CONTINUOUS always, then the drawing's
+    // LTYPE: BYBLOCK, BYLAYER y CONTINUOUS siempre, luego los del dibujo
     let mut ltypes: Vec<(&str, &str, Vec<f64>, i32)> = Vec::new();
     for n in ["BYBLOCK", "BYLAYER", "CONTINUOUS"] {
         if !drw.line_types.contains_key(n) {
@@ -425,7 +436,7 @@ fn write_tables(out: &mut Out, drw: &Drawing, ctx: &Ctx, layout: &Layout, t: &Ta
 
     table_head(out, "VIEW", t.view, 0);
     out.tag(0, "ENDTAB");
-    // ACAD: the dimensions' overrides are its XDATA
+    // ACAD: las sobrescrituras de las cotas son su XDATA
     table_head(out, "APPID", t.appid, 1);
     record_head(out, "APPID", hs.take(), t.appid, "AcDbRegAppTableRecord");
     out.tag(2, "ACAD");
@@ -456,7 +467,7 @@ fn write_tables(out: &mut Out, drw: &Drawing, ctx: &Ctx, layout: &Layout, t: &Ta
     }
     out.tag(0, "ENDTAB");
 
-    // BLOCK_RECORD: the Model, the paper sheets, the other blocks and the dimensions' new ones
+    // BLOCK_RECORD: el Model, las hojas de papel, los otros bloques y los nuevos de las cotas
     let mut recs: Vec<(&String, &(u64, String))> = ctx.records.iter().collect();
     recs.sort_by_key(|(_, (h, _))| *h);
     table_head(out, "BLOCK_RECORD", t.block_record, recs.len());
@@ -478,6 +489,7 @@ fn write_tables(out: &mut Out, drw: &Drawing, ctx: &Ctx, layout: &Layout, t: &Ta
     out.tag(0, "ENDSEC");
 }
 
+// La sección BLOCKS: cada bloque con su BLOCK … ENDBLK y sus entidades.
 fn blocks(out: &mut Out, drw: &Drawing, ctx: &Ctx, layout: &Layout, hs: &mut Handles) {
     out.tag(0, "SECTION");
     out.tag(2, "BLOCKS");
@@ -485,7 +497,7 @@ fn blocks(out: &mut Out, drw: &Drawing, ctx: &Ctx, layout: &Layout, hs: &mut Han
     recs.sort_by_key(|(_, (h, _))| *h);
     for (block, (rec, name)) in recs {
         let b = drw.blocks.get(block);
-        // the Model's and the first paper sheet's entities go in ENTITIES
+        // las entidades del Model y de la primera hoja de papel van en ENTITIES
         let in_entities = *rec == layout.model_record || layout.papers.first().is_some_and(|p| p.1 == *rec);
         let paper = layout.papers.iter().any(|p| p.1 == *rec);
         let handle = if *rec == layout.model_record {
@@ -526,6 +538,7 @@ fn blocks(out: &mut Out, drw: &Drawing, ctx: &Ctx, layout: &Layout, hs: &mut Han
     out.tag(0, "ENDSEC");
 }
 
+// La sección ENTITIES: las del Model, las de la primera hoja de papel y su viewport principal.
 fn entities_section(out: &mut Out, drw: &Drawing, ctx: &Ctx, layout: &Layout, hs: &mut Handles) {
     out.tag(0, "SECTION");
     out.tag(2, "ENTITIES");
@@ -546,7 +559,7 @@ fn entities_section(out: &mut Out, drw: &Drawing, ctx: &Ctx, layout: &Layout, hs
     out.tag(0, "ENDSEC");
 }
 
-/// A paper sheet needs its viewport 1 (the paper itself), as `SaveMainViewport`.
+/// Una hoja de papel necesita su viewport 1 (el papel mismo), como `SaveMainViewport`.
 fn main_viewport(out: &mut Out, drw: &Drawing, ctx: &Ctx, sheet: usize, rec: u64, hs: &mut Handles) {
     let s = &drw.sheets[sheet];
     let has_one = drw.blocks.get(&s.block).is_some_and(|b| b.entities.values().any(|e| matches!(&e.kind, EntityKind::Viewport(v) if v.id == 1)));
@@ -573,6 +586,7 @@ fn main_viewport(out: &mut Out, drw: &Drawing, ctx: &Ctx, sheet: usize, rec: u64
     viewport(out, &v, ctx);
 }
 
+// Los datos comunes de toda entidad: tipo, handle, dueño, capa, tipo de línea, color, ancho, escala y visibilidad.
 fn common(out: &mut Out, kind: &str, e: &Entity, owner: u64, paper: bool) {
     out.tag(0, kind);
     out.h(5, out.handle);
@@ -593,8 +607,8 @@ fn common(out: &mut Out, kind: &str, e: &Entity, owner: u64, paper: bool) {
     }
 }
 
-/// Data the DXF can't hold is left out: an ATTRIB outside its INSERT, an INSERT of a block that doesn't
-/// exist, a SPLINE whose degree or knots don't make a curve.
+/// Los datos que el DXF no puede guardar se omiten: un ATTRIB fuera de su INSERT, un INSERT de un bloque que no
+/// existe, una SPLINE cuyo grado o nudos no forman una curva.
 fn writable(e: &Entity, ctx: &Ctx) -> bool {
     match &e.kind {
         EntityKind::Attrib(_) => false,
@@ -604,10 +618,12 @@ fn writable(e: &Entity, ctx: &Ctx) -> bool {
     }
 }
 
+// Una spline es válida si tiene grado, puntos de control suficientes y la cantidad de nudos que corresponde.
 fn valid_spline(sp: &Spline) -> bool {
     sp.degree >= 1 && sp.control_points.len() > sp.degree as usize && sp.knots.len() == sp.control_points.len() + sp.degree as usize + 1
 }
 
+// Escribe una entidad con su handle propio (o uno nuevo si falta o está repetido), según su tipo.
 fn entity(out: &mut Out, e: &Entity, owner: u64, paper: bool, drw: &Drawing, ctx: &Ctx, hs: &mut Handles) {
     if !writable(e, ctx) {
         return;
@@ -791,6 +807,7 @@ fn entity(out: &mut Out, e: &Entity, owner: u64, paper: bool, drw: &Drawing, ctx
     }
 }
 
+// El fin de secuencia que cierra los vértices de un POLYLINE o los atributos de un INSERT.
 fn seqend(out: &mut Out, owner: u64, paper: bool, hs: &mut Handles) {
     out.tag(0, "SEQEND");
     out.h(5, hs.take());
@@ -802,6 +819,7 @@ fn seqend(out: &mut Out, owner: u64, paper: bool, hs: &mut Handles) {
     out.tag(8, "0");
 }
 
+// Un POLYLINE (2D, 3D o malla) con sus VERTEX y su SEQEND.
 fn polyline(out: &mut Out, e: &Entity, me: u64, p: &Polyline, owner: u64, paper: bool, hs: &mut Handles) {
     common(out, "POLYLINE", e, owner, paper);
     let (sub, vsub) = if p.flags & 64 != 0 {
@@ -831,7 +849,7 @@ fn polyline(out: &mut Out, e: &Entity, me: u64, p: &Polyline, owner: u64, paper:
         }
         out.tag(8, if e.layer.is_empty() { "0" } else { &e.layer });
         out.tag(100, "AcDbVertex");
-        // a polyface's face record has no position of its own
+        // el registro de cara de una polyface no tiene posición propia
         let face_record = p.flags & 64 != 0 && v.flags & 64 == 0;
         out.tag(100, if face_record { "AcDbFaceRecord" } else { vsub });
         out.xyz(10, v.at);
@@ -855,6 +873,7 @@ fn polyline(out: &mut Out, e: &Entity, me: u64, p: &Polyline, owner: u64, paper:
     seqend(out, me, paper || e.paper_space, hs);
 }
 
+// Una SPLINE: flags, grado, cantidades, tolerancias, tangentes, nudos, pesos, puntos de control y de ajuste.
 fn spline(out: &mut Out, sp: &Spline) {
     out.tag(100, "AcDbSpline");
     out.int(70, sp.flags as i64);
@@ -887,7 +906,7 @@ fn spline(out: &mut Out, sp: &Spline) {
     }
 }
 
-/// An MTEXT; a DXF TEXT that was Aligned or Fit goes back as that TEXT (its widths need the font).
+/// Un MTEXT; un TEXT del DXF que era Alineado o Ajustado vuelve como ese TEXT (sus anchos necesitan la fuente).
 fn mtext(out: &mut Out, e: &Entity, m: &MText, owner: u64, paper: bool, drw: &Drawing) {
     let t = &m.content;
     let style_font = drw.text_styles.get(&t.style).map_or(String::new(), |s| file_stem(&s.font_file).to_string());
@@ -923,11 +942,13 @@ fn mtext(out: &mut Out, e: &Entity, m: &MText, owner: u64, paper: bool, drw: &Dr
     }
 }
 
+// El nombre de un archivo sin carpeta ni extensión.
 fn file_stem(path: &str) -> &str {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
+// ATTDEF / ATTRIB: los campos de un TEXT y luego los propios del atributo (tag, prompt, flags).
 fn attribute(out: &mut Out, a: &Attribute, own: &str) {
     if a.flags & 1 != 0 {
         out.int(60, 1);
@@ -952,6 +973,7 @@ fn attribute(out: &mut Out, a: &Attribute, own: &str) {
     out.int(74, a.v_justify as i64);
 }
 
+// Una DIMENSION: puntos, tipo (bits bajos del 70), medida, texto y la subclase propia de cada tipo; las sobrescrituras van como XDATA.
 fn dimension(out: &mut Out, e: &Entity, d: &Dimension, owner: u64, paper: bool, ctx: &Ctx) {
     common(out, "DIMENSION", e, owner, paper);
     out.tag(100, "AcDbDimension");
@@ -1058,6 +1080,7 @@ fn dimension(out: &mut Out, e: &Entity, d: &Dimension, owner: u64, paper: bool, 
     }
 }
 
+// Un HATCH: lazos de aristas (polilínea o aristas sueltas), estilo, patrón y puntos semilla.
 fn hatch(out: &mut Out, e: &Entity, h: &Hatch, owner: u64, paper: bool) {
     common(out, "HATCH", e, owner, paper);
     out.tag(100, "AcDbHatch");
@@ -1065,7 +1088,7 @@ fn hatch(out: &mut Out, e: &Entity, h: &Hatch, owner: u64, paper: bool) {
     out.xyz(210, DVec3::Z);
     out.tag(2, &h.pattern);
     out.int(70, h.solid as i64);
-    // associativity needs reactors on the sources: written as not associative
+    // la asociatividad necesita reactores en las fuentes: se escribe como no asociativo
     out.int(71, 0);
     out.int(91, h.loops.len() as i64);
     for l in &h.loops {
@@ -1165,8 +1188,8 @@ fn hatch(out: &mut Out, e: &Entity, h: &Hatch, owner: u64, paper: bool) {
     }
 }
 
-/// An MLINE read from a .gcd has only its vertices: each one's direction, miter and element parameters come
-/// from the vertices and its style (top, zero or bottom justified), as Gambas writes them.
+/// Una MLINE leída de un .gcd tiene sólo sus vértices: la dirección, el inglete y los parámetros de elemento de cada
+/// uno salen de los vértices y de su estilo (justificada arriba, al centro o abajo), como los escribe Gambas.
 fn mline(out: &mut Out, e: &Entity, m: &MLine, owner: u64, paper: bool, ctx: &Ctx, drw: &Drawing) {
     let computed;
     let vertices = if m.vertices.iter().all(|v| v.direction == DVec3::ZERO) && m.vertices.len() > 1 {
@@ -1207,6 +1230,7 @@ fn mline(out: &mut Out, e: &Entity, m: &MLine, owner: u64, paper: bool, ctx: &Ct
     }
 }
 
+// Un MULTILEADER: los datos de contexto (texto, guías y sus líneas) entre CONTEXT_DATA{ … }, luego sus propiedades.
 fn multileader(out: &mut Out, e: &Entity, m: &MultiLeader, owner: u64, paper: bool, ctx: &Ctx, drw: &Drawing) {
     common(out, "MULTILEADER", e, owner, paper);
     let text_style = ctx.text_styles.get("standard").or_else(|| drw.text_styles.keys().next().and_then(|k| ctx.text_styles.get(k))).copied().unwrap_or(0);
@@ -1289,8 +1313,8 @@ fn multileader(out: &mut Out, e: &Entity, m: &MultiLeader, owner: u64, paper: bo
     out.int(273, 9);
 }
 
-/// Paper = model × scale + pan, so the view center is (center − pan) / scale and its height the window's over
-/// the scale.
+/// Papel = modelo × escala + desplazamiento, así que el centro de la vista es (centro − desplazamiento) / escala y su
+/// altura la de la ventana sobre la escala.
 fn viewport(out: &mut Out, v: &Viewport, ctx: &Ctx) {
     out.tag(100, "AcDbViewport");
     let center = (v.min + v.max) / 2.0;
@@ -1323,11 +1347,12 @@ fn viewport(out: &mut Out, v: &Viewport, ctx: &Ctx) {
     out.int(281, 0);
 }
 
+// La sección OBJECTS: diccionarios, estilos de multilínea y de multiguía, imágenes y layouts.
 fn objects(out: &mut Out, drw: &Drawing, ctx: &Ctx, layout: &Layout, hs: &mut Handles) {
     out.tag(0, "SECTION");
     out.tag(2, "OBJECTS");
     let has_mleaders = all_entities(drw).any(|e| matches!(e.kind, EntityKind::MultiLeader(_)));
-    // the root dictionary
+    // el diccionario raíz
     out.tag(0, "DICTIONARY");
     out.h(5, layout.root_dict);
     out.tag(330, "0");
@@ -1390,7 +1415,7 @@ fn objects(out: &mut Out, drw: &Drawing, ctx: &Ctx, layout: &Layout, hs: &mut Ha
             out.tag(c, v);
         }
     }
-    // images: each IMAGEDEF with its reactors (one per IMAGE that uses it)
+    // imágenes: cada IMAGEDEF con sus reactores (uno por cada IMAGE que la usa)
     for (path, h, (w, hh)) in &ctx.image_defs {
         let users: Vec<(u64, u64)> = all_entities(drw)
             .filter(|e| matches!(&e.kind, EntityKind::Image(i) if i.path == *path))
@@ -1423,7 +1448,7 @@ fn objects(out: &mut Out, drw: &Drawing, ctx: &Ctx, layout: &Layout, hs: &mut Ha
             out.h(330, img);
         }
     }
-    // the layouts
+    // los layouts
     let model_sheet = drw.sheets.iter().find(|s| s.is_model);
     layout_object(out, model_sheet, "Model", layout.model_layout, layout.layout_dict, layout.model_record, 0, hs);
     for (i, rec, _, lay, _) in &layout.papers {
@@ -1433,6 +1458,7 @@ fn objects(out: &mut Out, drw: &Drawing, ctx: &Ctx, layout: &Layout, hs: &mut Ha
     out.tag(0, "ENDSEC");
 }
 
+// Un MLINESTYLE: banderas (bits como los del lector), relleno, ángulos y sus elementos.
 fn mline_style(out: &mut Out, drw: &Drawing, name: &str, h: u64, owner: u64) {
     out.tag(0, "MLINESTYLE");
     out.h(5, h);
@@ -1455,7 +1481,7 @@ fn mline_style(out: &mut Out, drw: &Drawing, name: &str, h: u64, owner: u64) {
                 out.tag(6, if el.line_type.is_empty() { "BYLAYER" } else { &el.line_type });
             }
         }
-        // the Standard style every MLINE can fall back to (`EnsureMLineStyles`)
+        // el estilo Standard al que toda MLINE puede recurrir (`EnsureMLineStyles`)
         None => {
             out.int(70, 0);
             out.tag(3, "");
@@ -1473,6 +1499,7 @@ fn mline_style(out: &mut Out, drw: &Drawing, name: &str, h: u64, owner: u64) {
 }
 
 #[allow(clippy::too_many_arguments)]
+// Un LAYOUT: sus ajustes de trazado (AcDbPlotSettings), tamaño de papel, límites y el registro de bloque que lo dueña.
 fn layout_object(out: &mut Out, sheet: Option<&s2d_core::Sheet>, name: &str, h: u64, owner: u64, record: u64, tab: i32, _hs: &mut Handles) {
     out.tag(0, "LAYOUT");
     out.h(5, h);
@@ -1485,7 +1512,7 @@ fn layout_object(out: &mut Out, sheet: Option<&s2d_core::Sheet>, name: &str, h: 
     match sheet.filter(|s| !s.plot_settings.is_empty()) {
         Some(s) => {
             for (c, v) in &s.plot_settings {
-                // broken files have empty numbers here
+                // los archivos rotos tienen números vacíos aquí
                 let numeric = matches!(*c, 10..=59 | 60..=99 | 140..=149 | 170..=179 | 270..=289);
                 if numeric && v.trim().parse::<f64>().is_err() {
                     continue;
@@ -1523,7 +1550,7 @@ fn layout_object(out: &mut Out, sheet: Option<&s2d_core::Sheet>, name: &str, h: 
 
 #[cfg(test)]
 mod tests {
-    /// Pairs of code and value, one per line ("code value"), as a DXF.
+    /// Pares de código y valor, uno por línea ("código valor"), como un DXF.
     fn dxf(body: &str) -> String {
         body.lines()
             .map(str::trim)

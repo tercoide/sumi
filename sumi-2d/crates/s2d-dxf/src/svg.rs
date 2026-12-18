@@ -1,10 +1,11 @@
-//! SVG files as drawings (Gambas' `SvgImport`): the geometry of lines, polylines, polygons, rectangles, circles,
-//! ellipses and paths becomes entities in the Model; text, images, fills, gradients, `<use>` and CSS `<style>` are
-//! left out. The SVG has Y down: it is flipped and the origin is the viewBox's lower left corner. With absolute
-//! units in width / height the result is in mm, else an SVG unit is a drawing unit.
+//! Archivos SVG como dibujos (el `SvgImport` de Gambas): la geometría de líneas, polilíneas, polígonos, rectángulos,
+//! círculos, elipses y trayectos pasa a entidades en el Model; el texto, las imágenes, los rellenos, los degradados,
+//! `<use>` y el `<style>` de CSS se dejan fuera. El SVG tiene Y hacia abajo: se invierte y el origen es la esquina
+//! inferior izquierda del viewBox. Con unidades absolutas en width / height el resultado queda en mm, si no una unidad
+//! de SVG es una unidad del dibujo.
 //!
-//! LINE for a lone segment; LWPOLYLINE for straight segments and circular arcs (bulges); a cubic SPLINE (exact) for
-//! paths with Bezier curves or elliptical arcs; CIRCLE, or ELLIPSE when the transformation deforms it.
+//! LINE para un segmento solo; LWPOLYLINE para segmentos rectos y arcos circulares (bulges); una SPLINE cúbica
+//! (exacta) para trayectos con curvas de Bézier o arcos elípticos; CIRCLE, o ELLIPSE cuando la transformación lo deforma.
 
 use std::f64::consts::{PI, TAU};
 use std::path::Path;
@@ -14,18 +15,20 @@ use roxmltree::Node;
 use s2d_core::entity::{Circle, Ellipse, Entity, EntityKind, Line, LwPolyline, LwVertex, Spline};
 use s2d_core::{Drawing, Handle};
 
+// Una matriz afín 2D [a, b, c, d, e, f] como en SVG.
 type Matrix = [f64; 6];
 
-/// One segment of the path being built, in drawing coordinates.
+/// Un segmento del trayecto en construcción, en coordenadas del dibujo.
 #[derive(Clone)]
 enum Seg {
     Line([f64; 2]),
-    /// c1, c2, end
+    /// c1, c2, final
     Cubic([f64; 6]),
-    /// A circular arc: its end, its bulge, and the cubics that are the same arc (for a spline)
+    /// Un arco circular: su final, su bulge, y las cúbicas que son el mismo arco (para una spline)
     Bulge { to: [f64; 2], bulge: f64, cubics: Vec<f64> },
 }
 
+// El importador: el dibujo que se arma, la transformación vigente, el color y el trayecto en curso.
 struct Importer {
     drw: Drawing,
     m: Matrix,
@@ -35,13 +38,13 @@ struct Importer {
     closed: bool,
 }
 
-/// Reads an SVG file into a new drawing.
+/// Lee un archivo SVG a un dibujo nuevo.
 pub fn load(path: &Path) -> Result<Drawing, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     read(&text)
 }
 
-/// Reads SVG text into a new drawing.
+/// Lee texto SVG a un dibujo nuevo.
 pub fn read(text: &str) -> Result<Drawing, String> {
     let doc = roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).map_err(|e| e.to_string())?;
     let root = doc.root_element();
@@ -54,6 +57,7 @@ pub fn read(text: &str) -> Result<Drawing, String> {
     Ok(im.drw)
 }
 
+// El nombre del elemento en minúsculas, y el valor de un atributo ("" si falta).
 fn tag<'a>(n: Node<'a, '_>) -> String {
     n.tag_name().name().to_lowercase()
 }
@@ -62,7 +66,7 @@ fn attr<'a>(n: Node<'a, '_>, name: &str) -> &'a str {
     n.attribute(name).unwrap_or("")
 }
 
-/// A style property: first `style="..."`, then the attribute.
+/// Una propiedad de estilo: primero `style="..."`, luego el atributo.
 fn get_style(n: Node, prop: &str) -> String {
     for item in attr(n, "style").split(';') {
         if let Some((k, v)) = item.split_once(':') {
@@ -74,7 +78,7 @@ fn get_style(n: Node, prop: &str) -> String {
     attr(n, prop).trim().to_lowercase()
 }
 
-// ------------------------------------------------------------------------------------------------ numbers
+// ------------------------------------------------------------------------------------------------ números
 
 fn skip_separators(s: &[u8], pos: &mut usize) {
     while *pos < s.len() && matches!(s[*pos], b' ' | b',' | b'\t' | b'\n' | b'\r') {
@@ -82,7 +86,7 @@ fn skip_separators(s: &[u8], pos: &mut usize) {
     }
 }
 
-/// A number from `pos`: [+-] digits [. digits] [e [+-] digits] ("1.5.5" are two numbers).
+/// Un número desde `pos`: [+-] dígitos [. dígitos] [e [+-] dígitos] ("1.5.5" son dos números).
 fn next_number(s: &[u8], pos: &mut usize) -> Result<f64, ()> {
     skip_separators(s, pos);
     let start = *pos;
@@ -112,14 +116,14 @@ fn next_number(s: &[u8], pos: &mut usize) -> Result<f64, ()> {
     std::str::from_utf8(&s[start..*pos]).ok().and_then(|t| t.parse().ok()).ok_or(())
 }
 
-/// The flags of an arc may be stuck together: "a1 1 0 01 2 3".
+/// Las banderas de un arco pueden venir pegadas: "a1 1 0 01 2 3".
 fn next_flag(s: &[u8], pos: &mut usize) -> bool {
     skip_separators(s, pos);
     *pos += 1;
     s.get(*pos - 1) == Some(&b'1')
 }
 
-/// The numbers of a list "1,2 3e2 -4".
+/// Los números de una lista "1,2 3e2 -4".
 fn numbers(text: &str) -> Vec<f64> {
     let s = text.as_bytes();
     let mut out = Vec::new();
@@ -142,7 +146,7 @@ fn numbers(text: &str) -> Vec<f64> {
     out
 }
 
-/// A length in SVG units (the unit is ignored; % is 0).
+/// Una longitud en unidades de SVG (la unidad se ignora; % es 0).
 fn length(text: &str) -> f64 {
     let t = text.trim();
     if t.is_empty() || t.ends_with('%') {
@@ -152,7 +156,7 @@ fn length(text: &str) -> f64 {
     next_number(t.as_bytes(), &mut pos).unwrap_or(0.0)
 }
 
-/// A length with an absolute unit, in mm (0 without one, or %).
+/// Una longitud con unidad absoluta, en mm (0 sin ella, o con %).
 fn length_mm(text: &str) -> f64 {
     let t = text.trim().to_lowercase();
     let mut pos = 0;
@@ -170,7 +174,7 @@ fn length_mm(text: &str) -> f64 {
 
 // ------------------------------------------------------------------------------------------------ matrices
 
-/// A * B: B is applied first.
+/// A * B: B se aplica primero.
 fn mul(a: Matrix, b: Matrix) -> Matrix {
     [
         a[0] * b[0] + a[2] * b[1],
@@ -182,6 +186,7 @@ fn mul(a: Matrix, b: Matrix) -> Matrix {
     ]
 }
 
+// Interpreta el atributo transform: matrix, translate, scale, rotate, skewX, skewY, en orden.
 fn parse_transform(s: &str) -> Matrix {
     let mut m: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     for item in s.split(')') {
@@ -224,7 +229,7 @@ fn parse_transform(s: &str) -> Matrix {
     m
 }
 
-/// The first transformation: viewBox, units and Y flipped.
+/// La primera transformación: viewBox, unidades y Y invertida.
 fn root_matrix(root: Node) -> Matrix {
     let mut vb = numbers(attr(root, "viewBox"));
     let (w, h) = (length(attr(root, "width")), length(attr(root, "height")));
@@ -251,7 +256,7 @@ fn root_matrix(root: Node) -> Matrix {
     [sx, 0.0, 0.0, -sy, -sx * vb[0], sy * (vb[1] + vb[3])]
 }
 
-/// The colour of an SVG colour as a CAD colour index (0: black or not recognised).
+/// El color SVG como índice de color CAD (0: negro o no reconocido).
 fn color_to_cad(text: &str) -> i32 {
     let c = text.trim().to_lowercase();
     let (r, g, b);
@@ -297,12 +302,14 @@ fn color_to_cad(text: &str) -> i32 {
     best.1
 }
 
+// Aplica la transformación vigente a un punto.
 impl Importer {
     fn apply(&self, x: f64, y: f64) -> [f64; 2] {
         let m = &self.m;
         [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]
     }
 
+    // Recorre un nodo: los grupos recursivamente (heredando trazo, relleno y transformación) y las formas se leen.
     fn read_node(&mut self, n: Node, mut m: Matrix, stroke: &str, fill: &str, is_root: bool) {
         let t = tag(n);
         if get_style(n, "display") == "none" {
@@ -349,6 +356,7 @@ impl Importer {
         }
     }
 
+    // Una forma básica se convierte en trayecto (línea, polilínea, rectángulo con esquinas redondeadas) o en elipse.
     fn read_shape(&mut self, n: Node, t: &str) {
         match t {
             "path" => self.parse_path(attr(n, "d")),
@@ -421,6 +429,7 @@ impl Importer {
         }
     }
 
+    // Agrega una entidad al Model con el color del trazo (PorCapa si no hay).
     fn add(&mut self, kind: EntityKind) {
         let handle = self.drw.new_handle();
         let e = Entity {
@@ -440,7 +449,7 @@ impl Importer {
         }
     }
 
-    /// A whole circle or ellipse (centre and radii in SVG coordinates).
+    /// Un círculo o elipse entero (centro y radios en coordenadas SVG).
     fn add_ellipse(&mut self, cx: f64, cy: f64, rx: f64, ry: f64) {
         let p = self.apply(cx, cy);
         let (u, v) = ([self.m[0] * rx, self.m[1] * rx], [self.m[2] * ry, self.m[3] * ry]);
@@ -449,7 +458,7 @@ impl Importer {
             self.add(EntityKind::Circle(Circle { center: DVec3::new(p[0], p[1], 0.0), radius: lu }));
             return;
         }
-        // the image ellipse's axes: p(t) = centre + u cos t + v sin t, the major at t0
+        // los ejes de la elipse imagen: p(t) = centro + u cos t + v sin t, el mayor en t0
         let t0 = 0.5 * (2.0 * (u[0] * v[0] + u[1] * v[1])).atan2((u[0] * u[0] + u[1] * u[1]) - (v[0] * v[0] + v[1] * v[1]));
         let mut mj = [u[0] * t0.cos() + v[0] * t0.sin(), u[1] * t0.cos() + v[1] * t0.sin()];
         let mut mn = [-u[0] * t0.sin() + v[0] * t0.cos(), -u[1] * t0.sin() + v[1] * t0.cos()];
@@ -463,8 +472,9 @@ impl Importer {
         self.add(EntityKind::Ellipse(Ellipse { center: DVec3::new(p[0], p[1], 0.0), major_axis: DVec3::new(mj[0], mj[1], 0.0), ratio: mn[0].hypot(mn[1]) / major, start_param: 0.0, end_param: TAU }));
     }
 
-    // -------------------------------------------------------------------------------------------- paths
+    // -------------------------------------------------------------------------------------------- trayectos
 
+    // El atributo `d` de un trayecto: un autómata de comandos M L H V C S Q T A Z (mayúscula absoluto, minúscula relativo).
     fn parse_path(&mut self, d: &str) {
         let s = d.as_bytes();
         let mut pos = 0usize;
@@ -578,11 +588,12 @@ impl Importer {
             }
             Ok(())
         })();
-        // malformed data: what was read is kept
+        // datos mal formados: se conserva lo leído
         let _ = ok;
         self.path_flush();
     }
 
+    // Las operaciones de trayecto: mover (cierra el anterior), línea, cúbica y cierre.
     fn path_move(&mut self, x: f64, y: f64) {
         self.path_flush();
         self.start = Some(self.apply(x, y));
@@ -604,7 +615,7 @@ impl Importer {
         self.segs.push(Seg::Cubic([a[0], a[1], b[0], b[1], c[0], c[1]]));
     }
 
-    /// An SVG elliptical arc from (x0, y0) to (x, y) (SVG implementation notes F.6.5).
+    /// Un arco elíptico de SVG de (x0, y0) a (x, y) (notas de implementación de SVG F.6.5).
     #[allow(clippy::too_many_arguments)]
     fn path_arc(&mut self, x0: f64, y0: f64, mut rx: f64, mut ry: f64, phi_deg: f64, large: bool, sweep: bool, x: f64, y: f64) {
         if self.start.is_none() || (x0 == x && y0 == y) {
@@ -662,7 +673,7 @@ impl Importer {
                 cubics.extend(ep(self, t2.cos(), t2.sin()));
             }
         }
-        // a circular arc that the transformation keeps circular goes as a bulge
+        // un arco circular que la transformación mantiene circular va como bulge
         let m = &self.m;
         let det = m[0] * m[3] - m[1] * m[2];
         let (n1, n2) = (m[0] * m[0] + m[1] * m[1], m[2] * m[2] + m[3] * m[3]);
@@ -678,6 +689,7 @@ impl Importer {
         }
     }
 
+    // El punto final de un segmento.
     fn end_point(s: &Seg) -> [f64; 2] {
         match s {
             Seg::Line(p) => *p,
@@ -696,7 +708,7 @@ impl Importer {
         self.closed = true;
     }
 
-    /// The sub-path accumulated becomes an entity.
+    /// El subtrayecto acumulado se vuelve una entidad.
     fn path_flush(&mut self) {
         if let (Some(start), false) = (self.start, self.segs.is_empty()) {
             let curves = self.segs.iter().any(|s| matches!(s, Seg::Cubic(_)));
@@ -704,7 +716,7 @@ impl Importer {
                 let end = Self::end_point(&self.segs[0]);
                 self.add(EntityKind::Line(Line { start: DVec3::new(start[0], start[1], 0.0), end: DVec3::new(end[0], end[1], 0.0) }));
             } else if !curves {
-                // each vertex's bulge is the one of the segment that starts at it
+                // el bulge de cada vértice es el del segmento que empieza en él
                 let mut n = self.segs.len();
                 if self.closed {
                     n -= 1;
@@ -720,7 +732,7 @@ impl Importer {
                 }
                 self.add(EntityKind::LwPolyline(LwPolyline { vertices, closed: self.closed, elevation: 0.0, constant_width: 0.0 }));
             } else {
-                // a cubic SPLINE: every segment as a Bezier, the knots with multiplicity 3
+                // una SPLINE cúbica: cada segmento como una Bézier, los nudos con multiplicidad 3
                 let mut ctrl = start.to_vec();
                 for s in &self.segs {
                     match s {
@@ -740,6 +752,7 @@ impl Importer {
         self.closed = false;
     }
 
+    // Una spline cúbica con puntos de control encadenados de a 3 (nudos con multiplicidad 3, extremos fijos).
     fn add_spline(&mut self, ctrl: &[f64]) {
         let pts = ctrl.len() / 2;
         if pts < 4 {
@@ -788,19 +801,19 @@ mod tests {
         let d = read(svg).unwrap();
         let k = kinds(&d);
         assert_eq!(k.len(), 6);
-        // the line: Y flipped, the origin at the lower left, red
+        // la línea: Y invertida, el origen abajo a la izquierda, roja
         let EntityKind::Line(l) = &k[0] else { panic!() };
         assert_eq!((l.start.y, l.end.x), (50.0, 10.0));
         assert_eq!(d.blocks["*Model_Space"].entities.values().next().unwrap().color, 1);
-        // the rectangle: a closed polyline of four
+        // el rectángulo: una polilínea cerrada de cuatro
         let EntityKind::LwPolyline(r) = &k[1] else { panic!() };
         assert!(r.closed && r.vertices.len() == 4);
         assert!(matches!(&k[2], EntityKind::Circle(c) if (c.radius - 5.0).abs() < 1e-9 && (c.center.y - 25.0).abs() < 1e-9));
         assert!(matches!(&k[3], EntityKind::Ellipse(e) if (e.ratio - 0.5).abs() < 1e-9));
-        // the path with a circular arc: a closed polyline with a bulge (a half circle: tan(pi/4) = 1, mirrored by the flip)
+        // el trayecto con un arco circular: una polilínea cerrada con un bulge (media circunferencia: tan(pi/4) = 1, espejado por la inversión)
         let EntityKind::LwPolyline(p) = &k[4] else { panic!() };
         assert!(p.closed && p.vertices.iter().any(|v| (v.bulge.abs() - 1.0).abs() < 1e-9));
-        // the Bezier: a spline of one piece
+        // la Bézier: una spline de una pieza
         let EntityKind::Spline(s) = &k[5] else { panic!() };
         assert_eq!((s.control_points.len(), s.knots.len()), (4, 8));
     }
@@ -810,7 +823,7 @@ mod tests {
         let d = read(r#"<svg viewBox="0 0 10 10"><polyline points="0,0 5,5 10,0"/></svg>"#).unwrap();
         assert!(matches!(&kinds(&d)[0], EntityKind::LwPolyline(p) if p.vertices.len() == 3 && p.vertices[0].at.y == 10.0));
         assert!(read("<html/>").is_err());
-        // a malformed path keeps what was read
+        // un trayecto mal formado conserva lo leído
         let d = read(r#"<svg><path d="M0 0 L 5 5 L x"/></svg>"#).unwrap();
         assert_eq!(kinds(&d).len(), 1);
     }

@@ -1,6 +1,6 @@
-//! HATCH (`cadHatch.ImportDXF`): its loops of edges, pattern lines and seed points, read in the order DXF writes
-//! them. Gambas searched forward for each code; here a cursor walks the sequence: required values skip to their
-//! code, optional ones are taken only when they come next.
+//! HATCH (`cadHatch.ImportDXF`): sus lazos de aristas, líneas de patrón y puntos semilla, leídos en el orden en que
+//! los escribe el DXF. Gambas buscaba hacia adelante cada código; aquí un cursor recorre la secuencia: los valores
+//! obligatorios saltan hasta su código, los opcionales se toman sólo cuando vienen a continuación.
 
 use glam::{DVec2, DVec3};
 use s2d_core::entity::{Hatch, HatchEdge, HatchLoop, LwVertex, PatternLine, Spline};
@@ -8,19 +8,21 @@ use s2d_core::Handle;
 
 use crate::tags::{self, Record, Tag};
 
+// El cursor: los tags del registro y la posición actual.
 struct Cursor<'a> {
     tags: &'a [Tag],
     at: usize,
 }
 
 impl<'a> Cursor<'a> {
-    /// The next tag with this code, skipping others; None at the end.
+    /// El próximo tag con este código, saltando los otros; None al final.
     fn seek(&mut self, code: i32) -> Option<&'a Tag> {
         let i = self.tags[self.at..].iter().position(|t| t.code == code)? + self.at;
         self.at = i + 1;
         Some(&self.tags[i])
     }
 
+    // Lectores tipados: real y entero (0 si falta), buscando hacia adelante.
     fn f64(&mut self, code: i32) -> f64 {
         self.seek(code).map_or(0.0, Tag::f64)
     }
@@ -29,23 +31,25 @@ impl<'a> Cursor<'a> {
         self.seek(code).map_or(0, Tag::i32)
     }
 
-    /// The next tag only if it has this code.
+    /// El próximo tag sólo si tiene este código.
     fn next_if(&mut self, code: i32) -> Option<&'a Tag> {
         let t = self.tags.get(self.at).filter(|t| t.code == code)?;
         self.at += 1;
         Some(t)
     }
 
+    // Un punto 2D: X con el código y Y con el código + 10 (como en el DXF).
     fn xy(&mut self, code: i32) -> DVec2 {
         DVec2::new(self.f64(code), self.f64(code + 10))
     }
 
-    /// `n` values of a repeated code; a count bigger than the data stops at the end.
+    /// `n` valores de un código repetido; una cuenta mayor que los datos se detiene al final.
     fn many(&mut self, code: i32, n: i32) -> Vec<f64> {
         (0..n.max(0)).map_while(|_| self.seek(code).map(Tag::f64)).collect()
     }
 }
 
+// Lee un HATCH: primero el nombre del patrón y las marcas, luego los lazos, después el patrón y por último las semillas.
 pub fn read(r: &Record) -> Hatch {
     let mut c = Cursor { tags: r.tags, at: 0 };
     let mut h = Hatch {
@@ -60,6 +64,7 @@ pub fn read(r: &Record) -> Hatch {
         pattern_lines: Vec::new(),
         seed_points: Vec::new(),
     };
+    // los lazos de contorno (91 es su cantidad)
     let loops = c.i32(91);
     for _ in 0..loops.max(0) {
         let Some(l) = read_loop(&mut c) else { break };
@@ -67,6 +72,7 @@ pub fn read(r: &Record) -> Hatch {
     }
     h.style = c.i32(75);
     h.pattern_type = c.i32(76);
+    // las líneas de patrón sólo existen si no es sólido
     if !h.solid {
         h.angle = c.f64(52).to_radians();
         h.scale = c.f64(41);
@@ -84,6 +90,7 @@ pub fn read(r: &Record) -> Hatch {
             h.pattern_lines.push(p);
         }
     }
+    // los puntos semilla
     let seeds = c.i32(98);
     for _ in 0..seeds.max(0) {
         h.seed_points.push(c.xy(10));
@@ -91,11 +98,12 @@ pub fn read(r: &Record) -> Hatch {
     h
 }
 
+// Un lazo del contorno: una polilínea (flag 2) o una lista de aristas (línea, arco, elipse, spline).
 fn read_loop(c: &mut Cursor) -> Option<HatchLoop> {
     let flags = c.seek(92)?.i32();
     let mut l = HatchLoop { flags, edges: Vec::new(), sources: Vec::new() };
     if flags & 2 != 0 {
-        // a polyline: bulges (72), closed (73), its vertices
+        // una polilínea: bulges (72), cerrada (73), sus vértices
         let has_bulge = c.i32(72) != 0;
         let closed = c.i32(73) != 0;
         let n = c.i32(93);
@@ -127,12 +135,12 @@ fn read_loop(c: &mut Cursor) -> Option<HatchLoop> {
                     ccw: c.i32(73) != 0,
                 }),
                 4 => l.edges.push(HatchEdge::Spline(spline_edge(c))),
-                // 0 is not an edge
+                // 0 no es una arista
                 _ => {}
             }
         }
     }
-    // the entities it was made from (associative hatches)
+    // las entidades de las que se hizo (hatches asociativos)
     if let Some(n) = c.next_if(97).map(Tag::i32) {
         for _ in 0..n.max(0) {
             if let Some(t) = c.next_if(330) {
@@ -143,8 +151,8 @@ fn read_loop(c: &mut Cursor) -> Option<HatchLoop> {
     Some(l)
 }
 
-/// 94 degree, 73 rational, 74 periodic, 95 knots, 96 control points, 40 × knots, 10/20 (+ 42 weight) × control
-/// points, 97 fit points, 11/21 × fit points, 12/22 and 13/23 tangents.
+/// 94 grado, 73 racional, 74 periódica, 95 nudos, 96 puntos de control, 40 × nudos, 10/20 (+ 42 peso) × puntos de
+/// control, 97 puntos de ajuste, 11/21 × puntos de ajuste, 12/22 y 13/23 tangentes.
 fn spline_edge(c: &mut Cursor) -> Spline {
     let degree = c.i32(94);
     let rational = c.i32(73) != 0;
@@ -152,7 +160,7 @@ fn spline_edge(c: &mut Cursor) -> Spline {
     let n_knots = c.i32(95);
     let n_control = c.i32(96);
     let knots = c.many(40, n_knots);
-    // each control point may be followed by its weight (rational splines)
+    // cada punto de control puede ir seguido de su peso (splines racionales)
     let mut control_points = Vec::new();
     let mut weights = Vec::new();
     for _ in 0..n_control.max(0) {
@@ -162,8 +170,8 @@ fn spline_edge(c: &mut Cursor) -> Spline {
         }
     }
     let mut fit_points = Vec::new();
-    // 97 is also the loop's count of source entities, which follows the last edge: it is the fit points' count
-    // only when fit points (11) follow it, or when it is 0
+    // el 97 es también la cantidad de entidades fuente del lazo, que sigue a la última arista: es la cantidad de
+    // puntos de ajuste sólo cuando le siguen puntos de ajuste (11), o cuando es 0
     let fit_count = match (c.tags.get(c.at), c.tags.get(c.at + 1)) {
         (Some(t), next) if t.code == 97 && (t.i32() == 0 || next.is_some_and(|n| n.code == 11)) => c.next_if(97).map(Tag::i32),
         _ => None,

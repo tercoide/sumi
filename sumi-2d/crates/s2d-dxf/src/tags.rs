@@ -1,7 +1,8 @@
-//! The DXF tag stream: pairs of lines, a group code and its value (Gambas' `ReadData`).
+//! El flujo de tags del DXF: pares de líneas, un código de grupo y su valor (el `ReadData` de Gambas).
 
 use crate::Error;
 
+// Un tag: código de grupo y valor en texto.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tag {
     pub code: i32,
@@ -9,30 +10,34 @@ pub struct Tag {
 }
 
 impl Tag {
+    // El valor como número real (0 si no se entiende).
     pub fn f64(&self) -> f64 {
         self.value.trim().parse().unwrap_or(0.0)
     }
 
-    /// Integers sometimes come written as floats ("1.0"), as Gambas' `CInt(CFloat(...))` accepts.
+    /// Los enteros a veces vienen escritos como reales ("1.0"), como acepta el `CInt(CFloat(...))` de Gambas.
     pub fn i32(&self) -> i32 {
         let v = self.value.trim();
         v.parse::<i32>().unwrap_or_else(|_| v.parse::<f64>().map_or(0, |f| f as i32))
     }
 
+    // Si el tag tiene ese código y ese valor.
     pub fn is(&self, code: i32, value: &str) -> bool {
         self.code == code && self.value.trim() == value
     }
 }
 
-/// Splits an ASCII DXF into its tags. Code lines are trimmed and empty ones skipped, as Gambas does; values keep
-/// their spaces (a text may start or end with them) and lose only Windows' CR. Gambas trimmed values too, and
-/// lost those spaces. Text that isn't UTF-8 is read as Windows-1252, the code page
-/// of old AutoCAD files.
+/// Parte un DXF ASCII en sus tags. Las líneas de código se recortan y las vacías se saltan, como hace Gambas; los
+/// valores conservan sus espacios (un texto puede empezar o terminar con ellos) y pierden sólo el CR de Windows.
+/// Gambas también recortaba los valores y perdía esos espacios. El texto que no es UTF-8 se lee como Windows-1252,
+/// la página de códigos de los archivos viejos de AutoCAD.
 pub fn read(bytes: &[u8]) -> Result<Vec<Tag>, Error> {
+    // el DXF binario no se soporta
     if bytes.starts_with(b"AutoCAD Binary DXF") {
         return Err(Error::Binary);
     }
     let mut tags = Vec::with_capacity(bytes.len() / 12);
+    // se lee de a pares de líneas: código y valor
     let mut lines = bytes.split(|&b| b == b'\n');
     while let Some(code_line) = lines.next() {
         let code_line = text(code_line);
@@ -48,6 +53,7 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Tag>, Error> {
     Ok(tags)
 }
 
+// Una línea como texto: UTF-8 si lo es; si no, Windows-1252.
 fn text(line: &[u8]) -> std::borrow::Cow<'_, str> {
     match std::str::from_utf8(line) {
         Ok(s) => std::borrow::Cow::Borrowed(s),
@@ -55,6 +61,7 @@ fn text(line: &[u8]) -> std::borrow::Cow<'_, str> {
     }
 }
 
+// Un byte de Windows-1252 como carácter (0x80..0x9f difieren de Latin-1).
 pub(crate) fn windows_1252(b: u8) -> char {
     const HIGH: [char; 32] = [
         '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“',
@@ -66,8 +73,8 @@ pub(crate) fn windows_1252(b: u8) -> char {
     }
 }
 
-/// The tags of one record (a table entry, an entity, an object): its `0` tag's value and what follows up to
-/// the next `0`.
+/// Los tags de un registro (una entrada de tabla, una entidad, un objeto): el valor de su tag `0` y lo que sigue
+/// hasta el próximo `0`.
 #[derive(Debug, Clone, Copy)]
 pub struct Record<'a> {
     pub kind: &'a str,
@@ -75,11 +82,12 @@ pub struct Record<'a> {
 }
 
 impl<'a> Record<'a> {
-    /// The first value with that code.
+    /// El primer valor con ese código.
     pub fn get(&self, code: i32) -> Option<&'a str> {
         self.tags.iter().find(|t| t.code == code).map(|t| t.value.as_str())
     }
 
+    // Los accesos tipados: texto, real, entero y existencia (con 0 o vacío si falta).
     pub fn str(&self, code: i32) -> &'a str {
         self.get(code).unwrap_or("")
     }
@@ -97,7 +105,7 @@ impl<'a> Record<'a> {
     }
 }
 
-/// Splits tags into records at each `0` tag.
+/// Parte los tags en registros en cada tag `0`.
 pub fn records(tags: &[Tag]) -> Vec<Record<'_>> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -117,7 +125,7 @@ pub fn records(tags: &[Tag]) -> Vec<Record<'_>> {
     out
 }
 
-/// A handle as it comes in the file (hexadecimal); 0 if it isn't one.
+/// Un handle como viene en el archivo (hexadecimal); 0 si no lo es.
 pub fn handle(value: &str) -> u64 {
     u64::from_str_radix(value.trim(), 16).unwrap_or(0)
 }

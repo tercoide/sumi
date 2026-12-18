@@ -1,15 +1,15 @@
-//! DWG through an external converter, as GambasCAD does (`gcd.ODA_DWGtoDXF`, `ODA_DXFtoDWG`, `LibreDWGtoDXF`,
-//! `main.module`'s choice of converter): a DWG is converted to DXF and read; saving as DWG writes a DXF and
-//! converts it (AutoCAD 2010, ODA only, as Gambas).
+//! DWG mediante un conversor externo, como hace GambasCAD (`gcd.ODA_DWGtoDXF`, `ODA_DXFtoDWG`, `LibreDWGtoDXF`, la
+//! elección de conversor de `main.module`): un DWG se convierte a DXF y se lee; guardar como DWG escribe un DXF y lo
+//! convierte (AutoCAD 2010, sólo ODA, como Gambas).
 //!
-//! - **ODA File Converter** works on folders: the file goes alone into a folder of its own, and the result comes
-//!   out of another. It opens its window even from the command line: on Linux, with Xvfb installed, it runs on
-//!   a private virtual screen (`Xvfb -displayfd`, as Gambas' `OdaCommand`) and nothing shows.
+//! - **ODA File Converter** trabaja con carpetas: el archivo entra solo en una carpeta propia y el resultado sale
+//!   por otra. Abre su ventana incluso desde la línea de comandos: en Linux, con Xvfb instalado, corre en una
+//!   pantalla virtual privada (`Xvfb -displayfd`, como el `OdaCommand` de Gambas) y no se ve nada.
 //! - **LibreDWG**: `dwgread -O DXF -o out.dxf in.dwg`.
 //!
-//! The folders are Gambas': `dwgin`, `dxfin`, `dwgout`, `dxfout` in the program's configuration folder. A DWG
-//! converted before and not changed since (same path, size and time) is read from its DXF in `dxfin` without
-//! converting it again (the `.src` stamp next to it says which DWG it came from).
+//! Las carpetas son las de Gambas: `dwgin`, `dxfin`, `dwgout`, `dxfout` en la carpeta de configuración del programa.
+//! Un DWG convertido antes y sin cambios desde entonces (misma ruta, tamaño y hora) se lee desde su DXF en `dxfin`
+//! sin convertirlo otra vez (la marca `.src` a su lado dice de qué DWG vino).
 
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// Which converter
+/// Qué conversor
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Oda,
@@ -25,7 +25,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The name in config.json's `FileConversion`
+    /// El nombre en el `FileConversion` de config.json
     pub fn name(self) -> &'static str {
         match self {
             Kind::Oda => "ODA",
@@ -34,7 +34,7 @@ impl Kind {
     }
 }
 
-/// A converter found, and its program
+/// Un conversor hallado, y su programa
 #[derive(Debug, Clone, PartialEq)]
 pub struct Converter {
     pub kind: Kind,
@@ -44,15 +44,15 @@ pub struct Converter {
 const ODA: &str = "ODAFileConverter";
 const DWGREAD: &str = "dwgread";
 
-/// A program in the folders of `path` (an environment PATH), with .exe on Windows
+/// Un programa en las carpetas de `path` (un PATH del entorno), con .exe en Windows
 fn in_path(name: &str, path: &OsStr) -> Option<PathBuf> {
     std::env::split_paths(path).find_map(|dir| {
         [name.to_string(), format!("{name}.exe")].into_iter().map(|n| dir.join(n)).find(|p| p.is_file())
     })
 }
 
-/// Where ODA installs itself outside PATH: Windows' `Program Files\ODA\ODAFileConverter <version>` (the
-/// newest), macOS' Applications.
+/// Dónde se instala ODA fuera del PATH: `Program Files\ODA\ODAFileConverter <versión>` de Windows (la más nueva),
+/// las Aplicaciones de macOS.
 fn oda_installed() -> Option<PathBuf> {
     let mut found = Vec::new();
     for var in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
@@ -69,29 +69,29 @@ fn oda_installed() -> Option<PathBuf> {
     mac.is_file().then(|| mac.to_path_buf())
 }
 
-/// The converter to use: the one chosen (`FileConversion`: "ODA" or "LibreDWG") if it is installed, else the
-/// other, else none (`main.module`). `oda` is a program given in the settings (`OdaCommandLine`), used when it
-/// exists.
+/// El conversor a usar: el elegido (`FileConversion`: "ODA" o "LibreDWG") si está instalado, si no el otro, si no
+/// ninguno (`main.module`). `oda` es un programa dado en la configuración (`OdaCommandLine`), usado si existe.
 pub fn find(preferred: &str, oda: Option<&Path>) -> Option<Converter> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let oda = oda.filter(|p| p.is_file()).map(Path::to_path_buf).or_else(|| in_path(ODA, &path)).or_else(oda_installed);
     find_among(preferred, oda, in_path(DWGREAD, &path))
 }
 
+// Elige entre los dos conversores hallados según la preferencia.
 fn find_among(preferred: &str, oda: Option<PathBuf>, libredwg: Option<PathBuf>) -> Option<Converter> {
     let oda = oda.map(|program| Converter { kind: Kind::Oda, program });
     let libre = libredwg.map(|program| Converter { kind: Kind::LibreDwg, program });
     if preferred.eq_ignore_ascii_case("LibreDWG") { libre.or(oda) } else { oda.or(libre) }
 }
 
-/// What says which DWG a converted DXF came from: its path, size and time
+/// Lo que dice de qué DWG vino un DXF convertido: su ruta, tamaño y hora
 fn stamp(dwg: &Path) -> Result<String, String> {
     let m = std::fs::metadata(dwg).map_err(|e| format!("{}: {e}", dwg.display()))?;
     let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
     Ok(format!("{}\n{}\n{t}", dwg.display(), m.len()))
 }
 
-/// A folder of this process' own inside `dir`, empty
+/// Una carpeta propia de este proceso dentro de `dir`, vacía
 fn own_folder(dir: &Path) -> Result<PathBuf, String> {
     let d = dir.join(std::process::id().to_string());
     let _ = std::fs::remove_dir_all(&d);
@@ -99,25 +99,27 @@ fn own_folder(dir: &Path) -> Result<PathBuf, String> {
     Ok(d)
 }
 
+// El nombre del archivo sin extensión ("drawing" si no tiene).
 fn file_stem(p: &Path) -> String {
     p.file_stem().map_or("drawing".into(), |s| s.to_string_lossy().into_owned())
 }
 
-/// Converts a DWG to DXF (`ODA_DWGtoDXF`, `LibreDWGtoDXF`); `work` is the configuration folder (dwgin, dxfin).
-/// The DXF written, or why not.
+/// Convierte un DWG a DXF (`ODA_DWGtoDXF`, `LibreDWGtoDXF`); `work` es la carpeta de configuración (dwgin, dxfin). El
+/// DXF escrito, o por qué no.
 pub fn dwg_to_dxf(c: &Converter, dwg: &Path, work: &Path) -> Result<PathBuf, String> {
     let dxf_dir = work.join("dxfin");
     std::fs::create_dir_all(&dxf_dir).map_err(|e| format!("{}: {e}", dxf_dir.display()))?;
     let dxf = dxf_dir.join(format!("{}.dxf", file_stem(dwg)));
     let src = dxf.with_extension("dxf.src");
     let st = stamp(dwg)?;
-    // the DXF of an earlier conversion serves if the DWG didn't change (ODA takes seconds on a big file)
+    // el DXF de una conversión anterior sirve si el DWG no cambió (ODA tarda segundos en un archivo grande)
     if dxf.is_file() && std::fs::read_to_string(&src).is_ok_and(|s| s == st) {
         return Ok(dxf);
     }
-    // a failed conversion mustn't open an old one
+    // una conversión fallida no debe abrir una vieja
     let _ = std::fs::remove_file(&dxf);
     let _ = std::fs::remove_file(&src);
+    // el DWG se copia solo a una carpeta de entrada propia, que se borra al terminar
     let input = own_folder(&work.join("dwgin"))?;
     let copy = input.join(dwg.file_name().unwrap_or(OsStr::new("drawing.dwg")));
     std::fs::copy(dwg, &copy).map_err(|e| format!("{}: {e}", dwg.display()))?;
@@ -135,8 +137,8 @@ pub fn dwg_to_dxf(c: &Converter, dwg: &Path, work: &Path) -> Result<PathBuf, Str
     Ok(dxf)
 }
 
-/// Converts a DXF to a DWG of AutoCAD 2010 at `dwg` (`ODA_DXFtoDWG`); `work` is the configuration folder (dxfout,
-/// dwgout). Only ODA writes DWG, as in Gambas.
+/// Convierte un DXF a un DWG de AutoCAD 2010 en `dwg` (`ODA_DXFtoDWG`); `work` es la carpeta de configuración (dxfout,
+/// dwgout). Sólo ODA escribe DWG, como en Gambas.
 pub fn dxf_to_dwg(c: &Converter, dxf: &Path, dwg: &Path, work: &Path) -> Result<(), String> {
     if c.kind != Kind::Oda {
         return Err("Saving as DWG needs the ODA File Converter".into());
@@ -157,15 +159,15 @@ pub fn dxf_to_dwg(c: &Converter, dxf: &Path, dwg: &Path, work: &Path) -> Result<
     result
 }
 
-/// Runs a converter: what it wrote, or why it failed
+/// Corre un conversor: lo que escribió, o por qué falló
 fn run(cmd: &mut Command) -> Result<String, String> {
     let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("Could not run the converter: {e}"))?;
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     if out.status.success() { Ok(said) } else { Err(format!("The converter failed ({}): {}", out.status, said.trim())) }
 }
 
-/// ODA: `ODAFileConverter <in folder> <out folder> <version> <type> 0 0` (no recursion, no audit). On Linux it
-/// runs on a private Xvfb when there is one (`OdaCommand`); if Xvfb doesn't start in 5 seconds, as it is.
+/// ODA: `ODAFileConverter <carpeta de entrada> <carpeta de salida> <versión> <tipo> 0 0` (sin recursión, sin
+/// auditoría). En Linux corre en un Xvfb privado si lo hay (`OdaCommand`); si Xvfb no arranca en 5 segundos, tal cual.
 fn run_oda(program: &Path, input: &Path, output: &Path, version: &str, kind: &str) -> Result<String, String> {
     let mut cmd = Command::new(program);
     cmd.arg(input).arg(output).args([version, kind, "0", "0"]);
@@ -184,12 +186,13 @@ fn run_oda(program: &Path, input: &Path, output: &Path, version: &str, kind: &st
     out
 }
 
-/// A virtual screen of our own: Xvfb picks a free display and says which (`-displayfd`); its process and number
+/// Una pantalla virtual propia: Xvfb elige un display libre y dice cuál (`-displayfd`); su proceso y su número
 fn private_xvfb() -> Option<(std::process::Child, String)> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let xvfb = in_path("Xvfb", &path)?;
     let mut child = Command::new(xvfb).args(["-displayfd", "1", "-nolisten", "tcp"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let stdout = child.stdout.take()?;
+    // un hilo lee el número de display de la salida de Xvfb, con un límite de espera
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut line = String::new();
@@ -228,7 +231,7 @@ mod tests {
         assert!(find_among("ODA", None, None).is_none());
     }
 
-    /// A pretend dwgread that writes its input's name as the DXF, counting its runs
+    /// Un dwgread de mentira que escribe el nombre de su entrada como DXF, contando sus corridas
     #[cfg(unix)]
     #[test]
     fn converted_once_while_the_dwg_is_the_same() {
@@ -246,17 +249,17 @@ mod tests {
         assert!(std::fs::read_to_string(&dxf).unwrap().contains("EOF"));
         dwg_to_dxf(&c, &dwg, &work).unwrap();
         assert_eq!(std::fs::read_to_string(d.join("runs")).unwrap().lines().count(), 1);
-        // changed: converted again; the input folder is gone
+        // cambiado: se convierte otra vez; la carpeta de entrada ya no está
         std::fs::write(&dwg, "ab").unwrap();
         dwg_to_dxf(&c, &dwg, &work).unwrap();
         assert_eq!(std::fs::read_to_string(d.join("runs")).unwrap().lines().count(), 2);
         assert!(!work.join("dwgin").join(std::process::id().to_string()).exists());
-        // LibreDWG doesn't write DWG
+        // LibreDWG no escribe DWG
         assert!(dxf_to_dwg(&c, &dxf, &d.join("x.dwg"), &work).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// With ODA installed: a drawing saved as DWG and read back (skipped without it)
+    /// Con ODA instalado: un dibujo guardado como DWG y leído de vuelta (se omite sin él)
     #[test]
     fn oda_round_trip() {
         let Some(c) = find("ODA", None).filter(|c| c.kind == Kind::Oda) else { return };

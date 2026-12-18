@@ -1,6 +1,7 @@
-//! One entity record → `Entity` (`clsEntities.DXFImportToEntity` and each class's `ImportDXF`).
+//! Un registro de entidad → `Entity` (`clsEntities.DXFImportToEntity` y el `ImportDXF` de cada clase).
 //!
-//! Gambas reads only X and Y for most genders; Z is read here too (code 30...) so a round trip keeps it.
+//! Gambas lee sólo X e Y en la mayoría de los géneros; aquí también se lee Z (código 30...) para que un viaje de ida
+//! y vuelta la conserve.
 
 use glam::{DVec2, DVec3};
 use s2d_core::entity::{
@@ -13,24 +14,25 @@ use s2d_core::{lineweights, Drawing, Entity, EntityKind, Handle};
 
 use crate::tags::{self, Record};
 
-/// What a record gave.
+/// Lo que dio un registro.
 pub enum Read {
     Entity(Box<Entity>),
-    /// A VERTEX: it belongs to the POLYLINE before it
+    /// Un VERTEX: pertenece al POLYLINE que lo precede
     Vertex(PolyVertex),
-    /// The end of a POLYLINE's vertices or an INSERT's ATTRIBs
+    /// El fin de los vértices de un POLYLINE o de los ATTRIB de un INSERT
     SeqEnd,
-    /// A gender GambasCAD doesn't read (3D solids, meshes, regions...)
+    /// Un género que GambasCAD no lee (sólidos 3D, mallas, regiones...)
     Unsupported,
-    /// Its data can't make an entity (the reason, for the log)
+    /// Sus datos no alcanzan para una entidad (el motivo, para el registro de avisos)
     Invalid(&'static str),
 }
 
+// Lee un registro: primero lo propio de cada género, luego lo común (capa, color, handle...).
 pub fn read(r: &Record, drw: &mut Drawing, warnings: &mut Vec<String>) -> Read {
     let kind = match r.kind.to_ascii_uppercase().as_str() {
         "LINE" => EntityKind::Line(Line { start: point(r, 10), end: point(r, 11) }),
         "RAY" => {
-            // 11 is a direction; Gambas keeps a second point one unit along it
+            // 11 es una dirección; Gambas guarda un segundo punto a una unidad en esa dirección
             let base = point(r, 10);
             let mut dir = point(r, 11);
             if dir.x == 0.0 && dir.y == 0.0 {
@@ -102,7 +104,7 @@ pub fn read(r: &Record, drw: &mut Drawing, warnings: &mut Vec<String>) -> Read {
             Some(i) => EntityKind::Image(i),
             None => return Read::Invalid("an IMAGE without size in pixels"),
         },
-        // a table is shown as the insert of its *T block: only what comes before its own data
+        // una tabla se muestra como el insert de su bloque *T: sólo lo que viene antes de sus propios datos
         "ACAD_TABLE" => {
             let end = r.tags.iter().position(|t| t.is(100, "AcDbTable")).unwrap_or(r.tags.len());
             EntityKind::Table(insert(&Record { kind: r.kind, tags: &r.tags[..end] }))
@@ -110,7 +112,7 @@ pub fn read(r: &Record, drw: &mut Drawing, warnings: &mut Vec<String>) -> Read {
         _ => return Read::Unsupported,
     };
     let mut e = common(r, kind, drw, warnings);
-    // a DXF TEXT is in its OCS but becomes an MTEXT, which is not: its points are mirrored here
+    // un TEXT del DXF está en su OCS pero pasa a ser un MTEXT, que no: sus puntos se espejan aquí
     if r.kind.eq_ignore_ascii_case("TEXT") && e.seen_from_below() {
         if let EntityKind::MText(m) = &mut e.kind {
             m.at.x = -m.at.x;
@@ -124,12 +126,12 @@ pub fn read(r: &Record, drw: &mut Drawing, warnings: &mut Vec<String>) -> Read {
     Read::Entity(Box::new(e))
 }
 
-/// The point of codes `code`, `code + 10`, `code + 20` (x, y, z): the first of each.
+/// El punto de los códigos `code`, `code + 10`, `code + 20` (x, y, z): el primero de cada uno.
 pub fn point(r: &Record, code: i32) -> DVec3 {
     DVec3::new(r.f64(code), r.f64(code + 10), r.f64(code + 20))
 }
 
-/// Every point of a repeated code: each `code` starts one, `code + 10` and `code + 20` fill it.
+/// Todos los puntos de un código repetido: cada `code` empieza uno, `code + 10` y `code + 20` lo completan.
 fn points(r: &Record, code: i32) -> Vec<DVec3> {
     let mut out: Vec<DVec3> = Vec::new();
     for t in r.tags {
@@ -146,6 +148,7 @@ fn points(r: &Record, code: i32) -> Vec<DVec3> {
     out
 }
 
+// Un VERTEX de POLYLINE: posición, anchos, bulge, flags y los índices de la cara (mallas).
 fn vertex(r: &Record) -> PolyVertex {
     PolyVertex {
         at: point(r, 10),
@@ -158,7 +161,7 @@ fn vertex(r: &Record) -> PolyVertex {
     }
 }
 
-/// Fit points and tangents are kept to write them back; the curve is built from the control points.
+/// Los puntos de ajuste y las tangentes se guardan para escribirlos de vuelta; la curva se arma con los puntos de control.
 fn spline(r: &Record) -> Option<Spline> {
     let control_points = points(r, 10);
     if control_points.is_empty() {
@@ -180,6 +183,7 @@ fn spline(r: &Record) -> Option<Spline> {
     })
 }
 
+// Un INSERT: bloque, posición, escala (una escala 0 en Z vale 1), rotación y matriz de filas y columnas.
 fn insert(r: &Record) -> Insert {
     let scale = |code: i32| if r.has(code) { r.f64(code) } else { 1.0 };
     let mut sz = scale(43);
@@ -199,8 +203,8 @@ fn insert(r: &Record) -> Insert {
     }
 }
 
-/// ATTDEF and ATTRIB: a DXF TEXT's fields (`cadDxfText.ImportDXF`), then the attribute's own after its subclass
-/// marker. Files without subclass markers (R12) have them anywhere: Gambas lost their tags.
+/// ATTDEF y ATTRIB: los campos de un TEXT del DXF (`cadDxfText.ImportDXF`), luego los propios del atributo tras su
+/// marcador de subclase. Los archivos sin marcadores de subclase (R12) los tienen en cualquier parte: Gambas perdía sus tags.
 fn attribute(r: &Record, marker: &str) -> Attribute {
     let mut a = Attribute {
         at: point(r, 10),
@@ -221,6 +225,7 @@ fn attribute(r: &Record, marker: &str) -> Attribute {
     if a.style.is_empty() {
         a.style = "standard".into();
     }
+    // los códigos del atributo mismo (tag, prompt, flags) sólo valen después de su marcador de subclase
     let mut own = !r.has(100);
     for t in r.tags {
         if t.is(100, marker) {
@@ -240,7 +245,7 @@ fn attribute(r: &Record, marker: &str) -> Attribute {
     a
 }
 
-/// MTEXT (`cadMText.ImportDXF`). What follows a 101 belongs to an embedded object and is not read.
+/// MTEXT (`cadMText.ImportDXF`). Lo que sigue a un 101 es de un objeto embebido y no se lee.
 fn mtext(r: &Record) -> MText {
     let own = r.tags.iter().position(|t| t.code == 101).map_or(r.tags, |end| &r.tags[..end]);
     let r = Record { kind: r.kind, tags: own };
@@ -256,7 +261,7 @@ fn mtext(r: &Record) -> MText {
     if r.has(7) && !r.str(7).is_empty() {
         t.style = r.str(7).to_lowercase();
     }
-    // degrees (as AutoCAD writes it; the DXF reference says radians); a direction vector wins
+    // grados (como los escribe AutoCAD; la referencia del DXF dice radianes); un vector de dirección gana
     t.rotation = r.f64(50).to_radians();
     let dir = point(&r, 11);
     if dir.x != 0.0 || dir.y != 0.0 {
@@ -271,16 +276,16 @@ fn mtext(r: &Record) -> MText {
     }
     t.background_fill = r.i32(90);
     t.background_color = r.i32(63);
-    // long texts come in pieces of 250 in 3, before the 1
+    // los textos largos vienen en trozos de 250 en el 3, antes del 1
     let mut text: String = r.tags.iter().filter(|t| t.code == 3).map(|t| t.value.as_str()).collect();
     text.push_str(r.str(1));
     t.load(&text, false);
     MText { at: point(&r, 10), content: t }
 }
 
-/// A DXF TEXT becomes an MTEXT that looks the same (`cadDxfText.ToMText`): one line of plain text (only `%%`
-/// codes), its width factor and oblique angle in every run, its justification as the MTEXT's attachment.
-/// Aligned and Fit keep their second point and are fitted when laid out, with the font's real widths.
+/// Un TEXT del DXF pasa a ser un MTEXT que se ve igual (`cadDxfText.ToMText`): una línea de texto simple (sólo
+/// códigos `%%`), su factor de ancho y ángulo oblicuo en cada tramo, su justificación como el anclaje del MTEXT.
+/// Alineado y Ajustado conservan su segundo punto y se ajustan al componer, con los anchos reales de la fuente.
 fn text_to_mtext(r: &Record) -> MText {
     let text: String = r.tags.iter().filter(|t| t.code == 1).map(|t| t.value.as_str()).collect();
     MText::from_dxf_text(&s2d_core::entity::DxfText {
@@ -297,7 +302,7 @@ fn text_to_mtext(r: &Record) -> MText {
     })
 }
 
-/// DIMENSION, ARC_DIMENSION and LARGE_RADIAL_DIMENSION (`cadDimension.ImportDXF`).
+/// DIMENSION, ARC_DIMENSION y LARGE_RADIAL_DIMENSION (`cadDimension.ImportDXF`).
 fn dimension(r: &Record, drw: &Drawing) -> Dimension {
     let gender = r.kind.to_ascii_uppercase();
     let mut d = Dimension {
@@ -321,13 +326,14 @@ fn dimension(r: &Record, drw: &Drawing) -> Dimension {
         ordinate_x: false,
         overrides: Vec::new(),
     };
+    // el tipo está en los bits bajos del 70 (kind_flags); xdata lleva las sobrescrituras del estilo (DSTYLE)
     let (mut kind_flags, mut seen_70, mut seen_71) = (0, false, false);
     let mut in_xdata = false;
     let mut xdata_code = 0;
     let mut overrides: Vec<(i32, String)> = Vec::new();
     for t in r.tags {
         if in_xdata {
-            // pairs: 1070 the variable's DXF code, then its value (1040, 1070, 1000 or a 1005 handle)
+            // de a pares: 1070 el código DXF de la variable, luego su valor (1040, 1070, 1000 o un handle 1005)
             if t.is(1002, "}") {
                 in_xdata = false;
             } else if t.code == 1070 && xdata_code == 0 {
@@ -358,7 +364,7 @@ fn dimension(r: &Record, drw: &Drawing) -> Dimension {
             51 => d.horizontal_direction = t.f64().to_radians(),
             52 => d.oblique = t.f64().to_radians(),
             53 => d.text_rotation = t.f64().to_radians(),
-            // ARC_DIMENSION repeats 70 and 71 in its subclass with another meaning
+            // ARC_DIMENSION repite el 70 y el 71 en su subclase con otro significado
             70 if !seen_70 => {
                 kind_flags = t.i32();
                 seen_70 = true;
@@ -371,6 +377,7 @@ fn dimension(r: &Record, drw: &Drawing) -> Dimension {
             _ => {}
         }
     }
+    // bit 64: ordenada X; bit 128: texto en posición del usuario
     d.ordinate_x = kind_flags & 64 != 0;
     d.user_text_position = kind_flags & 128 != 0;
     d.kind = match gender.as_str() {
@@ -389,7 +396,7 @@ fn dimension(r: &Record, drw: &Drawing) -> Dimension {
             _ => DimensionKind::Linear,
         },
     };
-    // the style named, else the drawing's first; overrides only for variables GambasCAD knows, with a valid value
+    // el estilo nombrado, si no el primero del dibujo; sobrescrituras sólo de variables que GambasCAD conoce, con valor válido
     if !drw.dim_styles.contains_key(&d.style) {
         d.style = drw.dim_styles.keys().next().cloned().unwrap_or_else(|| "standard".into());
     }
@@ -401,7 +408,7 @@ fn dimension(r: &Record, drw: &Drawing) -> Dimension {
             d.overrides.push((var.to_string(), value));
         }
     }
-    // the block the file brings is used until the dimension is edited
+    // el bloque que trae el archivo se usa hasta que se edita la cota
     match drw.blocks.get(&d.block) {
         Some(b) => d.keep_file_block = !b.entities.is_empty(),
         None => d.block.clear(),
@@ -409,8 +416,8 @@ fn dimension(r: &Record, drw: &Drawing) -> Dimension {
     d
 }
 
-/// An angular dimension by two lines (13-14 the first, 15-10 the second, 16 where the arc goes) becomes a
-/// three point one: 13 and 14 the lines' far ends, 15 the vertex, 10 the arc's place (Gambas' conversion).
+/// Una cota angular por dos rectas (13-14 la primera, 15-10 la segunda, 16 por dónde va el arco) pasa a una de tres
+/// puntos: 13 y 14 los extremos lejanos de las rectas, 15 el vértice, 10 el lugar del arco (la conversión de Gambas).
 fn two_lines_to_three_points(p: &mut [DVec3; 8]) {
     let Some(vertex) = line_line(p[3].truncate(), p[4].truncate(), p[5].truncate(), p[0].truncate()) else { return };
     if vertex.distance(p[3].truncate()) > vertex.distance(p[4].truncate()) {
@@ -426,9 +433,9 @@ fn two_lines_to_three_points(p: &mut [DVec3; 8]) {
     p[5] = vertex.extend(p[3].z);
 }
 
-/// Where the infinite lines AB and CD cross (`puntos.lineLineIntersection2`); None if parallel.
+/// Dónde se cruzan las rectas infinitas AB y CD (`puntos.lineLineIntersection2`); None si son paralelas.
 fn line_line(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> Option<DVec2> {
-    // touching ends first, as Gambas
+    // primero los extremos que se tocan, como Gambas
     for (p, q) in [(a, c), (a, d), (b, c), (b, d)] {
         if p == q {
             return Some(p);
@@ -445,13 +452,13 @@ fn line_line(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> Option<DVec2> {
     Some(DVec2::new((b2 * c1 - b1 * c2) / det, (a1 * c2 - a2 * c1) / det))
 }
 
-/// LEADER (`cadLeader.ImportDXF`); its dimension style, else the current one (`SetStyle`).
+/// LEADER (`cadLeader.ImportDXF`); su estilo de cota, si no el actual (`SetStyle`).
 fn leader(r: &Record, drw: &Drawing) -> Option<Leader> {
     let points = points(r, 10);
     if points.len() < 2 {
         return None;
     }
-    // the style named, else the current one, else the first
+    // el estilo nombrado, si no el actual, si no el primero
     let current = &drw.settings.current_dim_style;
     let style = [r.str(3), current.as_str()]
         .into_iter()
@@ -473,8 +480,8 @@ fn leader(r: &Record, drw: &Drawing) -> Option<Leader> {
     })
 }
 
-/// MULTILEADER (`cadMULTILEADER.ImportDXF`): the context data (300 `CONTEXT_DATA{` … 301) with its leaders
-/// (302 `LEADER{` … 303) and their lines (304 `LEADER_LINE{` … 305), then the entity's own properties.
+/// MULTILEADER (`cadMULTILEADER.ImportDXF`): los datos de contexto (300 `CONTEXT_DATA{` … 301) con sus guías
+/// (302 `LEADER{` … 303) y sus líneas (304 `LEADER_LINE{` … 305), luego las propiedades de la entidad misma.
 fn multileader(r: &Record) -> Option<MultiLeader> {
     let mut m = MultiLeader {
         style: "Standard".into(),
@@ -492,6 +499,7 @@ fn multileader(r: &Record) -> Option<MultiLeader> {
         leader_type: 1,
         branches: Vec::new(),
     };
+    // una pequeña máquina de estados según el bloque `{ … }` en que se está
     let (mut in_context, mut in_leader, mut in_line, mut has_text) = (false, false, false, false);
     let mut branch: Option<LeaderBranch> = None;
     let mut line: Vec<DVec3> = Vec::new();
@@ -572,8 +580,8 @@ fn multileader(r: &Record) -> Option<MultiLeader> {
     (!m.branches.is_empty()).then_some(m)
 }
 
-/// MLINE: every vertex with its direction, miter and each element's parameters (Gambas kept the vertices and the
-/// offsets of the first one; they are worked out from this data when drawn).
+/// MLINE: cada vértice con su dirección, inglete y los parámetros de cada elemento (Gambas guardaba los vértices y los
+/// desplazamientos del primero; se calculan con estos datos al dibujar).
 fn mline(r: &Record) -> Option<MLine> {
     let mut m = MLine {
         style: r.str(2).to_string(),
@@ -582,7 +590,7 @@ fn mline(r: &Record) -> Option<MLine> {
         flags: r.i32(71),
         vertices: Vec::new(),
     };
-    // per vertex: 11 position, 12 direction, 13 miter, then per element 74 n + 41 × n, 75 n + 42 × n
+    // por vértice: 11 posición, 12 dirección, 13 inglete, luego por elemento 74 n + 41 × n, 75 n + 42 × n
     let mut i = 0;
     let tags = r.tags;
     let xyz = |i: usize| DVec3::new(tags[i].f64(), tags.get(i + 1).map_or(0.0, |t| t.f64()), tags.get(i + 2).map_or(0.0, |t| t.f64()));
@@ -614,8 +622,8 @@ fn mline(r: &Record) -> Option<MLine> {
     (m.vertices.len() >= 2).then_some(m)
 }
 
-/// IMAGE: corner 10, one pixel's step along U (11) and V (12), size 13/23 in pixels; the file comes from its
-/// IMAGEDEF (340), which OBJECTS brings later: `path` holds that handle until the reader resolves it.
+/// IMAGE: esquina 10, el paso de un píxel a lo largo de U (11) y V (12), tamaño 13/23 en píxeles; el archivo viene de
+/// su IMAGEDEF (340), que OBJECTS trae después: `path` guarda ese handle hasta que el lector lo resuelve.
 fn image(r: &Record) -> Option<Image> {
     let (w, h) = (r.f64(13) as i32, r.f64(23) as i32);
     if w <= 0 || h <= 0 {
@@ -632,8 +640,8 @@ fn image(r: &Record) -> Option<Image> {
     })
 }
 
-/// VIEWPORT (`cadViewport.ImportDXF`): its rectangle on the paper (center 10, size 40 × 41) and what it shows
-/// (view center 12 + target 17, view height 45), as paper = model × scale + pan.
+/// VIEWPORT (`cadViewport.ImportDXF`): su rectángulo en el papel (centro 10, tamaño 40 × 41) y lo que muestra (centro
+/// de la vista 12 + objetivo 17, altura de la vista 45), como papel = modelo × escala + desplazamiento.
 fn viewport(r: &Record, drw: &Drawing) -> Viewport {
     let center = DVec2::new(r.f64(10), r.f64(20));
     let half = DVec2::new(r.f64(40), r.f64(41)) / 2.0;
@@ -661,7 +669,7 @@ fn viewport(r: &Record, drw: &Drawing) -> Viewport {
     }
 }
 
-/// SOLID and 3DFACE: corners 10..13; without the fourth, a triangle repeats the third.
+/// SOLID y 3DFACE: esquinas 10..13; sin la cuarta, un triángulo repite la tercera.
 fn corners(r: &Record) -> [DVec3; 4] {
     let mut c = [point(r, 10), point(r, 11), point(r, 12), point(r, 13)];
     if !r.has(13) {
@@ -670,6 +678,7 @@ fn corners(r: &Record) -> [DVec3; 4] {
     c
 }
 
+// LWPOLYLINE: cada 10 empieza un vértice; sus demás códigos van al último.
 fn lwpolyline(r: &Record) -> LwPolyline {
     let mut p = LwPolyline {
         vertices: Vec::new(),
@@ -677,7 +686,7 @@ fn lwpolyline(r: &Record) -> LwPolyline {
         elevation: r.f64(38),
         constant_width: r.f64(43),
     };
-    // each 10 starts a vertex; 20, 40, 41, 42 belong to the last one
+    // cada 10 empieza un vértice; 20, 40, 41, 42 pertenecen al último
     for t in r.tags {
         match t.code {
             10 => p.vertices.push(LwVertex { at: DVec2::new(t.f64(), 0.0), ..Default::default() }),
@@ -694,14 +703,14 @@ fn lwpolyline(r: &Record) -> LwPolyline {
             _ => {}
         }
     }
-    // older GambasCAD versions wrote a closed polyline with its first point again at the end
+    // versiones viejas de GambasCAD escribían una polilínea cerrada con su primer punto otra vez al final
     if p.closed && p.vertices.len() > 1 && p.vertices.last().unwrap().at == p.vertices[0].at {
         p.vertices.pop();
     }
     p
 }
 
-/// The data every entity has. A layer missing from the table is created (with a warning), as Gambas does.
+/// Los datos que toda entidad tiene. Una capa que falta en la tabla se crea (con un aviso), como hace Gambas.
 fn common(r: &Record, kind: EntityKind, drw: &mut Drawing, warnings: &mut Vec<String>) -> Entity {
     let mut layer = r.str(8).to_string();
     if layer.is_empty() {
@@ -718,21 +727,21 @@ fn common(r: &Record, kind: EntityKind, drw: &mut Drawing, warnings: &mut Vec<St
     Entity {
         handle,
         layer,
-        // without 62 the entity is ByLayer, without 370 too (as ODA writes it)
+        // sin 62 la entidad es PorCapa, sin 370 también (como lo escribe ODA)
         color: if r.has(62) { r.i32(62) } else { 256 },
         line_width: if r.has(370) { lineweights::snap(r.i32(370)) } else { lineweights::BY_LAYER },
         line_type: line_type(r, drw),
         line_type_scale: if r.has(48) { r.f64(48) } else { 1.0 },
         paper_space: r.i32(67) == 1,
-        // 60 = 1: invisible (the other visibility states of dynamic blocks)
+        // 60 = 1: invisible (los otros estados de visibilidad de los bloques dinámicos)
         visible: r.i32(60) == 0,
         extrusion: if r.has(210) || r.has(220) || r.has(230) { point(r, 210) } else { DVec3::Z },
         kind,
     }
 }
 
-/// The entity's line type as the table names it: a name the table doesn't have takes its first line type;
-/// without code 6, BYLAYER if the table has it (`GetLTypeByName`).
+/// El tipo de línea de la entidad como lo nombra la tabla: un nombre que la tabla no tiene toma su primer tipo de
+/// línea; sin código 6, BYLAYER si la tabla lo tiene (`GetLTypeByName`).
 fn line_type(r: &Record, drw: &Drawing) -> String {
     let wanted = r.get(6).unwrap_or("BYLAYER").to_uppercase();
     if drw.line_types.contains_key(&wanted) {
@@ -741,6 +750,7 @@ fn line_type(r: &Record, drw: &Drawing) -> String {
     drw.line_types.keys().next().cloned().unwrap_or_default()
 }
 
+// Crea una capa que la tabla no tenía (color 7, CONTINUOUS si existe).
 fn add_missing_layer(name: &str, drw: &mut Drawing) {
     let handle = drw.new_handle();
     let line_type = if drw.line_types.contains_key("CONTINUOUS") {

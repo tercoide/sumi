@@ -1,5 +1,6 @@
-//! The OBJECTS section (`ReadDxfObject`): the LAYOUTs become the drawing's sheets (`objLayout.ImportDXF`), the
-//! MLINESTYLEs the multiline styles, the IMAGEDEFs give the images their files. The rest is dropped, as Gambas does.
+//! La sección OBJECTS (`ReadDxfObject`): los LAYOUT pasan a ser las hojas del dibujo (`objLayout.ImportDXF`), los
+//! MLINESTYLE los estilos de multilínea, los IMAGEDEF dan a las imágenes sus archivos. El resto se descarta, como hace
+//! Gambas.
 
 use std::collections::HashMap;
 
@@ -9,20 +10,21 @@ use s2d_core::{Drawing, Handle, Sheet};
 
 use crate::tags::{self, records, Record, Tag};
 
-/// A sheet and the handle of the BLOCK_RECORD its LAYOUT names (330), to find its block afterwards.
+/// Una hoja y el handle del BLOCK_RECORD que nombra su LAYOUT (330), para hallar después su bloque.
 pub struct Layout {
     pub sheet: Sheet,
     pub record: u64,
 }
 
-/// What the rest of the reading needs from OBJECTS.
+/// Lo que el resto de la lectura necesita de OBJECTS.
 #[derive(Default)]
 pub struct Objects {
     pub layouts: Vec<Layout>,
-    /// IMAGEDEF handle → the image's file, as written
+    /// handle del IMAGEDEF → el archivo de la imagen, como está escrito
     pub image_defs: HashMap<u64, String>,
 }
 
+// Recorre los objetos y se queda con los LAYOUT, IMAGEDEF y MLINESTYLE.
 pub fn read(section: &[Tag], drw: &mut Drawing, warnings: &mut Vec<String>) -> Objects {
     let mut out = Objects::default();
     for r in records(section) {
@@ -44,11 +46,14 @@ pub fn read(section: &[Tag], drw: &mut Drawing, warnings: &mut Vec<String>) -> O
     out
 }
 
-/// MLINESTYLE: flags 70 (1 fill, 2 miters, 16/32/64 start square / inner arcs / round, 256/512/1024 the same at
-/// the end), fill colour 62, angles 51 and 52, then per element (71) offset 49, colour 62, line type 6.
+/// MLINESTYLE: flags 70 (1 relleno, 2 ingletes, 16/32/64 inicio recto / arcos internos / redondo, 256/512/1024 lo
+/// mismo en el final), color de relleno 62, ángulos 51 y 52, y por cada elemento (71) desplazamiento 49, color 62,
+/// tipo de línea 6.
 fn mline_style(r: &Record) -> MLineStyle {
+    // los flags son bits sueltos
     let flags = r.i32(70);
     let bit = |b: i32| flags & (1 << b) != 0;
+    // lo anterior al primer elemento (71) es la cabecera del estilo; lo posterior, los elementos
     let start = r.tags.iter().position(|t| t.code == 71).map_or(r.tags.len(), |i| i + 1);
     let mut elements: Vec<MLineElement> = Vec::new();
     for t in &r.tags[start..] {
@@ -67,6 +72,7 @@ fn mline_style(r: &Record) -> MLineStyle {
             _ => {}
         }
     }
+    // la cabecera sin los elementos, para sus códigos propios (3, 62, 51, 52)
     let head = Record { kind: r.kind, tags: &r.tags[..start.min(r.tags.len())] };
     MLineStyle {
         handle: Handle(tags::handle(r.str(5))),
@@ -87,13 +93,14 @@ fn mline_style(r: &Record) -> MLineStyle {
     }
 }
 
-/// The tags after a subclass marker up to the next marker.
+/// Los tags después de un marcador de subclase hasta el siguiente marcador.
 fn part<'a>(r: &Record<'a>, marker: &str) -> Record<'a> {
     let start = r.tags.iter().position(|t| t.is(100, marker)).map_or(r.tags.len(), |i| i + 1);
     let len = r.tags[start..].iter().position(|t| t.code == 100).unwrap_or(r.tags.len() - start);
     Record { kind: r.kind, tags: &r.tags[start..start + len] }
 }
 
+// Un LAYOUT: sus ajustes de trazado (AcDbPlotSettings) y los de la hoja (AcDbLayout); None si no tiene los segundos.
 fn layout(r: &Record, drw: &mut Drawing) -> Option<Layout> {
     let plot = part(r, "AcDbPlotSettings");
     let lay = part(r, "AcDbLayout");
@@ -108,8 +115,8 @@ fn layout(r: &Record, drw: &mut Drawing) -> Option<Layout> {
         name = format!("Sheet {}", drw.sheets.len());
     }
     let is_model = matches!(name.to_lowercase().as_str(), "model" | "model3d");
-    // the plot colour style is one for the whole drawing: a paper sheet's table says it (the Model's is
-    // usually acad.ctb)
+    // el estilo de color de trazado es uno para todo el dibujo: lo dice la tabla de una hoja de papel (la del Model
+    // suele ser acad.ctb)
     let style_sheet = plot.str(7).to_lowercase();
     if !style_sheet.is_empty() && !is_model {
         drw.settings.plot_color_style = if style_sheet.contains("monochrome") {
@@ -120,6 +127,7 @@ fn layout(r: &Record, drw: &mut Drawing) -> Option<Layout> {
             2
         };
     }
+    // los límites de la hoja: esquina mínima y máxima (si son válidos)
     let (min, max) = (DVec2::new(lay.f64(10), lay.f64(20)), DVec2::new(lay.f64(11), lay.f64(21)));
     let sheet = Sheet {
         name,
