@@ -204,13 +204,13 @@ fn si(m: &Model) -> Si {
 }
 
 /// Concrete is recognised by its name: "Hormigon", "Concrete" or "H<number>".
-fn is_concrete(name: &str) -> bool {
+pub fn is_concrete(name: &str) -> bool {
     let l = name.to_lowercase();
     l.contains("horm") || l.contains("concr") || fc_of(name).is_some()
 }
 
 /// f'c (MPa) from a material name like "Hormigon_H21".
-fn fc_of(name: &str) -> Option<f64> {
+pub fn fc_of(name: &str) -> Option<f64> {
     let up: Vec<char> = name.to_uppercase().chars().collect();
     (0..up.len()).filter(|&i| up[i] == 'H').find_map(|i| {
         let digits: String = up[i + 1..].iter().take_while(|c| c.is_ascii_digit()).collect();

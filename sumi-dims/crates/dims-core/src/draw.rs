@@ -4,6 +4,7 @@
 use crate::code::CodeSet;
 use crate::dxf::*;
 use crate::joints::{BasePlate, EndPlate, ISection, Plate, ShearTab};
+use crate::columns::ColumnDetail;
 use crate::rebar::{BeamDetail, Bars, SlabDetail, SlabDirDetail};
 use crate::steel::Joints;
 
@@ -325,10 +326,79 @@ pub fn slab(d: &mut Dxf, x: f64, y: f64, sl: &SlabDetail) -> f64 {
     200.0 + lz + GAP
 }
 
-/// Every drawing of a project on one sheet, one under another: the slabs, the beams' reinforcement, then the joints.
-pub fn sheet(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], joints: Option<&Joints>) -> Dxf {
+/// Cross-section of a column at 1:1: outline, ties (closed, with cross-ties) and bars, with the callout.
+pub fn column(d: &mut Dxf, x: f64, y: f64, col: &ColumnDetail, names: &str, cover: f64) -> f64 {
+    title(d, x, y, &format!("{names}: {:.0} x {:.0} mm, f'c {:.0} MPa", col.dy, col.dz, col.fc));
+    let top = y - 200.0;
+    // z across (width), y up (depth); origin at the lower-left corner of the outline
+    let (ox, oy) = (x, top - col.dy);
+    d.layer("COLUMN", WHITE);
+    d.rect(ox, oy, col.dz, col.dy);
+    d.layer("COLUMN_TIES", GREEN);
+    let t = col.ties.db;
+    d.rect(ox + cover + t / 2.0, oy + cover + t / 2.0, col.dz - 2.0 * cover - t, col.dy - 2.0 * cover - t);
+    let (cx, cy) = (ox + col.dz / 2.0, oy + col.dy / 2.0);
+    let uniq = |v: Vec<f64>| {
+        let mut u: Vec<f64> = vec![];
+        for a in v {
+            if !u.iter().any(|b| (a - b).abs() < 1e-6) {
+                u.push(a);
+            }
+        }
+        u.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        u
+    };
+    let zs = uniq(col.bars.iter().map(|b| b.1).collect());
+    let ys = uniq(col.bars.iter().map(|b| b.0).collect());
+    let (y0, y1) = (cy + ys[0], cy + ys[ys.len() - 1]);
+    let (z0, z1) = (cx + zs[0], cx + zs[zs.len() - 1]);
+    // cross-ties on the alternate interior bars, 2, 4, ...
+    for j in (2..zs.len().saturating_sub(1)).step_by(2) {
+        d.line(cx + zs[j], y0, cx + zs[j], y1);
+    }
+    for i in (2..ys.len().saturating_sub(1)).step_by(2) {
+        d.line(z0, cy + ys[i], z1, cy + ys[i]);
+    }
+    d.layer("COLUMN_BARS", RED);
+    for b in &col.bars {
+        d.circle(cx + b.1, cy + b.0, col.db / 2.0);
+    }
+    d.layer("TEXT", WHITE);
+    let mut ty = top;
+    let mut say = |d: &mut Dxf, s: String| {
+        d.text(ox + col.dz + 100.0, ty - 40.0, 40.0, &s);
+        ty -= 70.0;
+    };
+    say(d, format!("{} %%c{:.0}  ({:.0} mm2, {:.2} %)", col.bars.len(), col.db, col.ast, 100.0 * col.rho));
+    say(d, format!("ties %%c{:.0} c/{:.0}, {} + {} cross-tie(s)", col.ties.db, col.ties.s, col.ties.cross_y, col.ties.cross_z));
+    say(d, format!("Pu {:.0} kN, Mz {:.1} My {:.1} kN.m, ratio {:.2}", col.pu / 1e3, col.mz / 1e6, col.my / 1e6, col.ratio));
+    say(d, format!("lap: compression {:.0} mm, tension {:.0} mm", col.lap_compression, col.lap_tension));
+    200.0 + col.dy.max(300.0) + GAP
+}
+
+/// Columns with the same section, bars and ties, grouped: (names, detail).
+pub fn group_columns(cols: &[ColumnDetail]) -> Vec<(String, &ColumnDetail)> {
+    let mut g: Vec<(String, &ColumnDetail)> = Vec::new();
+    for c in cols {
+        let same = |o: &ColumnDetail| o.dy == c.dy && o.dz == c.dz && o.fc == c.fc && o.db == c.db && o.ny == c.ny && o.nz == c.nz && o.ties == c.ties;
+        match g.iter_mut().find(|(_, o)| same(o)) {
+            Some((n, _)) => {
+                n.push_str(", ");
+                n.push_str(&c.bar);
+            }
+            None => g.push((c.bar.clone(), c)),
+        }
+    }
+    g
+}
+
+/// Every drawing of a project on one sheet, one under another: the columns, the slabs, the beams' reinforcement, then the joints.
+pub fn sheet(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], columns: &[ColumnDetail], joints: Option<&Joints>) -> Dxf {
     let mut d = Dxf::new();
     let mut y = 0.0;
+    for (names, col) in group_columns(columns) {
+        y -= column(&mut d, 0.0, y, col, &names, c.cover_beam);
+    }
     for s in slabs {
         y -= slab(&mut d, 0.0, y, s);
     }
@@ -377,7 +447,7 @@ mod tests {
         let m = e3d_core::staad::read_file(&path, &mut lib).unwrap().model;
         let c = CodeSet::argentina();
         let j = steel::design(&m, &lib, &c, &Options2::default()).unwrap();
-        let d = sheet(&c, &[], &[], Some(&j));
+        let d = sheet(&c, &[], &[], &[], Some(&j));
         let n = d.entity_count();
         assert!(n > 100, "{n}");
         let text = d.finish();
@@ -411,7 +481,7 @@ mod tests {
             zone_f: 600.0,
             notes: vec![],
         };
-        let d = sheet(&c, &[bd], &[], None);
+        let d = sheet(&c, &[bd], &[], &[], None);
         let loaded = s2d_dxf::read_dxf_bytes(d.finish().as_bytes()).unwrap();
         assert_eq!(model_count(&loaded.drawing), d.entity_count());
         // 3 sections' bars: 2 + 3 + 5 circles at least
@@ -426,11 +496,23 @@ mod tests {
         let c = CodeSet::argentina();
         let dd = |bottom: Option<SlabBars>| SlabDirDetail { span: 4000.0, bottom, top_i: Some(SlabBars { db: 8.0, s: 150.0, area: 335.0 }), top_f: None, ext_i: 1250.0, ext_f: 0.0, shear_ratio: 0.4 };
         let sl = SlabDetail { name: "L1".into(), h: 120.0, fc: 21.0, x: dd(Some(SlabBars { db: 8.0, s: 200.0, area: 251.0 })), z: dd(Some(SlabBars { db: 10.0, s: 250.0, area: 314.0 })), ld_top: 600.0, ldh: 250.0, notes: vec![] };
-        let d = sheet(&c, &[], &[sl], None);
+        let d = sheet(&c, &[], &[sl], &[], None);
         let text = d.finish();
         assert!(s2d_dxf::read_dxf_bytes(text.as_bytes()).is_ok());
         // bottom x: 4000/200 = 20 lines, bottom z: 16; top x at the start: 4000/150 = 27, top z: 27; plus the 4 edges and texts
         assert_eq!(text.matches("SLAB_BOTTOM_X").count(), 20 + 1); // + its layer table entry
         assert_eq!(text.matches("SLAB_BOTTOM_Z").count(), 16 + 1);
+    }
+
+    #[test]
+    fn column_section() {
+        let c = CodeSet::argentina();
+        let cd = crate::columns::choose(&c, 300.0, 300.0, 25.0, 2800.0, &[("a".into(), 800e3, (10e6, 20e6), (0.0, 0.0), 0.0, 0.0)], &Default::default()).unwrap();
+        let n = cd.bars.len();
+        let d = sheet(&c, &[], &[], &[cd.clone(), cd], None);
+        let text = d.finish();
+        assert!(s2d_dxf::read_dxf_bytes(text.as_bytes()).is_ok());
+        // two identical columns are drawn once: n circles
+        assert_eq!(text.matches("\nCIRCLE\n").count(), n);
     }
 }

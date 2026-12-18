@@ -53,6 +53,13 @@ T-stub model, the K.1.2 exemption for loads shorter than 0,15 b and the reductio
   adjacent span, d, 12 db) (the 13.3.8 figure for slabs without beams, used as the rule), ld and ldh of the top bars. `dims rebar` prints them,
   `dims dxf` draws the plan (bottom bars of each direction, top bars at the four edges).
 
+- Columns (2026-12-18): `columns::design` solves the ultimate combinations and, for every rectangular concrete column, takes Pu and both
+  moments from the force diagrams, applies 10.12 (slenderness limit 10-7, δns 10-9/10-10/10-12 with βd 0,6, M2,mín 10-14), and searches
+  the smallest perimeter layout (1 % to 8 % of Ag, clear spacing 7.6.3) whose design strength surface (`section.rs`: strain compatibility,
+  rectangular block, φ by net strain, φPn,máx 10-2, biaxial by the ray of the moment at the same Pu) covers every combination. Ties by
+  7.10.5 (Tabla 7.10.5.1, s ≤ 12 db, 48 dbe, least side), shear with 11-4, cross-ties on the alternate bars, compression and Class B tension
+  laps. `dims columns`, and a section per group of equal columns in `dims dxf`. First order only, braced frame: a sway frame needs 10.13.
+
 ## CIRSOC 201-2005 check (2026-12-18)
 Read from INTI's `reglamento201completo.pdf` (downloaded to the scratchpad, 11.7 MB, `pdftotext -layout`). The ACI-based figures
 were wrong in several places; fixed:
@@ -78,7 +85,7 @@ Not yet used: reduction of ld for excess steel (12.2.5), bundles (12.4), the gen
 
 ## Next
 1. Verify every constant and clause against the CIRSOC editions (the figures are ACI/AISC-based); cite clauses in code.
-2. Rebar: columns (design is not in `e3d-design`: axial + biaxial bending first, then ties and splices), slab corner bars (13.3.6), openings, beam-column joints, cut-off points from
+2. Rebar: column elevation (splice zones, tie zones near joints, bar schedule), sway frames (10.13), circular and L columns, footings, slab corner bars (13.3.6), openings, beam-column joints, cut-off points from
    the moment envelope instead of the L/3 rule, bar schedule (marks, lengths, bending list, weight).
 3. Joints: flange-plate connections, haunches, column splices, beam-to-beam coped joints, bracing gussets,
    base plates with moment and anchors, member checks (CIRSOC 301) to confirm the profile, tf in the profile tables.

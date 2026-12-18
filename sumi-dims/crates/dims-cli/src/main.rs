@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: dims codes | code <id> | dxf <file> -o out.dxf | joints <file> [--grade g] [--e mm] [--fc MPa] [--no-moment] | rebar <file> [--code id|file.json] | tab <Vu kN> [--web mm] [--grade A325] [--e mm] [--code id]");
+    eprintln!("usage: dims codes | code <id> | dxf <file> -o out.dxf | joints <file> [--grade g] [--e mm] [--fc MPa] [--no-moment] | rebar <file> [--code id|file.json] | columns <file> [--fc MPa] | tab <Vu kN> [--web mm] [--grade A325] [--e mm] [--code id]");
     ExitCode::from(2)
 }
 
@@ -39,6 +39,23 @@ fn code_of(arg: Option<String>) -> Result<CodeSet, String> {
 
 fn bars(b: &Option<dims_core::rebar::Bars>) -> String {
     b.as_ref().map(|x| x.label()).filter(|s| !s.is_empty()).unwrap_or_else(|| "-".into())
+}
+
+fn print_column(d: &dims_core::columns::ColumnDetail) {
+    let n = d.bars.len();
+    println!(
+        "{} ({}-{}): {:.0} x {:.0} mm, f'c {:.0}, lu {:.0} mm: {n} Ø{:.0} ({:.0} mm², {:.2} %), ties Ø{:.0} c/{:.0}{}",
+        d.bar, d.nodes.0, d.nodes.1, d.dy, d.dz, d.fc, d.lu, d.db, d.ast, 100.0 * d.rho, d.ties.db, d.ties.s,
+        if d.ties.cross_y + d.ties.cross_z > 0 { format!(" + {} cross-tie(s) in y, {} in z", d.ties.cross_y, d.ties.cross_z) } else { String::new() }
+    );
+    println!(
+        "  Pu {:.0} kN, Mz {:.1} / My {:.1} kN·m magnified (δ {:.2} / {:.2}{}), demand/capacity {:.2} ({})",
+        d.pu / 1e3, d.mz / 1e6, d.my / 1e6, d.delta_z, d.delta_y, if d.slender { ", slender" } else { "" }, d.ratio, d.combo
+    );
+    println!("  lap: compression {:.0} mm, tension (class B) {:.0} mm", d.lap_compression, d.lap_tension);
+    for n in &d.notes {
+        println!("  ! {n}");
+    }
 }
 
 fn print_slab(s: &dims_core::rebar::SlabDetail) {
@@ -223,6 +240,11 @@ fn main() -> ExitCode {
             for s in bridge::detail_slabs(&c, &design, &model) {
                 print_slab(&s);
             }
+            if let Ok(cols) = dims_core::columns::design(&model, &lib, &c, &Default::default()) {
+                for d in &cols.columns {
+                    print_column(d);
+                }
+            }
         }
         "dxf" => {
             let Some(file) = args.get(1) else { return usage() };
@@ -246,15 +268,54 @@ fn main() -> ExitCode {
                 Ok(d) => (bridge::detail_beams(&c, &d, &model), bridge::detail_slabs(&c, &d, &model)),
                 Err(_) => (vec![], vec![]),
             };
+            let columns = dims_core::columns::design(&model, &lib, &c, &Default::default()).map(|c| c.columns).unwrap_or_default();
             let mut o = dims_core::steel::Options2::default();
             o.moment = !no_moment;
             let joints = dims_core::steel::design(&model, &lib, &c, &o).ok();
-            let sheet = dims_core::draw::sheet(&c, &beams, &slabs, joints.as_ref());
+            let sheet = dims_core::draw::sheet(&c, &beams, &slabs, &columns, joints.as_ref());
             if let Err(e) = std::fs::write(&out, sheet.finish()) {
                 eprintln!("{out}: {e}");
                 return ExitCode::FAILURE;
             }
-            println!("{out}: {} entities, {} beam spans, {} slabs, {} joints, {} bases", sheet.entity_count(), beams.len(), slabs.len(), joints.as_ref().map_or(0, |j| j.tabs.len()), joints.as_ref().map_or(0, |j| j.bases.len()));
+            println!("{out}: {} entities, {} beam spans, {} slabs, {} columns, {} joints, {} bases", sheet.entity_count(), beams.len(), slabs.len(), columns.len(), joints.as_ref().map_or(0, |j| j.tabs.len()), joints.as_ref().map_or(0, |j| j.bases.len()));
+        }
+        "columns" => {
+            let Some(file) = args.get(1) else { return usage() };
+            let c = match code_of(code) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let (model, lib) = match load(file) {
+                Ok(x) => x,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let mut o = dims_core::columns::Options3::default();
+            if let Some(f) = fc.and_then(|v| v.parse().ok()) {
+                o.fc_default = f;
+            }
+            match dims_core::columns::design(&model, &lib, &c, &o) {
+                Ok(cols) => {
+                    for d in &cols.columns {
+                        print_column(d);
+                    }
+                    for n in &cols.notes {
+                        println!("! {n}");
+                    }
+                    if cols.columns.is_empty() && cols.notes.is_empty() {
+                        println!("no rectangular concrete columns");
+                    }
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::FAILURE;
+                }
+            }
         }
         "joints" => {
             let Some(file) = args.get(1) else { return usage() };

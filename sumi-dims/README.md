@@ -5,7 +5,7 @@ Plan, decisions and what is left: `docs/PLAN.md`.
 
 | Crate | What |
 |---|---|
-| `dims-core` | `code` (a country's rules as a JSON-serialisable set; Argentina built in), `rebar` (development, laps, hooks, bar and stirrup selection, beam-span and slab detail), `joints` (bolts, fillet welds, single-plate shear connection), `steel` (solves the strength combinations of a model and designs a shear tab (simple ends) or an extended end plate (rigid ends) at each steel beam end and a base plate under each column), `dxf` + `draw` (the results as a DXF sheet, 1:1 in mm: beam elevations and sections, shear tabs, end plates, base plates), `bridge` (from `e3d-design`'s results to the detail of each beam span) |
+| `dims-core` | `code` (a country's rules as a JSON-serialisable set; Argentina built in), `rebar` (development, laps, hooks, bar and stirrup selection, beam-span, slab and column detail), `joints` (bolts, fillet welds, single-plate shear connection), `steel` (solves the strength combinations of a model and designs a shear tab (simple ends) or an extended end plate (rigid ends) at each steel beam end and a base plate under each column), `dxf` + `draw` (the results as a DXF sheet, 1:1 in mm: beam elevations and sections, shear tabs, end plates, base plates), `bridge` (from `e3d-design`'s results to the detail of each beam span) |
 | `dims-cli` | `dims codes / code <id> / rebar <file> / joints <file> / dxf <file> -o out.dxf / tab <Vu kN>` |
 
 ```sh

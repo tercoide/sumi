@@ -14,10 +14,12 @@
 
 pub mod bridge;
 pub mod code;
+pub mod columns;
 pub mod draw;
 pub mod dxf;
 pub mod joints;
 pub mod rebar;
+pub mod section;
 pub mod steel;
 
 pub use code::{CodeSet, Family};
