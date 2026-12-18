@@ -1,8 +1,8 @@
-//! An ISO 10303-21 ("STEP physical file") reader: the text form every `.ifc` file has.
+//! Un lector de ISO 10303-21 ("archivo físico STEP"): la forma de texto que tiene todo archivo `.ifc`.
 //!
-//! Only what an import needs: the header's schema and each `#id = TYPE(args);` of the DATA section, its
-//! arguments kept as values (references, numbers, texts, enumerations, lists, typed values). Texts are decoded
-//! from the file's escapes (`''`, `\X2\...\X0\`, `\X\hh`, `\S\c`).
+//! Sólo lo que necesita una importación: el esquema del encabezado y cada `#id = TIPO(args);` de la sección DATA, con sus
+//! argumentos guardados como valores (referencias, números, textos, enumeraciones, listas, valores tipados). Los textos se
+//! decodifican desde los escapes del archivo (`''`, `\X2\...\X0\`, `\X\hh`, `\S\c`).
 
 use std::collections::HashMap;
 
@@ -10,12 +10,12 @@ use std::collections::HashMap;
 pub enum V {
     /// `$`
     Null,
-    /// `*` (derived)
+    /// `*` (derivado)
     Star,
     Int(i64),
     Real(f64),
     Str(String),
-    /// `.NAME.`, without the dots
+    /// `.NOMBRE.`, sin los puntos
     Enum(String),
     Ref(u32),
     List(Vec<V>),
@@ -65,11 +65,11 @@ impl V {
             _ => &[],
         }
     }
-    /// A list of references (the others left out).
+    /// Una lista de referencias (se omiten las demás).
     pub fn refs(&self) -> Vec<u32> {
         self.as_list().iter().filter_map(V::as_ref).collect()
     }
-    /// A list of numbers.
+    /// Una lista de números.
     pub fn floats(&self) -> Vec<f64> {
         self.as_list().iter().filter_map(V::as_f64).collect()
     }
@@ -80,7 +80,7 @@ impl V {
 
 #[derive(Debug, Clone)]
 pub struct Ent {
-    /// Upper case, as in the file: `IFCWALL`
+    /// En mayúsculas, como en el archivo: `IFCWALL`
     pub ty: String,
     pub args: Vec<V>,
 }
@@ -88,7 +88,7 @@ pub struct Ent {
 static NULL: V = V::Null;
 
 impl Ent {
-    /// The argument at `i` (`$` when there is none).
+    /// El argumento en `i` (`$` cuando no hay).
     pub fn a(&self, i: usize) -> &V {
         self.args.get(i).unwrap_or(&NULL)
     }
@@ -98,7 +98,7 @@ impl Ent {
 pub struct File {
     /// `IFC2X3`, `IFC4`, `IFC4X3_ADD2`...
     pub schema: String,
-    /// The program that wrote it (FILE_NAME's originating system).
+    /// El programa que lo escribió (el sistema de origen de FILE_NAME).
     pub origin: String,
     pub ents: HashMap<u32, Ent>,
 }
@@ -107,7 +107,7 @@ impl File {
     pub fn get(&self, id: u32) -> Option<&Ent> {
         self.ents.get(&id)
     }
-    /// The entity a value refers to.
+    /// La entidad a la que se refiere un valor.
     pub fn at(&self, v: &V) -> Option<&Ent> {
         v.as_ref().and_then(|r| self.ents.get(&r))
     }
@@ -131,7 +131,7 @@ pub fn parse(bytes: &[u8]) -> Result<File, Error> {
     }
     let mut p = P { b: bytes, i: 0 };
     let mut f = File::default();
-    // the header: FILE_NAME and FILE_SCHEMA are records like the data's, without ids
+    // el encabezado: FILE_NAME y FILE_SCHEMA son registros como los de los datos, sin ids
     let mut in_data = false;
     loop {
         p.ws();
@@ -146,7 +146,7 @@ pub fn parse(bytes: &[u8]) -> Result<File, Error> {
             p.expect(b'=')?;
             p.ws();
             if p.peek() == Some(b'(') {
-                // a complex instance (several types): kept as its first part
+                // una instancia compleja (varios tipos): se conserva como su primera parte
                 p.i += 1;
                 p.ws();
                 let ty = p.word();
@@ -187,7 +187,7 @@ pub fn parse(bytes: &[u8]) -> Result<File, Error> {
                     p.skip_to_semicolon();
                 }
                 _ => {
-                    // anything else of the header (FILE_DESCRIPTION...)
+                    // cualquier otra cosa del encabezado (FILE_DESCRIPTION...)
                     if p.peek() == Some(b'(') {
                         p.args()?;
                     }
@@ -195,7 +195,7 @@ pub fn parse(bytes: &[u8]) -> Result<File, Error> {
                 }
             }
         } else {
-            // stray character: on to the next record
+            // carácter suelto: al próximo registro
             p.skip_to_semicolon();
         }
     }
@@ -212,7 +212,7 @@ impl P<'_> {
         self.b.get(self.i).copied()
     }
 
-    /// Spaces, line ends and `/* comments */`.
+    /// Espacios, fines de línea y `/* comentarios */`.
     fn ws(&mut self) {
         while self.i < self.b.len() {
             let c = self.b[self.i];
@@ -247,7 +247,7 @@ impl P<'_> {
     }
 
     fn skip_to_semicolon(&mut self) {
-        // texts may hold ';'
+        // los textos pueden contener ';'
         while self.i < self.b.len() {
             match self.b[self.i] {
                 b';' => {
@@ -323,7 +323,7 @@ impl P<'_> {
                 V::Str(decode(&self.string_raw()))
             }
             b'"' => {
-                // binary: kept as its hex text
+                // binario: se conserva como su texto hexadecimal
                 self.i += 1;
                 let s = self.i;
                 while self.peek().is_some_and(|c| c != b'"') {
@@ -371,7 +371,7 @@ impl P<'_> {
         }
         let t = std::str::from_utf8(&self.b[s..self.i]).unwrap_or("0");
         if real {
-            // "1." and "1.E-5" parse in Rust once a 0 follows the point
+            // "1." y "1.E-5" se leen en Rust una vez que sigue un 0 al punto
             let fixed;
             let t = if t.contains(".E") || t.contains(".e") || t.ends_with('.') {
                 fixed = t.replacen(".E", ".0E", 1).replacen(".e", ".0e", 1);
@@ -388,7 +388,7 @@ impl P<'_> {
         }
     }
 
-    /// The bytes of a text up to its closing quote (`''` is a quote), the opening one already read.
+    /// Los bytes de un texto hasta su comilla de cierre (`''` es una comilla), la de apertura ya leída.
     fn string_raw(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
         while self.i < self.b.len() {
@@ -409,8 +409,8 @@ impl P<'_> {
     }
 }
 
-/// The text's escapes: `\X2\0041...\X0\` (UTF-16), `\X4\...\X0\` (UTF-32), `\X\hh` (Latin-1), `\S\c` (c + 128),
-/// `\\`; the bytes themselves as UTF-8 (or Latin-1 where they aren't).
+/// Los escapes del texto: `\X2\0041...\X0\` (UTF-16), `\X4\...\X0\` (UTF-32), `\X\hh` (Latin-1), `\S\c` (c + 128),
+/// `\\`; los bytes mismos como UTF-8 (o Latin-1 donde no lo son).
 pub fn decode(raw: &[u8]) -> String {
     let mut out = String::new();
     let mut i = 0;
@@ -468,7 +468,7 @@ pub fn decode(raw: &[u8]) -> String {
                 continue;
             }
             if rest.starts_with(b"\\P") && rest.len() >= 4 && rest[3] == b'\\' {
-                // code page switch: ignored
+                // cambio de página de códigos: se ignora
                 i += 4;
                 continue;
             }

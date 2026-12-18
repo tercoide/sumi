@@ -1,11 +1,11 @@
-//! IFC geometry as polygon meshes: placements, curves, profiles and the solids built from them.
+//! Geometría IFC como mallas de polígonos: ubicaciones, curvas, perfiles y los sólidos hechos con ellos.
 //!
-//! Everything is in the file's own axes (Z up) and length unit; the import scales and turns it into sumi's.
-//! What is read: local placements; polylines, composite, trimmed, indexed poly curves, circles and ellipses;
-//! rectangle, circle, I, L, T, U, C, hollow, arbitrary (with voids), derived and composite profiles; extruded
-//! area solids, faceted breps, shell and face based surface models, triangulated and polygonal face sets
-//! (IFC4 and IFC4.3's tessellation), swept disks, revolved areas, mapped items, and boolean results (their
-//! first operand: the cut is not made).
+//! Todo está en los ejes propios del archivo (Z arriba) y su unidad de longitud; la importación lo escala y lo gira a lo de sumi.
+//! Lo que se lee: ubicaciones locales; polilíneas, curvas compuestas, recortadas, polilíneas indexadas, círculos y elipses;
+//! perfiles rectángulo, círculo, I, L, T, U, C, hueco, arbitrario (con vacíos), derivado y compuesto; sólidos de área
+//! extruida, breps facetados, modelos de superficie por caparazón y por caras, conjuntos de caras triangulados y poligonales
+//! (la teselación de IFC4 e IFC4.3), discos barridos, áreas revueltas, ítems mapeados, y resultados booleanos (su
+//! primer operando: el corte no se hace).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,13 +14,13 @@ use glam::{DMat4, DVec2, DVec3};
 
 use crate::step::{Ent, File, V};
 
-/// One planar face: its outer loop and its holes (already triangulated when it had holes).
+/// Una cara plana: su lazo exterior y sus huecos (ya triangulada cuando tenía huecos).
 pub type Face = Vec<DVec3>;
 
 #[derive(Debug, Default, Clone)]
 pub struct Mesh {
     pub faces: Vec<Face>,
-    /// Each face's colour, when the file styles its item (RGB 0..1, alpha)
+    /// El color de cada cara, cuando el archivo da estilo a su ítem (RGB 0..1, alfa)
     pub colours: Vec<Option<[f32; 4]>>,
 }
 
@@ -47,7 +47,7 @@ impl Mesh {
         self.faces.append(&mut o.faces);
         self.colours.append(&mut o.colours);
     }
-    /// The colour most of its faces have.
+    /// El color que tienen la mayoría de sus caras.
     pub fn main_colour(&self) -> Option<[f32; 4]> {
         let mut count: Vec<([f32; 4], usize)> = Vec::new();
         for c in self.colours.iter().flatten() {
@@ -60,17 +60,17 @@ impl Mesh {
     }
 }
 
-/// A profile: regions, each an outer loop and its holes, in the profile's plane.
+/// Un perfil: regiones, cada una un lazo exterior y sus huecos, en el plano del perfil.
 #[derive(Debug, Clone, Default)]
 pub struct Profile {
     pub regions: Vec<(Vec<DVec2>, Vec<Vec<DVec2>>)>,
-    /// What a member's section can be made from: rect (b, h), circle (d), I (b, h, tw, tf)...
+    /// De qué puede estar hecha la sección de un miembro: rect (b, h), círculo (d), I (b, h, tw, tf)...
     pub shape: Option<Shape>,
-    /// The profile's own name (`IPE200`, `W10X49`...), when the file gives one
+    /// El nombre propio del perfil (`IPE200`, `W10X49`...), cuando el archivo da uno
     pub name: Option<String>,
-    /// A measured shape found with the outline turned 90 degrees: its width runs along the profile's y
+    /// Una forma medida hallada con el contorno girado 90 grados: su ancho corre a lo largo de la y del perfil
     pub turned: bool,
-    /// Its shape was measured from a drawn outline (its width along the profile's x, or y when turned), not given
+    /// Su forma se midió desde un contorno dibujado (su ancho a lo largo de la x del perfil, o la y cuando está girado), no se dio
     pub measured: bool,
 }
 
@@ -81,7 +81,7 @@ pub enum Shape {
     I { b: f64, h: f64, tw: f64, tf: f64 },
 }
 
-/// The body of an element: its mesh, and when it is one extrusion, that extrusion (in the element's frame).
+/// El cuerpo de un elemento: su malla, y cuando es una extrusión, esa extrusión (en el marco del elemento).
 #[derive(Debug, Clone, Default)]
 pub struct Body {
     pub mesh: Mesh,
@@ -91,20 +91,20 @@ pub struct Body {
 #[derive(Debug, Clone)]
 pub struct Extrusion {
     pub profile: Profile,
-    /// The profile's plane: x and y in it, z = its normal; in the element's frame.
+    /// El plano del perfil: x e y en él, z = su normal; en el marco del elemento.
     pub frame: DMat4,
-    /// The extrusion vector, in the element's frame.
+    /// El vector de extrusión, en el marco del elemento.
     pub dir: DVec3,
 }
 
 pub struct Geom<'a> {
     pub f: &'a File,
-    /// Radians in one of the file's plane angle units
+    /// Radianes en una de las unidades de ángulo plano del archivo
     pub angle: f64,
-    /// Item id -> its colour (`IfcStyledItem`)
+    /// Id de ítem -> su color (`IfcStyledItem`)
     pub styles: HashMap<u32, [f32; 4]>,
     placements: RefCell<HashMap<u32, DMat4>>,
-    /// What wasn't read: entity type -> how many times
+    /// Lo que no se leyó: tipo de entidad -> cuántas veces
     pub skipped: RefCell<HashMap<String, usize>>,
 }
 
@@ -127,7 +127,7 @@ impl<'a> Geom<'a> {
         *self.skipped.borrow_mut().entry(ty.to_string()).or_default() += 1;
     }
 
-    // ------------------------------------------------------------------ styles
+    // ------------------------------------------------------------------ estilos
 
     fn read_styles(&mut self) {
         let f = self.f;
@@ -142,7 +142,7 @@ impl<'a> Geom<'a> {
         }
     }
 
-    /// The colour of a list of styles (IFC2x3: presentation style assignments; IFC4: surface styles).
+    /// El color de una lista de estilos (IFC2x3: asignaciones de estilo de presentación; IFC4: estilos de superficie).
     pub fn style_colour(&self, v: &V) -> Option<[f32; 4]> {
         for r in v.refs() {
             let e = self.f.get(r)?;
@@ -171,7 +171,7 @@ impl<'a> Geom<'a> {
         }
     }
 
-    // ------------------------------------------------------------------ points and placements
+    // ------------------------------------------------------------------ puntos y ubicaciones
 
     pub fn point(&self, v: &V) -> Option<DVec3> {
         let e = self.f.at(v)?;
@@ -194,7 +194,7 @@ impl<'a> Geom<'a> {
         .try_normalize()
     }
 
-    /// `IfcAxis2Placement3D` / `2D`: its frame.
+    /// `IfcAxis2Placement3D` / `2D`: su marco.
     pub fn axis2(&self, v: &V) -> DMat4 {
         let Some(e) = self.f.at(v) else {
             return DMat4::IDENTITY;
@@ -214,7 +214,7 @@ impl<'a> Geom<'a> {
         }
     }
 
-    /// `IfcLocalPlacement`: the whole chain up to the world.
+    /// `IfcLocalPlacement`: toda la cadena hasta el mundo.
     pub fn placement(&self, id: Option<u32>) -> DMat4 {
         let Some(id) = id else { return DMat4::IDENTITY };
         if let Some(m) = self.placements.borrow().get(&id) {
@@ -222,7 +222,7 @@ impl<'a> Geom<'a> {
         }
         let m = match self.f.get(id) {
             Some(e) if e.ty == "IFCLOCALPLACEMENT" => {
-                // a cycle can't loop: the entry is set before going up
+                // un ciclo no puede dar vueltas: la entrada se fija antes de subir
                 self.placements.borrow_mut().insert(id, DMat4::IDENTITY);
                 self.placement(e.a(0).as_ref()) * self.axis2(e.a(1))
             }
@@ -232,7 +232,7 @@ impl<'a> Geom<'a> {
         m
     }
 
-    /// `IfcCartesianTransformationOperator2D/3D` (and their non-uniform forms).
+    /// `IfcCartesianTransformationOperator2D/3D` (y sus formas no uniformes).
     fn operator(&self, v: &V) -> DMat4 {
         let Some(e) = self.f.at(v) else {
             return DMat4::IDENTITY;
@@ -251,9 +251,9 @@ impl<'a> Geom<'a> {
         frame(o, z, x) * DMat4::from_scale(DVec3::new(s, s2, s3))
     }
 
-    // ------------------------------------------------------------------ curves
+    // ------------------------------------------------------------------ curvas
 
-    /// A curve as points (z = 0 for the 2D ones).
+    /// Una curva como puntos (z = 0 para las 2D).
     pub fn curve(&self, v: &V) -> Vec<DVec3> {
         let Some(e) = self.f.at(v) else { return vec![] };
         match e.ty.as_str() {
@@ -307,7 +307,7 @@ impl<'a> Geom<'a> {
         m.transform_point3(DVec3::new(rx * t.cos(), ry * t.sin(), 0.0))
     }
 
-    /// The parameter of a point on a conic.
+    /// El parámetro de un punto sobre una cónica.
     fn conic_param(&self, e: &Ent, p: DVec3) -> f64 {
         let q = self.axis2(e.a(0)).inverse().transform_point3(p);
         let (rx, ry) = if e.ty == "IFCELLIPSE" {
@@ -321,7 +321,7 @@ impl<'a> Geom<'a> {
     fn trimmed(&self, e: &Ent) -> Vec<DVec3> {
         let Some(basis) = self.f.at(e.a(0)) else { return vec![] };
         let sense = e.a(3).as_enum() != Some("F");
-        // each trim: a point, a parameter, or both (the file says which to prefer: either works here)
+        // cada recorte: un punto, un parámetro, o ambos (el archivo dice cuál preferir: aquí sirven los dos)
         let trim = |v: &V| -> (Option<DVec3>, Option<f64>) {
             let mut pt = None;
             let mut par = None;
@@ -371,7 +371,7 @@ impl<'a> Geom<'a> {
                 }
                 let n = ((sweep.abs() / ARC_STEP).ceil() as usize).max(2);
                 let mut pts: Vec<DVec3> = (0..=n).map(|i| self.conic_at(basis, a + sweep * i as f64 / n as f64)).collect();
-                // the ends exactly on the trimming points
+                // los extremos exactamente en los puntos de recorte
                 if let (Some(p), Some(q)) = (p1, p2) {
                     pts[0] = p;
                     pts[n] = q;
@@ -424,7 +424,7 @@ impl<'a> Geom<'a> {
         out
     }
 
-    // ------------------------------------------------------------------ profiles
+    // ------------------------------------------------------------------ perfiles
 
     pub fn profile(&self, v: &V) -> Profile {
         let Some(e) = self.f.at(v) else { return Profile::default() };
@@ -585,9 +585,9 @@ impl<'a> Geom<'a> {
         }
     }
 
-    // ------------------------------------------------------------------ solids and surfaces
+    // ------------------------------------------------------------------ sólidos y superficies
 
-    /// A representation item as a mesh, in the representation's frame.
+    /// Un ítem de representación como malla, en el marco de la representación.
     pub fn item(&self, id: u32) -> Mesh {
         let Some(e) = self.f.get(id) else { return Mesh::default() };
         let mut m = match e.ty.as_str() {
@@ -611,7 +611,7 @@ impl<'a> Geom<'a> {
                 let t = self.operator(e.a(1)) * self.axis2(src.a(0));
                 let mut m = self.representation(src.a(1).as_ref());
                 m.transform(&t);
-                // the mapped item's own style is for the faces that have none
+                // el estilo propio del ítem mapeado es para las caras que no tienen
                 if let Some(c) = self.styles.get(&id) {
                     for k in m.colours.iter_mut().filter(|k| k.is_none()) {
                         *k = Some(*c);
@@ -620,7 +620,7 @@ impl<'a> Geom<'a> {
                 return m;
             }
             "IFCBOOLEANRESULT" | "IFCBOOLEANCLIPPINGRESULT" => {
-                // a union takes both; a difference with a half space cuts by its plane
+                // una unión toma ambos; una diferencia con un semiespacio corta por su plano
                 let mut m = self.operand(e.a(1));
                 match e.a(0).as_enum() {
                     Some("UNION") => m.append(self.operand(e.a(2))),
@@ -656,8 +656,8 @@ impl<'a> Geom<'a> {
         m
     }
 
-    /// A mesh less a half space (`IfcHalfSpaceSolid`, and the bounded ones whose boundary takes in the whole
-    /// mesh, as Revit's clips under roofs): cut by its plane, the cut closed. Other solids aren't taken away.
+    /// Una malla menos un semiespacio (`IfcHalfSpaceSolid`, y los acotados cuyo límite abarca toda la malla, como los recortes
+    /// bajo techos de Revit): cortada por su plano, el corte cerrado. Otros sólidos no se quitan.
     fn subtract(&self, m: Mesh, v: &V) -> Mesh {
         let Some(h) = self.f.at(v) else { return m };
         if m.is_empty() {
@@ -673,10 +673,10 @@ impl<'a> Geom<'a> {
         };
         let pf = self.axis2(plane.a(0));
         let (o, n) = (pf.w_axis.truncate(), pf.z_axis.truncate());
-        // AgreementFlag true: the normal points away from the half space's material, which goes
+        // AgreementFlag verdadero: la normal apunta lejos del material del semiespacio, que se va
         let side = if h.a(1).as_enum() == Some("F") { -1 } else { 1 };
         if h.ty == "IFCPOLYGONALBOUNDEDHALFSPACE" {
-            // the half space is only inside its boundary (a prism along the boundary's z)
+            // el semiespacio sólo está dentro de su límite (un prisma a lo largo de la z del límite)
             let bf = self.axis2(h.a(2));
             let inv = bf.inverse();
             let mut poly: Vec<DVec2> = self.curve(h.a(3)).into_iter().map(|p| p.truncate()).collect();
@@ -693,8 +693,8 @@ impl<'a> Geom<'a> {
                 inside(&poly, q) || near_edge(&poly, q) < tol
             });
             if !all_in {
-                // what is left: the side kept by the plane, and of the other side what lies out of the prism
-                // (each side of a convex boundary in turn takes what is beyond it)
+                // lo que queda: el lado conservado por el plano, y del otro lado lo que queda fuera del prisma
+                // (cada lado de un límite convexo toma a su vez lo que está más allá)
                 if !convex(&poly) {
                     self.skip("bounded half space cut, boundary not convex (not made)");
                     return m;
@@ -730,7 +730,7 @@ impl<'a> Geom<'a> {
     }
 }
 
-/// A mesh cut by a plane, keeping the side the normal points to (side 1) or the other (-1), the cut closed.
+/// Una malla cortada por un plano, conservando el lado al que apunta la normal (lado 1) o el otro (-1), el corte cerrado.
 fn plane_cut(m: &Mesh, o: DVec3, n: DVec3, side: i32) -> Mesh {
     if m.is_empty() {
         return Mesh::default();
@@ -753,7 +753,7 @@ fn plane_cut(m: &Mesh, o: DVec3, n: DVec3, side: i32) -> Mesh {
 }
 
 impl Geom<'_> {
-    /// An extruded area solid: its profile, plane and vector, in the item's frame (`Position` applied).
+    /// Un sólido de área extruida: su perfil, plano y vector, en el marco del ítem (`Position` aplicada).
     pub fn extrusion(&self, e: &Ent) -> Extrusion {
         let frame = self.axis2(e.a(1));
         let dir = frame.transform_vector3(self.direction(e.a(2)).unwrap_or(DVec3::Z) * e.a(3).as_f64().unwrap_or(0.0));
@@ -769,7 +769,7 @@ impl Geom<'_> {
         let Some(sh) = self.f.at(v) else { return m };
         for fr in sh.a(0).refs() {
             let Some(face) = self.f.get(fr) else { continue };
-            // IfcFace(Bounds): the outer bound, else the first; the others are holes
+            // IfcFace(Bounds): el límite exterior, si no el primero; los otros son huecos
             let mut outer: Option<Vec<DVec3>> = None;
             let mut holes = Vec::new();
             for b in face.a(0).refs() {
@@ -850,7 +850,7 @@ impl Geom<'_> {
     }
 
     fn revolved(&self, e: &Ent) -> Mesh {
-        // IfcRevolvedAreaSolid(SweptArea, Position, Axis, Angle): the outlines turned about the axis
+        // IfcRevolvedAreaSolid(SweptArea, Position, Axis, Angle): los contornos girados sobre el eje
         let p = self.profile(e.a(0));
         let frame = self.axis2(e.a(1));
         let Some(ax) = self.f.at(e.a(2)) else { return Mesh::default() };
@@ -879,7 +879,7 @@ impl Geom<'_> {
         m
     }
 
-    /// A representation's items as one mesh.
+    /// Los ítems de una representación como una sola malla.
     pub fn representation(&self, id: Option<u32>) -> Mesh {
         let mut m = Mesh::default();
         let Some(r) = id.and_then(|i| self.f.get(i)) else { return m };
@@ -889,12 +889,12 @@ impl Geom<'_> {
         m
     }
 
-    /// A product's body: its "Body" representation (or the first that is a solid or surface), in world.
+    /// El cuerpo de un producto: su representación "Body" (o la primera que es sólido o superficie), en el mundo.
     pub fn body(&self, product: &Ent) -> Body {
         let place = self.placement(product.a(5).as_ref());
         let Some(rep) = body_rep(self.f, product) else { return Body::default() };
         let items = self.f.get(rep).map(|r| r.a(3).refs()).unwrap_or_default();
-        // one extrusion (directly or through one clipping) is kept as such
+        // una extrusión (directamente o por un recorte) se conserva como tal
         let extrusion = (items.len() == 1)
             .then(|| self.single_extrusion(items[0]))
             .flatten()
@@ -917,7 +917,7 @@ impl Geom<'_> {
         }
     }
 
-    /// A product's "Axis" curve, in world.
+    /// La curva "Axis" de un producto, en el mundo.
     pub fn axis(&self, product: &Ent) -> Vec<DVec3> {
         let place = self.placement(product.a(5).as_ref());
         let Some(shape) = self.f.at(product.a(6)) else { return vec![] };
@@ -933,7 +933,7 @@ impl Geom<'_> {
     }
 }
 
-/// The representation to build a product from: "Body", else "Facetation", else any solid or surface one.
+/// La representación desde la cual construir un producto: "Body", si no "Facetation", si no cualquier sólida o de superficie.
 fn body_rep(f: &File, product: &Ent) -> Option<u32> {
     let shape = f.at(product.a(6))?;
     let reps: Vec<(u32, &Ent)> = shape.a(2).refs().into_iter().filter_map(|r| Some((r, f.get(r)?))).collect();
@@ -954,10 +954,10 @@ fn body_rep(f: &File, product: &Ent) -> Option<u32> {
         .map(|(r, _)| *r)
 }
 
-/// What a drawn outline is, measured: a rectangle, a circle or an I square to the profile's axes, centred on the
-/// origin (Revit writes its steel profiles as outlines with their fillets).
+/// Qué es un contorno dibujado, medido: un rectángulo, un círculo o una I perpendiculares a los ejes del perfil, centrados en el
+/// origen (Revit escribe sus perfiles de acero como contornos con sus acuerdos).
 pub fn measure(p: &[DVec2]) -> Option<Shape> {
-    // about its own middle (the member's line is taken from its body)
+    // respecto de su propio medio (la línea del miembro se toma de su cuerpo)
     let (lo, hi) = p.iter().fold((p[0], p[0]), |(a, b), q| (a.min(*q), b.max(*q)));
     let c = (lo + hi) / 2.0;
     let p: Vec<DVec2> = p.iter().map(|q| *q - c).collect();
@@ -975,7 +975,7 @@ pub fn measure(p: &[DVec2]) -> Option<Shape> {
     if (b - h).abs() < 0.01 * b && (area - std::f64::consts::PI * b * b / 4.0).abs() < 0.03 * area && p.len() >= 12 {
         return Some(Shape::Circle { d: b });
     }
-    // an I: its web across the middle, its flanges near its tips
+    // una I: su alma por el medio, sus alas cerca de las puntas
     let cut_y = |y: f64| -> Vec<f64> {
         let mut xs: Vec<f64> = (0..p.len())
             .filter_map(|i| {
@@ -1030,7 +1030,7 @@ fn convex(p: &[DVec2]) -> bool {
     true
 }
 
-/// Even-odd: p inside the polygon.
+/// Par-impar: p dentro del polígono.
 fn inside(poly: &[DVec2], p: DVec2) -> bool {
     let mut c = false;
     for i in 0..poly.len() {
@@ -1042,7 +1042,7 @@ fn inside(poly: &[DVec2], p: DVec2) -> bool {
     c
 }
 
-/// How far p is from the polygon's edges.
+/// A qué distancia está p de las aristas del polígono.
 fn near_edge(poly: &[DVec2], p: DVec2) -> f64 {
     (0..poly.len())
         .map(|i| {
@@ -1054,7 +1054,7 @@ fn near_edge(poly: &[DVec2], p: DVec2) -> f64 {
         .fold(f64::MAX, f64::min)
 }
 
-/// A frame from its origin, z and x (x made square to z; y = z x x).
+/// Un marco desde su origen, z y x (x hecha perpendicular a z; y = z x x).
 pub fn frame(o: DVec3, z: DVec3, x: DVec3) -> DMat4 {
     let z = z.try_normalize().unwrap_or(DVec3::Z);
     let mut x = (x - z * x.dot(z)).try_normalize().unwrap_or(DVec3::ZERO);
@@ -1074,7 +1074,7 @@ fn flat(pts: Vec<DVec3>) -> Vec<DVec2> {
     v
 }
 
-/// Adds b to a curve, without repeating the joint.
+/// Agrega b a una curva, sin repetir la unión.
 fn join(out: &mut Vec<DVec3>, b: Vec<DVec3>) {
     let mut it = b.into_iter();
     if let (Some(last), Some(first)) = (out.last().copied(), it.next()) {
@@ -1087,7 +1087,7 @@ fn join(out: &mut Vec<DVec3>, b: Vec<DVec3>) {
     out.extend(it);
 }
 
-/// The arc from a through b to c, as points.
+/// El arco de a por b hasta c, como puntos.
 fn arc3(a: DVec3, b: DVec3, c: DVec3) -> Vec<DVec3> {
     let (ab, ac) = (b - a, c - a);
     let n = ab.cross(ac);
@@ -1115,7 +1115,7 @@ fn arc3(a: DVec3, b: DVec3, c: DVec3) -> Vec<DVec3> {
     pts
 }
 
-/// A planar face with holes: kept as one polygon when it has none, else triangulated.
+/// Una cara plana con huecos: se conserva como un polígono cuando no los tiene, si no triangulada.
 fn add_face(m: &mut Mesh, outer: Vec<DVec3>, holes: Vec<Vec<DVec3>>) {
     if holes.is_empty() {
         m.faces.push(outer);
@@ -1135,7 +1135,7 @@ fn add_face(m: &mut Mesh, outer: Vec<DVec3>, holes: Vec<Vec<DVec3>>) {
     }
 }
 
-/// An extrusion as faces: both ends and the sides.
+/// Una extrusión como caras: ambos extremos y los lados.
 pub fn extrude(p: &Profile, frame: &DMat4, dir: DVec3) -> Mesh {
     let mut m = Mesh::default();
     for (outer, holes) in &p.regions {
@@ -1160,7 +1160,7 @@ pub fn extrude(p: &Profile, frame: &DMat4, dir: DVec3) -> Mesh {
     m
 }
 
-/// A round bar along a path (eight sides).
+/// Una barra redonda a lo largo de un camino (ocho lados).
 fn tube(path: &[DVec3], r: f64) -> Mesh {
     let mut m = Mesh::default();
     for w in path.windows(2) {
@@ -1185,10 +1185,10 @@ fn tube(path: &[DVec3], r: f64) -> Mesh {
     m
 }
 
-/// `m` less the solid `cutter` when that is convex (a box, a prism): every face is cut by the cutter's face planes and
-/// what lies inside is dropped. A cutter that is not convex, or open, leaves `m` as it was.
+/// `m` menos el sólido `cutter` cuando es convexo (una caja, un prisma): cada cara se corta por los planos de las caras del
+/// cortador y lo que queda adentro se descarta. Un cortador no convexo, o abierto, deja `m` como estaba.
 pub fn subtract_convex(m: Mesh, cutter: &Mesh) -> Mesh {
-    // the cutter's planes, outward normals (from the centre of its points)
+    // los planos del cortador, normales hacia afuera (desde el centro de sus puntos)
     let pts: Vec<DVec3> = cutter.points().collect();
     if pts.len() < 4 {
         return m;
@@ -1212,7 +1212,7 @@ pub fn subtract_convex(m: Mesh, cutter: &Mesh) -> Mesh {
             planes.push((n, d));
         }
     }
-    // convex: every point of the cutter is behind every plane
+    // convexo: todo punto del cortador está detrás de todo plano
     if planes.len() < 4 || planes.iter().any(|(n, d)| pts.iter().any(|p| n.dot(*p) > d + eps)) {
         return m;
     }
@@ -1231,7 +1231,7 @@ pub fn subtract_convex(m: Mesh, cutter: &Mesh) -> Mesh {
             }
             rest = inside;
         }
-        // nothing cut it: it stays whole
+        // nada lo cortó: queda entero
         let cut = rest.len() >= 3;
         if !cut && pieces.len() == 1 && pieces[0].len() == f.len() {
             pieces = vec![f];
@@ -1246,7 +1246,7 @@ pub fn subtract_convex(m: Mesh, cutter: &Mesh) -> Mesh {
     out
 }
 
-/// A polygon cut by the plane n.p = d: (the part in front of it, the part behind it).
+/// Un polígono cortado por el plano n.p = d: (la parte delante de él, la parte detrás).
 fn split_polygon(poly: &[DVec3], n: DVec3, d: f64) -> (Vec<DVec3>, Vec<DVec3>) {
     let (mut front, mut back) = (Vec::new(), Vec::new());
     for i in 0..poly.len() {
@@ -1281,7 +1281,7 @@ mod void_tests {
 
     #[test]
     fn a_box_leaves_a_hole() {
-        // a 4 x 3 wall sheet in the plane y = 0, a 1 x 1 box through it
+        // una lámina de muro de 4 x 3 en el plano y = 0, una caja de 1 x 1 que la atraviesa
         let wall = Mesh { faces: vec![quad([0., 0., 0.], [4., 0., 0.], [4., 0., 3.], [0., 0., 3.])], colours: vec![None] };
         let (lo, hi) = (DVec3::new(1.0, -0.1, 1.0), DVec3::new(2.0, 0.1, 2.0));
         let p = |x: bool, y: bool, z: bool| DVec3::new(if x { hi.x } else { lo.x }, if y { hi.y } else { lo.y }, if z { hi.z } else { lo.z });

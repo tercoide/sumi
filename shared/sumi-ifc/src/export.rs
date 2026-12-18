@@ -1,19 +1,19 @@
-//! IFC export: a sumi-designer project as an IFC4 (ADD2 TC1) file, for Revit, ArchiCAD, Allplan, BIM viewers.
+//! Exportación IFC: un proyecto de sumi-designer como un archivo IFC4 (ADD2 TC1), para Revit, ArchiCAD, Allplan y visores BIM.
 //!
-//! Each element goes as its IFC class with what sumi knows of it, and with the shape sumi draws:
-//! * storeys as `IfcBuildingStorey` (in an `IfcBuilding` on an `IfcSite`);
-//! * walls placed along their line (x along it, the core's middle on it), with their axis, their body as sumi builds
-//!   it (joins, cuts under beams and slabs, a gable's head) and their type's layers as an `IfcMaterialLayerSetUsage`;
-//!   their openings as `IfcOpeningElement`s, each door or window filling its own (`IfcDoor` / `IfcWindow`, its
-//!   frame and glass as sumi draws them);
-//! * slabs as an extrusion of their outline less their holes, of their material; their floors' finishes, above and
-//!   under them, as `IfcCovering`s (FLOORING, CEILING);
-//! * columns and beams as an extrusion of their section's profile (rectangle, circle, I), else their mesh;
-//! * rooms as `IfcSpace`s (the box of their walls), their walls as their space boundaries;
-//! * anything else as triangles (`IfcTriangulatedFaceSet`) in its colours: an imported mesh as its own IFC class.
+//! Cada elemento sale como su clase IFC con lo que sumi sabe de él, y con la forma que sumi dibuja:
+//! * pisos como `IfcBuildingStorey` (en un `IfcBuilding` sobre un `IfcSite`);
+//! * muros colocados a lo largo de su línea (x a lo largo, el medio del núcleo sobre ella), con su eje, su cuerpo como lo
+//!   construye sumi (uniones, cortes bajo vigas y losas, la cabeza de un hastial) y las capas de su tipo como un
+//!   `IfcMaterialLayerSetUsage`; sus aberturas como `IfcOpeningElement`, cada puerta o ventana llenando la suya
+//!   (`IfcDoor` / `IfcWindow`, su marco y vidrio como los dibuja sumi);
+//! * losas como una extrusión de su contorno menos sus huecos, de su material; los acabados de sus pisos, arriba y
+//!   abajo, como `IfcCovering` (FLOORING, CEILING);
+//! * columnas y vigas como una extrusión del perfil de su sección (rectángulo, círculo, I), si no su malla;
+//! * locales como `IfcSpace` (la caja de sus muros), sus muros como sus límites de espacio;
+//! * cualquier otra cosa como triángulos (`IfcTriangulatedFaceSet`) en sus colores: una malla importada como su propia clase IFC.
 //!
-//! sumi's coordinates (metres, Y up, north -Z) go as IFC's (Z up): (x, -z, y). GlobalIds: an imported element's
-//! own, else made from the project's and the element's id, so the same project exports with the same ones.
+//! Las coordenadas de sumi (metros, Y arriba, norte -Z) salen como las de IFC (Z arriba): (x, -z, y). GlobalIds: el propio
+//! de un elemento importado, si no uno hecho del id del proyecto y del elemento, así el mismo proyecto exporta con los mismos.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -24,7 +24,7 @@ use sumi_file::data::{ElementData, MemberData, SlabData, WallData};
 use sumi_file::{Entity, Project};
 use sumi_geom::{Ctx, Item};
 
-/// What went out.
+/// Lo que salió.
 #[derive(Debug, Default, Clone)]
 pub struct Exported {
     pub storeys: usize,
@@ -36,7 +36,7 @@ pub struct Exported {
     pub others: usize,
 }
 
-/// Which IFC: IFC4 (ADD2 TC1), what most programs read, or IFC4.3 (ADD2, ISO 16739-1:2024).
+/// Qué IFC: IFC4 (ADD2 TC1), lo que leen la mayoría de los programas, o IFC4.3 (ADD2, ISO 16739-1:2024).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Schema {
     #[default]
@@ -59,14 +59,14 @@ impl Schema {
     }
 }
 
-/// The project as the text of an IFC file. `name` goes in its header (the file's name).
+/// El proyecto como el texto de un archivo IFC. `name` va en su encabezado (el nombre del archivo).
 pub fn export(p: &Project, name: &str, schema: Schema) -> (String, Exported) {
     let mut x = Exporter::new(p, schema);
     x.run();
     (x.w.finish(name, &p.headers, schema), x.out)
 }
 
-// ------------------------------------------------------------------ the writer
+// ------------------------------------------------------------------ el escritor
 
 struct Writer {
     lines: Vec<String>,
@@ -103,7 +103,7 @@ impl Writer {
     }
 }
 
-/// A text as STEP writes it: quotes doubled, a backslash as two, what isn't ASCII as \X2\...\X0\.
+/// Un texto como lo escribe STEP: comillas duplicadas, una barra invertida como dos, lo que no es ASCII como \X2\...\X0\.
 fn text(s: &str) -> String {
     let mut o = String::from("'");
     let mut wide: Vec<u16> = Vec::new();
@@ -135,7 +135,7 @@ fn text(s: &str) -> String {
     o
 }
 
-/// A real as STEP writes it: always with its point.
+/// Un real como lo escribe STEP: siempre con su punto.
 fn real(f: f64) -> String {
     let f = if f.abs() < 1e-12 { 0.0 } else { f };
     let r = (f * 1e6).round() / 1e6;
@@ -151,7 +151,7 @@ fn boolean(b: bool) -> String {
     format!("IFCBOOLEAN(.{}.)", if b { "T" } else { "F" })
 }
 
-/// A real to its last digit (sumi's own data comes back as it went), as STEP writes it: `1.5`, `3.`, `1.E-07`.
+/// Un real hasta su último dígito (los datos propios de sumi vuelven como salieron), como lo escribe STEP: `1.5`, `3.`, `1.E-07`.
 fn exact(f: f64) -> String {
     let s = format!("{f:?}");
     match s.split_once('e') {
@@ -171,10 +171,10 @@ fn refs(ids: &[u32]) -> String {
 }
 
 fn now() -> String {
-    // seconds since 1970 as a date, UTC (no clock crate)
+    // segundos desde 1970 como fecha, UTC (sin crate de reloj)
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
     let (days, rest) = (t.div_euclid(86_400), t.rem_euclid(86_400));
-    // civil from days (Howard Hinnant)
+    // civil desde días (Howard Hinnant)
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -187,7 +187,7 @@ fn now() -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}", rest / 3600, rest / 60 % 60, rest % 60)
 }
 
-/// sumi's point (Y up) as IFC's (Z up).
+/// El punto de sumi (Y arriba) como el de IFC (Z arriba).
 fn ifc(p: DVec3) -> DVec3 {
     DVec3::new(p.x, -p.z, p.y)
 }
@@ -196,7 +196,7 @@ fn ifc(p: DVec3) -> DVec3 {
 
 const B64: &[u8; 64] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
 
-/// 128 bits as IFC's 22 characters.
+/// 128 bits como los 22 caracteres de IFC.
 fn compress(n: u128) -> String {
     let mut s = String::with_capacity(22);
     s.push(B64[(n >> 126) as usize] as char);
@@ -221,7 +221,7 @@ fn guid_of(key: &str) -> String {
     compress((u128::from(hi) << 64) | u128::from(lo))
 }
 
-// ------------------------------------------------------------------ the exporter
+// ------------------------------------------------------------------ el exportador
 
 struct Exporter<'a> {
     p: &'a Project,
@@ -230,7 +230,7 @@ struct Exporter<'a> {
     w: Writer,
     out: Exported,
     used: HashSet<String>,
-    /// the project's own key for the GlobalIds
+    /// la clave propia del proyecto para los GlobalIds
     seed: String,
     body_ctx: u32,
     axis_ctx: u32,
@@ -239,9 +239,9 @@ struct Exporter<'a> {
     xdir: u32,
     materials: HashMap<String, u32>,
     styles: HashMap<[u8; 4], u32>,
-    /// sumi id -> IFC element (walls, for the spaces)
+    /// id de sumi -> elemento IFC (muros, para los espacios)
     by_id: HashMap<String, u32>,
-    /// storey index (by elevation) -> its IFC id and placement
+    /// índice de piso (por cota) -> su id IFC y su ubicación
     storeys: Vec<(u32, u32)>,
     building: u32,
     building_place: u32,
@@ -282,7 +282,7 @@ impl<'a> Exporter<'a> {
         }
     }
 
-    /// A GlobalId: the imported one when it has one, else from this key; never twice.
+    /// Un GlobalId: el importado cuando lo hay, si no uno desde esta clave; nunca dos veces.
     fn guid(&mut self, e: Option<&Entity>, key: &str) -> String {
         let own = e
             .and_then(|e| e.extra.get("ifc"))
@@ -307,7 +307,7 @@ impl<'a> Exporter<'a> {
         self.w.add(format!("IFCDIRECTION({})", pt3(d)))
     }
 
-    /// A placement: at o, z up the given axis, x along the given one.
+    /// Una ubicación: en o, z hacia el eje dado, x a lo largo del dado.
     fn axis2(&mut self, o: DVec3, z: DVec3, x: DVec3) -> u32 {
         let o = self.point(o);
         let (z, x) = (self.dir(z), self.dir(x));
@@ -338,7 +338,7 @@ impl<'a> Exporter<'a> {
             .map(|c| text(&c))
             .unwrap_or_else(|| "$".into());
         let m = self.w.add(format!("IFCMATERIAL({},$,{cat})", text(name)));
-        // its colour, for those that read it from the material
+        // su color, para los que lo leen del material
         if let Some(c) = self.p.materials.iter().find(|x| x.name == name).map(|x| sumi_geom::builder::rgb(x.colour)) {
             let st = self.style(c);
             let item = self.w.add(format!("IFCSTYLEDITEM($,(#{st}),$)"));
@@ -349,7 +349,7 @@ impl<'a> Exporter<'a> {
         m
     }
 
-    /// A surface style of this colour.
+    /// Un estilo de superficie de este color.
     fn style(&mut self, c: [f32; 4]) -> u32 {
         let key = c.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
         if let Some(&s) = self.styles.get(&key) {
@@ -368,11 +368,11 @@ impl<'a> Exporter<'a> {
         s
     }
 
-    // ------------------------------------------------------------------ the frame
+    // ------------------------------------------------------------------ el marco
 
     fn run(&mut self) {
         let p = self.p;
-        // units, contexts
+        // unidades, contextos
         let len = self.w.add("IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)");
         let area = self.w.add("IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)");
         let vol = self.w.add("IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)");
@@ -396,7 +396,7 @@ impl<'a> Exporter<'a> {
         let g = self.guid(None, "project");
         let project = self.w.add(format!("IFCPROJECT({g},$,{},$,$,$,$,(#{model}),#{units})", text(&title)));
         self.project = project;
-        // site, building
+        // sitio, edificio
         let site_axis = self.w.add(format!("IFCAXIS2PLACEMENT3D(#{},$,$)", self.origin));
         let site_place = self.local(None, site_axis);
         let g = self.guid(None, "site");
@@ -407,11 +407,11 @@ impl<'a> Exporter<'a> {
         self.building = self.w.add(format!("IFCBUILDING({g},$,{},$,$,#{},$,$,.ELEMENT.,$,$,$)", text(&title), self.building_place));
         self.rel("IFCRELAGGREGATES", "project-site", format!("#{project}"), refs(&[site]));
         self.rel("IFCRELAGGREGATES", "site-building", format!("#{site}"), refs(&[self.building]));
-        // the geometry sumi draws
+        // la geometría que dibuja sumi
         let Some(model_i) = p.models.iter().position(|m| !m.is_auxiliar) else { return };
         let ents = &p.models[model_i].entities;
         let ctx = Ctx::with_entities(p, ents);
-        // storeys, by elevation (as ctx.levels)
+        // pisos, por cota (como ctx.levels)
         let levels: Vec<(String, f64)> = ctx.levels.iter().map(|l| (l.name.clone(), l.elevation)).collect();
         let mut st_ids = Vec::new();
         for (i, (name, z)) in levels.iter().enumerate() {
@@ -451,7 +451,7 @@ impl<'a> Exporter<'a> {
         }
         self.spaces(&items, ents);
         self.sumi_tables(model_i);
-        // what each storey holds
+        // lo que contiene cada piso
         for (l, ids) in std::mem::take(&mut self.contained) {
             let st = self.storeys.get(l).map(|s| s.0).unwrap_or(self.building);
             self.rel("IFCRELCONTAINEDINSPATIALSTRUCTURE", &format!("contains|{l}"), refs(&ids), format!("#{st}"));
@@ -463,9 +463,9 @@ impl<'a> Exporter<'a> {
         }
     }
 
-    // ------------------------------------------------------------------ meshes
+    // ------------------------------------------------------------------ mallas
 
-    /// Triangles (in the placement's frame, IFC axes) as face sets, one per colour, each styled.
+    /// Triángulos (en el marco de la ubicación, ejes IFC) como conjuntos de caras, uno por color, cada uno con estilo.
     fn face_sets(&mut self, tris: &[sumi_geom::Vertex], to_local: &dyn Fn(DVec3) -> DVec3) -> Vec<u32> {
         let mut by_colour: BTreeMap<[u8; 4], Vec<DVec3>> = BTreeMap::new();
         for t in tris.as_chunks::<3>().0 {
@@ -496,7 +496,7 @@ impl<'a> Exporter<'a> {
                 continue;
             }
             let cl: Vec<String> = coords.iter().map(|p| pt3(*p)).collect();
-            // IFC4.3 gave the list its TagList
+            // IFC4.3 le dio a la lista su TagList
             let tags = if self.schema == Schema::Ifc4x3 { ",$" } else { "" };
             let list = self.w.add(format!("IFCCARTESIANPOINTLIST3D(({}){tags})", cl.join(",")));
             let fl: Vec<String> = faces.iter().map(|f| format!("({},{},{})", f[0] + 1, f[1] + 1, f[2] + 1)).collect();
@@ -509,9 +509,9 @@ impl<'a> Exporter<'a> {
         out
     }
 
-    // ------------------------------------------------------------------ properties
+    // ------------------------------------------------------------------ propiedades
 
-    /// A property set (`Pset_...` or the program's own) on these objects; values already typed (`IFCLABEL('x')`).
+    /// Un conjunto de propiedades (`Pset_...` o el propio del programa) sobre estos objetos; valores ya tipados (`IFCLABEL('x')`).
     fn pset(&mut self, name: &str, key: &str, objects: &[u32], props: &[(String, String)]) {
         if props.is_empty() || objects.is_empty() {
             return;
@@ -525,7 +525,7 @@ impl<'a> Exporter<'a> {
         self.rel("IFCRELDEFINESBYPROPERTIES", &format!("defpset|{name}|{key}"), refs(objects), format!("#{set}"));
     }
 
-    /// Base quantities (`Qto_...`): (name, kind L/A/V, value).
+    /// Cantidades base (`Qto_...`): (nombre, clase L/A/V, valor).
     fn qto(&mut self, name: &str, key: &str, object: u32, qs: &[(&str, char, f64)]) {
         let ids: Vec<u32> = qs
             .iter()
@@ -547,7 +547,7 @@ impl<'a> Exporter<'a> {
         self.rel("IFCRELDEFINESBYPROPERTIES", &format!("defqto|{name}|{key}"), refs(&[object]), format!("#{q}"));
     }
 
-    /// What sumi knows of an element and nothing else holds: its type, id, part and own data, as the set
+    /// Lo que sumi sabe de un elemento y nada más guarda: su tipo, id, parte y datos propios, como el conjunto
     /// `sumi-designer`.
     fn sumi_pset(&mut self, e: &Entity, id: u32) {
         let mut props = vec![
@@ -557,7 +557,7 @@ impl<'a> Exporter<'a> {
         if !e.layer.is_empty() {
             props.push(("Part".to_string(), label(&e.layer)));
         }
-        // where it is and what else it has: to be rebuilt as it was when sumi reads the file back
+        // dónde está y qué más tiene: para reconstruirse como era cuando sumi lea el archivo de vuelta
         if e.entity != "MESH" {
             props.push(("Points".to_string(), format!("IFCTEXT({})", text(&Value::from(e.pts.clone()).to_string()))));
             let extra: serde_json::Map<String, Value> =
@@ -581,8 +581,8 @@ impl<'a> Exporter<'a> {
         self.pset("sumi-designer", &e.id, &[id], &props);
     }
 
-    /// The project's tables and the entities that went as no IFC element (nodes, drawn references, what has no
-    /// shape), as JSON in the project's set `sumi-designer`: sumi reads them back to rebuild the project as it was.
+    /// Las tablas del proyecto y las entidades que salieron sin elemento IFC (nodos, referencias dibujadas, lo que no tiene
+    /// forma), como JSON en el conjunto del proyecto `sumi-designer`: sumi las lee de vuelta para reconstruir el proyecto como era.
     fn sumi_tables(&mut self, model: usize) {
         let mut tables = self.p.clone();
         let mut rest: Vec<Value> = Vec::new();
@@ -595,7 +595,7 @@ impl<'a> Exporter<'a> {
                 }
             }
         }
-        // what is computed again on load
+        // lo que se calcula de nuevo al cargar
         tables.quantities = None;
         let t = serde_json::to_string(&tables).unwrap_or_default();
         let r = Value::Array(rest).to_string();
@@ -620,7 +620,7 @@ impl<'a> Exporter<'a> {
         self.w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body',{},{})", self.body_ctx, text(kind), refs(items)))
     }
 
-    /// Any element as its triangles, placed where it is (storey's frame, no turn).
+    /// Cualquier elemento como sus triángulos, colocado donde está (marco del piso, sin giro).
     fn mesh(&mut self, e: &Entity, it: &Item) -> Option<u32> {
         let class = class_of(e);
         let tris = it.geo.own();
@@ -644,7 +644,7 @@ impl<'a> Exporter<'a> {
             class.1
         ));
         self.out.others += 1;
-        // a shear wall is a wall that bears
+        // un muro de corte es un muro que soporta carga
         if let Some(ElementData::ShearWall(d)) = e.element() {
             self.out.walls += 1;
             self.out.others -= 1;
@@ -665,7 +665,7 @@ impl<'a> Exporter<'a> {
         Some(id)
     }
 
-    /// A storey's placement and elevation (the building's at 0 when it has none).
+    /// La ubicación y cota de un piso (la del edificio en 0 cuando no tiene).
     fn storey_frame(&self, level: Option<usize>) -> (u32, f64) {
         match level.and_then(|l| self.storeys.get(l).map(|s| (s.1, l))) {
             Some((pl, l)) => (pl, self.p_level_z(l)),
@@ -679,7 +679,7 @@ impl<'a> Exporter<'a> {
         v.get(l).copied().unwrap_or(0.0)
     }
 
-    // ------------------------------------------------------------------ walls
+    // ------------------------------------------------------------------ muros
 
     fn wall(&mut self, ctx: &Ctx, e: &Entity, it: &Item, d: &WallData) -> Option<u32> {
         let pts: Vec<DVec3> = e.points().map(DVec3::from).collect();
@@ -693,7 +693,7 @@ impl<'a> Exporter<'a> {
             return None;
         }
         let u = flat / len;
-        // its frame: at its start, x along it, z up (y to its left: sumi's side B)
+        // su marco: en su inicio, x a lo largo, z arriba (y a su izquierda: el lado B de sumi)
         let (rel, z0) = self.storey_frame(it.level);
         let origin = DVec3::new(a.x, a.y, a.z - z0);
         let ax = self.axis2(origin, DVec3::Z, u);
@@ -703,7 +703,7 @@ impl<'a> Exporter<'a> {
             let q = p - DVec3::new(0.0, 0.0, z0) - origin;
             DVec3::new(q.dot(u), q.dot(v), q.z)
         };
-        // its body as sumi draws it, its axis
+        // su cuerpo como lo dibuja sumi, su eje
         let sets = self.face_sets(it.geo.own(), &to_local);
         if sets.is_empty() {
             return None;
@@ -724,7 +724,7 @@ impl<'a> Exporter<'a> {
             if shear { "SHEAR" } else { "STANDARD" }
         ));
         self.out.walls += 1;
-        // its properties and quantities
+        // sus propiedades y cantidades
         let external = d.exterior == "A" || d.exterior == "B";
         let height = it.hi.y - it.lo.y;
         let thick_all = sumi_geom::walls::type_thickness(ctx, &d.type_name).map(|(c, a, b)| c + a + b).unwrap_or(0.0);
@@ -754,7 +754,7 @@ impl<'a> Exporter<'a> {
                 ("GrossVolume", 'V', len * height * thick_all),
             ],
         );
-        // its type and layers: from side A's face (local -y) to side B's
+        // su tipo y capas: desde la cara del lado A (-y local) hasta la del B
         if let Some(t) = ctx.wall_types.iter().find(|t| t.name == d.type_name) {
             let coats = |finish: &str| -> Vec<(String, f64)> {
                 ctx.finishes
@@ -782,7 +782,7 @@ impl<'a> Exporter<'a> {
             let usage = self.w.add(format!("IFCMATERIALLAYERSETUSAGE(#{set},.AXIS2.,.POSITIVE.,{},$)", real(start)));
             self.rel("IFCRELASSOCIATESMATERIAL", &format!("mat|{}", e.id), refs(&[wall]), format!("#{usage}"));
         }
-        // its openings, with their doors and windows
+        // sus aberturas, con sus puertas y ventanas
         let thick = sumi_geom::walls::type_thickness(ctx, &d.type_name).map(|(c, a, b)| c + a + b).unwrap_or(0.15);
         let frames = &it.geo.tris[it.geo.own_tris.unwrap_or(it.geo.tris.len()).min(it.geo.tris.len())..];
         for (k, o) in d.openings.split('|').filter(|s| !s.is_empty() && *s != "none").enumerate() {
@@ -791,7 +791,7 @@ impl<'a> Exporter<'a> {
             let Some(from) = f.get(1).and_then(|x| x.trim().parse::<f64>().ok()) else { continue };
             let sill = f.get(2).and_then(|x| x.trim().parse::<f64>().ok()).unwrap_or(sill0);
             let kind = ctx.opening_looks.get(f[0]).map(|l| l.0.clone()).unwrap_or_else(|| "window".into());
-            // the hole: a box through the wall
+            // el hueco: una caja que atraviesa el muro
             let prof_c = self.w.add(format!("IFCCARTESIANPOINT(({},{}))", real(from + w / 2.0), real(0.0)));
             let prof_p = self.w.add(format!("IFCAXIS2PLACEMENT2D(#{prof_c},$)"));
             let prof = self.w.add(format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,#{prof_p},{},{})", real(w), real(thick + 0.04)));
@@ -808,7 +808,7 @@ impl<'a> Exporter<'a> {
             if kind == "hole" {
                 continue;
             }
-            // what fills it: the frames and glass sumi draws in that box
+            // lo que lo llena: los marcos y vidrios que dibuja sumi en esa caja
             let to_l = &to_local;
             let mine: Vec<sumi_geom::Vertex> = frames
                 .as_chunks::<3>()
@@ -849,7 +849,7 @@ impl<'a> Exporter<'a> {
                 ))
             };
             self.rel("IFCRELFILLSELEMENT", &format!("fills|{}|{k}", e.id), format!("#{open}"), format!("#{fill}"));
-            // its properties: its type, its U value, outside or in
+            // sus propiedades: su tipo, su valor U, exterior o interior
             let mut props = vec![
                 ("Reference".to_string(), format!("IFCIDENTIFIER({})", text(f[0]))),
                 ("IsExternal".to_string(), boolean(external)),
@@ -892,14 +892,14 @@ impl<'a> Exporter<'a> {
         t
     }
 
-    // ------------------------------------------------------------------ slabs
+    // ------------------------------------------------------------------ losas
 
     fn slab(&mut self, ctx: &Ctx, e: &Entity, it: &Item, d: &SlabData) -> Option<u32> {
         let q: Vec<DVec3> = e.points().map(DVec3::from).take(4).collect();
         if q.len() < 4 {
             return None;
         }
-        // its plane: the nodes' (sumi: up the normal; the top at the nodes when it hangs, else its middle)
+        // su plano: el de los nodos (sumi: arriba por la normal; el tope en los nodos cuando cuelga, si no su medio)
         let mut n = (q[2] - q[0]).cross(q[3] - q[1]).normalize_or_zero();
         if n == DVec3::ZERO {
             return None;
@@ -995,7 +995,7 @@ impl<'a> Exporter<'a> {
             let m = self.material(&d.material);
             self.rel("IFCRELASSOCIATESMATERIAL", &format!("mat|{}", e.id), refs(&[slab]), format!("#{m}"));
         }
-        // its floor's finishes: the triangles above its top and under its bottom
+        // los acabados de su piso: los triángulos sobre su tope y bajo su fondo
         let top = q[0] + n * top_off;
         let (mut over, mut under) = (Vec::new(), Vec::new());
         for tri in it.geo.own().as_chunks::<3>().0 {
@@ -1028,13 +1028,13 @@ impl<'a> Exporter<'a> {
                 Some(l) => self.contained.entry(l).or_default().push(cov),
                 None => self.loose.push(cov),
             }
-            // sumi draws it again from the slab's floor type
+            // sumi lo dibuja de nuevo desde el tipo de piso de la losa
             self.pset("sumi-designer", &format!("{key}|{}", e.id), &[cov], &[("Entity".to_string(), label("FLOORFINISH"))]);
         }
         Some(slab)
     }
 
-    // ------------------------------------------------------------------ columns and beams
+    // ------------------------------------------------------------------ columnas y vigas
 
     fn member(&mut self, ctx: &Ctx, e: &Entity, it: &Item, d: &MemberData) -> Option<u32> {
         let pts: Vec<DVec3> = e.points().map(DVec3::from).collect();
@@ -1046,7 +1046,7 @@ impl<'a> Exporter<'a> {
         let [xs, ys, zs] = sumi_geom::elements::member_axes(a, b, d.rotation)?;
         let column = e.entity == "COLUMN";
         let hang = !column && d.hang != 0;
-        // the profile in a frame: x along the section's x (sumi z), z along the member; its y is -sumi's y
+        // el perfil en un marco: x a lo largo de la x de la sección (z de sumi), z a lo largo del miembro; su y es la -y de sumi
         let shift = if hang { -s.h / 2.0 } else { 0.0 };
         let (rel, z0) = self.storey_frame(it.level);
         let ax = self.axis2(ifc(a) - DVec3::Z * z0, ifc(xs), ifc(zs));
@@ -1104,7 +1104,7 @@ impl<'a> Exporter<'a> {
         Some(id)
     }
 
-    // ------------------------------------------------------------------ rooms
+    // ------------------------------------------------------------------ locales
 
     fn spaces(&mut self, items: &[Item], ents: &[Entity]) {
         let by_entity: HashMap<&str, &Item> = items.iter().map(|it| (ents[it.entity].id.as_str(), it)).collect();
@@ -1152,7 +1152,7 @@ impl<'a> Exporter<'a> {
             }
             self.pset("Pset_SpaceCommon", &format!("{}|{k}", r.name), &[space], &props);
             if !r.area.is_empty() {
-                // the apartment it is in: sumi's own
+                // el departamento en que está: el propio de sumi
                 self.pset("sumi-designer", &format!("space|{}|{k}", r.name), &[space], &[("Apartment".to_string(), label(&r.area))]);
             }
         }
@@ -1164,7 +1164,7 @@ impl<'a> Exporter<'a> {
     }
 }
 
-/// The material of a coat: its own, else its name.
+/// El material de un revestimiento: el propio, si no su nombre.
 fn coat_material(p: &Project, coat: &str) -> String {
     p.coats
         .iter()
@@ -1175,7 +1175,7 @@ fn coat_material(p: &Project, coat: &str) -> String {
         .to_string()
 }
 
-/// An element's name: the imported one, else its type and id.
+/// El nombre de un elemento: el importado, si no su tipo e id.
 fn element_name(e: &Entity) -> String {
     e.extra
         .get("ifc")
@@ -1193,10 +1193,10 @@ fn object_type(e: &Entity) -> String {
     }
 }
 
-/// The IFC class an element goes as (and its PredefinedType): all of them with the nine attributes of
-/// `IfcBuildingElement`s and `IfcDistributionElement`s.
+/// La clase IFC como la que sale un elemento (y su PredefinedType): todos con los nueve atributos de
+/// los `IfcBuildingElement` y los `IfcDistributionElement`.
 fn class_of(e: &Entity) -> (&'static str, &'static str) {
-    // an imported mesh goes back as what it came as, when that is one of these
+    // una malla importada vuelve como lo que vino, cuando es una de éstas
     let imported = e.extra.get("ifc").and_then(|i| i.get("class")).and_then(Value::as_str).unwrap_or("");
     let by_name = |c: &str| -> Option<(&'static str, &'static str)> {
         Some(match c {

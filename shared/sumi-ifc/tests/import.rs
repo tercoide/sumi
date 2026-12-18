@@ -1,6 +1,6 @@
-//! A small IFC4 file in millimetres, written by hand: a wall with a door and a hole (extrusions, as Revit's Design
-//! Transfer View), a wall as triangles (as the IFC4 / IFC4.3 Reference View), an L-shaped slab on the upper storey
-//! and a column.
+//! Un archivo IFC4 chico en milímetros, escrito a mano: un muro con una puerta y un hueco (extrusiones, como la Design
+//! Transfer View de Revit), un muro como triángulos (como la Reference View de IFC4 / IFC4.3), una losa en L en el piso superior
+//! y una columna.
 
 use sumi_file::data::ElementData;
 use sumi_file::Entity;
@@ -155,7 +155,7 @@ fn near(a: &[f64], b: &[f64]) -> bool {
 #[test]
 fn walls_openings_slab_column() {
     let (p, r) = sumi_ifc::import(IFC.as_bytes()).unwrap();
-    // the curved wall: 9 straight ones, 10 degrees each
+    // el muro curvo: 9 rectos, de 10 grados cada uno
     assert_eq!((r.storeys, r.walls, r.openings, r.columns, r.meshes, r.curved), (2, 11, 3, 2, 0, 1), "{:?}", r.lines());
     assert_eq!(r.unit, 0.001);
 
@@ -165,8 +165,8 @@ fn walls_openings_slab_column() {
     let es: Vec<&Entity> = p.models[0].entities.iter().collect();
     let walls: Vec<&&Entity> = es.iter().filter(|e| e.entity == "WALL").collect();
 
-    // the extruded one: on its axis, 3 m high, its door (from its type) and its empty hole
-    // its 20 mm of plaster on -y of the file (sumi's side A): the line on the brick's middle, 1 cm toward +y
+    // el extruido: sobre su eje, de 3 m de alto, su puerta (desde su tipo) y su hueco vacío
+    // sus 20 mm de revoque en -y del archivo (el lado A de sumi): la línea en el medio del ladrillo, 1 cm hacia +y
     let w1 = walls.iter().find(|e| near(&e.pts, &[0.0, 0.0, -0.01, 5.0, 0.0, -0.01])).expect("wall 1");
     let Some(ElementData::Wall(d)) = w1.element() else { panic!() };
     assert_eq!(d.height, 3.0);
@@ -181,8 +181,8 @@ fn walls_openings_slab_column() {
     let hole = p.opening_types.iter().find(|o| o["Name"] == "Hole").unwrap();
     assert_eq!((hole["Kind"].as_str(), hole["Sill"].as_f64()), (Some("hole"), Some(0.9)));
 
-    // the triangles: its line through its middle, along +y of the file (-z in sumi), 2.5 m high
-    // the curved one: chords on the circle of radius 5 about (20, 0), from (25, 0) to (20, 5) of the file
+    // los triángulos: su línea por su medio, a lo largo de +y del archivo (-z en sumi), de 2,5 m de alto
+    // el curvo: cuerdas sobre el círculo de radio 5 alrededor de (20, 0), de (25, 0) a (20, 5) del archivo
     let arc: Vec<&&&Entity> = walls.iter().filter(|e| e.pts[0] > 19.0).collect();
     assert_eq!(arc.len(), 9);
     for w in &arc {
@@ -202,9 +202,9 @@ fn walls_openings_slab_column() {
     let Some(ElementData::Wall(d)) = w2.element() else { panic!() };
     assert_eq!(d.height, 2.5);
 
-    // the L less its 0.5 x 0.5 opening: rectangles that make up its 11.75 m2, their tops at the upper storey, of its
-    // concrete
-    // the sloped one: one piece, 30 degrees, 20 cm thick
+    // la L menos su abertura de 0,5 x 0,5: rectángulos que suman sus 11,75 m2, sus topes en el piso superior, de su
+    // hormigón
+    // el inclinado: una pieza, 30 grados, 20 cm de espesor
     let roof = es.iter().filter(|e| e.entity == "SLAB" && e.pts.chunks(3).any(|q| q[1] > 3.5)).collect::<Vec<_>>();
     assert_eq!(roof.len(), 1);
     let ys: Vec<f64> = roof[0].points().map(|q| q[1]).collect();
@@ -213,7 +213,7 @@ fn walls_openings_slab_column() {
     let Some(ElementData::Slab(s)) = roof[0].element() else { panic!() };
     assert_eq!(s.thickness, 0.2);
 
-    // the space: a room of the two walls along its sides, a kitchen, its label at its middle
+    // el espacio: un local de los dos muros a lo largo de sus lados, una cocina, su rótulo en su medio
     assert_eq!(p.rooms.len(), 1);
     let room = &p.rooms[0];
     assert_eq!((room.name.as_str(), room.usage.as_str(), room.members.len()), ("Kitchen", "kitchen", 2));
@@ -237,9 +237,9 @@ fn walls_openings_slab_column() {
     let m = p.materials.iter().find(|m| m.name == "Concrete C25").unwrap();
     assert_eq!(m.category, "concrete");
 
-    // the column: its section, standing from the ground to the upper storey
-    // the one in triangles: a 30 x 40 standing 3 m, its 40 along the file's y (sumi's z), where a section's x runs
-    // unturned
+    // la columna: su sección, parada desde el suelo hasta el piso superior
+    // la de triángulos: una de 30 x 40 parada 3 m, su 40 a lo largo de la y del archivo (z de sumi), donde corre la x de una sección
+    // sin girar
     let t = es.iter().find(|e| e.entity == "COLUMN" && e.pts[0] > 7.0).expect("column in triangles");
     assert!(near(&t.pts, &[8.15, 0.0, -0.2, 8.15, 3.0, -0.2]), "{:?}", t.pts);
     let Some(ElementData::Member(d)) = t.element() else { panic!() };
@@ -254,7 +254,7 @@ fn walls_openings_slab_column() {
     let s = p.sections.iter().find(|s| s.name == "R30x40").unwrap();
     assert_eq!((s.shape.as_str(), s.b, s.h), ("rect", 0.3, 0.4));
 
-    // it saves and reads back as a project
+    // se guarda y se lee de vuelta como un proyecto
     let text = serde_json::to_string(&p).unwrap();
     let back: sumi_file::Project = serde_json::from_str(&text).unwrap();
     assert_eq!(back.models[0].entities.len(), p.models[0].entities.len());
@@ -265,7 +265,7 @@ fn not_ifc() {
     assert!(sumi_ifc::import(b"{\"format\": \"designer-e\"}").is_err());
 }
 
-/// Out as IFC and back: what sumi made of the file comes back the same.
+/// Ida y vuelta por IFC: lo que sumi hizo del archivo vuelve igual.
 #[test]
 fn export_and_back() {
     let (p, _) = sumi_ifc::import(IFC.as_bytes()).unwrap();
@@ -280,7 +280,7 @@ fn export_and_back() {
     );
     let levels = |p: &sumi_file::Project| p.levels.iter().map(|l| (l.name.clone(), l.elevation)).collect::<Vec<_>>();
     assert_eq!(levels(&p), levels(&q));
-    // the plastered wall: same line, type, finishes and openings
+    // el muro revocado: misma línea, tipo, acabados y aberturas
     let wall = |p: &sumi_file::Project| {
         p.models[0].entities.iter().find(|e| e.entity == "WALL" && near(&e.pts, &[0.0, 0.0, -0.01, 5.0, 0.0, -0.01])).cloned()
     };
@@ -289,13 +289,13 @@ fn export_and_back() {
     assert_eq!((da.type_name.as_str(), da.openings.as_str(), da.height), (db.type_name.as_str(), db.openings.as_str(), db.height));
     let t = q.wall_types.iter().find(|t| t.name == db.type_name).unwrap();
     assert_eq!((t.thickness, t.material.as_str(), t.finish_a.as_str(), t.finish_b.as_str()), (0.18, "Brick", "Plaster 20 mm", ""));
-    // a valid GlobalId (made, as "0w" isn't one), kept when exported again
+    // un GlobalId válido (hecho, pues "0w" no lo es), conservado al exportarlo otra vez
     let g = b.extra["ifc"]["guid"].as_str().unwrap().to_string();
     assert_eq!(g.len(), 22);
     assert!(a.extra["ifc"]["guid"] == "0w");
     let (again, _) = sumi_ifc::export::export(&q, "t.ifc", sumi_ifc::export::Schema::Ifc4);
     assert!(again.contains(&format!("IFCWALL('{g}'")));
-    // slabs: the same area at the same height, the sloped one too
+    // losas: la misma área a la misma altura, la inclinada también
     let area = |p: &sumi_file::Project| -> f64 {
         p.models[0]
             .entities
@@ -309,7 +309,7 @@ fn export_and_back() {
             .sum()
     };
     assert!((area(&p) - area(&q)).abs() < 1e-3, "{} {}", area(&p), area(&q));
-    // the columns: same sections, same places
+    // las columnas: mismas secciones, mismos lugares
     let cols = |p: &sumi_file::Project| {
         let mut v: Vec<(String, Vec<f64>)> = p.models[0]
             .entities
@@ -325,11 +325,11 @@ fn export_and_back() {
         v
     };
     assert_eq!(cols(&p), cols(&q));
-    // the room, with its walls
+    // el local, con sus muros
     assert_eq!((q.rooms[0].name.as_str(), q.rooms[0].members.len()), ("Kitchen", 2));
 }
 
-/// IFC4.3: its header and point lists; read back the same. Property sets and quantities on what they describe.
+/// IFC4.3: su encabezado y listas de puntos; leído de vuelta igual. Conjuntos de propiedades y cantidades sobre lo que describen.
 #[test]
 fn ifc4x3_and_property_sets() {
     use sumi_ifc::export::{export, Schema};
@@ -343,7 +343,7 @@ fn ifc4x3_and_property_sets() {
     assert_eq!((r.walls, r.openings, r.columns, r.rooms), (11, 2, 2, 1));
     assert_eq!(q.levels.len(), 2);
 
-    // the sets, each tied to its element
+    // los conjuntos, cada uno atado a su elemento
     let f = sumi_ifc::step::parse(t4.as_bytes()).unwrap();
     let sets: std::collections::HashMap<String, Vec<(String, String)>> = f
         .ents
@@ -372,7 +372,7 @@ fn ifc4x3_and_property_sets() {
     ] {
         assert!(has(class, set), "{class} {set}");
     }
-    // the plastered wall's length and thickness in its quantities
+    // el largo y espesor del muro revocado en sus cantidades
     let wall = f.ents.values().find(|e| e.ty == "IFCWALL" && e.a(4).as_str() == Some("Generic 200")).unwrap();
     let wid = f.ents.iter().find(|(_, e)| std::ptr::eq(*e, wall)).map(|(i, _)| *i).unwrap();
     let q = f
@@ -388,7 +388,7 @@ fn ifc4x3_and_property_sets() {
     assert_eq!((value("Length"), value("Width"), value("Height")), (Some(5.0), Some(0.2), Some(3.0)));
 }
 
-/// A shear wall out and back: a SHEARWALL again, same place and data, on its part (the Parts panel's).
+/// Un muro de corte ida y vuelta: otra vez un SHEARWALL, mismo lugar y datos, en su parte (la del panel de Partes).
 #[test]
 fn shear_wall_and_parts_back() {
     use sumi_file::data::ShearWallData;
@@ -412,7 +412,7 @@ fn shear_wall_and_parts_back() {
         ..Default::default()
     }));
     p.models[0].entities.push(sw);
-    // a wall on a part of its own
+    // un muro en una parte propia
     let w = p.models[0].entities.iter_mut().find(|e| e.entity == "WALL").unwrap();
     w.layer = "Walling/Partitions".into();
     for schema in [Schema::Ifc4, Schema::Ifc4x3] {
@@ -430,7 +430,7 @@ fn shear_wall_and_parts_back() {
         assert_eq!((d.material.as_str(), d.level.as_str(), d.thickness, d.height, d.length), ("Concrete C25", "Ground", 0.25, 3.0, 3.0));
         assert!(q.models[0].entities.iter().any(|e| e.entity == "WALL" && e.layer == "Walling/Partitions"));
         assert!(r.restored.is_some());
-        // without sumi's own sets (as another program would leave it): a shear wall all the same, from its SHEAR
+        // sin los conjuntos propios de sumi (como lo dejaría otro programa): igual un muro de corte, desde su SHEAR
         let foreign = text.replace("'sumi-designer'", "'someone-else'");
         let (q, r) = sumi_ifc::import(foreign.as_bytes()).unwrap();
         assert!(r.restored.is_none());
