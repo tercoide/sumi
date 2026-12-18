@@ -10,6 +10,26 @@ use crate::steel::{self, Joints};
 use e3d_core::{ce5, MaterialLibrary, Model};
 use std::path::Path;
 
+/// A model opened from a model file or through a `.dims-proj`.
+pub struct Opened {
+    pub model: Model,
+    pub lib: MaterialLibrary,
+    /// The project and the path it was read from, when the file given was one.
+    pub project: Option<(crate::project::Project, std::path::PathBuf)>,
+}
+
+/// Opens a model file, or a `.dims-proj` and the model it names.
+pub fn open(path: &Path) -> Result<Opened, String> {
+    if crate::project::is_project_path(path) {
+        let p = crate::project::Project::load(path)?;
+        let (model, lib) = load(&p.model_path(path))?;
+        Ok(Opened { model, lib, project: Some((p, path.to_path_buf())) })
+    } else {
+        let (model, lib) = load(path)?;
+        Ok(Opened { model, lib, project: None })
+    }
+}
+
 /// Reads a `.std`, `.struc3d-proj` or `.ce5` file.
 pub fn load(path: &Path) -> Result<(Model, MaterialLibrary), String> {
     let name = path.display();
@@ -27,7 +47,8 @@ pub fn load(path: &Path) -> Result<(Model, MaterialLibrary), String> {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Settings {
     pub steel: steel::Options2,
     pub columns: columns::Options3,

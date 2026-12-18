@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: dims codes | code <id> | dxf <file> -o out.dxf | joints <file> [--grade g] [--e mm] [--fc MPa] [--no-moment] | rebar <file> [--code id|file.json] | columns <file> [--fc MPa] | schedule <file> [-o marks.csv] | tab <Vu kN> [--web mm] [--grade A325] [--e mm] [--code id]");
+    eprintln!("usage: dims codes | code <id> | (a .dims-proj can be given where a model <file> is) | dxf <file> -o out.dxf | joints <file> [--grade g] [--e mm] [--fc MPa] [--no-moment] | rebar <file> [--code id|file.json] | columns <file> [--fc MPa] | schedule <file> [-o marks.csv] | project <model> -o file.dims-proj [--code id] [--grade g] [--e mm] [--fc MPa] [--no-moment] | tab <Vu kN> [--web mm] [--grade A325] [--e mm] [--code id]");
     ExitCode::from(2)
 }
 
@@ -30,7 +30,19 @@ fn take_opt(args: &mut Vec<String>, name: &str) -> Option<String> {
     Some(v)
 }
 
+/// The project given as the file of the command, if any: its code set and options are the defaults.
+static PROJECT: std::sync::OnceLock<dims_core::project::Project> = std::sync::OnceLock::new();
+
+fn base() -> dims_core::analysis::Settings {
+    PROJECT.get().map(|p| p.settings.clone()).unwrap_or_default()
+}
+
 fn code_of(arg: Option<String>) -> Result<CodeSet, String> {
+    if arg.is_none() {
+        if let Some(p) = PROJECT.get() {
+            return p.code();
+        }
+    }
     let a = arg.unwrap_or_else(|| "ar".into());
     if Path::new(&a).is_file() {
         return CodeSet::from_json(&std::fs::read_to_string(&a).map_err(|e| format!("{a}: {e}"))?).map_err(|e| format!("{a}: {e}"));
@@ -39,7 +51,7 @@ fn code_of(arg: Option<String>) -> Result<CodeSet, String> {
 }
 
 fn load(file: &str) -> Result<(e3d_core::Model, MaterialLibrary), String> {
-    dims_core::analysis::load(&PathBuf::from(file))
+    dims_core::analysis::open(&PathBuf::from(file)).map(|o| (o.model, o.lib))
 }
 
 fn print_lines(v: Vec<String>) {
@@ -81,7 +93,52 @@ fn main() -> ExitCode {
         None => false,
     };
     let Some(cmd) = args.first().cloned() else { return usage() };
+    if let Some(f) = args.get(1).filter(|f| dims_core::project::is_project_path(Path::new(f))) {
+        match dims_core::project::Project::load(Path::new(f)) {
+            Ok(p) => {
+                let _ = PROJECT.set(p);
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     match cmd.as_str() {
+        "project" => {
+            let (Some(model), Some(path)) = (args.get(1), out.as_ref()) else { return usage() };
+            let c = match code_of(code) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let mut st = base();
+            if let Some(g) = grade {
+                st.steel.grade = g;
+            }
+            if let Some(e) = ecc.and_then(|v| v.parse().ok()) {
+                st.steel.e = e;
+            }
+            if let Some(f) = fc.and_then(|v| v.parse().ok()) {
+                st.steel.pedestal_fc = f;
+                st.columns.fc_default = f;
+            }
+            if no_moment {
+                st.steel.moment = false;
+            }
+            if let Err(e) = dims_core::analysis::load(Path::new(model)) {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
+            let p = dims_core::project::Project::new(Path::new(path), Path::new(model), &c, &st);
+            if let Err(e) = p.save(Path::new(path)) {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
+            println!("{}", tr!("{}: model {}, code set {}", path, p.model, c.id));
+        }
         "codes" => {
             for c in CodeSet::builtin() {
                 println!("{:<4} {} — {}", c.id, c.country, c.name);
@@ -126,7 +183,7 @@ fn main() -> ExitCode {
             for s in bridge::detail_slabs(&c, &design, &model) {
                 print_lines(dims_core::report::slab_lines(&s));
             }
-            if let Ok(cols) = dims_core::columns::design(&model, &lib, &c, &Default::default()) {
+            if let Ok(cols) = dims_core::columns::design(&model, &lib, &c, &base().columns) {
                 for d in &cols.columns {
                     print_lines(dims_core::report::column_lines(d));
                 }
@@ -153,7 +210,7 @@ fn main() -> ExitCode {
                 Ok(d) => (bridge::detail_beams(&c, &d, &model), bridge::detail_slabs(&c, &d, &model)),
                 Err(_) => (vec![], vec![]),
             };
-            let columns = dims_core::columns::design(&model, &lib, &c, &Default::default()).map(|c| c.columns).unwrap_or_default();
+            let columns = dims_core::columns::design(&model, &lib, &c, &base().columns).map(|c| c.columns).unwrap_or_default();
             let s = dims_core::schedule::build(&c, &beams, &slabs, &columns);
             if let Some(path) = &out {
                 if let Err(e) = std::fs::write(path, s.csv()) {
@@ -195,9 +252,11 @@ fn main() -> ExitCode {
                 Ok(d) => (bridge::detail_beams(&c, &d, &model), bridge::detail_slabs(&c, &d, &model)),
                 Err(_) => (vec![], vec![]),
             };
-            let columns = dims_core::columns::design(&model, &lib, &c, &Default::default()).map(|c| c.columns).unwrap_or_default();
-            let mut o = dims_core::steel::Options2::default();
-            o.moment = !no_moment;
+            let columns = dims_core::columns::design(&model, &lib, &c, &base().columns).map(|c| c.columns).unwrap_or_default();
+            let mut o = base().steel;
+            if no_moment {
+                o.moment = false;
+            }
             let joints = dims_core::steel::design(&model, &lib, &c, &o).ok();
             let sheet = dims_core::draw::sheet(&c, &beams, &slabs, &columns, joints.as_ref());
             if let Err(e) = std::fs::write(&out, sheet.finish()) {
@@ -225,7 +284,7 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            let mut o = dims_core::columns::Options3::default();
+            let mut o = base().columns;
             if let Some(f) = fc.and_then(|v| v.parse().ok()) {
                 o.fc_default = f;
             }
@@ -263,8 +322,10 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            let mut o = dims_core::steel::Options2::default();
-            o.moment = !no_moment;
+            let mut o = base().steel;
+            if no_moment {
+                o.moment = false;
+            }
             if let Some(g) = grade {
                 o.grade = g;
             }

@@ -19,6 +19,7 @@ pub mod columns;
 pub mod draw;
 pub mod dxf;
 pub mod joints;
+pub mod project;
 pub mod rebar;
 pub mod report;
 pub mod schedule;

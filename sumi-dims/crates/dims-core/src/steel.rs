@@ -69,7 +69,8 @@ pub struct Joints {
     pub notes: Vec<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Options2 {
     pub grade: String,
     /// Eccentricity of the bolt line (mm).

@@ -69,6 +69,12 @@ T-stub model, the K.1.2 exemption for loads shorter than 0,15 b and the reductio
   texts. Figures are drawn with the painter at scale. i18n (2026-12-18): `dims-i18n` (`t`, `tl`, `tr!("{} {:.0}", ...)` with `{:.N}` rounding and positional placeholders), English source strings and a Spanish table; Spanish by default in the programs, `SUMI_LANG=en` for English, a selector in the window (it recalculates, as the notes are written at calculation time); a test fails if a string in the sources has no Spanish text. Not translated: the notes that come from `e3d-design` (Spanish already), the `dims tab`/`code`/usage output of the CLI. Not yet: recent files, editing the code set in the window, a
   `.dims-proj` file, the DXF preview inside the window.
 
+- `.dims-proj` (2026-12-18): `project.rs`. Versioned JSON: the model's path (relative to the project file when it can be), the code set (the id of a
+  built-in one, or the whole set embedded if it is custom or edited) and the options (`analysis::Settings`); unknown keys survive a save; a newer
+  version is refused. Results are not stored: they are calculated again. `analysis::open` takes a model or a project; the CLI takes a project
+  wherever a model goes (its code set and options are the defaults, flags override) and `dims project <model> -o x.dims-proj` writes one; the window
+  opens it, has Save project / Save project as, and marks a changed project with * in the title.
+
 ## CIRSOC 201-2005 check (2026-12-18)
 Read from INTI's `reglamento201completo.pdf` (downloaded to the scratchpad, 11.7 MB, `pdftotext -layout`). The ACI-based figures
 were wrong in several places; fixed:

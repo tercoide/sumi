@@ -376,4 +376,11 @@ static ES: &[(&str, &str)] = &[
     ("Total: {:.1} kg", "Total: {:.1} kg"),
     ("Ø{}: {:.1} m, {:.1} kg", "Ø{}: {:.1} m, {:.1} kg"),
     ("bottom {}", "inferior {}"),
+    ("not a sumi-dims project (format '{}')", "no es un proyecto de sumi-dims (formato '{}')"),
+    ("the project is version {}, this program reads up to {}", "el proyecto es de la versión {}, este programa lee hasta la {}"),
+    ("{}: model {}, code set {}", "{}: modelo {}, reglamento {}"),
+    ("saved {}", "guardado {}"),
+    ("sumi-dims project, model", "proyecto de sumi-dims, modelo"),
+    ("Save project", "Guardar proyecto"),
+    ("Save project as…", "Guardar proyecto como…"),
 ];

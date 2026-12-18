@@ -1,7 +1,7 @@
 //! sumi-dims desktop application: open a sumi-struct3d model, pick a country's code set, see the reinforcement and the
 //! joints, and export the DXF sheet and the bar schedule.
 //!
-//!   sumi-dims [model.struc3d-proj|.std|.ce5] [--code id|file.json] [--tab beams|slabs|columns|joints|schedule|notes]
+//!   sumi-dims [project.dims-proj|model.struc3d-proj|.std|.ce5] [--code id|file.json] [--tab beams|slabs|columns|joints|schedule|notes]
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
@@ -27,7 +27,11 @@ enum Tab {
 const TABS: [(Tab, &str); 6] = [(Tab::Beams, "Beams"), (Tab::Slabs, "Slabs"), (Tab::Columns, "Columns"), (Tab::Joints, "Joints"), (Tab::Schedule, "Schedule"), (Tab::Notes, "Notes")];
 
 struct App {
+    /// The model.
     file: Option<PathBuf>,
+    /// The `.dims-proj` it was opened from or saved to, and what was in it then (to see what changed).
+    project: Option<PathBuf>,
+    saved: String,
     code: CodeSet,
     settings: Settings,
     analysis: Option<Analysis>,
@@ -49,7 +53,7 @@ fn code_of(arg: &str) -> Result<CodeSet, String> {
 
 impl App {
     fn new(file: Option<PathBuf>, code: CodeSet, tab: Option<Tab>) -> App {
-        let mut a = App { file: None, code, settings: Settings::default(), analysis: None, running: None, tab: Tab::Beams, selected: 0, pin_tab: false, message: tl("Open a sumi-struct3d model (.struc3d-proj, .std, .ce5)").into() };
+        let mut a = App { file: None, project: None, saved: String::new(), code, settings: Settings::default(), analysis: None, running: None, tab: Tab::Beams, selected: 0, pin_tab: false, message: tl("Open a sumi-struct3d model (.struc3d-proj, .std, .ce5)").into() };
         if let Some(t) = tab {
             a.tab = t;
             a.pin_tab = true;
@@ -61,8 +65,63 @@ impl App {
     }
 
     fn open(&mut self, path: PathBuf) {
+        if dims_core::project::is_project_path(&path) {
+            match dims_core::project::Project::load(&path).and_then(|p| p.code().map(|c| (p, c))) {
+                Ok((p, code)) => {
+                    self.file = Some(p.model_path(&path));
+                    self.code = code;
+                    self.settings = p.settings.clone();
+                    self.project = Some(path);
+                    self.saved = self.project_json();
+                    self.calculate();
+                }
+                Err(e) => self.message = e,
+            }
+            return;
+        }
         self.file = Some(path);
+        self.project = None;
         self.calculate();
+    }
+
+    /// The project as it would be saved now.
+    fn project_json(&self) -> String {
+        match (&self.file, &self.project) {
+            (Some(m), Some(p)) => dims_core::project::Project::new(p, m, &self.code, &self.settings).to_json(),
+            _ => String::new(),
+        }
+    }
+
+    fn save_project(&mut self, as_new: bool) {
+        let Some(model) = self.file.clone() else { return };
+        let path = match (&self.project, as_new) {
+            (Some(p), false) => p.clone(),
+            _ => {
+                let name = model.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "project".into());
+                let mut dlg = rfd::FileDialog::new().add_filter("sumi-dims", &["dims-proj"]).set_file_name(format!("{name}.dims-proj"));
+                if let Some(d) = model.parent() {
+                    dlg = dlg.set_directory(d);
+                }
+                let Some(mut p) = dlg.save_file() else { return };
+                if p.extension().is_none() {
+                    p.set_extension("dims-proj");
+                }
+                p
+            }
+        };
+        let proj = dims_core::project::Project::new(&path, &model, &self.code, &self.settings);
+        self.message = match proj.save(&path) {
+            Ok(()) => {
+                self.project = Some(path.clone());
+                self.saved = self.project_json();
+                tr!("saved {}", path.display())
+            }
+            Err(e) => e,
+        };
+    }
+
+    fn dirty(&self) -> bool {
+        self.project.is_some() && self.project_json() != self.saved
     }
 
     /// Loads and calculates in a thread: a model of a few hundred bars takes seconds.
@@ -136,13 +195,21 @@ impl App {
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             if ui.button(tl("Open…")).clicked() {
-                if let Some(p) = rfd::FileDialog::new().add_filter("sumi-struct3d / STAAD / estru3D", &["struc3d-proj", "struc3d-projz", "std", "ce5"]).pick_file() {
+                if let Some(p) = rfd::FileDialog::new().add_filter(tl("sumi-dims project, model"), &["dims-proj", "struc3d-proj", "struc3d-projz", "std", "ce5"]).pick_file() {
                     self.open(p);
                 }
             }
             ui.add_enabled_ui(self.file.is_some() && self.running.is_none(), |ui| {
                 if ui.button(tl("Recalculate")).clicked() {
                     self.calculate();
+                }
+            });
+            ui.add_enabled_ui(self.file.is_some(), |ui| {
+                if ui.button(tl("Save project")).clicked() {
+                    self.save_project(false);
+                }
+                if ui.button(tl("Save project as…")).clicked() {
+                    self.save_project(true);
                 }
             });
             ui.separator();
@@ -364,6 +431,12 @@ impl eframe::App for App {
         if self.running.is_some() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
+        let title = match (&self.project, &self.file) {
+            (Some(p), _) => format!("{}{} — sumi-dims", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), if self.dirty() { " *" } else { "" }),
+            (None, Some(f)) => format!("{} — sumi-dims", f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()),
+            _ => format!("sumi-dims {}", env!("SUMI_BUILD_VERSION")),
+        };
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
         // a file dropped on the window
         let dropped = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(p) = dropped {

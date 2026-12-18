@@ -20,7 +20,8 @@ use e3d_core::{MaterialLibrary, Model};
 use e3d_design::ComboKind;
 use e3d_solver::Options;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Options3 {
     /// f'c when the material name does not say it (MPa).
     pub fc_default: f64,
