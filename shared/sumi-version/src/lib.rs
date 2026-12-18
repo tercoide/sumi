@@ -1,7 +1,7 @@
-//! The suite's build numbers. Each program keeps a counter file (`VERSION`, one line, `major.minor.patch`); its
-//! `build.rs` calls [`build_script`], which raises the last number by one every time the program's sources changed
-//! (so each real compile, not each `cargo` call), rolls it over at 100 (`0.0.99` -> `0.1.0`), and hands the result to
-//! the program as `env!("SUMI_BUILD_VERSION")`.
+//! Los números de compilación de la suite. Cada programa guarda un archivo contador (`VERSION`, una línea,
+//! `mayor.menor.parche`); su `build.rs` llama a [`build_script`], que sube en uno el último número cada vez que
+//! cambiaron las fuentes del programa (así cada compilación real, no cada llamada a `cargo`), lo reinicia al llegar a 100
+//! (`0.0.99` -> `0.1.0`), y se lo pasa al programa como `env!("SUMI_BUILD_VERSION")`.
 //!
 //! ```ignore
 //! // build.rs
@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-/// The number after `v` (`0.0.99` -> `0.1.0`, `0.1.7` -> `0.1.8`); anything unreadable starts again at `0.0.1`.
+/// El número que sigue a `v` (`0.0.99` -> `0.1.0`, `0.1.7` -> `0.1.8`); lo ilegible vuelve a empezar en `0.0.1`.
 pub fn next(v: &str) -> String {
     let mut n = v.trim().split('.').map(|x| x.trim().parse::<u32>().ok());
     let (Some(Some(a)), Some(Some(b)), Some(Some(c))) = (n.next(), n.next(), n.next()) else {
@@ -23,15 +23,15 @@ pub fn next(v: &str) -> String {
     }
 }
 
-/// Raises the counter file's number and writes it back; returns the new one.
+/// Sube el número del archivo contador y lo vuelve a escribir; devuelve el nuevo.
 pub fn bump(counter: &Path) -> String {
     let v = next(&std::fs::read_to_string(counter).unwrap_or_default());
     let _ = std::fs::write(counter, format!("{v}\n"));
     v
 }
 
-/// For a `build.rs`: `counter` and every `watch` path are relative to the package's folder. The build runs again (and
-/// so the number goes up) only when something in `watch`, or the `build.rs`, changed; leave the counter out of it.
+/// Para un `build.rs`: `counter` y cada ruta de `watch` son relativas a la carpeta del paquete. La compilación se repite
+/// (y así el número sube) sólo cuando cambió algo en `watch`, o el `build.rs`; el contador no debe estar en ella.
 pub fn build_script(counter: &str, watch: &[&str]) {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
     let v = bump(&Path::new(&dir).join(counter));

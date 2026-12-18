@@ -1,13 +1,16 @@
-//! The suite's log and error reports, as the Gambas programs have them (`AppLog` and `ErrorReport`, from GambasCAD).
+//! El registro y los informes de error de la suite, como los tienen los programas de Gambas (`AppLog` y `ErrorReport`,
+//! de GambasCAD).
 //!
-//! - [`log`]: one file per day in the program's `logs` folder (the last [`log::KEEP_DAYS`] kept), stderr, and the
-//!   last lines in memory for the reports. Only from the chosen level up; warnings and errors always.
-//! - [`report`]: a panic nobody expected is logged with its backtrace; the program saves a recovery copy of the
-//!   open design and shows the report (copy, save, or open an issue with it). Nothing is sent by itself: the user
-//!   sees the report and decides. A panic outside the program's guard ([`report::guard`]) still leaves its report
-//!   in the `reports` folder.
+//! - [`log`]: un archivo por día en la carpeta `logs` del programa (se conservan los últimos [`log::KEEP_DAYS`]), la
+//!   salida de errores, y las últimas líneas en memoria para los informes. Sólo desde el nivel elegido; las
+//!   advertencias y errores siempre.
+//! - [`report`]: un panic que nadie esperaba se registra con su traza; el programa guarda una copia de recuperación del
+//!   diseño abierto y muestra el informe (copiar, guardar, o abrir una incidencia con él). Nada se envía solo: el
+//!   usuario ve el informe y decide. Un panic fuera de la guarda del programa ([`report::guard`]) igual deja su informe
+//!   en la carpeta `reports`.
 //!
-//! The program gives its own folder, file prefix and context (the open design, the tool); the windows are its own.
+//! El programa da su propia carpeta, prefijo de archivo y contexto (el diseño abierto, la herramienta); las ventanas
+//! son suyas.
 
 pub mod log;
 pub mod report;

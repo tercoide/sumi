@@ -1,24 +1,25 @@
-//! The files opened lately (Gambas' `FilesLastOpen1` to `FilesLastOpen10` of `config.json`), the last first.
-//! Each program says its configuration folder; the file is read each time, because two windows of the same
-//! program add to the same list, and what else `config.json` holds is kept.
+//! Los archivos abiertos últimamente (`FilesLastOpen1` a `FilesLastOpen10` del `config.json` de Gambas), el último primero.
+//! Cada programa dice su carpeta de configuración; el archivo se lee cada vez, porque dos ventanas del mismo programa
+//! agregan a la misma lista, y lo demás que tiene `config.json` se conserva.
 
 use serde_json::{Map, Value};
 use std::path::Path;
 
-/// The most files the list keeps.
+/// Lo más que guarda la lista.
 pub const RECENT_FILES: usize = 10;
 
-/// The files opened lately, the last first.
+/// Los archivos abiertos últimamente, el último primero.
 pub fn recent_files(config_dir: &Path) -> Vec<String> {
     let text = std::fs::read_to_string(config_dir.join("config.json")).unwrap_or_default();
     recent_from_json(&serde_json::from_str(&text).unwrap_or(Value::Null))
 }
 
+// La lista desde un JSON ya leído: las claves FilesLastOpen1.. en orden, sin las vacías.
 pub fn recent_from_json(v: &Value) -> Vec<String> {
     (1..=RECENT_FILES).filter_map(|i| v.get(format!("FilesLastOpen{i}")).and_then(Value::as_str)).filter(|s| !s.is_empty()).map(String::from).collect()
 }
 
-/// The list with `path` first: moved there if it was in it, else added, the oldest dropped (`AddFilesOpen`).
+/// La lista con `path` primero: movido allí si ya estaba, si no agregado, descartando el más viejo (`AddFilesOpen`).
 pub fn with_recent(mut list: Vec<String>, path: &str) -> Vec<String> {
     list.retain(|p| p != path);
     list.insert(0, path.to_string());
@@ -26,12 +27,12 @@ pub fn with_recent(mut list: Vec<String>, path: &str) -> Vec<String> {
     list
 }
 
-/// Puts `path` first in the recent files, keeping the rest of `config.json`.
+/// Pone `path` primero entre los archivos recientes, conservando el resto de `config.json`.
 pub fn add_recent(config_dir: &Path, path: &str) -> Result<(), String> {
     set_recent(config_dir, &with_recent(recent_files(config_dir), path))
 }
 
-/// Writes the list (a temporary file renamed, so a crash does not leave `config.json` cut).
+/// Escribe la lista (un archivo temporal que se renombra, para que un fallo no deje `config.json` cortado).
 pub fn set_recent(config_dir: &Path, list: &[String]) -> Result<(), String> {
     std::fs::create_dir_all(config_dir).map_err(|e| e.to_string())?;
     let path = config_dir.join("config.json");
@@ -45,7 +46,7 @@ pub fn set_recent(config_dir: &Path, list: &[String]) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
-/// The name shown for a file in a menu: the file's own name.
+/// El nombre que se muestra de un archivo en un menú: el nombre propio del archivo.
 pub fn display_name(path: &str) -> String {
     Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
 }

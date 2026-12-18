@@ -1,5 +1,5 @@
-//! Error reports (`ErrorReport`): the panic hook, the report in Markdown (it reads well on GitHub), its file, the
-//! issue's address and the recovery folder.
+//! Informes de error (`ErrorReport`): el gancho de panic, el informe en Markdown (se lee bien en GitHub), su archivo, la
+//! dirección de la incidencia y la carpeta de recuperación.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -7,10 +7,10 @@ use std::sync::Mutex;
 
 use crate::log;
 
-/// What fits of the report in an issue's address
+/// Lo que cabe del informe en la dirección de una incidencia
 pub const MAX_URL_REPORT: usize = 5000;
 
-/// A panic: its message, where, and the backtrace
+/// Un panic: su mensaje, dónde, y la traza
 #[derive(Debug, Clone, Default)]
 pub struct Crash {
     pub message: String,
@@ -18,6 +18,7 @@ pub struct Crash {
     pub backtrace: Vec<String>,
 }
 
+// El último panic visto por el gancho, y los datos del programa que el gancho necesita para escribir un informe.
 static LAST: Mutex<Option<Crash>> = Mutex::new(None);
 static HOOK: Mutex<Option<HookInfo>> = Mutex::new(None);
 
@@ -27,12 +28,13 @@ struct HookInfo {
     reports: PathBuf,
 }
 
+// Cuántas guardas hay activas en este hilo: dentro de una, el programa mismo guarda lo que pueda.
 thread_local! {
     static GUARDED: Cell<u32> = const { Cell::new(0) };
 }
 
-/// Installs the panic hook: every panic is logged with its backtrace and kept for [`take_panic`]. One outside
-/// [`guard`] (the program can't save anything then) also writes its report to `reports` by itself.
+/// Instala el gancho de panic: todo panic se registra con su traza y se guarda para [`take_panic`]. Uno fuera de
+/// [`guard`] (el programa no puede guardar nada entonces) también escribe su informe en `reports` por sí mismo.
 pub fn install_panic_hook(program: &str, version: &str, reports: &Path) {
     *HOOK.lock().unwrap_or_else(|e| e.into_inner()) =
         Some(HookInfo { program: program.into(), version: version.into(), reports: reports.into() });
@@ -62,8 +64,8 @@ pub fn install_panic_hook(program: &str, version: &str, reports: &Path) {
     }));
 }
 
-/// Runs `f` catching its panic (the program then saves what it can and shows the report): the panic, as the hook
-/// kept it, or None if it ran through.
+/// Ejecuta `f` atrapando su panic (el programa guarda entonces lo que puede y muestra el informe): el panic, como lo
+/// guardó el gancho, o None si terminó sin él.
 pub fn guard<R>(f: impl FnOnce() -> R) -> Result<R, Crash> {
     GUARDED.with(|g| g.set(g.get() + 1));
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
@@ -80,13 +82,13 @@ pub fn guard<R>(f: impl FnOnce() -> R) -> Result<R, Crash> {
     })
 }
 
-/// The last panic the hook saw (taken)
+/// El último panic que vio el gancho (se toma)
 pub fn take_panic() -> Option<Crash> {
     LAST.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
-/// The frames that say something: from the code that panicked (not the panic machinery) up to the program's
-/// guard, at most 40 lines.
+/// Los cuadros que dicen algo: desde el código que hizo el panic (no la maquinaria del panic) hasta la guarda del
+/// programa, a lo sumo 40 líneas.
 fn trim_backtrace(bt: &str) -> Vec<String> {
     let lines: Vec<&str> = bt.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect();
     let start = lines
@@ -98,13 +100,13 @@ fn trim_backtrace(bt: &str) -> Vec<String> {
                 && !l.starts_with("at ")
         })
         .unwrap_or(0);
-    // from the guard on it is the window system's loop, the same for every error
+    // desde la guarda en adelante es el bucle del sistema de ventanas, igual para todo error
     let end = lines[start..].iter().position(|l| l.contains("sumi_report::report::guard")).map_or(lines.len(), |k| start + k);
     lines[start..end].iter().take(40).map(|l| l.trim().to_string()).collect()
 }
 
-/// The report. `context`: what the program was doing (the tool, the design), one "- " line each; `saved`: the
-/// recovery copies written.
+/// El informe. `context`: lo que hacía el programa (la herramienta, el diseño), una línea "- " cada una; `saved`: las
+/// copias de recuperación escritas.
 pub fn build(program: &str, version: &str, crash: Option<&Crash>, context: &[String], saved: usize) -> String {
     let mut out: Vec<String> = Vec::new();
     if let Some(c) = crash {
@@ -140,20 +142,20 @@ pub fn build(program: &str, version: &str, crash: Option<&Crash>, context: &[Str
     out.join("\n")
 }
 
-/// Saves the report as `<dir>/report-<yyyymmdd-hhmmss>.txt`: the file, if it could.
+/// Guarda el informe como `<dir>/report-<aaaammdd-hhmmss>.txt`: el archivo, si se pudo.
 pub fn save(dir: &Path, text: &str) -> Option<PathBuf> {
     let _ = std::fs::create_dir_all(dir);
     let f = dir.join(format!("report-{}.txt", stamp()));
     std::fs::write(&f, text).ok().map(|_| f)
 }
 
-/// "20261130-153012", for file names
+/// "20261130-153012", para nombres de archivo
 pub fn stamp() -> String {
     chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
 }
 
-/// The address of a new issue with the title and the report ("" without an issues page). A report too long for
-/// an address is cut, saying the whole one is in the clipboard (the program puts it there).
+/// La dirección de una incidencia nueva con el título y el informe ("" sin página de incidencias). Un informe
+/// demasiado largo para una dirección se corta, diciendo que el entero está en el portapapeles (el programa lo pone allí).
 pub fn issue_url(issues: &str, title: &str, report: &str, clipboard_note: &str) -> String {
     let issues = issues.trim();
     if issues.is_empty() {
@@ -171,7 +173,7 @@ pub fn issue_url(issues: &str, title: &str, report: &str, clipboard_note: &str) 
     format!("{issues}{sep}title={}&body={}", url_encode(title), url_encode(&body))
 }
 
-/// A text for an address: UTF-8, %XX but for the unreserved characters
+/// Un texto para una dirección: UTF-8, %XX salvo los caracteres no reservados
 pub fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
     for b in s.bytes() {
@@ -184,7 +186,7 @@ pub fn url_encode(s: &str) -> String {
     out
 }
 
-/// The recovered designs waiting in `dir` with that extension, oldest first
+/// Los diseños recuperados que esperan en `dir` con esa extensión, el más viejo primero
 pub fn recovered_files(dir: &Path, ext: &str) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e == ext)).collect())
