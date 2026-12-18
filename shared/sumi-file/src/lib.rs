@@ -1,9 +1,9 @@
-//! sumi-designer project files.
+//! Archivos de proyecto de sumi-designer.
 //!
-//! The Gambas reference is `.src/Json/JsonFile.module` and `ProjectPack.module` in sumi-designer.
-//! A project is one JSON object; the tables and entities are typed where the port already uses them and
-//! everything else is kept as it came (`extra` maps, `serde_json::Value`), so reading and writing a file
-//! loses nothing even before every class is ported.
+//! La referencia de Gambas es `.src/Json/JsonFile.module` y `ProjectPack.module` en sumi-designer.
+//! Un proyecto es un objeto JSON; las tablas y entidades están tipadas donde el port ya las usa y todo lo demás se
+//! conserva como vino (mapas `extra`, `serde_json::Value`), así que leer y escribir un archivo no pierde nada ni
+//! siquiera antes de portar todas las clases.
 
 pub mod data;
 pub mod drawing;
@@ -22,11 +22,11 @@ pub use entity::Entity;
 pub use io::{load, load_bytes, save, Kind};
 pub use model::{Asset, Model, Project};
 
-/// `JsonFile.FileFormat`: the old name is kept so that nothing existing moves.
+/// `JsonFile.FileFormat`: se conserva el nombre viejo para que nada de lo existente se mueva.
 pub const FILE_FORMAT: &str = "designer-e";
-/// `JsonFile.SumiFormat`: a sumi-e project opens too.
+/// `JsonFile.SumiFormat`: también se abre un proyecto de sumi-e.
 pub const SUMI_FORMAT: &str = "sumi-e";
-/// `JsonFile.FileVersion`: the newest version this port understands.
+/// `JsonFile.FileVersion`: la versión más nueva que entiende este port.
 pub const FILE_VERSION: i64 = 49;
 
 pub const FILE_EXTENSION: &str = "designer-proj";

@@ -1,6 +1,6 @@
-//! The materials library both programs share: the user's `materials.json` (sumi-e's, `Materials.LibraryFile`:
-//! `"materials"`, `"coats"` and `"finishes"`), else the factory ones (Gambas `Materials.Defaults`,
-//! `Coats.DefaultCoats`, `DefaultFinishes`, the same in sumi-e and sumi-designer).
+//! La biblioteca de materiales que comparten ambos programas: el `materials.json` del usuario (el de sumi-e,
+//! `Materials.LibraryFile`: `"materials"`, `"coats"` y `"finishes"`), si no los de fábrica (los `Materials.Defaults`,
+//! `Coats.DefaultCoats`, `DefaultFinishes` de Gambas, iguales en sumi-e y sumi-designer).
 
 use std::path::Path;
 
@@ -15,13 +15,13 @@ pub struct Library {
     pub finishes: Vec<Finish>,
 }
 
-/// `Materials.Library`, `Coats.CoatLibrary`, `FinishLibrary`: each part of the user's file when it has rows
-/// (with a name, the first of each name), else the factory part.
+/// `Materials.Library`, `Coats.CoatLibrary`, `FinishLibrary`: cada parte del archivo del usuario cuando tiene filas
+/// (con nombre, la primera de cada nombre), si no la parte de fábrica.
 pub fn load(file: Option<&Path>) -> Library {
     let j: Option<Value> = file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|s| serde_json::from_str(&s).ok());
     let mut lib = defaults();
     let Some(j) = j else { return lib };
-    // its own list, or an old plain list of materials
+    // su propia lista, o una lista simple vieja de materiales
     let mats = j.get("materials").cloned().or_else(|| j.as_array().map(|a| Value::Array(a.clone())));
     if let Some(Value::Array(a)) = mats {
         let m: Vec<Material> = named(a.into_iter().filter_map(|v| serde_json::from_value(v).ok()), |m: &Material| &m.name);
@@ -44,7 +44,7 @@ pub fn load(file: Option<&Path>) -> Library {
     lib
 }
 
-/// Those with a name, the first of each.
+/// Las que tienen nombre, la primera de cada uno.
 fn named<T>(items: impl Iterator<Item = T>, name: impl Fn(&T) -> &str) -> Vec<T> {
     let mut out: Vec<T> = Vec::new();
     for x in items {
@@ -117,9 +117,9 @@ pub fn defaults() -> Library {
     Library { materials, coats, finishes }
 }
 
-/// `Materials.SaveLibraryPart`: writes one part of the user's file (`"materials"`, `"coats"` or `"finishes"`), leaving
-/// the others as they are; a file that doesn't exist yet is made (with its folder). An old plain list of materials
-/// becomes the `"materials"` part.
+/// `Materials.SaveLibraryPart`: escribe una parte del archivo del usuario (`"materials"`, `"coats"` o `"finishes"`),
+/// dejando las otras como están; un archivo que aún no existe se crea (con su carpeta). Una lista simple vieja de
+/// materiales pasa a ser la parte `"materials"`.
 pub fn save_part(file: &Path, key: &str, rows: Vec<Value>) -> Result<(), String> {
     let old: Option<Value> = std::fs::read_to_string(file).ok().and_then(|s| serde_json::from_str(&s).ok());
     let mut obj = match old {
@@ -144,7 +144,7 @@ pub fn save_part(file: &Path, key: &str, rows: Vec<Value>) -> Result<(), String>
 }
 
 impl Library {
-    /// One part as the rows `save_part` writes.
+    /// Una parte como las filas que escribe `save_part`.
     pub fn rows(&self, g: u8) -> Vec<Value> {
         match g {
             0 => self.materials.iter().filter_map(|m| serde_json::to_value(m).ok()).collect(),
@@ -153,7 +153,7 @@ impl Library {
         }
     }
 
-    /// The key of a part in the file.
+    /// La clave de una parte en el archivo.
     pub fn key(g: u8) -> &'static str {
         ["materials", "coats", "finishes"][g.min(2) as usize]
     }
@@ -163,7 +163,7 @@ impl Library {
 mod save_tests {
     use super::*;
 
-    /// A part written leaves the others, and is read back by `load`.
+    /// Una parte escrita deja las otras, y `load` la lee de vuelta.
     #[test]
     fn a_saved_part_comes_back() {
         let dir = std::env::temp_dir().join(format!("sumi-lib-{}", std::process::id()));
@@ -178,7 +178,7 @@ mod save_tests {
         assert_eq!(back.materials.len(), 2);
         assert_eq!(back.materials[0].name, "Mine");
         assert_eq!(back.coats, coats);
-        // the finishes weren't written: the factory ones
+        // los acabados no se escribieron: los de fábrica
         assert_eq!(back.finishes.len(), defaults().finishes.len());
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("\"format\":\"sumi-e materials\""));

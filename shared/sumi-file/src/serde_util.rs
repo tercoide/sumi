@@ -1,4 +1,4 @@
-//! Gambas writes an empty string as `null` (a Null String) and leaves some texts out; both read as "".
+//! Gambas escribe una cadena vacía como `null` (una String nula) y omite algunos textos; ambos se leen como "".
 
 use serde::{Deserialize, Deserializer};
 
@@ -15,7 +15,7 @@ pub fn nstrs<'de, D: Deserializer<'de>, T: From<Vec<String>>>(d: D) -> Result<T,
         .into())
 }
 
-/// A number list, as Gambas' `JsonFile.ToFloats`: null items are 0.
+/// Una lista de números, como el `JsonFile.ToFloats` de Gambas: los elementos nulos son 0.
 pub fn floats<'de, D: Deserializer<'de>, T: From<Vec<f64>>>(d: D) -> Result<T, D::Error> {
     Ok(Option::<Vec<Option<f64>>>::deserialize(d)?
         .unwrap_or_default()
@@ -25,7 +25,7 @@ pub fn floats<'de, D: Deserializer<'de>, T: From<Vec<f64>>>(d: D) -> Result<T, D
         .into())
 }
 
-/// Integers stored by Gambas; a float there (never seen) is truncated as CInt would.
+/// Enteros que guarda Gambas; un decimal allí (nunca visto) se trunca como lo haría CInt.
 pub fn ints<'de, D: Deserializer<'de>, T: From<Vec<i64>>>(d: D) -> Result<T, D::Error> {
     Ok(Option::<Vec<Option<f64>>>::deserialize(d)?
         .unwrap_or_default()

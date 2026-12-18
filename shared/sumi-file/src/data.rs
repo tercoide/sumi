@@ -1,17 +1,18 @@
-//! The BIM elements' own data (Gambas `Entity.xData`, one `EntityData` subclass per type in `.src/Smart/Data`).
+//! Los datos propios de los elementos BIM (el `Entity.xData` de Gambas, una subclase `EntityData` por tipo en
+//! `.src/Smart/Data`).
 //!
-//! Each struct here is one of those classes: the same fields, defaults and file names, `from_params` is its
-//! `FromParams` (the positions in `fparam` / `iparam` / `sparam` of files before version 48), `to_json` / `from_json`
-//! are `EntityData.ToJson` / `FromJson` (fields in alphabetical order, empty texts not written, a missing text
-//! read as "", other missing fields left at their default).
+//! Cada struct de aquí es una de esas clases: los mismos campos, valores por omisión y nombres de archivo, `from_params`
+//! es su `FromParams` (las posiciones en `fparam` / `iparam` / `sparam` de los archivos anteriores a la versión 48),
+//! `to_json` / `from_json` son `EntityData.ToJson` / `FromJson` (campos en orden alfabético, los textos vacíos no se
+//! escriben, un texto que falta se lee como "", los demás campos que faltan quedan en su valor por omisión).
 
 use serde_json::{Map, Value};
 
-/// How one field reads and writes.
+/// Cómo se lee y escribe un campo.
 pub trait Field: Sized {
     fn from_value(v: &Value) -> Option<Self>;
     fn to_value(&self) -> Option<Value>;
-    /// What a field that is missing from `"data"` becomes: "" for a text, None (keep the default) otherwise.
+    /// En qué se convierte un campo que falta en `"data"`: "" para un texto, None (conservar el valor por omisión) en los demás casos.
     fn missing() -> Option<Self> {
         None
     }
@@ -53,7 +54,7 @@ impl Field for i64 {
         match v {
             Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
             Value::String(s) => s.trim().parse().ok(),
-            // a bool set by name is stored as 1, as in iParam
+            // un bool fijado por nombre se guarda como 1, como en iParam
             Value::Bool(b) => Some(i64::from(*b)),
             _ => None,
         }
@@ -63,7 +64,7 @@ impl Field for i64 {
     }
 }
 
-/// A float as Gambas writes it: whole numbers without decimals.
+/// Un decimal como lo escribe Gambas: los enteros sin decimales.
 pub fn number(f: f64) -> Value {
     if f.fract() == 0.0 && f.abs() < 9.0e15 {
         Value::from(f as i64)
@@ -72,20 +73,20 @@ pub fn number(f: f64) -> Value {
     }
 }
 
-/// What every data class can do.
+/// Lo que puede hacer toda clase de datos.
 pub trait EntityData: Default + Clone {
-    /// Its fields' names in the file, in the order `"data"` lists them (alphabetical, as Gambas' class symbols).
+    /// Los nombres de sus campos en el archivo, en el orden en que los lista `"data"` (alfabético, como los símbolos de clase de Gambas).
     fn fields() -> Vec<&'static str>;
-    /// Each field and its kind: 's' text, 'f' number, 'i' whole number; in `fields()` order.
+    /// Cada campo y su clase: 's' texto, 'f' número, 'i' entero; en el orden de `fields()`.
     fn field_kinds() -> Vec<(&'static str, char)>;
     fn from_params(f: &[f64], i: &[i64], s: &[String]) -> Self;
     fn from_json(c: &Map<String, Value>) -> Self;
     fn to_json(&self) -> Map<String, Value>;
-    /// The fields naming its nodes, in order (`Structure.NodeId`).
+    /// Los campos que nombran sus nodos, en orden (`Structure.NodeId`).
     fn node_fields() -> &'static [&'static str] {
         &[]
     }
-    /// What a repeated floor's copy doesn't take from its original (`designer.UpdateCopy`).
+    /// Lo que la copia de un piso repetido no toma de su original (`designer.UpdateCopy`).
     fn own_fields() -> &'static [&'static str] {
         &[]
     }
@@ -185,7 +186,7 @@ entity_data! {
 }
 
 entity_data! {
-    /// COLUMN and BEAM (`MemberData`); `Material` is its own (version 49: a section is only geometry)
+    /// COLUMN y BEAM (`MemberData`); `Material` es propio (versión 49: una sección es sólo geometría)
     MemberData {
         section: String = String::new(), "Section", s 0;
         material: String = String::new(), "Material";
@@ -198,7 +199,7 @@ entity_data! {
         hang: i64 = 1, "Hang", i 3;
     }
     nodes: ["NodeI", "NodeJ"];
-    // a column has no hang
+    // una columna no tiene voladizo
     after_params: |d, _f, i, _s| { if i.len() <= 3 { d.hang = 0; } }
 }
 
@@ -227,7 +228,7 @@ entity_data! {
 }
 
 entity_data! {
-    /// NODE (`NodeData`): restraints ux..rz as Estru3D's rX..rmZ
+    /// NODE (`NodeData`): restricciones ux..rz como las rX..rmZ de Estru3D
     NodeData {
         level: String = String::new(), "Level", s 0;
         label: String = String::new(), "Label", s 1;
@@ -268,7 +269,7 @@ entity_data! {
 }
 
 entity_data! {
-    /// PLUMBFIX (`PlumbFixData`): sanitary fixtures, equipment and HVAC units
+    /// PLUMBFIX (`PlumbFixData`): artefactos sanitarios, equipos y unidades de climatización
     PlumbFixData {
         kind: String = s("toilet"), "Kind", s 0;
         wall: String = String::new(), "Wall", s 1;
@@ -298,7 +299,7 @@ entity_data! {
 }
 
 entity_data! {
-    /// DUCT (`DuctData`): a shaft for pipes, cables or air; `usage` is the file's `Usage` (`use` in the props)
+    /// DUCT (`DuctData`): un conducto vertical para cañerías, cables o aire; `usage` es el `Usage` del archivo (`use` en las propiedades)
     DuctData {
         bottom: String = String::new(), "Bottom", s 0;
         top: String = String::new(), "Top", s 1;
@@ -347,7 +348,7 @@ entity_data! {
 }
 
 entity_data! {
-    /// ELECBOX (`ElecBoxData`): power and low-current boxes and devices
+    /// ELECBOX (`ElecBoxData`): cajas y dispositivos de fuerza y corrientes débiles
     ElecBoxData {
         kind: String = s("outlet"), "Kind", s 0;
         host: String = String::new(), "Host", s 1;
@@ -374,7 +375,7 @@ entity_data! {
 }
 
 entity_data! {
-    /// CONDUIT (`ConduitData`): between boxes, or an HVAC line between units
+    /// CONDUIT (`ConduitData`): entre cajas, o una línea de climatización entre unidades
     ConduitData {
         tube: String = s("pvc"), "Tube", s 0;
         from_id: String = String::new(), "FromId", s 1;
@@ -420,7 +421,7 @@ entity_data! {
         risers: i64 = 0, "Risers", i 0;
         split: i64 = 0, "Split", i 1;
         count: i64 = 0, "Count", i 2;
-        // the user's own riser and tread, not Gambas' (0 = from the levels and Blondel's 2R + T = 0.63)
+        // la contrahuella y huella propias del usuario, no las de Gambas (0 = desde los niveles y 2R + H = 0,63 de Blondel)
         riser_set: f64 = 0.0, "RiserSet";
         tread_set: f64 = 0.0, "TreadSet";
     }
@@ -501,7 +502,7 @@ entity_data! {
     }
 }
 
-/// One element's data, by its class.
+/// Los datos de un elemento, según su clase.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ElementData {
     Wall(WallData),
@@ -611,12 +612,12 @@ macro_rules! dispatch {
 }
 
 impl ElementData {
-    /// `EntityBase.NewData`: the classes that have data (the others keep their arrays).
+    /// `EntityBase.NewData`: las clases que tienen datos (las demás conservan sus arreglos).
     pub fn has_data(gender: &str) -> bool {
         dispatch!(gender, |_T, _w| ()).is_some()
     }
 
-    /// The fields of a class's data and their kinds (see [`EntityData::field_kinds`]).
+    /// Los campos de los datos de una clase y sus tipos (ver [`EntityData::field_kinds`]).
     pub fn field_kinds(gender: &str) -> Option<Vec<(&'static str, char)>> {
         dispatch!(gender, |T, _w| T::field_kinds())
     }
@@ -625,12 +626,12 @@ impl ElementData {
         dispatch!(gender, |T, w| w(T::default()))
     }
 
-    /// The fields naming a class's nodes (`NodeFields`): a member's two, a slab's four, a footing's one.
+    /// Los campos que nombran los nodos de una clase (`NodeFields`): los dos de un miembro, los cuatro de una losa, el de una zapata.
     pub fn node_fields(gender: &str) -> &'static [&'static str] {
         dispatch!(gender, |T, _w| T::node_fields()).unwrap_or(&[])
     }
 
-    /// What a repeated floor's copy keeps of its own (`OwnFields`): where it is, its base...
+    /// Lo que la copia de un piso repetido conserva como propio (`OwnFields`): dónde está, su base...
     pub fn own_fields(gender: &str) -> &'static [&'static str] {
         dispatch!(gender, |T, _w| T::own_fields()).unwrap_or(&[])
     }

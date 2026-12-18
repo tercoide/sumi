@@ -1,12 +1,12 @@
-//! sumi-e projects read and written with sumi-e's version line lose nothing: the user's projects when they are
-//! on this machine (`~/.config/sumi-e/base/base.sumi-proj`, `~/*.sumi-proj`).
+//! Los proyectos de sumi-e leídos y escritos con la línea de versión de sumi-e no pierden nada: los proyectos del usuario
+//! cuando están en esta máquina (`~/.config/sumi-e/base/base.sumi-proj`, `~/*.sumi-proj`).
 
 use std::path::PathBuf;
 
 use serde_json::{json, Map, Value};
 use sumi_file::sumie;
 
-/// The same data as the file means it: null and "" are one, 0 and 0.0 are one.
+/// Los mismos datos como los entiende el archivo: null y "" son uno, 0 y 0.0 son uno.
 fn normalize(v: &Value) -> Value {
     match v {
         Value::Null => Value::String(String::new()),
@@ -27,7 +27,7 @@ fn normalize(v: &Value) -> Value {
     }
 }
 
-/// `added`: an older file may gain the keys its version lacked (Gambas' SaveFile writes every table).
+/// `added`: un archivo más viejo puede ganar las claves que su versión no tenía (el SaveFile de Gambas escribe todas las tablas).
 fn difference(a: &Value, b: &Value, path: &str, added: bool) -> Option<String> {
     match (a, b) {
         (Value::Object(x), Value::Object(y)) => {
@@ -85,7 +85,7 @@ fn user_projects_round_trip() {
     for path in user_files() {
         let bytes = std::fs::read(&path).unwrap();
         let (p, info) = sumie::load_bytes(&bytes).unwrap();
-        // what the file means after sumi-e's own Upgrade
+        // lo que el archivo significa después del Upgrade propio de sumi-e
         let mut original: Map<String, Value> = serde_json::from_slice(&bytes).unwrap();
         sumie::upgrade_data(&mut original, info.version);
         original.insert("version".into(), json!(sumie::VERSION));
@@ -96,7 +96,7 @@ fn user_projects_round_trip() {
         if let Some(d) = difference(&normalize(&Value::Object(original)), &normalize(&written), "", added) {
             panic!("{}: {d}", path.display());
         }
-        // and again: stable
+        // y otra vez: estable
         let (p2, info2) = sumie::load_bytes(text.as_bytes()).unwrap();
         assert_eq!(info2.version, sumie::VERSION);
         assert_eq!(sumie::to_json(&p2).unwrap(), text, "{}", path.display());

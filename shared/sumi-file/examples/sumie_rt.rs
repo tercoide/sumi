@@ -1,4 +1,4 @@
-//! Reads a sumi-e project, writes it twice and shows the first line where the two writes differ.
+//! Lee un proyecto de sumi-e, lo escribe dos veces y muestra la primera línea donde difieren las dos escrituras.
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let (p, _) = sumi_file::sumie::load(std::path::Path::new(&a[1])).unwrap();

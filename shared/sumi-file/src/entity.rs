@@ -1,8 +1,8 @@
-//! The data every entity has (`JsonFile.EntityToJson`, `EntityBase.SaveJsonData` / `ImportJson`).
+//! Los datos que tiene toda entidad (`JsonFile.EntityToJson`, `EntityBase.SaveJsonData` / `ImportJson`).
 //!
-//! Each class's own data stays where the file has it: before version 48 in `fparam` / `iparam` / `sparam`
-//! (positions named by each class's constants), from 48 in `data` (the class's `EntityData`). Typed views per
-//! class come with the classes.
+//! Los datos propios de cada clase quedan donde los tiene el archivo: antes de la versión 48 en `fparam` / `iparam` /
+//! `sparam` (posiciones nombradas por las constantes de cada clase), desde la 48 en `data` (el `EntityData` de la
+//! clase). Las vistas tipadas por clase llegan con las clases.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -11,10 +11,10 @@ use crate::serde_util::{floats, ints, is_empty, nstr, nstrs};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Entity {
-    /// The gender: LINE, WALL, COLUMN...
+    /// El género: LINE, WALL, COLUMN...
     #[serde(default, deserialize_with = "nstr")]
     pub entity: String,
-    /// Hexadecimal handle; parts of a block have none. Copies of repeated floors are `<id>~<storey>`.
+    /// Handle hexadecimal; las partes de un bloque no tienen. Las copias de pisos repetidos son `<id>~<piso>`.
     #[serde(default, deserialize_with = "nstr", skip_serializing_if = "is_empty")]
     pub id: String,
     #[serde(default, deserialize_with = "nstr")]
@@ -29,7 +29,7 @@ pub struct Entity {
     pub dimstyle: String,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub visible: bool,
-    /// The defining points, x,y,z triplets (Y up). The old `"p"` (x,y pairs) is turned into this on load.
+    /// Los puntos que lo definen, tríos x,y,z (Y arriba). El viejo `"p"` (pares x,y) se convierte en esto al cargar.
     #[serde(default, deserialize_with = "floats")]
     pub pts: Vec<f64>,
     #[serde(
@@ -50,16 +50,16 @@ pub struct Entity {
         skip_serializing_if = "Option::is_none"
     )]
     pub sparam: Option<Vec<String>>,
-    /// The plane's normal.
+    /// La normal del plano.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extrusion: Option<[f64; 3]>,
-    /// Named properties with slot `x` (EntityProps).
+    /// Propiedades con nombre con la ranura `x` (EntityProps).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub props: Option<Map<String, Value>>,
-    /// Version 48: the BIM element's own data (Entity.xData).
+    /// Versión 48: los datos propios del elemento BIM (Entity.xData).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Map<String, Value>>,
-    /// What this port doesn't read yet (texture, face_textures, a class's extra keys...), written back as it came.
+    /// Lo que este port aún no lee (textura, face_textures, claves extra de una clase...), escrito de vuelta como vino.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -72,12 +72,12 @@ fn is_true(b: &bool) -> bool {
 }
 
 impl Entity {
-    /// The defining points as `[x, y, z]`.
+    /// Los puntos que lo definen como `[x, y, z]`.
     pub fn points(&self) -> impl Iterator<Item = [f64; 3]> + '_ {
         self.pts.as_chunks::<3>().0.iter().copied()
     }
 
-    /// Before version 48 the BIM elements' data is here, by position (each class's constants); missing = 0 / "".
+    /// Antes de la versión 48 los datos de los elementos BIM están aquí, por posición (las constantes de cada clase); falta = 0 / "".
     pub fn fparam(&self, i: usize) -> f64 {
         self.fparam
             .as_ref()
@@ -100,18 +100,18 @@ impl Entity {
             .unwrap_or("")
     }
 
-    /// A drawing entity's data (text, dimension, circle, arc, polyline), typed; None for anything else
+    /// Los datos de una entidad de dibujo (texto, cota, círculo, arco, polilínea), tipados; None para cualquier otra
     pub fn drawing(&self) -> Option<crate::drawing::Drawing> {
         crate::drawing::Drawing::of(self)
     }
 
-    /// Replaces a drawing entity's data
+    /// Reemplaza los datos de una entidad de dibujo
     pub fn set_drawing(&mut self, d: &crate::drawing::Drawing) {
         d.write(self);
     }
 
-    /// The BIM element's own data: its `"data"` (version 48), else its arrays through the class's `FromParams`.
-    /// None for drawing entities.
+    /// Los datos propios del elemento BIM: su `"data"` (versión 48), si no sus arreglos por el `FromParams` de la clase.
+    /// None para las entidades de dibujo.
     pub fn element(&self) -> Option<crate::data::ElementData> {
         use crate::data::ElementData;
         match &self.data {
@@ -126,7 +126,7 @@ impl Entity {
         }
     }
 
-    /// Replaces the element's data (writes `"data"`, drops the arrays, as Gambas saves since version 48).
+    /// Reemplaza los datos del elemento (escribe `"data"`, descarta los arreglos, como guarda Gambas desde la versión 48).
     pub fn set_element(&mut self, d: &crate::data::ElementData) {
         self.data = Some(d.to_json());
         self.fparam = None;
@@ -134,7 +134,7 @@ impl Entity {
         self.sparam = None;
     }
 
-    /// Version 48 on a BIM element of an older file: its arrays become `"data"` (each class's `ImportJson`).
+    /// Versión 48 sobre un elemento BIM de un archivo más viejo: sus arreglos pasan a `"data"` (el `ImportJson` de cada clase).
     pub fn upgrade_data(&mut self) {
         if self.data.is_none() {
             if let Some(d) = self.element() {
@@ -143,14 +143,14 @@ impl Entity {
         }
     }
 
-    /// `designer.IsCopy`: an element of a repeated floor's other storeys.
+    /// `designer.IsCopy`: un elemento de los otros pisos de un piso repetido.
     pub fn is_copy(&self) -> bool {
         self.id.contains('~')
     }
 }
 
-/// `"p"` of old files: x,y pairs (at z = 0) for 2D entities, x,y,z for 3D ones.
-/// The classes whose `Is3D` is False (EntityBase's default, not overridden by them or their parents).
+/// El `"p"` de los archivos viejos: pares x,y (en z = 0) para entidades 2D, x,y,z para las 3D.
+/// Las clases cuyo `Is3D` es False (el valor por omisión de EntityBase, no reemplazado por ellas ni por sus padres).
 pub fn is_2d_class(gender: &str) -> bool {
     matches!(
         gender,

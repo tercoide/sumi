@@ -1,7 +1,7 @@
-//! The project: `JsonFile.SavePlain`'s skeleton, its tables and its Models.
+//! El proyecto: el esqueleto de `JsonFile.SavePlain`, sus tablas y sus Modelos.
 //!
-//! Tables the port uses are typed (with `extra` for the rest of each row); the others stay as JSON until their
-//! classes are ported. Field names are the file's (Gambas property names), so serde maps them one to one.
+//! Las tablas que usa el port están tipadas (con `extra` para el resto de cada fila); las demás quedan como JSON hasta que
+//! se porten sus clases. Los nombres de campo son los del archivo (nombres de propiedad de Gambas), así serde los mapea uno a uno.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -13,7 +13,7 @@ use crate::serde_util::{nstr, nstrs};
 pub struct Project {
     #[serde(default, deserialize_with = "nstr")]
     pub format: String,
-    /// A file without it is version 1.
+    /// Un archivo sin esto es la versión 1.
     #[serde(default = "one")]
     pub version: i64,
     #[serde(default)]
@@ -56,12 +56,12 @@ pub struct Project {
     pub coats: Vec<Value>,
     #[serde(default)]
     pub finishes: Vec<Finish>,
-    /// PBR textures in glTF material form (Texture.ExportJson).
+    /// Texturas PBR en la forma de material de glTF (Texture.ExportJson).
     #[serde(default)]
     pub textures: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plumbing: Option<Value>,
-    /// Written on every save for sumi-sheets (JsonFile.QuantitiesJson).
+    /// Se escribe en cada guardado para sumi-sheets (JsonFile.QuantitiesJson).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quantities: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,7 +81,7 @@ fn one() -> i64 {
 }
 
 impl Project {
-    /// The main Model (the first that is not auxiliary: auxiliary Models use its entities).
+    /// El Modelo principal (el primero que no es auxiliar: los Modelos auxiliares usan sus entidades).
     pub fn model(&self) -> Option<&Model> {
         self.models.iter().find(|m| !m.is_auxiliar)
     }
@@ -105,7 +105,7 @@ pub struct Current {
     pub section: String,
     #[serde(default, deserialize_with = "nstr")]
     pub beam_section: String,
-    /// The material of new columns and beams (version 49: a section has none)
+    /// El material de las columnas y vigas nuevas (versión 49: una sección no tiene)
     #[serde(default, deserialize_with = "nstr", skip_serializing_if = "String::is_empty")]
     pub column_material: String,
     #[serde(default, deserialize_with = "nstr", skip_serializing_if = "String::is_empty")]
@@ -134,7 +134,7 @@ pub struct Layer {
     pub extra: Map<String, Value>,
 }
 
-/// Version 46: which parts and storeys are off or locked (designer.PartsJson).
+/// Versión 46: qué partes y pisos están apagados o bloqueados (designer.PartsJson).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Parts {
     #[serde(default, deserialize_with = "nstrs")]
@@ -145,7 +145,7 @@ pub struct Parts {
     pub locked: Vec<String>,
     #[serde(default, deserialize_with = "nstrs")]
     pub storeys_locked: Vec<String>,
-    /// A part off on one storey only, `"<storey>|<layer>"` (`"|<layer>"`: what is on no storey).
+    /// Una parte apagada en un solo piso, `"<piso>|<capa>"` (`"|<capa>"`: lo que no está en ningún piso).
     #[serde(default, deserialize_with = "nstrs", skip_serializing_if = "Vec::is_empty")]
     pub cells_off: Vec<String>,
     #[serde(default, deserialize_with = "nstrs", skip_serializing_if = "Vec::is_empty")]
@@ -160,10 +160,10 @@ pub struct Level {
     pub id: String,
     #[serde(rename = "Name", default, deserialize_with = "nstr")]
     pub name: String,
-    /// Y of the level, m.
+    /// Y del nivel, m.
     #[serde(rename = "Elevation", default)]
     pub elevation: f64,
-    /// Since version 33, down to the level below (the lowest: its foundation depth).
+    /// Desde la versión 33, hasta el nivel de abajo (el más bajo: su profundidad de fundación).
     #[serde(rename = "Height", default)]
     pub height: f64,
     #[serde(flatten)]
@@ -176,10 +176,10 @@ pub struct Floor {
     pub id: String,
     #[serde(rename = "Name", default, deserialize_with = "nstr")]
     pub name: String,
-    /// foundation, floor, roof, tanks
+    /// fundación, piso, techo, tanques
     #[serde(rename = "Kind", default, deserialize_with = "nstr")]
     pub kind: String,
-    /// One per storey: several are identical storeys (repeated floors).
+    /// Uno por piso: varios son pisos idénticos (pisos repetidos).
     #[serde(rename = "Levels", default, deserialize_with = "nstrs")]
     pub levels: Vec<String>,
     #[serde(flatten)]
@@ -213,7 +213,7 @@ pub struct Material {
     pub id: String,
     #[serde(rename = "Name", default, deserialize_with = "nstr")]
     pub name: String,
-    /// Gambas default "other"
+    /// El "other" por omisión de Gambas
     #[serde(rename = "Category", default = "other", deserialize_with = "nstr")]
     pub category: String,
     /// kg/m3
@@ -228,7 +228,7 @@ pub struct Material {
     pub strength: f64,
     #[serde(rename = "Texture", default, deserialize_with = "nstr")]
     pub texture: String,
-    /// The plain colour (RGB), Gambas default 0x808080
+    /// El color liso (RGB), por omisión de Gambas 0x808080
     #[serde(rename = "Colour", default = "grey")]
     pub colour: i64,
     #[serde(flatten)]
@@ -271,7 +271,7 @@ pub struct Finish {
     pub id: String,
     #[serde(rename = "Name", default, deserialize_with = "nstr")]
     pub name: String,
-    /// Coat names from the face outward.
+    /// Nombres de los revestimientos desde la cara hacia afuera.
     #[serde(rename = "Layers", default, deserialize_with = "nstrs")]
     pub layers: Vec<String>,
     #[serde(flatten)]
@@ -286,7 +286,7 @@ pub struct Room {
     pub name: String,
     #[serde(rename = "Use", default, deserialize_with = "nstr")]
     pub usage: String,
-    /// The apartment.
+    /// El departamento.
     #[serde(rename = "Area", default, deserialize_with = "nstr")]
     pub area: String,
     #[serde(rename = "Members", default, deserialize_with = "nstrs")]
@@ -295,7 +295,7 @@ pub struct Room {
     pub extra: Map<String, Value>,
 }
 
-/// A reusable block, or a mesh Asset that references its file (`Source`...).
+/// Un bloque reutilizable, o un Asset de malla que referencia su archivo (`Source`...).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Asset {
     #[serde(default, deserialize_with = "nstr")]
@@ -312,7 +312,7 @@ pub struct Model {
     pub id: String,
     #[serde(rename = "Name", default, deserialize_with = "nstr")]
     pub name: String,
-    /// Auxiliary Models carry no entities: they use the main one's.
+    /// Los Modelos auxiliares no llevan entidades: usan las del principal.
     #[serde(rename = "IsAuxiliar", default)]
     pub is_auxiliar: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

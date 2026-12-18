@@ -1,4 +1,4 @@
-//! Reads a sumi-e project and writes it again with sumi-e's version line: `sumie_save in.sumi-proj out.sumi-proj`.
+//! Lee un proyecto de sumi-e y lo escribe otra vez con la línea de versión de sumi-e: `sumie_save in.sumi-proj out.sumi-proj`.
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let (p, info) = sumi_file::sumie::load(std::path::Path::new(&a[1])).unwrap();

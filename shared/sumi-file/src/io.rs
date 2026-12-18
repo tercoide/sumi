@@ -1,8 +1,8 @@
-//! Reading and writing: `JsonFile.LoadFileNow`, `SaveFile`, `SavePlain` and `ProjectPack`.
+//! Lectura y escritura: `JsonFile.LoadFileNow`, `SaveFile`, `SavePlain` y `ProjectPack`.
 //!
-//! Plain JSON, gzip (`.designer-projz`, recognized by its first bytes whatever the name) and the package
-//! (`.designer-projx`, a tar.gz with the project at its top level and the files it uses). Files are written
-//! to `<name>.part` and renamed, so a reader never sees half of one.
+//! JSON plano, gzip (`.designer-projz`, reconocido por sus primeros bytes sea cual sea el nombre) y el paquete
+//! (`.designer-projx`, un tar.gz con el proyecto en su nivel superior y los archivos que usa). Los archivos se escriben
+//! en `<name>.part` y se renombran, así un lector nunca ve la mitad de uno.
 
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
@@ -19,7 +19,7 @@ use crate::{
     PACK_EXTENSION, SUMI_EXTENSION, SUMI_FORMAT, ZIP_EXTENSION,
 };
 
-/// How a project file is stored.
+/// Cómo se guarda un archivo de proyecto.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Plain,
@@ -28,7 +28,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// By extension, as `JsonFile.SaveFile` picks.
+    /// Por extensión, como lo elige `JsonFile.SaveFile`.
     pub fn of(path: &Path) -> Kind {
         match ext(path).as_str() {
             PACK_EXTENSION => Kind::Pack,
@@ -50,7 +50,7 @@ pub fn is_project_file(path: &Path) -> bool {
     is_own_file(path) || matches!(ext(path).as_str(), SUMI_EXTENSION | OLD_EXTENSION)
 }
 
-/// `JsonFile.IsOwnFile`: saved as it is (the others ask for a new name).
+/// `JsonFile.IsOwnFile`: se guarda tal cual (los otros piden un nombre nuevo).
 pub fn is_own_file(path: &Path) -> bool {
     matches!(
         ext(path).as_str(),
@@ -58,22 +58,22 @@ pub fn is_own_file(path: &Path) -> bool {
     )
 }
 
-/// What a load found besides the project.
+/// Lo que encontró una carga además del proyecto.
 #[derive(Debug, Clone)]
 pub struct LoadInfo {
-    /// The file's `"version"` (1 if missing).
+    /// El `"version"` del archivo (1 si falta).
     pub version: i64,
     pub kind: Kind,
 }
 
 impl LoadInfo {
-    /// `JsonFile.LoadedIsNewer`: it still opens, with a warning.
+    /// `JsonFile.LoadedIsNewer`: igual se abre, con una advertencia.
     pub fn is_newer(&self) -> bool {
         self.version > FILE_VERSION
     }
 }
 
-/// Reads a project file of any kind. A package is read in memory; [`unpack`] puts its files in a folder.
+/// Lee un archivo de proyecto de cualquier tipo. Un paquete se lee en memoria; [`unpack`] pone sus archivos en una carpeta.
 pub fn load(path: &Path) -> Result<(Project, LoadInfo)> {
     let bytes = fs::read(path)?;
     if Kind::of(path) == Kind::Pack {
@@ -85,7 +85,7 @@ pub fn load(path: &Path) -> Result<(Project, LoadInfo)> {
     load_bytes(&bytes)
 }
 
-/// Reads a project from plain or gzipped JSON.
+/// Lee un proyecto de JSON plano o comprimido con gzip.
 pub fn load_bytes(bytes: &[u8]) -> Result<(Project, LoadInfo)> {
     let (text, kind) = if bytes.starts_with(&[0x1f, 0x8b]) {
         let mut s = Vec::new();
@@ -108,8 +108,8 @@ pub fn load_bytes(bytes: &[u8]) -> Result<(Project, LoadInfo)> {
     Ok((project, LoadInfo { version, kind }))
 }
 
-/// Saves by extension: `.designer-projz` gzipped, `.designer-projx` refused (use [`save_pack`], which needs the
-/// list of files the design uses), else plain JSON. The file says `FILE_FORMAT` and `FILE_VERSION`.
+/// Guarda por extensión: `.designer-projz` comprimido, `.designer-projx` rechazado (usar [`save_pack`], que necesita la
+/// lista de archivos que usa el diseño), si no JSON plano. El archivo dice `FILE_FORMAT` y `FILE_VERSION`.
 pub fn save(path: &Path, project: &Project) -> Result<()> {
     let json = to_json(project)?;
     let bytes = match Kind::of(path) {
@@ -120,8 +120,8 @@ pub fn save(path: &Path, project: &Project) -> Result<()> {
     write_atomic(path, &bytes)
 }
 
-/// The package: the project as `<name>.designer-proj` plus `files` (path inside the package, file on disk):
-/// the texture maps under `textures/<folder>/`, the mesh assets' files under their `SourceName`.
+/// El paquete: el proyecto como `<name>.designer-proj` más `files` (ruta dentro del paquete, archivo en el disco): los
+/// mapas de las texturas bajo `textures/<folder>/`, los archivos de los Assets de malla bajo su `SourceName`.
 pub fn save_pack(path: &Path, project: &Project, files: &[(String, PathBuf)]) -> Result<()> {
     let stem = path
         .file_stem()
@@ -139,14 +139,14 @@ pub fn save_pack(path: &Path, project: &Project, files: &[(String, PathBuf)]) ->
         json.as_bytes(),
     )?;
     for (inner, src) in files {
-        // inside the package always with '/', whatever the system
+        // dentro del paquete siempre con '/', sea cual sea el sistema
         tar.append_path_with_name(src, inner.replace('\\', "/"))?;
     }
     let bytes = tar.into_inner()?.finish()?;
     write_atomic(path, &bytes)
 }
 
-/// Opens a package into `dir` and returns the project's path there (`ProjectPack.Unpack`).
+/// Abre un paquete en `dir` y devuelve la ruta del proyecto allí (`ProjectPack.Unpack`).
 pub fn unpack(path: &Path, dir: &Path) -> Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let mut ar = tar::Archive::new(GzDecoder::new(File::open(path)?));
@@ -154,7 +154,7 @@ pub fn unpack(path: &Path, dir: &Path) -> Result<PathBuf> {
     for entry in ar.entries()? {
         let mut entry = entry?;
         let name = entry.path()?.to_string_lossy().replace('\\', "/");
-        // unpack_in refuses names that climb out of dir
+        // unpack_in rechaza los nombres que escapan de dir
         if !entry.unpack_in(dir)? {
             continue;
         }
@@ -194,7 +194,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         f.write_all(bytes)?;
         f.flush()?;
     }
-    // on Windows rename doesn't replace an existing file
+    // en Windows rename no reemplaza un archivo existente
     if path.exists() {
         fs::remove_file(path)?;
     }
@@ -202,21 +202,21 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// The version a save writes: the current one, since every step of `Upgrade` is done on load (see
-/// [`upgrade`](crate::upgrade)); what is left to Gambas' classes doesn't go by version (the `_deextrude` mark,
-/// the parts from the layers, `"data"`). A newer file keeps its own.
+/// La versión que escribe un guardado: la actual, ya que cada paso de `Upgrade` se hace al cargar (ver
+/// [`upgrade`](crate::upgrade)); lo que queda a las clases de Gambas no va por versión (la marca `_deextrude`, las
+/// partes desde las capas, `"data"`). Un archivo más nuevo conserva la suya.
 pub fn written_version(loaded: i64) -> i64 {
     loaded.max(FILE_VERSION)
 }
 
-/// The JSON as `SavePlain` lays it out: one top-level key per line and each entity on its own line,
-/// so two versions of a project compare line by line.
+/// El JSON como lo dispone `SavePlain`: una clave de nivel superior por línea y cada entidad en su propia línea, así dos
+/// versiones de un proyecto se comparan línea a línea.
 pub fn to_json(project: &Project) -> Result<String> {
     let mut p = project.clone();
     p.format = FILE_FORMAT.into();
     p.version = written_version(project.version);
     if p.version == FILE_VERSION {
-        // what Gambas does on load and writes on save: the elements' arrays become "data"
+        // lo que hace Gambas al cargar y escribe al guardar: los arreglos de los elementos pasan a "data"
         for m in p.models.iter_mut() {
             m.entities.iter_mut().for_each(crate::Entity::upgrade_data);
         }
@@ -230,7 +230,7 @@ pub fn to_json(project: &Project) -> Result<String> {
     write_top(&top)
 }
 
-/// Writes a project's top-level object: one key per line, the entities of each Model and Asset one per line.
+/// Escribe el objeto de nivel superior de un proyecto: una clave por línea, las entidades de cada Modelo y Asset una por línea.
 pub(crate) fn write_top(top: &Map<String, Value>) -> Result<String> {
     let mut out = String::from("{\n");
     let n = top.len();

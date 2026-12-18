@@ -1,12 +1,13 @@
-//! `JsonFile.Upgrade`: older files converted step by step on the JSON, before it becomes a `Project`.
+//! `JsonFile.Upgrade`: los archivos más viejos se convierten paso a paso sobre el JSON, antes de que sea un `Project`.
 //!
-//! Done here: 3 (Model entities out of their block), 8 (plane marks), 10 (old column axes mark),
-//! 14 (render materials -> textures), 15 (material names; the library fill-in is the caller's, see
-//! [`upgrade_materials`]), 18 (scene ground off), and the old `"p"` points.
-//! On the typed project after it ([`upgrade_classes`]): 10's `StructMember.UpgradeAxes` and 33's
-//! `Floors.UpgradeHeights`, and 49's `UpgradeMemberMaterials`. Left to the classes when the file is read: 8's `DeExtrude` (the `_deextrude` mark stays
-//! in the entity and Gambas applies it at any version), 46's parts (read from the layers, `designer.LoadParts`,
-//! as `parts::Visibility` does) and 48's `FromParams` (`Entity::element`, written as `"data"` on save).
+//! Hecho aquí: 3 (las entidades del Modelo fuera de su bloque), 8 (marcas de plano), 10 (marca de ejes viejos de
+//! columna), 14 (materiales de render -> texturas), 15 (nombres de materiales; el completado desde la biblioteca es de
+//! quien llama, ver [`upgrade_materials`]), 18 (el suelo de las escenas apagado), y los puntos `"p"` viejos.
+//! Sobre el proyecto tipado después de eso ([`upgrade_classes`]): el `StructMember.UpgradeAxes` del 10 y el
+//! `Floors.UpgradeHeights` del 33, y el `UpgradeMemberMaterials` del 49. Queda a las clases cuando se lee el archivo: el
+//! `DeExtrude` del 8 (la marca `_deextrude` queda en la entidad y Gambas la aplica en cualquier versión), las partes del
+//! 46 (leídas desde las capas, `designer.LoadParts`, como hace `parts::Visibility`) y el `FromParams` del 48
+//! (`Entity::element`, escrito como `"data"` al guardar).
 
 use serde_json::{json, Map, Value};
 
@@ -15,7 +16,7 @@ use crate::entity::upgrade_points;
 use crate::model::Project;
 
 pub fn upgrade(data: &mut Map<String, Value>, version: i64) {
-    // 3: the Model's entities leave its block
+    // 3: las entidades del Modelo salen de su bloque
     if version < 3 {
         for m in list_mut(data, "Models") {
             if m.contains_key("entities") {
@@ -29,7 +30,7 @@ pub fn upgrade(data: &mut Map<String, Value>, version: i64) {
         }
     }
 
-    // 8: each entity's plane
+    // 8: el plano de cada entidad
     if version < 8 {
         for key in ["Models", "Assets"] {
             for c in list_mut(data, key) {
@@ -54,7 +55,7 @@ pub fn upgrade(data: &mut Map<String, Value>, version: i64) {
         }
     }
 
-    // 10: column rotation in Estru3D's axes
+    // 10: la rotación de columnas en los ejes de Estru3D
     if version < 10 {
         for c in list_mut(data, "Models") {
             for e in entities_mut(c) {
@@ -65,7 +66,7 @@ pub fn upgrade(data: &mut Map<String, Value>, version: i64) {
         }
     }
 
-    // 14: render materials are textures
+    // 14: los materiales de render son texturas
     if version < 14 {
         if let Some(v) = data.remove("render_materials") {
             data.insert("textures".into(), v);
@@ -80,7 +81,7 @@ pub fn upgrade(data: &mut Map<String, Value>, version: i64) {
         }
     }
 
-    // 15: calculation materials are real materials
+    // 15: los materiales de cálculo son materiales reales
     if version < 15 {
         for m in list_mut(data, "materials") {
             if let Some(k) = m.remove("Kind") {
@@ -100,7 +101,7 @@ pub fn upgrade(data: &mut Map<String, Value>, version: i64) {
         }
     }
 
-    // 18: the scenes' ground is drawn now, and before nobody saw it
+    // 18: el suelo de las escenas ahora se dibuja, y antes nadie lo veía
     if version < 18 {
         for s in list_mut(data, "Scenes") {
             s.insert("GroundEnabled".into(), false.into());
@@ -108,7 +109,7 @@ pub fn upgrade(data: &mut Map<String, Value>, version: i64) {
         }
     }
 
-    // points of old files
+    // puntos de archivos viejos
     for key in ["Models", "Assets"] {
         for c in list_mut(data, key) {
             for e in entities_mut(c) {
@@ -133,7 +134,7 @@ pub const MATERIAL_CATEGORIES: [&str; 11] = [
     "other",
 ];
 
-/// The rest of version 15: what an old material lacks, from a library material with its name.
+/// El resto de la versión 15: lo que le falta a un material viejo, desde un material de la biblioteca con su nombre.
 pub fn upgrade_materials(
     materials: &mut [crate::model::Material],
     library: &[crate::model::Material],
@@ -188,16 +189,16 @@ fn entities_mut(c: &mut Map<String, Value>) -> impl Iterator<Item = &mut Map<Str
         .filter_map(Value::as_object_mut)
 }
 
-/// The steps of `Upgrade` that Gambas runs on the loaded classes, here on the typed project, so a file of any
-/// older version is written as the current one:
-/// * 10 (`StructMember.UpgradeAxes`): a COLUMN marked `_oldaxes` gets its rotation in Estru3D's axes, and its
-///   section flipped unless the shape is symmetric;
-/// * 33 (`Floors.UpgradeHeights`, `ClearLostLevels`): a level's height goes down to the level below, the
-///   foundation levels go (the lowest level reaching the deepest of them) and their nodes are left without level;
-/// * 49 (`JsonFile.UpgradeMemberMaterials`): a section is only geometry, so each COLUMN and BEAM without its own
-///   material takes the one its section had, new members the current sections' one, and the sections lose it;
-///   a section named after its material too ("C80x30 H35") keeps only its sizes ("C80x30"), and one that then
-///   matches another of the same geometry is merged into it (its members take that one).
+/// Los pasos de `Upgrade` que Gambas corre sobre las clases cargadas, aquí sobre el proyecto tipado, así un archivo de
+/// cualquier versión más vieja se escribe como la actual:
+/// * 10 (`StructMember.UpgradeAxes`): una COLUMN marcada `_oldaxes` recibe su rotación en los ejes de Estru3D, y su
+///   sección se da vuelta salvo que la forma sea simétrica;
+/// * 33 (`Floors.UpgradeHeights`, `ClearLostLevels`): la altura de un nivel baja hasta el nivel de abajo, los niveles de
+///   fundación se van (el nivel más bajo llega hasta la más profunda de ellas) y sus nodos quedan sin nivel;
+/// * 49 (`JsonFile.UpgradeMemberMaterials`): una sección es sólo geometría, así que cada COLUMN y BEAM sin material propio
+///   toma el que tenía su sección, los miembros nuevos el de las secciones actuales, y las secciones lo pierden;
+///   una sección con nombre de su material también ("C80x30 H35") conserva sólo sus medidas ("C80x30"), y una que
+///   entonces coincide con otra de la misma geometría se funde en ella (sus miembros toman esa).
 pub fn upgrade_classes(p: &mut Project, version: i64) {
     if version < 49 {
         upgrade_member_materials(p);
@@ -231,8 +232,8 @@ pub fn upgrade_classes(p: &mut Project, version: i64) {
     }
 }
 
-/// The new rotation, and whether the flip stays (`UpgradeAxes`): the old x of the section with no rotation was
-/// u = Y × axis (X on a vertical member) turned toward axis × u, and the section was seen from the other side.
+/// La rotación nueva, y si el giro se mantiene (`UpgradeAxes`): la x vieja de la sección sin rotación era
+/// u = Y × eje (X en un miembro vertical) girada hacia eje × u, y la sección se veía desde el otro lado.
 fn old_axes(a: [f64; 3], b: [f64; 3], rotation: f64, shape: Option<&String>) -> Option<(f64, bool)> {
     let sub = |p: [f64; 3], q: [f64; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
     let cross = |p: [f64; 3], q: [f64; 3]| {
@@ -256,7 +257,7 @@ fn old_axes(a: [f64; 3], b: [f64; 3], rotation: f64, shape: Option<&String>) -> 
         -(u0[1] * c + wu[1] * s),
         -(u0[2] * c + wu[2] * s),
     ];
-    // RotationOf: measured as in MemberAxes (PlainAxes)
+    // RotationOf: medida como en MemberAxes (PlainAxes)
     let d = (w[0] * w[0] + w[2] * w[2]).sqrt();
     let (y0, z0) = if d < 1e-9 {
         ([if w[1] > 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0], [0.0, 0.0, 1.0])
@@ -303,13 +304,13 @@ fn upgrade_member_materials(p: &mut Project) {
     drop_material_names(p, &mats);
 }
 
-/// The sections named after their old material ("C80x30 H35" with H35) keep only their sizes ("C80x30"); where
-/// that name is taken by a section of the same geometry, they are merged into it; by a different one, they stay.
+/// Las secciones con nombre de su material viejo ("C80x30 H35" con H35) conservan sólo sus medidas ("C80x30"); donde ese
+/// nombre lo toma una sección de la misma geometría, se funden en ella; si es de otra distinta, quedan.
 fn drop_material_names(p: &mut Project, mats: &std::collections::HashMap<String, String>) {
     let geometry = |s: &crate::model::Section| {
         (s.shape.clone(), s.b, s.h, s.tw, s.tf, s.extra.get("Points").cloned().unwrap_or(Value::Null))
     };
-    // old name -> new name
+    // nombre viejo -> nombre nuevo
     let mut to: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut k = 0;
     while k < p.sections.len() {
@@ -384,7 +385,7 @@ fn upgrade_heights(p: &mut Project) {
             1.0
         };
     }
-    // floors left without levels go (Floors.Reconcile)
+    // los pisos que quedan sin niveles se van (Floors.Reconcile)
     p.floors.retain(|f| !f.levels.is_empty());
     // ClearLostLevels
     let names: Vec<String> = p.levels.iter().map(|l| l.name.clone()).collect();
@@ -412,8 +413,8 @@ mod class_tests {
 
     #[test]
     fn old_column_axes() {
-        // a vertical column with the old rotation 0: its section x was -u = -X; in Estru3D axes (y = -X, z = +Z)
-        // the section's x is z turned by r (z cos r - y sin r), so -X is r = -90
+        // una columna vertical con la rotación vieja 0: su x de sección era -u = -X; en ejes de Estru3D (y = -X, z = +Z)
+        // la x de la sección es z girada por r (z cos r - y sin r), así que -X es r = -90
         let (r, keep) = old_axes([0.0; 3], [0.0, 3.0, 0.0], 0.0, Some(&"L".to_string())).unwrap();
         assert!((r + 90.0).abs() < 1e-9, "{r}");
         assert!(!keep);
@@ -423,8 +424,8 @@ mod class_tests {
 
     #[test]
     fn section_names_without_material() {
-        // C80x30 H35 and C80x30 H45: one C80x30 for both, its members keeping their concrete; V20x50 H30 has a
-        // V20x50 of other sizes beside it, so it keeps its name; R30x30 was never named after its material
+        // C80x30 H35 y C80x30 H45: un C80x30 para ambas, sus miembros conservan su hormigón; V20x50 H30 tiene un
+        // V20x50 de otras medidas al lado, así que conserva su nombre; R30x30 nunca tuvo el nombre de su material
         let mut p: Project = serde_json::from_value(serde_json::json!({
             "current": {"section": "C80x30 H45", "beam_section": "V20x50 H30"},
             "materials": [{"Name": "H35"}, {"Name": "H45"}, {"Name": "H30"}],

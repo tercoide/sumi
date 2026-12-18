@@ -1,7 +1,7 @@
-//! What a package (`.designer-projx`) carries besides the project (`ProjectPack.Files`): the maps of its textures
-//! under `textures/<folder>/`, and its mesh Assets' files under their `SourceName` with what they read beside them
-//! (an `.obj`'s `.mtl` and its images, a `.gltf`'s buffers and images). Each file is found where Gambas looks for
-//! it (`Texture.Resolve`, `Asset.FindSource`): next to the project, in its `textures/` folder, or in the libraries.
+//! Lo que lleva un paquete (`.designer-projx`) además del proyecto (`ProjectPack.Files`): los mapas de sus texturas bajo
+//! `textures/<folder>/`, y los archivos de sus Assets de malla bajo su `SourceName` con lo que leen a su lado (el `.mtl`
+//! de un `.obj` y sus imágenes, los búferes e imágenes de un `.gltf`). Cada archivo se busca donde lo busca Gambas
+//! (`Texture.Resolve`, `Asset.FindSource`): junto al proyecto, en su carpeta `textures/`, o en las bibliotecas.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::model::Project;
 
-/// Where the libraries are: `TextureFolders` and `AssetFolders` of the settings.
+/// Dónde están las bibliotecas: `TextureFolders` y `AssetFolders` de los ajustes.
 #[derive(Debug, Clone, Default)]
 pub struct Places {
     pub textures: Vec<PathBuf>,
@@ -19,7 +19,7 @@ pub struct Places {
 }
 
 impl Places {
-    /// From a sumi-designer `config.json` (missing or unreadable: no libraries).
+    /// Desde un `config.json` de sumi-designer (falta o ilegible: sin bibliotecas).
     pub fn from_config(path: &Path) -> Places {
         let Ok(text) = fs::read_to_string(path) else {
             return Places::default();
@@ -46,7 +46,7 @@ impl Places {
     }
 }
 
-/// Path inside the package -> the file on disk.
+/// Ruta dentro del paquete -> el archivo en el disco.
 pub fn files(p: &Project, project_dir: Option<&Path>, places: &Places) -> BTreeMap<String, PathBuf> {
     let mut c = BTreeMap::new();
     for t in &p.textures {
@@ -71,7 +71,7 @@ pub fn files(p: &Project, project_dir: Option<&Path>, places: &Places) -> BTreeM
             put(&mut c, &format!("textures/{folder}/{rel}"), path);
         }
     }
-    // the fixtures' real models (the kinds' and each fixture's own), kept under the project
+    // los modelos reales de los artefactos (los de los tipos y el propio de cada uno), conservados bajo el proyecto
     if let Some(d) = project_dir {
         let mut refs: Vec<String> = p.extra.get("fixture_models").and_then(Value::as_object).map(|m| m.values().filter_map(model_file).collect()).unwrap_or_default();
         for m in &p.models {
@@ -119,7 +119,7 @@ fn model_file(v: &Value) -> Option<String> {
     }
 }
 
-/// `Texture.FolderName`: the name with anything but letters, digits, - and _ as _.
+/// `Texture.FolderName`: el nombre con todo lo que no sean letras, dígitos, - y _ como _.
 pub fn folder_name(name: &str) -> String {
     let s: String = name
         .chars()
@@ -132,7 +132,7 @@ pub fn folder_name(name: &str) -> String {
     }
 }
 
-/// Every `"file"` of a map in a texture (`baseColorTexture`, `normalTexture`, the extensions' maps...).
+/// Todo `"file"` de un mapa en una textura (`baseColorTexture`, `normalTexture`, los mapas de las extensiones...).
 fn map_files(v: &Value, out: &mut Vec<String>) {
     match v {
         Value::Object(o) => {
@@ -153,7 +153,7 @@ fn map_files(v: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// A map's file: absolute and there, else by its name (absolute: only the file's name) in each place.
+/// El archivo de un mapa: absoluto y allí, si no por su nombre (absoluto: sólo el nombre del archivo) en cada lugar.
 fn resolve(f: &str, places: &[PathBuf]) -> Option<PathBuf> {
     let abs = Path::new(f);
     if f.starts_with('/') || abs.is_absolute() {
@@ -185,7 +185,7 @@ fn find_source(source: &str, source_name: &str, project_dir: Option<&Path>, plac
     tries.into_iter().find(|p| p.is_file())
 }
 
-/// A model file and what it reads beside it: package path (under `rel_dir`) -> the file
+/// Un archivo de modelo y lo que lee a su lado: ruta en el paquete (bajo `rel_dir`) -> el archivo
 pub fn model_files(path: &Path, rel_dir: &str) -> BTreeMap<String, PathBuf> {
     let mut c = BTreeMap::new();
     let join = if rel_dir.is_empty() { file_name(path) } else { format!("{rel_dir}/{}", file_name(path)) };
@@ -194,7 +194,7 @@ pub fn model_files(path: &Path, rel_dir: &str) -> BTreeMap<String, PathBuf> {
     c
 }
 
-/// What an `.obj` (its `.mtl` and the images that names) or a `.gltf` (buffers, images) reads beside it.
+/// Lo que lee a su lado un `.obj` (su `.mtl` y las imágenes que nombra) o un `.gltf` (búferes, imágenes).
 fn companions(c: &mut BTreeMap<String, PathBuf>, path: &Path, rel_dir: &str) {
     let dir = path.parent().unwrap_or(Path::new(""));
     let join = |a: &str, b: &str| if a.is_empty() { b.to_string() } else { format!("{a}/{b}") };
@@ -221,7 +221,7 @@ fn companions(c: &mut BTreeMap<String, PathBuf>, path: &Path, rel_dir: &str) {
                     if words.len() < 2 {
                         continue;
                     }
-                    // the image is the last word (-s, -o... go before)
+                    // la imagen es la última palabra (-s, -o... van antes)
                     let img = words[words.len() - 1].replace('\\', "/");
                     if safe(&img) && mdir.join(&img).is_file() {
                         put(c, &join(rel_dir, &img), mdir.join(&img));
@@ -249,7 +249,7 @@ fn companions(c: &mut BTreeMap<String, PathBuf>, path: &Path, rel_dir: &str) {
     }
 }
 
-/// %XX in a glTF uri.
+/// %XX en una uri de glTF.
 fn from_url(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -273,7 +273,7 @@ fn put(c: &mut BTreeMap<String, PathBuf>, rel: &str, path: PathBuf) {
     c.entry(rel).or_insert(path);
 }
 
-/// A relative path that stays inside its folder.
+/// Una ruta relativa que se queda dentro de su carpeta.
 fn safe(rel: &str) -> bool {
     !rel.is_empty() && !rel.starts_with('/') && !rel.contains(':') && rel.split(['/', '\\']).all(|s| s != "..")
 }
@@ -302,31 +302,31 @@ mod tests {
     }
 }
 
-/// What drawing a texture needs (`Texture`, the triplanar placement in `extras.sumi`), its maps found as
-/// `Texture.Resolve` finds them.
+/// Lo que necesita dibujar una textura (`Texture`, la colocación triplanar en `extras.sumi`), con sus mapas encontrados como
+/// los encuentra `Texture.Resolve`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextureLook {
     pub name: String,
     pub base_color: Option<PathBuf>,
     pub normal: Option<PathBuf>,
-    /// Linear RGBA
+    /// RGBA lineal
     pub factor: [f32; 4],
-    /// Meters per repeat
+    /// Metros por repetición
     pub tile: f64,
-    /// Degrees
+    /// Grados
     pub rotation: f64,
     pub offset: [f64; 2],
     pub metallic: f64,
     pub roughness: f64,
-    /// The normal map's strength
+    /// La intensidad del mapa de normales
     pub normal_scale: f64,
-    /// In a scene: 1 = WATER (its level surface moves), 2 = FIRE (it burns and lights around), 0 = none
+    /// En una escena: 1 = WATER (su superficie plana se mueve), 2 = FIRE (arde e ilumina alrededor), 0 = ninguno
     pub effect: u8,
-    /// Meters, of a fire; 0 = three times the radius of what burns
+    /// Metros, de un fuego; 0 = tres veces el radio de lo que arde
     pub flame_height: f64,
 }
 
-/// A texture's look: `own` is its library folder (none for a design's), looked in first.
+/// El aspecto de una textura: `own` es su carpeta de biblioteca (ninguna para la de un diseño), que se mira primero.
 pub fn texture_look(t: &Value, own: Option<&Path>, project_dir: Option<&Path>, places: &Places) -> TextureLook {
     let name = t.get("name").and_then(Value::as_str).unwrap_or("").to_string();
     let folder = own
@@ -370,7 +370,7 @@ pub fn texture_look(t: &Value, own: Option<&Path>, project_dir: Option<&Path>, p
         tile: num(sumi.and_then(|s| s.get("tileSize")), 1.0).max(1e-3),
         rotation: num(sumi.and_then(|s| s.get("tileRotation")), 0.0),
         offset,
-        // glTF's defaults when not given
+        // los valores por omisión de glTF cuando no se dan
         metallic: num(pbr.and_then(|p| p.get("metallicFactor")), 1.0),
         roughness: num(pbr.and_then(|p| p.get("roughnessFactor")), 1.0),
         normal_scale: num(t.get("normalTexture").and_then(|n| n.get("scale")), 1.0),
@@ -383,8 +383,8 @@ pub fn texture_look(t: &Value, own: Option<&Path>, project_dir: Option<&Path>, p
     }
 }
 
-/// The textures of the libraries (`Texture.Library`): each folder with a `texture.json` (or the old
-/// `material.json`), and the folder.
+/// Las texturas de las bibliotecas (`Texture.Library`): cada carpeta con un `texture.json` (o el viejo
+/// `material.json`), y la carpeta.
 pub fn library_textures(places: &Places) -> Vec<(Value, PathBuf)> {
     let mut out = Vec::new();
     for lib in &places.textures {

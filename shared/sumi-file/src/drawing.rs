@@ -1,34 +1,34 @@
-//! The drawing entities' own data as typed values: text, dimensions, circles, arcs and polylines.
+//! Los datos propios de las entidades de dibujo como valores tipados: texto, cotas, círculos, arcos y polilíneas.
 //!
-//! sumi-e (and so Gambas' sumi-designer) still keeps these in the parameter arrays and a dimension's `"dim"`
-//! object. Only this module reads and writes that layout. The rest of the program asks
-//! `Drawing::of(&entity)` and writes back with `Drawing::write`, so the arrays stay a file detail.
+//! sumi-e (y así el sumi-designer de Gambas) aún los guarda en los arreglos de parámetros y en el objeto `"dim"` de una
+//! cota. Sólo este módulo lee y escribe esa disposición. El resto del programa pide `Drawing::of(&entity)` y escribe de
+//! vuelta con `Drawing::write`, así que los arreglos quedan como un detalle del archivo.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::Entity;
 
-/// A text (`cadText`): its string, font and how it is laid out
+/// Un texto (`cadText`): su cadena, fuente y cómo se dispone
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextData {
     pub text: String,
-    /// "" = the default font
+    /// "" = la fuente por omisión
     pub font: String,
-    /// Height of the capitals, m
+    /// Altura de las mayúsculas, m
     pub height: f64,
-    /// Radians, in the plane of the text
+    /// Radianes, en el plano del texto
     pub rotation: f64,
-    /// Extrusion depth; 0 = flat filled letters
+    /// Profundidad de extrusión; 0 = letras planas rellenas
     pub thickness: f64,
     pub width_factor: f64,
-    /// Radians
+    /// Radianes
     pub oblique: f64,
-    /// 0 left, 1 center, 2 right
+    /// 0 izquierda, 1 centro, 2 derecha
     pub h_justify: i64,
-    /// 0 baseline, 1 bottom, 2 middle, 3 top
+    /// 0 línea base, 1 abajo, 2 medio, 3 arriba
     pub v_justify: i64,
-    /// Between lines, in text heights
+    /// Entre líneas, en alturas de texto
     pub line_spacing: f64,
 }
 
@@ -38,13 +38,13 @@ impl Default for TextData {
     }
 }
 
-/// How a dimension is set (`Rdim`, saved as `"dim"`), with its style
+/// Cómo se fija una cota (`Rdim`, guardada como `"dim"`), con su estilo
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DimensionData {
-    /// A linear one's direction, degrees (0 along X, 90 along -Z)
+    /// La dirección de una lineal, grados (0 a lo largo de X, 90 a lo largo de -Z)
     pub rotation: f64,
-    /// Text that replaces the measure ("" = the measure)
+    /// Texto que reemplaza la medida ("" = la medida)
     #[serde(rename = "textoverride", deserialize_with = "null_string")]
     pub text_override: String,
     #[serde(rename = "textrotation")]
@@ -69,7 +69,7 @@ pub struct DimensionData {
     pub ordinate_x: bool,
     #[serde(rename = "leaderlength")]
     pub leader_length: f64,
-    /// Its dimension style's name (outside `"dim"` in the file)
+    /// El nombre de su estilo de cota (fuera de `"dim"` en el archivo)
     #[serde(skip)]
     pub style: String,
 }
@@ -87,19 +87,19 @@ fn null_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Erro
     Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
-/// A drawing entity's data, by its type; None for anything else
+/// Los datos de una entidad de dibujo, según su tipo; None para cualquier otra
 #[derive(Debug, Clone, PartialEq)]
 pub enum Drawing {
     Text(TextData),
     Dimension(DimensionData),
     Circle { radius: f64 },
-    /// Degrees, counterclockwise from +X
+    /// Grados, antihorario desde +X
     Arc { radius: f64, start: f64, end: f64 },
     Polyline { closed: bool },
 }
 
 impl Drawing {
-    /// A new one of a type, with Gambas' defaults
+    /// Uno nuevo de un tipo, con los valores por omisión de Gambas
     pub fn new(gender: &str) -> Option<Drawing> {
         Some(match gender {
             "TEXT" => Drawing::Text(TextData::default()),
@@ -111,7 +111,7 @@ impl Drawing {
         })
     }
 
-    /// The entity's data, read from the file's layout
+    /// Los datos de la entidad, leídos de la disposición del archivo
     pub fn of(e: &Entity) -> Option<Drawing> {
         let f = |i: usize, d: f64| e.fparam.as_ref().and_then(|a| a.get(i)).copied().unwrap_or(d);
         let s = |i: usize| e.sparam.as_ref().and_then(|a| a.get(i)).cloned().unwrap_or_default();
@@ -131,7 +131,7 @@ impl Drawing {
         })
     }
 
-    /// Writes it into the entity in the file's layout (sumi-e reads it so)
+    /// Los escribe en la entidad con la disposición del archivo (sumi-e los lee así)
     pub fn write(&self, e: &mut Entity) {
         match self {
             Drawing::Text(t) => {
@@ -157,7 +157,7 @@ impl Drawing {
         }
     }
 
-    /// Its values by Gambas' property names (the inspector, GET, the assistant)
+    /// Sus valores por los nombres de propiedad de Gambas (el inspector, GET, el asistente)
     pub fn props(&self) -> Map<String, Value> {
         let v = match self {
             Drawing::Text(t) => json!({"text": t.text, "font": t.font, "height": t.height, "rotation": t.rotation, "thickness": t.thickness,
@@ -170,7 +170,7 @@ impl Drawing {
         v.as_object().cloned().unwrap_or_default()
     }
 
-    /// Sets one value by its property name: Err if it has no such property or the value doesn't fit
+    /// Fija un valor por su nombre de propiedad: Err si no tiene esa propiedad o el valor no cabe
     pub fn set(&mut self, name: &str, v: &Value) -> Result<(), String> {
         let num = || v.as_f64().or_else(|| v.as_str().and_then(|s| s.replace(',', ".").parse().ok())).ok_or_else(|| format!("{name}: a number"));
         let text = || v.as_str().map(String::from).unwrap_or_else(|| v.to_string());
@@ -205,7 +205,7 @@ impl Drawing {
 mod tests {
     use super::*;
 
-    /// What Gambas wrote reads back and writes the same layout
+    /// Lo que escribió Gambas se lee de vuelta y se escribe con la misma disposición
     #[test]
     fn round_trip() {
         let j = json!({"entity": "TEXT", "id": "1", "layer": "0", "pts": [1, 0, 1], "fparam": [0.3, 0, 0, 1, 0, 0, 0, 1], "iparam": [], "sparam": ["Hola", ""]});

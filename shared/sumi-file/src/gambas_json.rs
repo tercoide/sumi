@@ -1,13 +1,13 @@
-//! JSON written as Gambas' `JSON.Encode` writes it (gb.util), for files the Gambas programs compare byte by
-//! byte with ours. Checked against the Gambas sumi-e (`docs/port-notes/sumi-e.md`, the oracle):
-//! - no spaces; an integer as it is; a Float with 15 significant digits, in scientific form when
-//!   |x| <= 1E-4 or |x| >= 1E+10 (`1E-4`, `2.5E+10`, `9.99999974737875E-5`), else fixed (below 1, 15
-//!   decimals: `0.000666666666667`), trailing zeros and point dropped (`2400`, `0.3`), zero as `0`;
-//! - a text with `"` and `\` escaped, `\n`, `\r`, `\t` by name, other control characters as `\u00XX`
-//!   (uppercase hex), everything else (`/`, non-ASCII, DEL) as it is.
+//! JSON escrito como lo escribe el `JSON.Encode` de Gambas (gb.util), para archivos que los programas de Gambas comparan
+//! byte a byte con los nuestros. Verificado contra el sumi-e de Gambas (`docs/port-notes/sumi-e.md`, el oráculo):
+//! - sin espacios; un entero tal cual; un Float con 15 cifras significativas, en forma científica cuando
+//!   |x| <= 1E-4 o |x| >= 1E+10 (`1E-4`, `2.5E+10`, `9.99999974737875E-5`), si no fija (por debajo de 1, 15
+//!   decimales: `0.000666666666667`), sin ceros finales ni punto (`2400`, `0.3`), el cero como `0`;
+//! - un texto con `"` y `\` escapados, `\n`, `\r`, `\t` por nombre, otros caracteres de control como `\u00XX`
+//!   (hexadecimal en mayúsculas), todo lo demás (`/`, no ASCII, DEL) tal cual.
 //!
-//! Known difference: a value exactly halfway at the 16th digit (`100000000000000.5`) is rounded to even here,
-//! up in Gambas (`1.00000000000001E+14`); Gambas never makes one from its own 15 digits.
+//! Diferencia conocida: un valor justo a la mitad en la cifra 16 (`100000000000000.5`) se redondea al par aquí, hacia
+//! arriba en Gambas (`1.00000000000001E+14`); Gambas nunca produce uno desde sus propias 15 cifras.
 
 use serde_json::{Map, Value};
 
@@ -72,19 +72,19 @@ pub fn string(out: &mut String, s: &str) {
     out.push('"');
 }
 
-/// A Float as Gambas writes it (`Str`).
+/// Un Float como lo escribe Gambas (`Str`).
 pub fn float(x: f64) -> String {
     if x == 0.0 || !x.is_finite() {
         return "0".into();
     }
     let a = x.abs();
     if a <= 1e-4 || a >= 1e10 {
-        // 15 significant digits: d.dddddddddddddd
+        // 15 cifras significativas: d.dddddddddddddd
         let s = format!("{:.14e}", x);
         let (m, e) = s.split_once('e').unwrap();
         let e: i32 = e.parse().unwrap();
         let m = trim(m);
-        // rounding may carry the mantissa to 10
+        // el redondeo puede llevar la mantisa a 10
         if m.trim_start_matches('-') == "10" {
             return format!("{}1E{}{}", if x < 0.0 { "-" } else { "" }, if e + 1 >= 0 { "+" } else { "-" }, (e + 1).abs());
         }
@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn floats_as_gambas() {
-        // what the Gambas sumi-e wrote for each (the oracle, 2026-12-04)
+        // lo que escribió el sumi-e de Gambas para cada uno (el oráculo, 2026-12-04)
         for (x, g) in [
             (0.1, "0.1"),
             (0.0001, "1E-4"),

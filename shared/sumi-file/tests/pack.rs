@@ -1,5 +1,5 @@
-//! A package carries the same files Gambas puts in it (`target/gambas-check/base.designer-projx`, the base project
-//! saved as a package by Gambas), and opens again with them.
+//! Un paquete lleva los mismos archivos que Gambas pone en él (`target/gambas-check/base.designer-projx`, el proyecto base
+//! guardado como paquete por Gambas), y se abre de nuevo con ellos.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -36,7 +36,7 @@ fn package_files_as_gambas() {
     sumi_file::io::save_pack(&out, &p, &files).unwrap();
     let ours = entries(&out);
     assert_eq!(ours, entries(&gambas));
-    // and it opens: the project and its maps in the working folder
+    // y se abre: el proyecto y sus mapas en la carpeta de trabajo
     let dir = std::env::temp_dir().join(format!("sumi-pack-test-{}", std::process::id()));
     let inner = sumi_file::io::unpack(&out, &dir).unwrap();
     let (q, _) = sumi_file::load(&inner).unwrap();
@@ -44,7 +44,7 @@ fn package_files_as_gambas() {
     for f in &ours {
         assert!(dir.join(f).is_file(), "{f}");
     }
-    // only the files this test wrote
+    // sólo los archivos que escribió esta prueba
     for f in &ours {
         let _ = std::fs::remove_file(dir.join(f));
     }

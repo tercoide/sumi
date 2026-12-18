@@ -1,6 +1,6 @@
-//! Reading and writing lose nothing: on small projects made here (run everywhere, CI too) and on the
-//! user's real projects when they are on this machine (`~/hotel`, `~/mesas.sumi-proj`, `~/test 1.sumi-proj`;
-//! `SUMI_TEST_FILES` = a folder adds its project files).
+//! Leer y escribir no pierde nada: en proyectos chicos hechos aquí (corre en todos lados, también en CI) y en los
+//! proyectos reales del usuario cuando están en esta máquina (`~/hotel`, `~/mesas.sumi-proj`, `~/test 1.sumi-proj`;
+//! `SUMI_TEST_FILES` = una carpeta agrega sus archivos de proyecto).
 
 use std::path::{Path, PathBuf};
 
@@ -14,8 +14,8 @@ fn scratch(name: &str) -> PathBuf {
     d.join(name)
 }
 
-/// The same data as the file means it: a missing text, "" and null are one; 0 and 0.0 are one; an entity is
-/// visible unless it says otherwise; a Model without entities may leave them out.
+/// Los mismos datos como los entiende el archivo: un texto que falta, "" y null son uno; 0 y 0.0 son uno; una entidad es
+/// visible salvo que diga otra cosa; un Modelo sin entidades puede omitirlas.
 fn normalize(v: &Value) -> Value {
     match v {
         Value::Null => Value::String(String::new()),
@@ -42,8 +42,8 @@ fn normalize(v: &Value) -> Value {
     }
 }
 
-/// `added`: whether the round trip may add keys (an old file gets the fields its version lacked, with the
-/// classes' defaults, as Gambas' ExportJson writes them all).
+/// `added`: si la ida y vuelta puede agregar claves (un archivo viejo recibe los campos que su versión no tenía, con los
+/// valores por omisión de las clases, como los escribe todos el ExportJson de Gambas).
 fn first_difference(a: &Value, b: &Value, path: &str, added: bool) -> Option<String> {
     match (a, b) {
         (Value::Object(x), Value::Object(y)) => {
@@ -78,20 +78,20 @@ fn first_difference(a: &Value, b: &Value, path: &str, added: bool) -> Option<Str
     }
 }
 
-/// Every save writes all the tables; a table missing from a file is an empty one.
+/// Todo guardado escribe todas las tablas; una tabla que falta en un archivo es una vacía.
 fn drop_empty_tables(mut v: Map<String, Value>) -> Map<String, Value> {
     v.retain(|_, x| !(x == &json!([]) || x == &json!({})));
     v
 }
 
-/// The file as read, minus the keys every save rewrites.
+/// El archivo como se leyó, menos las claves que reescribe todo guardado.
 fn file_value(bytes: &[u8]) -> Value {
     let (p, info) = load_bytes(bytes).unwrap();
     assert!(info.version >= 1);
     let mut v: Map<String, Value> = serde_json::from_slice(bytes).unwrap();
     sumi_file::upgrade::upgrade(&mut v, info.version);
     if info.version < 49 {
-        // the steps on the classes (old columns' axes, level heights, members' materials) change what they change
+        // los pasos sobre las clases (ejes de columnas viejas, alturas de niveles, materiales de miembros) cambian lo que cambian
         let mut q: sumi_file::Project = serde_json::from_value(Value::Object(v)).unwrap();
         sumi_file::upgrade::upgrade_classes(&mut q, info.version);
         v = match serde_json::to_value(&q).unwrap() {
@@ -100,7 +100,7 @@ fn file_value(bytes: &[u8]) -> Value {
         };
     }
     if io::written_version(info.version) == sumi_file::FILE_VERSION {
-        // a save at the current version writes the elements' arrays as "data", as Gambas does
+        // un guardado a la versión actual escribe los arreglos de los elementos como "data", como hace Gambas
         for key in ["Models", "Assets"] {
             for c in v
                 .get_mut(key)
@@ -145,7 +145,7 @@ fn check_file(path: &Path) {
     if let Some(d) = first_difference(&before, &after, "", info.version < 46) {
         panic!("{}: {d}", path.display());
     }
-    // and what was written reads back as the same project
+    // y lo que se escribió se lee de vuelta como el mismo proyecto
     let (q, _) = load_bytes(io::to_json(&p).unwrap().as_bytes()).unwrap();
     assert_eq!(saved_value(&q), after, "{}", path.display());
 }
@@ -178,7 +178,7 @@ fn small_project_round_trip() {
     assert_eq!(io::written_version(46), sumi_file::FILE_VERSION);
     assert_eq!(io::written_version(13), sumi_file::FILE_VERSION); // every step done on load
     assert_eq!(io::written_version(60), 60);
-    // version 49: the section's material went to its members, the current section's to new columns
+    // versión 49: el material de la sección pasó a sus miembros, el de la sección actual a las columnas nuevas
     assert!(p.sections[0].extra.get("Material").is_none());
     assert_eq!(p.current.column_material, "H21");
     let m = p.model().unwrap();
@@ -216,7 +216,7 @@ fn every_kind_of_file() {
         assert_eq!(info.kind, kind, "{name}");
         assert_eq!(saved_value(&q), want, "{name}");
     }
-    // a gzip is known by its first bytes, whatever its name
+    // un gzip se reconoce por sus primeros bytes, sea cual sea su nombre
     let renamed = scratch("gz-named-plain.designer-proj");
     std::fs::copy(scratch("a.designer-projz"), &renamed).unwrap();
     assert_eq!(load(&renamed).unwrap().1.kind, Kind::Gzip);
@@ -273,15 +273,15 @@ fn old_versions_upgrade() {
 
     let v7 = r#"{"version": 7, "Models": [{"entities": [{"entity": "COLUMN", "pts": [0,0,0,0,3,0]}, {"entity": "MESH", "extrusion": [0,0,-1]}]}]}"#;
     let (p, _) = load_bytes(v7.as_bytes()).unwrap();
-    // 10: the column in Estru3D's axes (StructMember.UpgradeAxes), its mark gone
+    // 10: la columna en los ejes de Estru3D (StructMember.UpgradeAxes), su marca ya no está
     let c = &p.models[0].entities[0];
     assert!(!c.extra.contains_key("_oldaxes"));
     let Some(sumi_file::ElementData::Member(d)) = c.element() else { panic!() };
     assert!((d.rotation + 90.0).abs() < 1e-9 && d.flip == 1, "{d:?}");
-    // 8: the mark stays for Gambas' DeExtrude
+    // 8: la marca queda para el DeExtrude de Gambas
     assert_eq!(p.models[0].entities[1].extra["_deextrude"], true);
 
-    // 33: heights go down, the foundation level goes and its nodes lose it
+    // 33: las alturas bajan, el nivel de fundación se va y sus nodos lo pierden
     let v30 = r#"{"version": 30,
       "levels": [{"Name": "F", "Elevation": -1.5, "Height": 0}, {"Name": "L0", "Elevation": 0, "Height": 3},
                  {"Name": "L1", "Elevation": 3, "Height": 3}, {"Name": "T", "Elevation": 6, "Height": 0}],
@@ -305,7 +305,7 @@ fn newer_and_foreign_files() {
     assert!(!io::is_own_file(Path::new("x.sumi-proj")));
 }
 
-/// The user's projects, when they are here.
+/// Los proyectos del usuario, cuando están aquí.
 #[test]
 fn real_projects() {
     let mut files: Vec<PathBuf> = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/base.designer-proj")];
@@ -326,7 +326,7 @@ fn real_projects() {
             files.extend(
                 rd.flatten()
                     .map(|e| e.path())
-                    // a .gcd is a GambasCAD drawing (sumi-2d's), not a sumi-designer project
+                    // un .gcd es un dibujo de GambasCAD (el de sumi-2d), no un proyecto de sumi-designer
                     .filter(|p| io::is_project_file(p) && !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("gcd"))),
             );
         }
@@ -343,15 +343,15 @@ fn real_projects() {
 fn element_data_from_params() {
     use sumi_file::data::*;
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-    // a column has no hang (MemberData.FromParams), a beam has
+    // una columna no tiene voladizo (MemberData.FromParams), una viga sí
     let col = MemberData::from_params(&[0.0], &[0, 0, 0], &s(&["R30x30", "1", "2"]));
     assert_eq!((col.hang, col.node_i.as_str()), (0, "1"));
     let beam = MemberData::from_params(&[15.0], &[0, 1, 0, 1], &s(&["V20x50", "1", "2"]));
     assert_eq!((beam.hang, beam.release_i, beam.rotation), (1, 1, 15.0));
-    // an empty use is plumbing
+    // un uso vacío es de plomería
     let d = DuctData::from_params(&[], &[], &s(&["", "", "", "", ""]));
     assert_eq!(d.usage, "plumbing");
-    // power is fparam 9 in a box
+    // la potencia es fparam 9 en una caja
     let b = ElecBoxData::from_params(
         &[0.0; 10]
             .iter()
@@ -365,7 +365,7 @@ fn element_data_from_params() {
         (b.power, b.phases, b.kind.as_str(), b.system.as_str()),
         (9.0, 3, "special", "power")
     );
-    // to_json: alphabetical, no empty texts; from_json: a missing text is "", other fields keep their default
+    // to_json: alfabético, sin textos vacíos; from_json: un texto que falta es "", los demás campos conservan su valor por omisión
     let j = WallData {
         type_name: "Brick 18".into(),
         ..Default::default()

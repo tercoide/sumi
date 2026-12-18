@@ -1,15 +1,15 @@
-//! sumi-e's own project files: the same `.sumi-proj` JSON, with sumi-e's version line.
+//! Los archivos de proyecto propios de sumi-e: el mismo JSON `.sumi-proj`, con la línea de versión de sumi-e.
 //!
-//! The Gambas reference is `~/sumi-e/.src/Json/JsonFile.module` (frozen). sumi-e and sumi-designer share the
-//! file's skeleton and the early versions, but the two version lines went apart after the fork: sumi-e's
-//! `FileVersion` is 30 while sumi-designer's is 49, and their numbers above 18 mean different things. So a
-//! sumi-e file is read and written here, never through [`crate::io::load`] / [`crate::io::save`], which
-//! would run sumi-designer's later steps on it and write it as a designer project.
+//! La referencia de Gambas es `~/sumi-e/.src/Json/JsonFile.module` (congelado). sumi-e y sumi-designer comparten el
+//! esqueleto del archivo y las primeras versiones, pero las dos líneas de versión se separaron tras la bifurcación: el
+//! `FileVersion` de sumi-e es 30 mientras el de sumi-designer es 49, y sus números por encima de 18 significan cosas
+//! distintas. Así que un archivo de sumi-e se lee y escribe aquí, nunca por [`crate::io::load`] / [`crate::io::save`],
+//! que le aplicarían los pasos posteriores de sumi-designer y lo escribirían como un proyecto de designer.
 //!
-//! sumi-e's `Upgrade`: 3, 8, 14, 15 and 18 are the same as sumi-designer's ([`crate::upgrade::upgrade`]);
-//! 27 drops the structure (NODE, COLUMN, BEAM, SLAB, FOOTING, `"levels"`, `"sections"`: designer-e's) and
-//! 28 turns each scene's environment into a named one in `"Environments"`. The other versions only added
-//! keys and need nothing.
+//! El `Upgrade` de sumi-e: 3, 8, 14, 15 y 18 son los mismos que los de sumi-designer ([`crate::upgrade::upgrade`]);
+//! 27 descarta la estructura (NODE, COLUMN, BEAM, SLAB, FOOTING, `"levels"`, `"sections"`: los de designer-e) y 28
+//! convierte el entorno de cada escena en uno con nombre en `"Environments"`. Las demás versiones sólo agregaron
+//! claves y no necesitan nada.
 
 use std::io::Read;
 use std::path::Path;
@@ -21,27 +21,27 @@ use crate::io::{write_atomic, Kind};
 use crate::model::Project;
 use crate::{upgrade, Error, Result, SUMI_FORMAT};
 
-/// `JsonFile.FileVersion` of sumi-e.
+/// `JsonFile.FileVersion` de sumi-e.
 pub const VERSION: i64 = 30;
 
-/// What a load found.
+/// Lo que encontró una carga.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LoadInfo {
-    /// The file's `"version"` (1 if missing).
+    /// El `"version"` del archivo (1 si falta).
     pub version: i64,
     pub kind: Kind,
-    /// `JsonFile.DroppedBIM`: structure entities a file older than 27 had, left out.
+    /// `JsonFile.DroppedBIM`: entidades de estructura que tenía un archivo anterior a la 27, dejadas afuera.
     pub dropped_bim: usize,
 }
 
 impl LoadInfo {
-    /// `JsonFile.LoadedIsNewer`: made by a newer sumi-e; it opens, but what this one doesn't know may be lost.
+    /// `JsonFile.LoadedIsNewer`: hecho por un sumi-e más nuevo; se abre, pero lo que éste no conoce puede perderse.
     pub fn is_newer(&self) -> bool {
         self.version > VERSION
     }
 }
 
-/// The top-level keys in `JsonFile.SaveFile`'s order.
+/// Las claves de nivel superior en el orden de `JsonFile.SaveFile`.
 const ORDER: [&str; 19] = [
     "format",
     "version",
@@ -64,7 +64,7 @@ const ORDER: [&str; 19] = [
     "Scenes",
 ];
 
-/// sumi-designer's tables, which [`Project`] always has: a sumi-e file leaves them out when they are empty.
+/// Las tablas de sumi-designer, que [`Project`] siempre tiene: un archivo de sumi-e las omite cuando están vacías.
 const DESIGNER_TABLES: [&str; 10] = [
     "levels",
     "floors",
@@ -83,8 +83,8 @@ pub fn load(path: &Path) -> Result<(Project, LoadInfo)> {
     load_bytes(&bytes)
 }
 
-/// `JsonFile.LoadFile` up to the tables: the format checked, the version read, `Upgrade` done.
-/// Plain or gzipped JSON. An old GambasCAD file (`"gambascad"` or no format) is taken as version 1.
+/// `JsonFile.LoadFile` hasta las tablas: el formato revisado, la versión leída, `Upgrade` hecho.
+/// JSON plano o comprimido con gzip. Un archivo viejo de GambasCAD (`"gambascad"` o sin formato) se toma como versión 1.
 pub fn load_bytes(bytes: &[u8]) -> Result<(Project, LoadInfo)> {
     let (text, kind) = if bytes.starts_with(&[0x1f, 0x8b]) {
         let mut s = Vec::new();
@@ -105,12 +105,12 @@ pub fn load_bytes(bytes: &[u8]) -> Result<(Project, LoadInfo)> {
     Ok((project, LoadInfo { version, kind, dropped_bim }))
 }
 
-/// sumi-e's `Upgrade` on the file's JSON; returns how many structure entities it left out.
+/// El `Upgrade` de sumi-e sobre el JSON del archivo; devuelve cuántas entidades de estructura dejó afuera.
 pub fn upgrade_data(data: &mut Map<String, Value>, version: i64) -> usize {
-    // 3, 8, 14, 15, 18 and the old "p" points: as sumi-designer's (10 only marks COLUMNs, which 27 drops)
+    // 3, 8, 14, 15, 18 y los puntos "p" viejos: como los de sumi-designer (el 10 sólo marca COLUMNs, que el 27 descarta)
     upgrade::upgrade(data, version);
 
-    // 27: the structure is designer-e's
+    // 27: la estructura es de designer-e
     let mut dropped = 0;
     if version < 27 {
         if let Some(Value::Array(models)) = data.get_mut("Models") {
@@ -131,7 +131,7 @@ pub fn upgrade_data(data: &mut Map<String, Value>, version: i64) -> usize {
         data.remove("sections");
     }
 
-    // 28: each scene's environment becomes a named one
+    // 28: el entorno de cada escena pasa a ser uno con nombre
     if version < 28 {
         upgrade_environments(data);
     }
@@ -171,7 +171,7 @@ fn upgrade_environments(data: &mut Map<String, Value>) {
         if let Some(v) = c.get("GroundColor") {
             e.insert("ground_color".into(), v.clone());
         }
-        // Gambas: If c["GroundTexture"] (a text that isn't empty)
+        // Gambas: If c["GroundTexture"] (un texto que no está vacío)
         if let Some(v) = c.get("GroundTexture").filter(|v| truthy(v)) {
             e.insert("ground_texture".into(), v.clone());
         }
@@ -194,15 +194,15 @@ fn truthy(v: &Value) -> bool {
     }
 }
 
-/// The version a save writes: the current one; a newer file keeps its own.
+/// La versión que escribe un guardado: la actual; un archivo más nuevo conserva la suya.
 pub fn written_version(loaded: i64) -> i64 {
     loaded.max(VERSION)
 }
 
-/// `JsonFile.SaveFile`'s JSON: sumi-e's format and version, its keys in its order (what it doesn't know after
-/// them), sumi-designer's empty tables left out, one entity per line. Each row of a table, Asset, Model and
-/// Scene is written as its Gambas class writes it ([`shape`] with its [`template`]), `current` as
-/// `CurrentToJson`, and whole numbers without decimals, as Gambas' `JSON.Encode`.
+/// El JSON de `JsonFile.SaveFile`: formato y versión de sumi-e, sus claves en su orden (lo que no conoce después de ellas),
+/// las tablas vacías de sumi-designer omitidas, una entidad por línea. Cada fila de una tabla, Asset, Modelo y Escena se
+/// escribe como la escribe su clase de Gambas ([`shape`] con su [`template`]), `current` como `CurrentToJson`, y los
+/// números enteros sin decimales, como el `JSON.Encode` de Gambas.
 pub fn to_json(project: &Project) -> Result<String> {
     let mut p = project.clone();
     p.format = SUMI_FORMAT.into();
@@ -215,7 +215,7 @@ pub fn to_json(project: &Project) -> Result<String> {
             all.shift_remove(k);
         }
     }
-    // Headers.class: ObjectToJson of what JsonToObject read
+    // Headers.class: ObjectToJson de lo que leyó JsonToObject
     if let Some(Value::Object(h)) = all.get_mut("headers") {
         *h = shape(h, &template("headers"));
     }
@@ -234,7 +234,7 @@ pub fn to_json(project: &Project) -> Result<String> {
                 }
             }
             let mut shaped = shape(o, &tpl);
-            // a Model writes its entities (none: an empty list), an auxiliary one doesn't; an Asset always
+            // un Modelo escribe sus entidades (ninguna: una lista vacía), uno auxiliar no; un Asset siempre
             match (key, entities) {
                 ("Models", e) if !shaped.get("IsAuxiliar").is_some_and(|v| v == &Value::Bool(true)) => {
                     shaped.insert("entities".into(), e.unwrap_or_else(|| Value::Array(Vec::new())));
@@ -250,7 +250,7 @@ pub fn to_json(project: &Project) -> Result<String> {
             *o = shaped;
         }
     }
-    // what SaveFile always writes
+    // lo que SaveFile siempre escribe
     for k in ["coats", "finishes", "textures", "Environments", "Sounds", "Sprites", "Assets", "Models", "Scenes"] {
         all.entry(k).or_insert_with(|| Value::Array(Vec::new()));
     }
@@ -271,7 +271,7 @@ pub fn to_json(project: &Project) -> Result<String> {
     Ok(save_file_text(&top))
 }
 
-/// The lists `SaveFile` writes with `WriteTable`: one row per line.
+/// Las listas que `SaveFile` escribe con `WriteTable`: una fila por línea.
 const LISTS: [&str; 11] = [
     "linetypes",
     "layers",
@@ -286,8 +286,8 @@ const LISTS: [&str; 11] = [
     "Scenes",
 ];
 
-/// `SaveFile`'s text: each key on its line (`WriteKey`), each table one row per line (`WriteTable`), each
-/// Asset and Model its head then one entity per line, the dimensions' own Assets (`*D...`) left out.
+/// El texto de `SaveFile`: cada clave en su línea (`WriteKey`), cada tabla una fila por línea (`WriteTable`), cada Asset
+/// y Modelo su cabecera y luego una entidad por línea, los Assets propios de las cotas (`*D...`) omitidos.
 fn save_file_text(top: &Map<String, Value>) -> String {
     use crate::gambas_json::{encode, object, string};
     let mut o = String::from("{\n");
@@ -367,9 +367,9 @@ fn save_file_text(top: &Map<String, Value>) -> String {
     o
 }
 
-/// The tables written by their class's `ExportJson` (`JsonFile.ObjectToJson`), and that class's template.
-/// The textures are glTF materials (`Texture.ExportJson`) and the environments, sounds and sprites are
-/// typed in se-core: they are written as they are.
+/// Las tablas escritas por el `ExportJson` de su clase (`JsonFile.ObjectToJson`), y la plantilla de esa clase.
+/// Las texturas son materiales glTF (`Texture.ExportJson`) y los entornos, sonidos y sprites están tipados en se-core:
+/// se escriben tal cual.
 const TABLES: [(&str, &str); 9] = [
     ("linetypes", "linetype"),
     ("layers", "layer"),
@@ -385,11 +385,11 @@ const TABLES: [(&str, &str); 9] = [
 static TEMPLATES: std::sync::LazyLock<Map<String, Value>> =
     std::sync::LazyLock::new(|| serde_json::from_str(include_str!("sumie_templates.json")).expect("sumie_templates.json"));
 
-/// What Gambas writes for a new row of a table (`headers`, `linetype`, `layer`, `dimstyle`, `material`, `coat`, `finish`,
-/// `asset` without its entities, `model`, `scene` without its lists), its keys in Gambas' order (a class's
-/// symbols: by length, then by name ignoring case) with the class's defaults, id and name null. Made from what
-/// the Gambas sumi-e saves for a file with one row of each (the oracle, `docs/port-notes/sumi-e.md`); also
-/// `common_assets`, the four arrow Assets `sumi.LoadCommon` gives a design that hasn't them.
+/// Lo que escribe Gambas para una fila nueva de una tabla (`headers`, `linetype`, `layer`, `dimstyle`, `material`, `coat`,
+/// `finish`, `asset` sin sus entidades, `model`, `scene` sin sus listas), sus claves en el orden de Gambas (los símbolos de
+/// una clase: por largo, luego por nombre sin distinguir mayúsculas) con los valores por omisión de la clase, id y nombre
+/// nulos. Hecho a partir de lo que guarda el sumi-e de Gambas para un archivo con una fila de cada una (el oráculo,
+/// `docs/port-notes/sumi-e.md`); también `common_assets`, los cuatro Assets de flecha que `sumi.LoadCommon` da a un diseño que no los tiene.
 pub fn template(kind: &str) -> Map<String, Value> {
     match TEMPLATES.get(kind) {
         Some(Value::Object(o)) => o.clone(),
@@ -397,20 +397,20 @@ pub fn template(kind: &str) -> Map<String, Value> {
     }
 }
 
-/// The arrow Assets of the dimensions (`sumi.LoadCommon`), as Gambas writes them.
+/// Los Assets de flecha de las cotas (`sumi.LoadCommon`), como los escribe Gambas.
 pub fn common_assets() -> Vec<Value> {
     TEMPLATES.get("common_assets").and_then(Value::as_array).cloned().unwrap_or_default()
 }
 
-/// A row read and written by a Gambas class (`JsonToObject` then `ObjectToJson`): the template's keys in its
-/// order, each the row's value converted to the template's type (a missing, null or empty one keeps the
-/// default: Gambas' `JSON.Decode` gives both as Null, which `JsonToObject` can't assign) and an object (`printstyle`) shaped by the template's own;
-/// what the class doesn't know comes after, as it came (Gambas would drop it).
+/// Una fila leída y escrita por una clase de Gambas (`JsonToObject` y luego `ObjectToJson`): las claves de la plantilla en
+/// su orden, cada una con el valor de la fila convertido al tipo de la plantilla (uno que falta, nulo o vacío conserva el
+/// valor por omisión: el `JSON.Decode` de Gambas da ambos como Null, que `JsonToObject` no puede asignar) y un objeto
+/// (`printstyle`) con la forma de la plantilla propia; lo que la clase no conoce viene después, como vino (Gambas lo descartaría).
 pub fn shape(row: &Map<String, Value>, tpl: &Map<String, Value>) -> Map<String, Value> {
     let mut out = Map::new();
     for (k, def) in tpl {
         let v = match (row.get(k), def) {
-            // Gambas' JSON.Decode gives null and "" as Null: the property keeps its default
+            // el JSON.Decode de Gambas da null y "" como Null: la propiedad conserva su valor por omisión
             (None | Some(Value::Null), _) => def.clone(),
             (Some(Value::String(s)), _) if s.is_empty() => def.clone(),
             (Some(v), Value::Bool(_)) => Value::Bool(truthy(v)),
@@ -440,8 +440,8 @@ pub fn shape(row: &Map<String, Value>, tpl: &Map<String, Value>) -> Map<String, 
     out
 }
 
-/// `CurrentToJson`: the current layer, linetype, dimension style, colour and line width; sumi-designer's
-/// keys when they are empty are left out, anything else stays after.
+/// `CurrentToJson`: la capa, tipo de línea, estilo de cota, color y ancho de línea actuales; las claves de sumi-designer
+/// cuando están vacías se omiten, todo lo demás queda después.
 fn current_json(c: &Map<String, Value>) -> Map<String, Value> {
     let mut out = Map::new();
     for k in ["layer", "linetype", "dimstyle"] {
@@ -464,9 +464,9 @@ fn current_json(c: &Map<String, Value>) -> Map<String, Value> {
     out
 }
 
-/// `JsonFile.EntityToJson`'s order: the common keys, the class's own (`SaveJsonData`: a dimension's
-/// `dimver` comes before its points), the named properties, then the textures and finishes of its faces;
-/// what sumi-e doesn't write (sumi-designer's `data`...) after.
+/// El orden de `JsonFile.EntityToJson`: las claves comunes, las propias de la clase (`SaveJsonData`: el `dimver` de una cota
+/// va antes de sus puntos), las propiedades con nombre, luego las texturas y acabados de sus caras; lo que sumi-e no
+/// escribe (el `data` de sumi-designer...) después.
 fn entity_order(e: &Map<String, Value>) -> Map<String, Value> {
     const HEAD: [&str; 8] = ["entity", "id", "layer", "linetype", "color", "linewidth", "dimstyle", "visible"];
     const OWN: [&str; 10] = ["pts", "fparam", "iparam", "sparam", "extrusion", "faces", "Asset", "attribs", "spline", "nurbs"];
@@ -487,7 +487,7 @@ fn entity_order(e: &Map<String, Value>) -> Map<String, Value> {
     out
 }
 
-/// Saves plain JSON, or gzipped when the file name ends in `.gz` / the loaded kind asks for it through
+/// Guarda JSON plano, o comprimido con gzip cuando el nombre del archivo termina en `.gz` / el tipo cargado lo pide por
 /// [`save_as`].
 pub fn save(path: &Path, project: &Project) -> Result<()> {
     save_as(path, project, Kind::Plain)
