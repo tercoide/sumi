@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 900" font-family="Ubuntu, Helvetica, Arial, sans-serif" font-size="13">
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker>
+<style>
+.t{font-size:20px;font-weight:bold;fill:#222}
+.h{font-weight:bold;font-size:14px;fill:#222}
+.s{font-size:11.5px;fill:#333}
+.l{font-size:11px;fill:#666;font-style:italic}
+.ar{stroke:#555;stroke-width:1.6;fill:none;marker-end:url(#a)}
+.ad{stroke:#999;stroke-width:1.3;fill:none;stroke-dasharray:5 4;marker-end:url(#a)}
+.app{fill:#fde8d0;stroke:#d9822b;stroke-width:1.5}
+.core{fill:#dcebf9;stroke:#3b7bbf;stroke-width:1.5}
+.io{fill:#e2f3dc;stroke:#4f9a3c;stroke-width:1.5}
+.gpu{fill:#ece0f5;stroke:#8b55b5;stroke-width:1.5}
+.usr{fill:#fff7c2;stroke:#c9a400;stroke-width:1.5}
+</style></defs>
+<rect width="1240" height="900" fill="#fff"/>
+<text x="20" y="30" class="t">sumi-2d — qué pasa desde que mueves el ratón hasta que se ve el dibujo</text>
+<text x="20" y="50" class="l">Un cuadro (frame) de egui: entrada → herramienta → dibujo → GPU → pantalla. Los números siguen el orden en que ocurre.</text>
+
+<rect x="20" y="75" width="260" height="70" rx="6" class="usr"/><text x="32" y="97" class="h">① Usuario</text><text x="32" y="115" class="s">ratón, rueda, teclado, línea de</text><text x="32" y="130" class="s">comandos, botones, clic derecho</text>
+<rect x="330" y="75" width="300" height="70" rx="6" class="app"/><text x="342" y="97" class="h">② app.rs — ui() cada cuadro</text><text x="342" y="115" class="s">punto crudo del ratón → vista.to_world()</text><text x="342" y="130" class="s">atajos: F6 dinámica, F7 grilla, F8 orto, Esc</text>
+<rect x="680" y="75" width="260" height="70" rx="6" class="core"/><text x="692" y="97" class="h">③ Doc::snap (doc.rs → snap.rs)</text><text x="692" y="115" class="s">el punto de interés más cercano</text><text x="692" y="130" class="s">(end, mid, centro, tangente…)</text>
+<rect x="980" y="75" width="240" height="70" rx="6" class="app"/><text x="992" y="97" class="h">④ grilla y orto</text><text x="992" y="115" class="s">sin snap: redondea a la grilla;</text><text x="992" y="130" class="s">con orto: deja el eje mayor</text>
+
+<path d="M280,110 L330,110" class="ar"/>
+<path d="M630,110 L680,110" class="ar"/>
+<path d="M940,110 L980,110" class="ar"/>
+<text x="1075" y="170" class="l">el resultado es self.mouse</text>
+<path d="M1100,145 L1100,200 L880,200" class="ar"/>
+
+<rect x="330" y="180" width="540" height="130" rx="6" class="app"/><text x="342" y="202" class="h">⑤ tools.rs — Job { tool, step, puntos, selección }</text>
+<text x="342" y="222" class="s">Clic izquierdo → Input::Point(p)   ·   texto tecleado → Input::Text   ·   clic sobre una entidad → Input::Picked</text>
+<text x="342" y="240" class="s">Enter y clic derecho → submit(): cierra el paso (o la selección) y avanza al siguiente</text>
+<text x="342" y="258" class="s">help.rs dice qué se espera en cada paso; dynamic_input muestra longitud, ángulo, dX, dY sobre el ratón</text>
+<text x="342" y="276" class="s">Cuando la herramienta termina, end_job_if_done() vuelve a Select; Enter vacío repite last_tool</text>
+<text x="342" y="294" class="s">builders.rs, dimtool.rs, textedit.rs: las herramientas de entidades compuestas, cotas y texto</text>
+<path d="M60,145 L60,245 L330,245" class="ar"/>
+<text x="68" y="235" class="l">teclas y clics</text>
+
+<rect x="20" y="350" width="380" height="120" rx="6" class="core"/><text x="32" y="372" class="h">⑥ s2d-core — las funciones que hacen el trabajo</text>
+<text x="32" y="392" class="s">curves (trim, offset…), corner (fillet), transform</text>
+<text x="32" y="408" class="s">(mover, girar…), explode, blocks, dimension (arma el</text>
+<text x="32" y="424" class="s">bloque de una cota), text_layout (trazos del MTEXT)</text>
+<text x="32" y="446" class="s">Devuelven entidades nuevas; no tocan la pantalla.</text>
+<path d="M500,310 L300,350" class="ar"/>
+
+<rect x="440" y="350" width="400" height="120" rx="6" class="app"/><text x="452" y="372" class="h">⑦ Doc::run / edit — una edición = un Command</text>
+<text x="452" y="392" class="s">Command = lista de Change (antes y después de cada</text>
+<text x="452" y="408" class="s">entidad). Se aplica a Drawing, se guarda en el historial</text>
+<text x="452" y="424" class="s">de deshacer, y entities_changed() avisa qué entidades</text>
+<text x="452" y="440" class="s">cambiaron para que se rehagan sólo sus chunks.</text>
+<text x="452" y="458" class="s">undo() y redo() aplican los Change al revés / al derecho.</text>
+<path d="M400,410 L440,410" class="ar"/>
+<path d="M600,310 L640,350" class="ar"/>
+
+<rect x="880" y="350" width="340" height="120" rx="6" class="core"/><text x="892" y="372" class="h">⑧ Drawing (s2d-core::drawing)</text>
+<text x="892" y="392" class="s">tablas (capas, tipos de línea, estilos), bloques,</text>
+<text x="892" y="408" class="s">hojas (Modelo y papel) y ajustes. Es el único dueño</text>
+<text x="892" y="424" class="s">de las entidades; todo lo demás lo lee o lo cambia</text>
+<text x="892" y="440" class="s">a través de Doc.</text>
+<path d="M840,410 L880,410" class="ar"/>
+
+<rect x="20" y="510" width="400" height="125" rx="6" class="core"/><text x="32" y="532" class="h">⑨ chunks + geometry (caché por hoja)</text>
+<text x="32" y="552" class="s">La hoja se guarda en chunks pequeños. Sólo los</text>
+<text x="32" y="568" class="s">chunks tocados vuelven a convertir sus entidades en</text>
+<text x="32" y="584" class="s">trazos de mundo (Shapes: tiras de líneas con color)</text>
+<text x="32" y="600" class="s">y en puntos de snap. Los INSERT y las cotas pasan por</text>
+<text x="32" y="616" class="s">sus bloques. Los demás cuadros reutilizan la caché.</text>
+<path d="M1050,470 L1050,490 L220,490 L220,510" class="ar"/>
+
+<rect x="460" y="510" width="360" height="125" rx="6" class="gpu"/><text x="472" y="532" class="h">⑩ s2d-render — Renderer::draw</text>
+<text x="472" y="552" class="s">set_mesh / set_parts sube a la GPU sólo lo que cambió.</text>
+<text x="472" y="568" class="s">Shaders lines.wgsl (líneas con ancho y rellenos) y</text>
+<text x="472" y="584" class="s">pictures.wgsl (imágenes) dibujan con la vista actual</text>
+<text x="472" y="600" class="s">(View: centro y escala) en una textura fuera de pantalla.</text>
+<path d="M420,570 L460,570" class="ar" stroke="#8b55b5"/>
+
+<rect x="860" y="510" width="360" height="125" rx="6" class="app"/><text x="872" y="532" class="h">⑪ egui muestra la textura y encima…</text>
+<text x="872" y="552" class="s">los puntos de la grilla, la caja de selección, el marcador</text>
+<text x="872" y="568" class="s">de snap, los agarres (grips), la vista previa de la</text>
+<text x="872" y="584" class="s">herramienta (Job) y las cajas de dynamic input;</text>
+<text x="872" y="600" class="s">luego shell.rs: barras, paneles y la barra de estado.</text>
+<path d="M820,570 L860,570" class="ar" stroke="#8b55b5"/>
+
+<rect x="20" y="690" width="1200" height="190" rx="10" fill="#fafafa" stroke="#bbb"/>
+<text x="35" y="714" class="h">Lo que pasa al margen del cuadro</text>
+<rect x="40" y="730" width="270" height="130" rx="6" class="io"/><text x="50" y="750" class="h">Abrir / guardar (s2d-dxf)</text>
+<text x="50" y="768" class="s">reader.rs lee un DXF en dos pasadas;</text><text x="50" y="783" class="s">gcd.rs lee el .gcd; svg.rs y dwg.rs</text><text x="50" y="798" class="s">importan. writer.rs escribe DXF AC1024.</text><text x="50" y="816" class="s">Todo da un Drawing que Doc::new adopta.</text>
+<rect x="330" y="730" width="270" height="130" rx="6" class="app"/><text x="340" y="750" class="h">Imprimir (printing.rs)</text>
+<text x="340" y="768" class="s">s2d-core::print arma la página (escala,</text><text x="340" y="783" class="s">viewports, plumillas); pdf.rs la escribe</text><text x="340" y="798" class="s">en PDF; o se manda a la impresora.</text>
+<rect x="620" y="730" width="270" height="130" rx="6" class="app"/><text x="630" y="750" class="h">Caddy (ai.rs, ai_tools.rs)</text>
+<text x="630" y="768" class="s">resumen del dibujo → modelo → {message,</text><text x="630" y="783" class="s">steps:[{tool,input}]}; cada paso corre con</text><text x="630" y="798" class="s">los mismos comandos y queda en el deshacer.</text>
+<rect x="910" y="730" width="290" height="130" rx="6" class="app"/><text x="920" y="750" class="h">Configuración y recuperación</text>
+<text x="920" y="768" class="s">settings.rs: ajustes del dibujo (van en el</text><text x="920" y="783" class="s">archivo) y del programa (config.json).</text><text x="920" y="798" class="s">autosave.rs copia el trabajo; errors.rs</text><text x="920" y="813" class="s">registra y ofrece reportar un fallo.</text>
+</svg>

@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1010" font-family="Ubuntu, Helvetica, Arial, sans-serif" font-size="13">
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker>
+<style>
+.t{font-size:20px;font-weight:bold;fill:#222}
+.h{font-weight:bold;font-size:14px;fill:#222}
+.s{font-size:11.5px;fill:#333}
+.l{font-size:11px;fill:#666;font-style:italic}
+.ar{stroke:#555;stroke-width:1.6;fill:none;marker-end:url(#a)}
+.ad{stroke:#999;stroke-width:1.3;fill:none;stroke-dasharray:5 4;marker-end:url(#a)}
+.app{fill:#fde8d0;stroke:#d9822b;stroke-width:1.5}
+.core{fill:#dcebf9;stroke:#3b7bbf;stroke-width:1.5}
+.io{fill:#e2f3dc;stroke:#4f9a3c;stroke-width:1.5}
+.gpu{fill:#ece0f5;stroke:#8b55b5;stroke-width:1.5}
+.sh{fill:#f1f1f1;stroke:#888;stroke-width:1.5}
+.ext{fill:#fff;stroke:#999;stroke-width:1.2;stroke-dasharray:4 3}
+</style></defs>
+<rect width="1240" height="1010" fill="#fff"/>
+<text x="20" y="30" class="t">sumi-2d — módulos y cómo se relacionan</text>
+<text x="20" y="50" class="l">Las flechas van de quien usa a quien es usado. Naranja: ventana · Azul: dibujo · Verde: archivos · Violeta: GPU · Gris: compartido (shared/)</text>
+
+<!-- s2d-app -->
+<rect x="20" y="70" width="1200" height="420" rx="10" class="app" fill-opacity=".35"/>
+<text x="35" y="92" class="h">s2d-app — la aplicación sumi-2d (egui + wgpu), 17 400 líneas</text>
+
+<rect x="40" y="105" width="220" height="70" rx="6" class="app"/><text x="50" y="125" class="h">main.rs</text><text x="50" y="143" class="s">arranque: argumentos, ventana,</text><text x="50" y="158" class="s">idioma, tema, recuperación</text>
+<rect x="290" y="105" width="300" height="70" rx="6" class="app"/><text x="300" y="125" class="h">app.rs  (el bucle de cada cuadro)</text><text x="300" y="143" class="s">ratón → snap → grilla → orto → tool;</text><text x="300" y="158" class="s">dibuja la vista; teclas; mensajes</text>
+<rect x="620" y="105" width="250" height="70" rx="6" class="app"/><text x="630" y="125" class="h">shell.rs</text><text x="630" y="143" class="s">barras: superior, de estado,</text><text x="630" y="158" class="s">paleta de herramientas, paneles</text>
+<rect x="900" y="105" width="300" height="70" rx="6" class="app"/><text x="910" y="125" class="h">help · completion · theme · icons</text><text x="910" y="143" class="s">ayuda por paso, lista de comandos,</text><text x="910" y="158" class="s">aspecto Yaru, iconos de Gambas</text>
+
+<rect x="40" y="200" width="270" height="105" rx="6" class="app"/><text x="50" y="220" class="h">tools.rs · builders.rs · dimtool.rs</text><text x="50" y="238" class="s">Job / Tool / Input: la máquina de pasos de</text><text x="50" y="253" class="s">cada herramienta (clic, texto, selección).</text><text x="50" y="268" class="s">Enter = submit(); fin → vuelve a Select.</text><text x="50" y="288" class="s">textedit.rs · pick.rs (selección)</text>
+<rect x="340" y="200" width="270" height="105" rx="6" class="app"/><text x="350" y="220" class="h">doc.rs  (Doc)</text><text x="350" y="238" class="s">el dibujo abierto: archivo, hojas con</text><text x="350" y="253" class="s">caché de formas, selección, deshacer,</text><text x="350" y="268" class="s">snap (Doc::snap), configuración del dibujo</text><text x="350" y="288" class="s">autosave.rs · clipboard.rs</text>
+<rect x="640" y="200" width="270" height="105" rx="6" class="app"/><text x="650" y="220" class="h">diálogos</text><text x="650" y="238" class="s">dialogs · dimstyles · settings · pens</text><text x="650" y="253" class="s">sheetui · blockui · libui · infowin</text><text x="650" y="268" class="s">printing · printstyles · i18n</text>
+<rect x="940" y="200" width="260" height="105" rx="6" class="app"/><text x="950" y="220" class="h">ai.rs · ai_tools.rs  (Caddy)</text><text x="950" y="238" class="s">el asistente: el modelo contesta con</text><text x="950" y="253" class="s">pasos {tool, input} que se ejecutan</text><text x="950" y="268" class="s">sobre el dibujo con los mismos comandos</text>
+
+<rect x="40" y="335" width="560" height="60" rx="6" class="app"/><text x="50" y="355" class="h">errors.rs · gpubench.rs · flows.rs (test)</text><text x="50" y="373" class="s">registro y reporte de fallos · banco de la GPU · cada herramienta manejada como lo hace el usuario</text>
+<text x="40" y="425" class="l">Los diálogos y paneles leen y cambian el Doc; las herramientas llaman a las funciones de s2d-core y</text>
+<text x="40" y="441" class="l">dejan el resultado en el Doc con un paso de deshacer. app.rs reparte la entrada y pinta el resultado.</text>
+
+<!-- arrows inside app -->
+<path d="M260,140 L290,140" class="ar"/>
+<path d="M590,140 L620,140" class="ar"/>
+<path d="M870,140 L900,140" class="ar"/>
+<path d="M440,175 L200,200" class="ar"/>
+<path d="M440,175 L470,200" class="ar"/>
+<path d="M200,305 L340,250" class="ar" stroke-dasharray="0"/>
+<path d="M745,175 L775,200" class="ar"/>
+<path d="M940,250 L610,250" class="ad"/>
+
+<!-- core -->
+<rect x="20" y="520" width="520" height="470" rx="10" class="core" fill-opacity=".35"/>
+<text x="35" y="542" class="h">s2d-core — el dibujo (sin ventana, sin GPU), 10 600 líneas</text>
+<rect x="40" y="555" width="230" height="95" rx="6" class="core"/><text x="50" y="575" class="h">drawing · entity · tables</text><text x="50" y="593" class="s">Drawing: tablas, bloques, hojas y</text><text x="50" y="608" class="s">ajustes. Entity / EntityKind: los</text><text x="50" y="623" class="s">géneros de entidad. color · lineweights</text><text x="50" y="638" class="s">sheets · blocks · library · ocs</text>
+<rect x="290" y="555" width="230" height="95" rx="6" class="core"/><text x="300" y="575" class="h">geometry · chunks</text><text x="300" y="593" class="s">cada entidad → trazos en mundo (Shapes);</text><text x="300" y="608" class="s">chunks: bloques pequeños de entidades,</text><text x="300" y="623" class="s">una edición reconstruye sólo los suyos</text><text x="300" y="638" class="s">dimension · explode · patterns</text>
+<rect x="40" y="670" width="230" height="95" rx="6" class="core"/><text x="50" y="690" class="h">snap · grips · boundary</text><text x="50" y="708" class="s">puntos de interés (end, mid, tangente…),</text><text x="50" y="723" class="s">puntos de agarre y qué hace moverlos,</text><text x="50" y="738" class="s">área cerrada alrededor de un punto</text>
+<rect x="290" y="670" width="230" height="95" rx="6" class="core"/><text x="300" y="690" class="h">curves · corner · transform · props</text><text x="300" y="708" class="s">trim, break, divide, offset; fillet y</text><text x="300" y="723" class="s">chamfer; mover/girar/escalar/espejar;</text><text x="300" y="738" class="s">filas de propiedades de una entidad</text>
+<rect x="40" y="785" width="230" height="95" rx="6" class="core"/><text x="50" y="805" class="h">text · text_layout · lff · ttf</text><text x="50" y="823" class="s">contenido MTEXT en párrafos y tramos,</text><text x="50" y="838" class="s">trazos LFF y letras rellenas de las</text><text x="50" y="853" class="s">fuentes del sistema</text>
+<rect x="290" y="785" width="230" height="95" rx="6" class="core"/><text x="300" y="805" class="h">print · pdf · plot_pens</text><text x="300" y="823" class="s">qué va en la página (Modelo a escala o</text><text x="300" y="838" class="s">una hoja con sus viewports), PDF propio</text><text x="300" y="853" class="s">y plumillas por color</text>
+<text x="40" y="910" class="l">s2d-core no depende de nada del suite; sólo de glam, serde y compañía.</text>
+<text x="40" y="926" class="l">Todo lo que toca el dibujo (herramientas, IA, portapapeles) pasa por aquí.</text>
+
+<!-- dxf -->
+<rect x="570" y="520" width="320" height="300" rx="10" class="io" fill-opacity=".35"/>
+<text x="585" y="542" class="h">s2d-dxf — archivos, 6 700 líneas</text>
+<rect x="585" y="555" width="290" height="75" rx="6" class="io"/><text x="595" y="575" class="h">reader · tags · header · tables</text><text x="595" y="593" class="s">objects · entities · hatch: leer un DXF</text><text x="595" y="608" class="s">en dos pasadas (secciones, y luego</text><text x="595" y="623" class="s">FinishEntities / LinkSheets)</text>
+<rect x="585" y="640" width="290" height="60" rx="6" class="io"/><text x="595" y="660" class="h">writer</text><text x="595" y="678" class="s">escribir DXF AutoCAD 2010 (AC1024)</text><text x="595" y="693" class="s">que pasa la auditoría de ezdxf</text>
+<rect x="585" y="710" width="290" height="50" rx="6" class="io"/><text x="595" y="730" class="h">gcd · gcd_write</text><text x="595" y="748" class="s">el .gcd de GambasCAD (JSON) y el portapapeles</text>
+<rect x="585" y="768" width="290" height="40" rx="6" class="io"/><text x="595" y="785" class="h">svg · dwg</text><text x="595" y="800" class="s">importar SVG; DWG por conversor externo</text>
+
+<!-- render -->
+<rect x="570" y="840" width="320" height="150" rx="10" class="gpu" fill-opacity=".35"/>
+<text x="585" y="862" class="h">s2d-render — GPU, 680 líneas</text>
+<rect x="585" y="875" width="290" height="100" rx="6" class="gpu"/><text x="595" y="895" class="h">lib.rs + lines.wgsl + pictures.wgsl</text><text x="595" y="913" class="s">dibuja los trazos del dibujo (líneas</text><text x="595" y="928" class="s">con ancho, rellenos, imágenes) en una</text><text x="595" y="943" class="s">textura fuera de pantalla que egui</text><text x="595" y="958" class="s">muestra como una imagen</text>
+
+<!-- shared -->
+<rect x="920" y="520" width="300" height="470" rx="10" class="sh" fill-opacity=".5"/>
+<text x="935" y="542" class="h">shared/ — lo que usa todo el suite</text>
+<rect x="935" y="555" width="270" height="55" rx="6" class="sh"/><text x="945" y="575" class="h">sumi-recent</text><text x="945" y="593" class="s">lista de archivos recientes</text>
+<rect x="935" y="620" width="270" height="55" rx="6" class="sh"/><text x="945" y="640" class="h">sumi-report</text><text x="945" y="658" class="s">reporte de errores y registro</text>
+<rect x="935" y="685" width="270" height="55" rx="6" class="sh"/><text x="945" y="705" class="h">sumi-version  (build.rs)</text><text x="945" y="723" class="s">número de versión en el binario</text>
+<rect x="935" y="750" width="270" height="75" rx="6" class="ext"/><text x="945" y="770" class="h">sumi-launcher · sumi-cli · sumi-ui…</text><text x="945" y="788" class="s">no los usa sumi-2d: el lanzador del suite,</text><text x="945" y="803" class="s">la línea de comandos y la UI de 3D</text>
+<rect x="935" y="835" width="270" height="140" rx="6" class="ext"/><text x="945" y="855" class="h">Del lado 3D (otros programas)</text><text x="945" y="873" class="s">sumi-file (formatos .sumi*), sumi-geom,</text><text x="945" y="888" class="s">sumi-render, sumi-ifc, sumi-cad, sumi-i18n:</text><text x="945" y="903" class="s">sumi-2d todavía no los necesita; son la</text><text x="945" y="918" class="s">base de sumi-e, sumi-designer y</text><text x="945" y="933" class="s">sumi-struct3d.</text>
+
+<!-- flechas entre cajas grandes -->
+<path d="M300,490 L300,520" class="ar"/>
+<path d="M730,490 L730,520" class="ar"/>
+<path d="M555,490 L555,925 L570,925" class="ar" stroke="#8b55b5"/>
+<path d="M1070,490 L1070,520" class="ad"/>
+<path d="M570,590 L540,590" class="ar"/>
+<path d="M570,945 L540,945" class="ar" stroke="#8b55b5"/>
+<text x="308" y="508" class="l">usa</text>
+<text x="738" y="508" class="l">lee / escribe</text>
+<text x="562" y="780" class="l" transform="rotate(-90 562 780)">dibuja</text>
+<text x="1078" y="508" class="l">usa</text>
+</svg>
