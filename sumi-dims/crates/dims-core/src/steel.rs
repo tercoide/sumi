@@ -68,6 +68,7 @@ pub struct Joints {
     pub notes: Vec<String>,
 }
 
+#[derive(Debug, Clone)]
 pub struct Options2 {
     pub grade: String,
     /// Eccentricity of the bolt line (mm).

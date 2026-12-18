@@ -65,6 +65,10 @@ T-stub model, the K.1.2 exemption for loads shorter than 0,15 b and the reductio
   prints it; `-o marks.csv` writes the marks and the element lines. Developed axis lengths without bend allowances; a slab edge shared by two
   slabs is counted once per slab; columns' bars are lu + one compression lap.
 
+- Window (2026-12-18): `dims-app` (binary `sumi-dims`). `analysis::analyze` runs the whole pipeline (shared with the CLI), `report` holds the joint
+  texts. Figures are drawn with the painter at scale. Not yet: i18n (English only), recent files, editing the code set in the window, a
+  `.dims-proj` file, the DXF preview inside the window.
+
 ## CIRSOC 201-2005 check (2026-12-18)
 Read from INTI's `reglamento201completo.pdf` (downloaded to the scratchpad, 11.7 MB, `pdftotext -layout`). The ACI-based figures
 were wrong in several places; fixed:

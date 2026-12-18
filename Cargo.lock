@@ -860,6 +860,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dims-app"
+version = "0.1.0"
+dependencies = [
+ "dims-core",
+ "eframe",
+ "rfd",
+ "sumi-version",
+]
+
+[[package]]
 name = "dims-cli"
 version = "0.1.0"
 dependencies = [

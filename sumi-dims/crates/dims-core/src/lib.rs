@@ -12,6 +12,7 @@
 //!
 //! Units: N, mm, MPa, unless a function says otherwise.
 
+pub mod analysis;
 pub mod bridge;
 pub mod code;
 pub mod columns;
@@ -19,6 +20,7 @@ pub mod draw;
 pub mod dxf;
 pub mod joints;
 pub mod rebar;
+pub mod report;
 pub mod schedule;
 pub mod section;
 pub mod steel;

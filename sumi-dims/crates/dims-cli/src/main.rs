@@ -12,7 +12,7 @@
 //!                                       single-plate shear connection for an end reaction
 
 use dims_core::{bridge, joints, rebar::BeamDetail, CodeSet};
-use e3d_core::{ce5, MaterialLibrary};
+use e3d_core::MaterialLibrary;
 use e3d_solver::Options;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -91,87 +91,18 @@ fn print_beam(d: &BeamDetail) {
 }
 
 fn load(file: &str) -> Result<(e3d_core::Model, MaterialLibrary), String> {
-    let path = PathBuf::from(file);
-    let mut lib = MaterialLibrary::builtin();
-    if e3d_core::staad::is_staad_path(&path) {
-        let l = e3d_core::staad::read_file(&path, &mut lib).map_err(|e| format!("{file}: {e}"))?;
-        Ok((l.model, lib))
-    } else if e3d_core::project::is_project_path(&path) {
-        let (p, _) = e3d_core::project::load(&path).map_err(|e| format!("{file}: {e}"))?;
-        let lib = p.library();
-        Ok((p.model, lib))
-    } else {
-        let l = ce5::read_file_with(&path, &lib, ce5::ReadMode::Fixed).map_err(|e| format!("{file}: {e}"))?;
-        Ok((l.model, lib))
-    }
+    dims_core::analysis::load(&PathBuf::from(file))
 }
 
 fn print_joints(j: &dims_core::steel::Joints) {
     for t in &j.tabs {
-        println!(
-            "{} {} (node {}, {}) to {}: Vu {:.1} kN, Nu {:.1} kN [{}]",
-            t.beam, t.end, t.node, t.profile, t.supports.join("+"), t.demand.vu / 1e3, t.demand.nu / 1e3, t.demand.combo
-        );
-        match (&t.result, &t.moment) {
-            (Some(Ok(s)), _) => println!(
-                "  shear tab: {} x M{} {}, pitch {:.0}, edge {:.0}; plate {:.0} x {:.0} x {:.0} mm; fillet {:.0} mm both sides; governs: {} {:.2}",
-                s.n, s.d, s.grade, s.pitch, s.edge, s.plate_t, s.plate_h, s.plate_w, s.weld_leg, s.governing().0, s.governing().1
-            ),
-            (_, Some(Ok(p))) => {
-                println!(
-                    "  moment end plate {}: {} x M{} {} ({} in tension, {} in shear); plate {:.0} x {:.0} x {:.0} mm, gauge {:.0}, bolt lines {:.0} mm from the flange{}; Ff {:.0} kN",
-                    p.kind.label(), p.bolts(), p.d, p.grade, p.kind_tension(), p.shear_bolts, p.plate_t, p.plate_w, p.plate_h, p.gauge, p.pf,
-                    if p.kind == dims_core::joints::Plate::Stiffened8 { format!(", rows {:.0} apart", p.pitch) } else { String::new() },
-                    p.ff / 1e3
-                );
-                if let Some(s) = &p.stiffener {
-                    println!("  stiffener: triangular {:.0} mm thick, {:.0} high x {:.0} long, on the tension flange", s.t, s.h, s.l);
-                }
-                println!(
-                    "  welds: flange {}, web fillet {:.0} mm; governs: {} {:.2}",
-                    p.flange_weld.map(|l| format!("fillet {l:.0} mm both faces")).unwrap_or_else(|| "full penetration".into()),
-                    p.web_weld,
-                    p.governing().0,
-                    p.governing().1
-                );
-                for (n, r) in p.column_checks.iter().filter(|x| x.1 > 1.0) {
-                    println!("  column: {n} {r:.2}");
-                }
-                if let Some(f) = &p.column_fix {
-                    if let Some((t, w)) = f.continuity {
-                        println!("  column fix: continuity plates {t:.0} mm x {w:.0} mm wide, a pair at each beam flange");
-                    }
-                    if let Some(d) = f.doubler {
-                        println!("  column fix: web doubler plate(s) {d:.0} mm thick in total");
-                    }
-                }
-                for n in &p.notes {
-                    println!("  ! {n}");
-                }
-            }
-            (Some(Err(e)), _) | (_, Some(Err(e))) => println!("  ! {e}"),
-            _ => {}
-        }
-        for n in &t.notes {
-            println!("  ! {n}");
+        for l in dims_core::report::tab_lines(t) {
+            println!("{l}");
         }
     }
     for b in &j.bases {
-        println!(
-            "base of {} at node {} ({}): Pu {:.1} kN, min {:.1} kN, Vu {:.1} kN [{}]",
-            b.column, b.node, b.profile, b.demand.nu / 1e3, b.p_min / 1e3, b.demand.vu / 1e3, b.demand.combo
-        );
-        match &b.result {
-            Ok(p) => {
-                println!("  plate {:.0} x {:.0} x {:.0} mm; φPp {:.0} kN; friction {:.1} kN", p.n, p.b, p.t, p.phi_pp / 1e3, p.friction / 1e3);
-                for n in &p.notes {
-                    println!("  ! {n}");
-                }
-            }
-            Err(e) => println!("  ! {e}"),
-        }
-        for n in &b.notes {
-            println!("  ! {n}");
+        for l in dims_core::report::base_lines(b) {
+            println!("{l}");
         }
     }
     for n in &j.notes {
