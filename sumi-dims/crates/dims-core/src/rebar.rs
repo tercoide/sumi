@@ -167,6 +167,80 @@ pub fn up50(x: f64) -> f64 {
     (x / 50.0).ceil() * 50.0
 }
 
+/// Bars of a slab strip (per metre of width): diameter and spacing (mm).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlabBars {
+    pub db: f64,
+    pub s: f64,
+    /// Steel provided (mm²/m).
+    pub area: f64,
+}
+
+impl SlabBars {
+    pub fn label(&self) -> String {
+        format!("Ø{} c/{}", self.db as u32, fmt_cm(self.s))
+    }
+}
+
+/// Spacing in centimetres as slab drawings write it: "15", "12.5".
+pub fn fmt_cm(s_mm: f64) -> String {
+    let cm = s_mm / 10.0;
+    if (cm - cm.round()).abs() < 1e-9 { format!("{}", cm.round() as i64) } else { format!("{cm:.1}") }
+}
+
+/// Largest spacing of the main flexural bars of a slab of thickness `h` (CIRSOC 201, 7.6.5 and 13.3.2): the least of 2 h
+/// (two-way slabs), 25 db and 300 mm.
+pub fn slab_s_max(h: f64, db: f64) -> f64 {
+    (2.0 * h).min(25.0 * db).min(300.0)
+}
+
+/// Slab bars for `as_req` mm²/m: the smallest diameter (6 mm up) whose spacing, in steps of 25 mm, is between 100 mm and
+/// the maximum of [`slab_s_max`]; 20 mm bars are the last resort.
+pub fn choose_slab_bars(c: &CodeSet, as_req: f64, h: f64) -> Option<SlabBars> {
+    if as_req <= 0.0 {
+        return None;
+    }
+    let mut last = None;
+    for &db in c.bar_diameters.iter().filter(|&&d| (6.0..=20.0).contains(&d)) {
+        let s_max = slab_s_max(h, db);
+        let s = ((bar_area(db) * 1000.0 / as_req).min(s_max) / 25.0).floor() * 25.0;
+        last = Some(SlabBars { db, s: s.max(75.0), area: bar_area(db) * 1000.0 / s.max(75.0) });
+        if s >= 100.0 {
+            return last;
+        }
+    }
+    last
+}
+
+/// Detail of a slab in one direction.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlabDirDetail {
+    /// Span (mm).
+    pub span: f64,
+    pub bottom: Option<SlabBars>,
+    pub top_i: Option<SlabBars>,
+    pub top_f: Option<SlabBars>,
+    /// Top bars past the support's face (mm), at each end.
+    pub ext_i: f64,
+    pub ext_f: f64,
+    /// Vu / φVc
+    pub shear_ratio: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlabDetail {
+    pub name: String,
+    /// Thickness (mm).
+    pub h: f64,
+    pub fc: f64,
+    pub x: SlabDirDetail,
+    pub z: SlabDirDetail,
+    /// Development length of the top bars (ld) and of a bar ending in a hook (ldh), per direction's bar (mm).
+    pub ld_top: f64,
+    pub ldh: f64,
+    pub notes: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,5 +300,20 @@ mod tests {
         // nothing needed: the maximum spacing, smallest bar
         let s = choose_stirrup(&ar(), 0.0, 250.0);
         assert_eq!((s.db, s.s), (6.0, 250.0));
+    }
+
+    #[test]
+    fn slab_bars() {
+        // 600 mm²/m in a 120 mm slab: Ø8 c/75 is too close, Ø10 c/125 = 628
+        let b = choose_slab_bars(&ar(), 600.0, 120.0).unwrap();
+        assert_eq!((b.db, b.s), (10.0, 125.0));
+        assert_eq!(b.label(), "Ø10 c/12.5");
+        // light steel: Ø6 at the maximum spacing 2h = 240 -> 225 (25 mm steps), 25 db = 150 for Ø6 limits it
+        let l = choose_slab_bars(&ar(), 100.0, 120.0).unwrap();
+        assert_eq!((l.db, l.s), (6.0, 150.0));
+        assert!(choose_slab_bars(&ar(), 0.0, 120.0).is_none());
+        assert_eq!(slab_s_max(100.0, 8.0), 200.0);
+        assert_eq!(slab_s_max(200.0, 16.0), 300.0);
+        assert_eq!(fmt_cm(150.0), "15");
     }
 }

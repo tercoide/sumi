@@ -104,3 +104,44 @@ pub fn detail_beams(c: &CodeSet, d: &Design, m: &Model) -> Vec<BeamDetail> {
     let (mm, n) = unit_factors(m);
     d.beams.iter().filter_map(|r| detail_span(c, r, mm, n, d.settings.cover_beam)).collect()
 }
+
+/// Detail of every slab of a design (CIRSOC 201: spacing 7.6.5 and 13.3.2, positive bars to the supports 13.3.3,
+/// negative bars past the support's face the larger of 0,3 of the span, d and 12 db).
+pub fn detail_slabs(c: &CodeSet, d: &Design, m: &Model) -> Vec<SlabDetail> {
+    let (mm, _) = unit_factors(m);
+    d.slabs
+        .iter()
+        .filter_map(|r| {
+            let h = r.d * mm;
+            if h <= 0.0 || r.fc <= 0.0 {
+                return None;
+            }
+            let dmm = h - d.settings.cover_slab;
+            let dir = |s: &e3d_design::SlabDir, other: f64| -> SlabDirDetail {
+                let span = s.l * mm;
+                let (bottom, top_i, top_f) = (choose_slab_bars(c, s.bottom.as_req, h), choose_slab_bars(c, s.top1.as_req, h), choose_slab_bars(c, s.top2.as_req, h));
+                // adjacent spans may differ: the longer one governs the extension (13.3.8.2)
+                let ext = |bars: &Option<SlabBars>| bars.map(|b| up50((0.3 * span.max(other)).max(dmm).max(12.0 * b.db))).unwrap_or(0.0);
+                SlabDirDetail { span, bottom, top_i, top_f, ext_i: ext(&top_i), ext_f: ext(&top_f), shear_ratio: s.shear_ratio }
+            };
+            let (lx, lz) = (r.x.l * mm, r.z.l * mm);
+            let top_db = [r.x.top1, r.x.top2, r.z.top1, r.z.top2].iter().filter_map(|f| choose_slab_bars(c, f.as_req, h)).map(|b| b.db).fold(0.0, f64::max);
+            let db = top_db.max(c.bar_diameters[0]);
+            let mut notes = r.warnings.clone();
+            if r.x.bottom.insufficient || r.z.bottom.insufficient {
+                notes.push("a slab direction cannot take the moment: thicken the slab".into());
+            }
+            notes.push("the bars of the shorter span go in the lower layer; d is taken to the centroid of one layer".into());
+            Some(SlabDetail {
+                name: r.name.clone(),
+                h,
+                fc: r.fc,
+                x: dir(&r.x, lz),
+                z: dir(&r.z, lx),
+                ld_top: up50(dev_tension(c, r.fc, db, Position::Top, true)),
+                ldh: up50(dev_hook(c, r.fc, db)),
+                notes,
+            })
+        })
+        .collect()
+}

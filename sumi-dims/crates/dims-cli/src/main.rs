@@ -41,6 +41,21 @@ fn bars(b: &Option<dims_core::rebar::Bars>) -> String {
     b.as_ref().map(|x| x.label()).filter(|s| !s.is_empty()).unwrap_or_else(|| "-".into())
 }
 
+fn print_slab(s: &dims_core::rebar::SlabDetail) {
+    let lab = |b: &Option<dims_core::rebar::SlabBars>| b.map(|b| b.label()).unwrap_or_else(|| "-".into());
+    println!("{}: slab {:.0} x {:.0} mm, h {:.0} mm, f'c {:.0}", s.name, s.x.span, s.z.span, s.h, s.fc);
+    for (n, d) in [("x", &s.x), ("z", &s.z)] {
+        println!(
+            "  {n}: bottom {}; top {} past the face {:.0} mm / {} {:.0} mm; Vu/phiVc {:.2}",
+            lab(&d.bottom), lab(&d.top_i), d.ext_i, lab(&d.top_f), d.ext_f, d.shear_ratio
+        );
+    }
+    println!("  top bars: ld {:.0} mm, with a hook {:.0} mm", s.ld_top, s.ldh);
+    for n in &s.notes {
+        println!("  ! {n}");
+    }
+}
+
 fn print_beam(d: &BeamDetail) {
     println!("{} span {}: {:.0} x {:.0}, L {:.0} mm", d.beam, d.span, d.b, d.h, d.length);
     println!("  bottom {}  (anchor {:.0} mm into each support)", bars(&d.bottom), d.bottom_anchor);
@@ -205,6 +220,9 @@ fn main() -> ExitCode {
             for d in &details {
                 print_beam(d);
             }
+            for s in bridge::detail_slabs(&c, &design, &model) {
+                print_slab(&s);
+            }
         }
         "dxf" => {
             let Some(file) = args.get(1) else { return usage() };
@@ -224,19 +242,19 @@ fn main() -> ExitCode {
                 }
             };
             let st = e3d_design::Settings { fy: c.fy, cover_beam: c.cover_beam + 10.0 + 8.0, ..Default::default() };
-            let beams = match e3d_design::run(&model, &lib, &Options::default(), &st) {
-                Ok(d) => bridge::detail_beams(&c, &d, &model),
-                Err(_) => vec![],
+            let (beams, slabs) = match e3d_design::run(&model, &lib, &Options::default(), &st) {
+                Ok(d) => (bridge::detail_beams(&c, &d, &model), bridge::detail_slabs(&c, &d, &model)),
+                Err(_) => (vec![], vec![]),
             };
             let mut o = dims_core::steel::Options2::default();
             o.moment = !no_moment;
             let joints = dims_core::steel::design(&model, &lib, &c, &o).ok();
-            let sheet = dims_core::draw::sheet(&c, &beams, joints.as_ref());
+            let sheet = dims_core::draw::sheet(&c, &beams, &slabs, joints.as_ref());
             if let Err(e) = std::fs::write(&out, sheet.finish()) {
                 eprintln!("{out}: {e}");
                 return ExitCode::FAILURE;
             }
-            println!("{out}: {} entities, {} beam spans, {} joints, {} bases", sheet.entity_count(), beams.len(), joints.as_ref().map_or(0, |j| j.tabs.len()), joints.as_ref().map_or(0, |j| j.bases.len()));
+            println!("{out}: {} entities, {} beam spans, {} slabs, {} joints, {} bases", sheet.entity_count(), beams.len(), slabs.len(), joints.as_ref().map_or(0, |j| j.tabs.len()), joints.as_ref().map_or(0, |j| j.bases.len()));
         }
         "joints" => {
             let Some(file) = args.get(1) else { return usage() };

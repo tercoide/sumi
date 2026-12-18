@@ -4,7 +4,7 @@
 use crate::code::CodeSet;
 use crate::dxf::*;
 use crate::joints::{BasePlate, EndPlate, ISection, Plate, ShearTab};
-use crate::rebar::{BeamDetail, Bars};
+use crate::rebar::{BeamDetail, Bars, SlabDetail, SlabDirDetail};
 use crate::steel::Joints;
 
 const GAP: f64 = 500.0;
@@ -275,10 +275,63 @@ pub fn base_plate(d: &mut Dxf, x: f64, y: f64, label: &str, col: &ISection, p: &
     p.n + 150.0 + GAP
 }
 
-/// Every drawing of a project on one sheet, one under another: the beams' reinforcement, then the joints.
-pub fn sheet(c: &CodeSet, beams: &[BeamDetail], joints: Option<&Joints>) -> Dxf {
+/// Plan of a slab: the bottom bars of both directions and the top bars at the supports, with their callouts.
+pub fn slab(d: &mut Dxf, x: f64, y: f64, sl: &SlabDetail) -> f64 {
+    let (lx, lz) = (sl.x.span, sl.z.span);
+    title(d, x, y, &format!("{}: slab {:.0} x {:.0} mm, h = {:.0} mm, f'c {:.0} MPa", sl.name, lx, lz, sl.h, sl.fc));
+    let top = y - 200.0;
+    let y0 = top - lz; // bottom edge of the plan
+    d.layer("SLAB", WHITE);
+    d.rect(x, y0, lx, lz);
+    // bars of the x direction run along x and repeat along z: one per spacing
+    let run = |d: &mut Dxf, bars: &Option<crate::rebar::SlabBars>, from_x: f64, len: f64, along_x: bool, across: f64| {
+        if let Some(b) = bars {
+            let mut p = b.s / 2.0;
+            while p < across {
+                if along_x {
+                    d.line(x + from_x, y0 + p, x + from_x + len, y0 + p);
+                } else {
+                    d.line(x + p, y0 + from_x, x + p, y0 + from_x + len);
+                }
+                p += b.s;
+            }
+        }
+    };
+    d.layer("SLAB_BOTTOM_X", RED);
+    run(d, &sl.x.bottom, 20.0, lx - 40.0, true, lz);
+    d.layer("SLAB_BOTTOM_Z", MAGENTA);
+    run(d, &sl.z.bottom, 20.0, lz - 40.0, false, lx);
+    d.layer("SLAB_TOP", BLUE);
+    run(d, &sl.x.top_i, 0.0, sl.x.ext_i, true, lz);
+    run(d, &sl.x.top_f, lx - sl.x.ext_f, sl.x.ext_f, true, lz);
+    run(d, &sl.z.top_i, 0.0, sl.z.ext_i, false, lx);
+    run(d, &sl.z.top_f, lz - sl.z.ext_f, sl.z.ext_f, false, lx);
+    d.layer("TEXT", WHITE);
+    let lab = |b: &Option<crate::rebar::SlabBars>| b.map(|b| b.label()).unwrap_or_else(|| "-".into());
+    let mut ty = top;
+    let mut say = |d: &mut Dxf, s: String| {
+        d.text(x + lx + 100.0, ty - 40.0, 40.0, &s);
+        ty -= 70.0;
+    };
+    let line = |name: &str, dd: &SlabDirDetail| {
+        format!("{name}: bottom {}; top {} ({:.0} mm) / {} ({:.0} mm); Vu/phiVc {:.2}", lab(&dd.bottom), lab(&dd.top_i), dd.ext_i, lab(&dd.top_f), dd.ext_f, dd.shear_ratio)
+    };
+    say(d, line("x", &sl.x));
+    say(d, line("z", &sl.z));
+    say(d, format!("top bars: ld = {:.0} mm, ldh = {:.0} mm", sl.ld_top, sl.ldh));
+    for n in &sl.notes {
+        say(d, format!("! {n}"));
+    }
+    200.0 + lz + GAP
+}
+
+/// Every drawing of a project on one sheet, one under another: the slabs, the beams' reinforcement, then the joints.
+pub fn sheet(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], joints: Option<&Joints>) -> Dxf {
     let mut d = Dxf::new();
     let mut y = 0.0;
+    for s in slabs {
+        y -= slab(&mut d, 0.0, y, s);
+    }
     for b in beams {
         y -= beam(&mut d, 0.0, y, c, b);
     }
@@ -324,7 +377,7 @@ mod tests {
         let m = e3d_core::staad::read_file(&path, &mut lib).unwrap().model;
         let c = CodeSet::argentina();
         let j = steel::design(&m, &lib, &c, &Options2::default()).unwrap();
-        let d = sheet(&c, &[], Some(&j));
+        let d = sheet(&c, &[], &[], Some(&j));
         let n = d.entity_count();
         assert!(n > 100, "{n}");
         let text = d.finish();
@@ -358,12 +411,26 @@ mod tests {
             zone_f: 600.0,
             notes: vec![],
         };
-        let d = sheet(&c, &[bd], None);
+        let d = sheet(&c, &[bd], &[], None);
         let loaded = s2d_dxf::read_dxf_bytes(d.finish().as_bytes()).unwrap();
         assert_eq!(model_count(&loaded.drawing), d.entity_count());
         // 3 sections' bars: 2 + 3 + 5 circles at least
         let circles = d.finish().matches("\nCIRCLE\n").count();
         assert_eq!(circles, 2 + 3 + 5);
         assert!(loaded.drawing.layers.contains_key("STIRRUP") && loaded.drawing.layers.contains_key("REBAR"));
+    }
+
+    #[test]
+    fn slab_plan() {
+        use crate::rebar::*;
+        let c = CodeSet::argentina();
+        let dd = |bottom: Option<SlabBars>| SlabDirDetail { span: 4000.0, bottom, top_i: Some(SlabBars { db: 8.0, s: 150.0, area: 335.0 }), top_f: None, ext_i: 1250.0, ext_f: 0.0, shear_ratio: 0.4 };
+        let sl = SlabDetail { name: "L1".into(), h: 120.0, fc: 21.0, x: dd(Some(SlabBars { db: 8.0, s: 200.0, area: 251.0 })), z: dd(Some(SlabBars { db: 10.0, s: 250.0, area: 314.0 })), ld_top: 600.0, ldh: 250.0, notes: vec![] };
+        let d = sheet(&c, &[], &[sl], None);
+        let text = d.finish();
+        assert!(s2d_dxf::read_dxf_bytes(text.as_bytes()).is_ok());
+        // bottom x: 4000/200 = 20 lines, bottom z: 16; top x at the start: 4000/150 = 27, top z: 27; plus the 4 edges and texts
+        assert_eq!(text.matches("SLAB_BOTTOM_X").count(), 20 + 1); // + its layer table entry
+        assert_eq!(text.matches("SLAB_BOTTOM_Z").count(), 16 + 1);
     }
 }
