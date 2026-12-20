@@ -1,0 +1,20 @@
+[package]
+name = "dims-audit"
+description = "Independent auditor of sumi-dims results: re-checks them with its own formulas and constants"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "dims_audit"
+
+[[bin]]
+name = "dims-audit"
+path = "src/main.rs"
+
+[dependencies]
+# Only the data of the results (what the design produced) and the model: no design code is called from here.
+dims-core = { path = "../dims-core" }
+e3d-core = { path = "../../../sumi-struct3d/crates/e3d-core" }
+e3d-design = { path = "../../../sumi-struct3d/crates/e3d-design" }

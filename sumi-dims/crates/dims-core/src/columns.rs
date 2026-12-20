@@ -48,6 +48,8 @@ pub struct Ties {
 
 #[derive(Debug, Clone)]
 pub struct ColumnDetail {
+    /// Internal forces along the column for every case, in N and mm.
+    pub diagram: e3d_design::Diagram,
     /// Storey: the floor the column reaches from below (index in [`crate::bridge::levels`]).
     pub storey: Option<usize>,
     pub bar: String,
@@ -257,7 +259,7 @@ pub fn choose(c: &CodeSet, dy: f64, dz: f64, fc: f64, lu: f64, demand: &[(String
     let s_max = (12.0 * db).min(48.0 * dbe).min(dy.min(dz));
     let s_tie = ((s_max.min(s_shear) / 25.0).floor() * 25.0).max(50.0);
     let lap_t = lap_tension(dev_tension(c, fc, db, Position::Other, true), true);
-    Ok(ColumnDetail {
+    Ok(ColumnDetail { diagram: Default::default(),
         storey: None,
         bar: String::new(),
         nodes: (String::new(), String::new()),
@@ -295,36 +297,44 @@ fn is_column(m: &Model, bar: usize) -> bool {
 
 /// Every rectangular concrete column of the model.
 pub fn design(m: &Model, lib: &MaterialLibrary, c: &CodeSet, o: &Options3) -> Result<Columns, String> {
-    let opts = Options::default();
-    let (combos, _) = e3d_design::default_combos(m);
-    let dm = e3d_design::with_combos(m, &combos);
-    let p = e3d_solver::prepare(&dm, lib, &opts).map_err(|e| e.to_string())?;
-    let ult: Vec<_> = combos.iter().filter(|c| c.kind == ComboKind::Ultimate).collect();
-    let ids: Vec<i32> = ult.iter().map(|c| c.id).collect();
-    let mut res = Vec::new();
-    for r in e3d_solver::solve_all(&p, &ids, &opts) {
-        res.push(r.map_err(|e| e.to_string())?);
-    }
+    design_with(m, &e3d_design::solve(m, lib, &Options::default())?, c, o)
+}
+
+/// Like [`design`], on cases that are already solved.
+pub fn design_with(m: &Model, sv: &e3d_design::Solved, c: &CodeSet, o: &Options3) -> Result<Columns, String> {
+    let ult: Vec<_> = sv.combos.iter().filter(|c| c.kind == ComboKind::Ultimate).collect();
+    let res: Vec<&e3d_solver::StateResult> = ult.iter().map(|c| &sv.results[&c.id]).collect();
+    let steps = res.first().and_then(|r| r.sections.first()).map_or(0, |s| s[5].len().saturating_sub(1));
     let (mm, n) = unit_factors(m);
     let levels = levels(m);
     let mut out = Columns::default();
     out.notes.push(tl("first-order analysis, braced frame (10.12, k = 1): in a frame that sways, add the second-order sway moments (10.13) to M2").into());
     for (bi, bar) in m.bars.iter().enumerate() {
-        if !is_column(m, bi) || !e3d_design::is_concrete(&bar.material) {
+        if !is_column(m, bi) {
             continue;
         }
-        let Some(sec) = bar.section.and_then(|s| m.sections.get(s)) else { continue };
-        if sec.kind != "G-Rectangular" || sec.a <= 0.0 || sec.b <= 0.0 {
-            out.notes.push(tr!("{}: only rectangular concrete columns are designed (section {})", bar.handle, sec.name));
+        if !e3d_design::is_concrete(&bar.material) {
+            out.notes.push(tr!("{}: not dimensioned, material '{}' is not recognised as concrete", bar.handle, bar.material));
             continue;
         }
-        let (Some(ni), Some(nf)) = (m.node(&bar.ni), m.node(&bar.nf)) else { continue };
+        let Some(sec) = bar.section.and_then(|s| m.sections.get(s)) else {
+            out.notes.push(tr!("{}: not dimensioned, the bar has no section", bar.handle));
+            continue;
+        };
+        if (sec.kind != "G-Rectangular" && (sec.area - sec.a * sec.b).abs() > 1e-6 * sec.area.max(1e-12)) || sec.a <= 0.0 || sec.b <= 0.0 {
+            out.notes.push(tr!("{}: not dimensioned, only rectangular concrete columns are designed (section {})", bar.handle, sec.name));
+            continue;
+        }
+        let (Some(ni), Some(nf)) = (m.node(&bar.ni), m.node(&bar.nf)) else {
+            out.notes.push(tr!("{}: not dimensioned, an end node of the bar is missing", bar.handle));
+            continue;
+        };
         let l = ((nf.x - ni.x).powi(2) + (nf.y - ni.y).powi(2) + (nf.z - ni.z).powi(2)).sqrt() * mm;
         let fc = e3d_design::fc_of(&bar.material).unwrap_or(o.fc_default);
         let (dy, dz) = (sec.b * mm, sec.a * mm);
         // internal moments at the ends of the diagram of each state (sign continuous along the bar)
         let mut demand = Vec::new();
-        for (cmb, r) in ult.iter().zip(&res) {
+        for (cmb, r) in ult.iter().zip(res.iter().copied()) {
             let ef = &r.end_forces[bi];
             // axial: compression positive. The solver's N is tension positive on the internal-force convention of the
             // diagram: read it from the diagram and flip.
@@ -344,6 +354,7 @@ pub fn design(m: &Model, lib: &MaterialLibrary, c: &CodeSet, o: &Options3) -> Re
                 d.bar = bar.handle.clone();
                 d.storey = storey_of(&levels, ni.y.max(nf.y));
                 d.nodes = (bar.ni.clone(), bar.nf.clone());
+                d.diagram = crate::bridge::scale_diagram(&e3d_design::diagram(&sv.prepared, &sv.cases, &sv.results, &[(bi, false)], steps), mm, n);
                 out.columns.push(d);
             }
             Err(e) => out.notes.push(tr!("{}: {}", bar.handle, e)),

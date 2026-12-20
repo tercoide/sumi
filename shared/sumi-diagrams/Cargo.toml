@@ -1,0 +1,10 @@
+[package]
+name = "sumi-diagrams"
+description = "Force diagrams of the suite's structural programs: several load cases overlapped on one plot, with the envelope"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+egui = "0.37"

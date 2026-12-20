@@ -11,8 +11,11 @@ name = "sumi-dims"
 path = "src/main.rs"
 
 [dependencies]
+serde_json.workspace = true
 dims-core = { path = "../dims-core" }
 dims-i18n = { path = "../dims-i18n" }
+sumi-diagrams = { path = "../../../shared/sumi-diagrams" }
+e3d-design = { path = "../../../sumi-struct3d/crates/e3d-design" }
 eframe = "0.37"
 rfd = "0.18"
 

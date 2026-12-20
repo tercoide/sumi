@@ -26,14 +26,19 @@ pub fn unit_factors(m: &Model) -> (f64, f64) {
 /// Detail of one span; `None` when the section is not rectangular.
 pub fn detail_span(c: &CodeSet, r: &SpanResult, mm: f64, n: f64, cover_to_centroid: f64) -> Option<BeamDetail> {
     let (b, h) = r.bh?;
+    if r.fc <= 0.0 {
+        return None; // not concrete: forces only, reported as not dimensioned
+    }
     let (b, h, length) = (b * mm, h * mm, r.length * mm);
     let d = h - cover_to_centroid;
     let conc = Concrete { fc: r.fc, fy: c.fy };
     let mut notes = r.warnings.clone();
 
+    // minimum stirrup area per mm of spacing (11.5.5.3): in every zone, not only in the middle
+    let av_min = (r.fc.sqrt() / 16.0 * b / c.fy).max(0.33 * b / c.fy);
     // stirrups first: their diameter limits the bars' width
     let zone = |v: f64, sh: &e3d_design::cirsoc::Shear| -> (Stirrup, f64) {
-        let st = choose_stirrup(c, sh.av_s, sh.s_max);
+        let st = choose_stirrup(c, sh.av_s.max(av_min), sh.s_max);
         let vu = (v * n).abs();
         let half = 0.5 * sh.phi_vc;
         let z = if vu <= half { 0.0 } else { up50((length / 2.0 * (1.0 - half / vu)).max(d).min(length / 2.0)) };
@@ -42,7 +47,6 @@ pub fn detail_span(c: &CodeSet, r: &SpanResult, mm: f64, n: f64, cover_to_centro
     let (st_i, zone_i) = zone(r.v_i, &r.shear_i);
     let (st_f, zone_f) = zone(r.v_f, &r.shear_f);
     // the middle: minimum steel, spacing by Av,min and the larger of the end shears' limits
-    let av_min = (r.fc.sqrt() / 16.0 * b / c.fy).max(0.33 * b / c.fy);
     let s_mid_max = r.shear_i.s_max.max(r.shear_f.s_max);
     let st_mid = choose_stirrup(c, av_min, s_mid_max);
     let dst = st_i.db.max(st_f.db).max(st_mid.db);
@@ -79,7 +83,7 @@ pub fn detail_span(c: &CodeSet, r: &SpanResult, mm: f64, n: f64, cover_to_centro
         .as_ref()
         .map(|x| dev_tension(c, r.fc, x.db, Position::Other, true))
         .unwrap_or(0.0);
-    Some(BeamDetail {
+    Some(BeamDetail { fc: r.fc, d, diagram: Default::default(),
         storey: None,
         beam: r.beam.clone(),
         span: r.span,
@@ -101,6 +105,20 @@ pub fn detail_span(c: &CodeSet, r: &SpanResult, mm: f64, n: f64, cover_to_centro
     })
 }
 
+/// A diagram in model units to N and mm.
+pub fn scale_diagram(d: &e3d_design::Diagram, mm: f64, n: f64) -> e3d_design::Diagram {
+    let f = [n, n, n, n * mm, n * mm, n * mm];
+    e3d_design::Diagram {
+        x: d.x.iter().map(|x| x * mm).collect(),
+        v: d.v.iter().map(|c| std::array::from_fn(|k| c[k].iter().map(|v| v * f[k]).collect())).collect(),
+    }
+}
+
+/// Plate forces (per unit width: moments in force, shears in force per length) in N and mm.
+pub fn scale_plates(p: &[e3d_design::PlateForces], mm: f64, n: f64) -> Vec<e3d_design::PlateForces> {
+    p.iter().map(|q| e3d_design::PlateForces { corners: q.corners, v: q.v.iter().map(|v| [v[0] * n, v[1] * n, v[2] * n, v[3] * n / mm, v[4] * n / mm]).collect() }).collect()
+}
+
 /// Detail of every rectangular span of a design.
 pub fn detail_beams(c: &CodeSet, d: &Design, m: &Model) -> Vec<BeamDetail> {
     let (mm, n) = unit_factors(m);
@@ -110,6 +128,7 @@ pub fn detail_beams(c: &CodeSet, d: &Design, m: &Model) -> Vec<BeamDetail> {
         .filter_map(|r| {
             let mut b = detail_span(c, r, mm, n, d.settings.cover_beam)?;
             b.storey = m.node(&r.from).and_then(|nd| storey_of(&levels, nd.y));
+            b.diagram = scale_diagram(&r.diagram, mm, n);
             Some(b)
         })
         .collect()
@@ -118,7 +137,7 @@ pub fn detail_beams(c: &CodeSet, d: &Design, m: &Model) -> Vec<BeamDetail> {
 /// Detail of every slab of a design (CIRSOC 201: spacing 7.6.5 and 13.3.2, positive bars to the supports 13.3.3,
 /// negative bars past the support's face the larger of 0,3 of the span, d and 12 db).
 pub fn detail_slabs(c: &CodeSet, d: &Design, m: &Model) -> Vec<SlabDetail> {
-    let (mm, _) = unit_factors(m);
+    let (mm, n) = unit_factors(m);
     let levels = levels(m);
     d.slabs
         .iter()
@@ -143,7 +162,7 @@ pub fn detail_slabs(c: &CodeSet, d: &Design, m: &Model) -> Vec<SlabDetail> {
                 notes.push(tl("a slab direction cannot take the moment: thicken the slab").into());
             }
             notes.push(tl("the bars of the shorter span go in the lower layer; d is taken to the centroid of one layer").into());
-            Some(SlabDetail {
+            Some(SlabDetail { plates: scale_plates(&r.plates, mm, n),
                 // e3d-design names an unnamed slab "L<number>"
                 storey: m
                     .slabs

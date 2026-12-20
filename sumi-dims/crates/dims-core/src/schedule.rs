@@ -78,6 +78,8 @@ pub struct Schedule {
     pub marks: Vec<Mark>,
     /// Elevations of the floor levels (mm), lowest first: the names of the storeys.
     pub levels: Vec<f64>,
+    /// Rule set and standards of the results (first lines of the CSV).
+    pub header: Vec<String>,
 }
 
 impl Schedule {
@@ -142,7 +144,8 @@ impl Schedule {
 
     /// CSV of the marks: mark, shape, diameter, length, quantity, total length (m), weight (kg).
     pub fn csv(&self) -> String {
-        let mut s = format!("{}\n", tl("mark,shape,diameter_mm,length_mm,quantity,total_length_m,weight_kg"));
+        let mut s: String = self.header.iter().map(|l| format!("\"{}\"\n", l.replace('"', "'"))).collect();
+        s += &format!("\n{}\n", tl("mark,shape,diameter_mm,length_mm,quantity,total_length_m,weight_kg"));
         for k in &self.marks {
             s += &format!("{},{},{},{:.0},{},{:.2},{:.2}\n", k.mark, k.shape.name(), k.db, k.length, k.n, k.n as f64 * k.length / 1000.0, k.weight());
         }
@@ -253,7 +256,7 @@ pub fn build_with(c: &CodeSet, beams: &[BeamDetail], slabs: &[SlabDetail], colum
         b.add(names, tl("cross-ties (parallel to y)"), Shape::Cross, t, col.dy - 2.0 * cv + 2.0 * hook_ext(t), col.ties.cross_y as u32 * n_ties);
         b.add(names, tl("cross-ties (parallel to z)"), Shape::Cross, t, col.dz - 2.0 * cv + 2.0 * hook_ext(t), col.ties.cross_z as u32 * n_ties);
     }
-    Schedule { lines: b.lines, marks: b.marks, levels: vec![] }
+    Schedule { lines: b.lines, marks: b.marks, levels: vec![], header: crate::report::header(c) }
 }
 
 #[cfg(test)]
@@ -262,7 +265,7 @@ mod tests {
     use crate::rebar::*;
 
     fn beam() -> BeamDetail {
-        BeamDetail {
+        BeamDetail { fc: 25.0, d: 0.0, diagram: Default::default(),
             storey: None,
             beam: "V1".into(),
             span: 1,
@@ -327,7 +330,7 @@ mod tests {
     fn slab_and_column() {
         let c = CodeSet::argentina();
         let dd = |bottom: Option<SlabBars>| SlabDirDetail { span: 4000.0, bottom, top_i: Some(SlabBars { db: 8.0, s: 150.0, area: 335.0 }), top_f: None, ext_i: 1250.0, ext_f: 0.0, shear_ratio: 0.4 };
-        let sl = SlabDetail { storey: None, name: "L1".into(), h: 120.0, fc: 21.0, x: dd(Some(SlabBars { db: 8.0, s: 200.0, area: 251.0 })), z: dd(Some(SlabBars { db: 10.0, s: 250.0, area: 314.0 })), ld_top: 600.0, ldh: 250.0, notes: vec![] };
+        let sl = SlabDetail { plates: Default::default(), storey: None, name: "L1".into(), h: 120.0, fc: 21.0, x: dd(Some(SlabBars { db: 8.0, s: 200.0, area: 251.0 })), z: dd(Some(SlabBars { db: 10.0, s: 250.0, area: 314.0 })), ld_top: 600.0, ldh: 250.0, notes: vec![] };
         let cd = crate::columns::choose(&c, 300.0, 300.0, 25.0, 2800.0, &[("a".into(), 800e3, (10e6, 20e6), (0.0, 0.0), 0.0, 0.0)], &Default::default()).unwrap();
         let n = cd.bars.len() as u32;
         let s = build(&c, &[], &[sl], &[cd.clone(), cd.clone()]);

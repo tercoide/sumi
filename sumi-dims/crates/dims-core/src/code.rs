@@ -29,6 +29,9 @@ pub struct CodeSet {
     pub id: String,
     pub country: String,
     pub name: String,
+    /// The standards the rules come from, one per line of a report ("CIRSOC 201-2005 ...").
+    #[serde(default)]
+    pub normative: Vec<String>,
     pub family: Family,
     // ---- reinforced concrete
     /// Standard bar diameters (mm).
@@ -74,6 +77,11 @@ impl CodeSet {
             id: "ar".into(),
             country: "Argentina".into(),
             name: "CIRSOC 201-2005 / 301-2005 / 304 / 305".into(),
+            normative: vec![
+                "CIRSOC 201-2005: Reglamento Argentino de Estructuras de Hormigón (reinforced concrete, after ACI 318-05)".into(),
+                "CIRSOC 301-2005: Reglamento Argentino de Estructuras de Acero para Edificios (steel, after AISC LRFD)".into(),
+                "CIRSOC 304-2007 / 305-2007: welded and bolted joints".into(),
+            ],
             family: Family::AciAisc,
             bar_diameters: vec![6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 25.0, 32.0, 40.0],
             beam_bar_min: 12.0,

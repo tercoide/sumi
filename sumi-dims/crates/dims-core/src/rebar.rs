@@ -140,10 +140,15 @@ pub fn choose_stirrup(c: &CodeSet, av_s: f64, s_max: f64) -> Stirrup {
 /// Detail of one beam span.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BeamDetail {
+    /// Internal forces along the span for every case, in N and mm.
+    pub diagram: e3d_design::Diagram,
     /// Storey: index in [`crate::bridge::levels`] of the floor the span belongs to.
     pub storey: Option<usize>,
     pub beam: String,
     pub span: usize,
+    /// f'c (MPa) and the effective depth taken to the bottom bars (mm).
+    pub fc: f64,
+    pub d: f64,
     /// Span between the supports' faces / centres as given by the analysis (mm), b and h (mm).
     pub length: f64,
     pub b: f64,
@@ -259,6 +264,8 @@ pub struct SlabDirDetail {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlabDetail {
+    /// Moments and shears of the plates in the slab's axes for every case (N, mm, per mm of width).
+    pub plates: Vec<e3d_design::PlateForces>,
     pub storey: Option<usize>,
     pub name: String,
     /// Thickness (mm).

@@ -1,11 +1,12 @@
 //! sumi-dims desktop application: open a sumi-struct3d model, pick a country's code set, see the reinforcement and the
 //! joints, and export the DXF sheet and the bar schedule.
 //!
-//!   sumi-dims [project.dims-proj|model.struc3d-proj|.std|.ce5] [--code id|file.json] [--tab beams|slabs|columns|joints|schedule|notes]
+//!   sumi-dims [project.dims-proj|model.struc3d-proj|.std|.ce5] [--code id|file.json] [--tab beams|slabs|columns|joints|schedule|notes|history]
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod figs;
+mod forces;
 
 use dims_core::analysis::{self, Analysis, Settings};
 use dims_core::CodeSet;
@@ -22,9 +23,10 @@ enum Tab {
     Joints,
     Schedule,
     Notes,
+    History,
 }
 
-const TABS: [(Tab, &str); 6] = [(Tab::Beams, "Beams"), (Tab::Slabs, "Slabs"), (Tab::Columns, "Columns"), (Tab::Joints, "Joints"), (Tab::Schedule, "Schedule"), (Tab::Notes, "Notes")];
+const TABS: [(Tab, &str); 7] = [(Tab::Beams, "Beams"), (Tab::Slabs, "Slabs"), (Tab::Columns, "Columns"), (Tab::Joints, "Joints"), (Tab::Schedule, "Schedule"), (Tab::Notes, "Notes"), (Tab::History, "History")];
 
 struct App {
     /// The model.
@@ -40,9 +42,15 @@ struct App {
     selected: usize,
     /// The schedule shown: the whole project (`None`) or one storey.
     sched: Option<Option<usize>>,
+    /// What the force diagrams show.
+    diag: forces::State,
     message: String,
     /// A tab asked for on the command line stays when the first results arrive.
     pin_tab: bool,
+    /// The revisions kept in the project, oldest first; the comment for the next one; what differs from the last.
+    revisions: Vec<dims_core::revision::Revision>,
+    comment: String,
+    stale: Vec<String>,
 }
 
 fn code_of(arg: &str) -> Result<CodeSet, String> {
@@ -55,7 +63,7 @@ fn code_of(arg: &str) -> Result<CodeSet, String> {
 
 impl App {
     fn new(file: Option<PathBuf>, code: CodeSet, tab: Option<Tab>) -> App {
-        let mut a = App { file: None, project: None, saved: String::new(), code, settings: Settings::default(), analysis: None, running: None, tab: Tab::Beams, selected: 0, sched: None, pin_tab: false, message: tl("Open a sumi-struct3d model (.struc3d-proj, .std, .ce5)").into() };
+        let mut a = App { file: None, project: None, saved: String::new(), code, settings: Settings::default(), analysis: None, running: None, tab: Tab::Beams, selected: 0, sched: None, diag: Default::default(), pin_tab: false, revisions: Vec::new(), comment: String::new(), stale: Vec::new(), message: tl("Open a sumi-struct3d model (.struc3d-proj, .std, .ce5)").into() };
         if let Some(t) = tab {
             a.tab = t;
             a.pin_tab = true;
@@ -73,6 +81,7 @@ impl App {
                     self.file = Some(p.model_path(&path));
                     self.code = code;
                     self.settings = p.settings.clone();
+                    self.revisions = p.revisions.clone();
                     self.project = Some(path);
                     self.saved = self.project_json();
                     self.calculate();
@@ -83,13 +92,18 @@ impl App {
         }
         self.file = Some(path);
         self.project = None;
+        self.revisions.clear();
         self.calculate();
     }
 
     /// The project as it would be saved now.
     fn project_json(&self) -> String {
         match (&self.file, &self.project) {
-            (Some(m), Some(p)) => dims_core::project::Project::new(p, m, &self.code, &self.settings).to_json(),
+            (Some(m), Some(p)) => {
+                let mut pr = dims_core::project::Project::new(p, m, &self.code, &self.settings);
+                pr.revisions = self.revisions.clone();
+                pr.to_json()
+            }
             _ => String::new(),
         }
     }
@@ -111,7 +125,8 @@ impl App {
                 p
             }
         };
-        let proj = dims_core::project::Project::new(&path, &model, &self.code, &self.settings);
+        let mut proj = dims_core::project::Project::new(&path, &model, &self.code, &self.settings);
+        proj.revisions = self.revisions.clone();
         self.message = match proj.save(&path) {
             Ok(()) => {
                 self.project = Some(path.clone());
@@ -120,6 +135,75 @@ impl App {
             }
             Err(e) => e,
         };
+    }
+
+    /// What differs from the last revision, so the History tab can say a new one is due.
+    fn refresh_stale(&mut self) {
+        self.stale.clear();
+        let (Some(last), Some(model)) = (self.revisions.last(), self.file.as_ref()) else { return };
+        match std::fs::read(model) {
+            Ok(bytes) => self.stale = dims_core::revision::what_changed(last, &bytes, &self.code, &serde_json::to_string(&self.settings).unwrap_or_default()),
+            Err(e) => self.stale.push(format!("{}: {e}", model.display())),
+        }
+    }
+
+    /// Keeps the results on screen as a revision of the project (the project is saved with it).
+    fn record_revision(&mut self) {
+        if self.project.is_none() {
+            self.save_project(true);
+        }
+        let (Some(model), Some(a)) = (self.file.clone(), self.analysis.as_ref()) else { return };
+        if self.project.is_none() {
+            return;
+        }
+        let bytes = match std::fs::read(&model) {
+            Ok(b) => b,
+            Err(e) => {
+                self.message = format!("{}: {e}", model.display());
+                return;
+            }
+        };
+        let json = serde_json::to_string(&self.settings).unwrap_or_default();
+        let number = self.revisions.last().map_or(1, |r| r.number + 1);
+        let r = dims_core::revision::snapshot(number, self.comment.trim(), &bytes, &self.code, &json, a);
+        self.revisions.push(r);
+        self.comment.clear();
+        self.save_project(false);
+        self.refresh_stale();
+    }
+
+    fn history(&mut self, ui: &mut egui::Ui) {
+        if self.analysis.is_none() {
+            ui.label(tl("Nothing to record yet: calculate first."));
+            return;
+        }
+        match self.revisions.last() {
+            None => {
+                ui.label(tl("No revisions yet. A revision keeps what this dimensioning gave, to compare it with the next one."));
+            }
+            Some(_) if self.stale.is_empty() => {
+                ui.label(tl("Nothing changed since the last revision."));
+            }
+            Some(_) => {
+                for s in &self.stale {
+                    ui.colored_label(egui::Color32::from_rgb(200, 120, 0), format!("! {s}"));
+                }
+            }
+        }
+        ui.horizontal(|ui| {
+            ui.label(tl("Comment:"));
+            ui.text_edit_singleline(&mut self.comment);
+            let due = self.revisions.is_empty() || !self.stale.is_empty();
+            if ui.add_enabled(due, egui::Button::new(tl("Record revision"))).clicked() {
+                self.record_revision();
+            }
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for l in dims_core::revision::lines(&self.revisions).iter() {
+                ui.label(RichText::new(l).monospace());
+            }
+        });
     }
 
     fn dirty(&self) -> bool {
@@ -159,6 +243,7 @@ impl App {
                     self.tab = [(Tab::Beams, a.beams.len()), (Tab::Slabs, a.slabs.len()), (Tab::Columns, a.columns.len()), (Tab::Joints, j)].into_iter().find(|x| x.1 > 0).map_or(Tab::Notes, |x| x.0);
                 }
                 self.analysis = Some(a);
+                self.refresh_stale();
                 self.selected = 0;
                 self.running = None;
             }
@@ -358,24 +443,38 @@ impl App {
                     }
                 }
             }
-            Tab::Schedule | Tab::Notes => {}
+            Tab::Schedule | Tab::Notes | Tab::History => {}
         });
         self.selected = sel;
     }
 
     fn detail(&mut self, ui: &mut egui::Ui) {
-        let Some(a) = &self.analysis else {
+        if self.tab == Tab::History {
+            self.history(ui);
+            return;
+        }
+        if self.analysis.is_none() {
             ui.label(tl("No results yet."));
             return;
         };
         let cover = self.code.cover_beam;
-        let sel = self.selected;
         let mut view = self.sched;
+        let mut diag = std::mem::take(&mut self.diag);
+        let n = self.count();
+        if self.selected >= n.max(1) {
+            self.selected = 0;
+        }
+        self.nav(ui);
+        ui.separator();
+        let Some(a) = &self.analysis else { return };
+        let sel = self.selected;
         egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
             Tab::Beams => match a.beams.get(sel) {
                 Some(b) => {
                     figs::beam(ui, b, cover);
                     lines(ui, &dims_core::report::beam_lines(b));
+                    egui::CollapsingHeader::new(RichText::new(tl("Forces for every load case")).strong()).default_open(true).show(ui, |ui| forces::show(ui, &a.cases, &b.diagram, &mut diag));
+                    rules_form(ui, &dims_core::rules::beam(&self.code, &a.cases, b));
                 }
                 None => {
                     ui.label(tl("No concrete beams."));
@@ -390,6 +489,8 @@ impl App {
                         ui.colored_label(Color32::from_rgb(90, 140, 255), tl("top"));
                     });
                     lines(ui, &dims_core::report::slab_lines(s));
+                    egui::CollapsingHeader::new(RichText::new(tl("Forces for every load case")).strong()).default_open(true).show(ui, |ui| forces::slab_map(ui, &a.cases, &s.plates, &mut diag));
+                    rules_form(ui, &dims_core::rules::slab(&self.code, s));
                 }
                 None => {
                     ui.label(tl("No slabs."));
@@ -399,6 +500,8 @@ impl App {
                 Some(c) => {
                     figs::column(ui, c, cover);
                     lines(ui, &dims_core::report::column_lines(c));
+                    egui::CollapsingHeader::new(RichText::new(tl("Forces for every load case")).strong()).default_open(true).show(ui, |ui| forces::show(ui, &a.cases, &c.diagram, &mut diag));
+                    rules_form(ui, &dims_core::rules::column(&self.code, c));
                 }
                 None => {
                     ui.label(tl("No rectangular concrete columns."));
@@ -417,9 +520,13 @@ impl App {
                 }
             },
             Tab::Schedule => schedule(ui, a, &mut view),
+            Tab::History => {}
             Tab::Notes => {
-                if a.notes.is_empty() {
+                if a.notes.is_empty() && a.checks.is_empty() && a.skipped.is_empty() {
                     ui.label(tl("Nothing to report."));
+                }
+                for n in a.checks.iter().chain(&a.skipped) {
+                    ui.label(n);
                 }
                 for n in &a.notes {
                     ui.label(format!("• {n}"));
@@ -427,7 +534,93 @@ impl App {
             }
         });
         self.sched = view;
+        self.diag = diag;
     }
+
+    /// How many items the current tab lists.
+    fn count(&self) -> usize {
+        let Some(a) = &self.analysis else { return 0 };
+        match self.tab {
+            Tab::Beams => a.beams.len(),
+            Tab::Slabs => a.slabs.len(),
+            Tab::Columns => a.columns.len(),
+            Tab::Joints => a.joints.as_ref().map_or(0, |j| j.tabs.len() + j.bases.len()),
+            Tab::Schedule | Tab::Notes | Tab::History => 0,
+        }
+    }
+
+    /// The storey of every item of the current tab, where the items have one.
+    fn storeys(&self) -> Vec<Option<usize>> {
+        let Some(a) = &self.analysis else { return vec![] };
+        match self.tab {
+            Tab::Beams => a.beams.iter().map(|b| a.storey_of_level(b.storey)).collect(),
+            Tab::Slabs => a.slabs.iter().map(|b| a.storey_of_level(b.storey)).collect(),
+            Tab::Columns => a.columns.iter().map(|b| a.storey_of_level(b.storey)).collect(),
+            _ => vec![],
+        }
+    }
+
+    /// Walks the structure: previous and next item of the tab, first item of the storey below and of the storey above.
+    fn nav(&mut self, ui: &mut egui::Ui) {
+        let n = self.count();
+        let st = self.storeys();
+        let cur = st.get(self.selected).copied().flatten();
+        let mut go: Option<usize> = None;
+        ui.horizontal(|ui| {
+            let below = cur.and_then(|c| st.iter().flatten().copied().filter(|&s| s < c).max());
+            let above = cur.and_then(|c| st.iter().flatten().copied().filter(|&s| s > c).min());
+            let first_of = |s: usize| st.iter().position(|x| *x == Some(s));
+            if ui.add_enabled(below.is_some(), egui::Button::new(tl("⏮ Lower storey"))).clicked() {
+                go = below.and_then(first_of);
+            }
+            if ui.add_enabled(self.selected > 0, egui::Button::new(tl("◀ Prev"))).clicked() {
+                go = Some(self.selected - 1);
+            }
+            ui.label(tr!("{} / {}", if n == 0 { 0 } else { self.selected + 1 }, n));
+            if ui.add_enabled(self.selected + 1 < n, egui::Button::new(tl("Next ▶"))).clicked() {
+                go = Some(self.selected + 1);
+            }
+            if ui.add_enabled(above.is_some(), egui::Button::new(tl("Upper storey ⏭"))).clicked() {
+                go = above.and_then(first_of);
+            }
+            if let (Some(a), Some(c)) = (&self.analysis, cur) {
+                ui.label(RichText::new(a.schedule.storey_name(Some(c))).strong());
+            }
+        });
+        if let Some(i) = go {
+            self.selected = i;
+        }
+    }
+}
+
+/// The rules of an item as a form: verdict, clause, title, formula and the item's numbers.
+fn rules_form(ui: &mut egui::Ui, f: &dims_core::rules::Form) {
+    use dims_core::rules::Verdict;
+    egui::CollapsingHeader::new(RichText::new(tl("Dimensioning rules")).strong()).default_open(true).show(ui, |ui| {
+        for h in &f.header {
+            ui.label(RichText::new(h).small().weak());
+        }
+        ui.label(RichText::new(&f.title).strong());
+        let ok = f.rules.iter().filter(|r| r.verdict == Verdict::Ok).count();
+        let bad = f.rules.iter().filter(|r| r.verdict == Verdict::Fail).count();
+        ui.label(tr!("{} checks: {} pass, {} fail", f.rules.iter().filter(|r| r.verdict != Verdict::Info).count(), ok, bad));
+        ui.separator();
+        for r in &f.rules {
+            let (mark, col) = match r.verdict {
+                Verdict::Ok => ("✔", Color32::from_rgb(80, 190, 90)),
+                Verdict::Near => ("⚠", Color32::from_rgb(230, 170, 60)),
+                Verdict::Fail => ("✘", Color32::from_rgb(230, 70, 60)),
+                Verdict::Info => ("ℹ", Color32::GRAY),
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(col, mark);
+                ui.label(RichText::new(format!("{} — {}", r.clause, r.title)).strong());
+            });
+            ui.label(RichText::new(&r.formula).italics().weak());
+            ui.colored_label(if r.verdict == Verdict::Fail { col } else { ui.visuals().text_color() }, &r.values);
+            ui.add_space(4.0);
+        }
+    });
 }
 
 fn lines(ui: &mut egui::Ui, v: &[String]) {
@@ -525,6 +718,10 @@ impl eframe::App for App {
                 ui.label(RichText::new(&self.message).small());
             });
         });
+        egui::Panel::top("rules").show(ui, |ui| {
+            // every result below follows this rule set: it is always in sight
+            ui.label(RichText::new(dims_core::report::header(&self.code).join("  ·  ")).small().weak());
+        });
         egui::Panel::top("tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
                 for (t, name) in TABS {
@@ -535,7 +732,7 @@ impl eframe::App for App {
                 }
             });
         });
-        if !matches!(self.tab, Tab::Schedule | Tab::Notes) {
+        if !matches!(self.tab, Tab::Schedule | Tab::Notes | Tab::History) {
             egui::Panel::left("list").resizable(true).default_size(260.0).show(ui, |ui| self.list(ui));
         }
         egui::CentralPanel::default().show(ui, |ui| self.detail(ui));

@@ -14,14 +14,17 @@
 
 pub mod analysis;
 pub mod bridge;
+pub mod check;
 pub mod code;
 pub mod columns;
 pub mod draw;
 pub mod dxf;
 pub mod joints;
 pub mod project;
+pub mod revision;
 pub mod rebar;
 pub mod report;
+pub mod rules;
 pub mod schedule;
 pub mod section;
 pub mod steel;

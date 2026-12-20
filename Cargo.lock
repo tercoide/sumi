@@ -865,9 +865,21 @@ version = "0.1.0"
 dependencies = [
  "dims-core",
  "dims-i18n",
+ "e3d-design",
  "eframe",
  "rfd",
+ "serde_json",
+ "sumi-diagrams",
  "sumi-version",
+]
+
+[[package]]
+name = "dims-audit"
+version = "0.1.0"
+dependencies = [
+ "dims-core",
+ "e3d-core",
+ "e3d-design",
 ]
 
 [[package]]
@@ -4052,6 +4064,13 @@ dependencies = [
  "serde_json",
  "sumi-file",
  "sumi-ifc",
+]
+
+[[package]]
+name = "sumi-diagrams"
+version = "0.1.0"
+dependencies = [
+ "egui",
 ]
 
 [[package]]

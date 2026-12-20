@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: dims codes | code <id> | (a .dims-proj can be given where a model <file> is) | dxf <file> -o out.dxf | joints <file> [--grade g] [--e mm] [--fc MPa] [--no-moment] | rebar <file> [--code id|file.json] | columns <file> [--fc MPa] | levels <file> [--floors all|auto|3.05,6.10,..] | schedule <file> [--by-storey] [--floors ...] [-o marks.csv] | project <model> -o file.dims-proj [--code id] [--grade g] [--e mm] [--fc MPa] [--no-moment] | tab <Vu kN> [--web mm] [--grade A325] [--e mm] [--code id]");
+    eprintln!("usage: dims codes | code <id> | (a .dims-proj can be given where a model <file> is) | dxf <file> -o out.dxf | joints <file> [--grade g] [--e mm] [--fc MPa] [--no-moment] | rebar <file> [--code id|file.json] | columns <file> [--fc MPa] | rules <file> beams|slabs|columns [--item N] | levels <file> [--floors all|auto|3.05,6.10,..] | schedule <file> [--by-storey] [--floors ...] [-o marks.csv] | revise <file.dims-proj> [-m comment] | history <file.dims-proj> | project <model> -o file.dims-proj [--code id] [--grade g] [--e mm] [--fc MPa] [--no-moment] | tab <Vu kN> [--web mm] [--grade A325] [--e mm] [--code id]");
     ExitCode::from(2)
 }
 
@@ -61,7 +61,22 @@ fn code_of(arg: Option<String>) -> Result<CodeSet, String> {
 }
 
 fn load(file: &str) -> Result<(e3d_core::Model, MaterialLibrary), String> {
-    dims_core::analysis::open(&PathBuf::from(file)).map(|o| (o.model, o.lib))
+    dims_core::analysis::open(&PathBuf::from(file)).map(|o| {
+        print_lines(dims_core::check::lines(&o.model));
+        (o.model, o.lib)
+    })
+}
+
+fn print_header(c: &CodeSet) {
+    print_lines(dims_core::report::header(c));
+    println!();
+}
+
+fn print_notes(a: &dims_core::analysis::Analysis) {
+    for n in &a.notes {
+        println!("! {n}");
+    }
+    print_lines(a.skipped.clone());
 }
 
 fn print_lines(v: Vec<String>) {
@@ -95,6 +110,7 @@ fn main() -> ExitCode {
     let ecc = take_opt(&mut args, "--e");
     let fc = take_opt(&mut args, "--fc");
     let out = take_opt(&mut args, "-o");
+    let comment = take_opt(&mut args, "-m");
     let floors = take_opt(&mut args, "--floors");
     let by_storey = match args.iter().position(|a| a == "--by-storey") {
         Some(i) => {
@@ -123,6 +139,49 @@ fn main() -> ExitCode {
         }
     }
     match cmd.as_str() {
+        "rules" => {
+            // the dimensioning rules of every item of a type as a form: dims rules <file> beams|slabs|columns [--item N]
+            let (Some(file), Some(kind)) = (args.get(1), args.get(2)) else { return usage() };
+            let c = match code_of(code) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let (model, lib) = match load(file) {
+                Ok(x) => x,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let mut st = base();
+            st.do_joints = false;
+            let a = dims_core::analysis::analyze(&model, &lib, &c, &st);
+            print_notes(&a);
+            let forms: Vec<dims_core::rules::Form> = match kind.as_str() {
+                "beams" => a.beams.iter().map(|b| dims_core::rules::beam(&c, &a.cases, b)).collect(),
+                "slabs" => a.slabs.iter().map(|s| dims_core::rules::slab(&c, s)).collect(),
+                "columns" => a.columns.iter().map(|k| dims_core::rules::column(&c, k)).collect(),
+                _ => return usage(),
+            };
+            let item = take_opt(&mut args, "--item").and_then(|v| v.parse::<usize>().ok());
+            print_header(&c);
+            for (i, f) in forms.iter().enumerate().filter(|(i, _)| item.is_none_or(|n| n == *i + 1)) {
+                println!("== {} {} ==", i + 1, f.title);
+                for r in &f.rules {
+                    let mark = match r.verdict {
+                        dims_core::rules::Verdict::Ok => "ok  ",
+                        dims_core::rules::Verdict::Near => "near",
+                        dims_core::rules::Verdict::Fail => "FAIL",
+                        dims_core::rules::Verdict::Info => "info",
+                    };
+                    println!("[{mark}] {} — {}\n        {}\n        {}", r.clause, r.title, r.formula, r.values);
+                }
+                println!();
+            }
+        }
         "levels" => {
             let Some(file) = args.get(1) else { return usage() };
             let c = match code_of(code) {
@@ -132,6 +191,7 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
+            print_header(&c);
             let (model, lib) = match load(file) {
                 Ok(x) => x,
                 Err(e) => {
@@ -152,10 +212,48 @@ fn main() -> ExitCode {
                 }
             }
             let a = dims_core::analysis::analyze(&model, &lib, &c, &st);
+            print_notes(&a);
             println!("{:>5} {:>9} {:>7} {:>7} {:>9}  {}", tl("level"), "y (m)", tl("beams"), tl("slabs"), tl("columns"), tl("storey"));
             for (k, l) in a.levels.iter().enumerate() {
                 println!("{:>5} {:>9.2} {:>7} {:>7} {:>9}  {}", k, l.y / 1000.0, l.beams, l.slabs, l.columns, if l.floor { "*" } else { "" });
             }
+        }
+        "revise" | "history" => {
+            let Some(file) = args.get(1).filter(|f| dims_core::project::is_project_path(Path::new(f))) else {
+                eprintln!("{}", tl("revisions are kept in a .dims-proj: make one with `dims project <model> -o file.dims-proj`"));
+                return ExitCode::FAILURE;
+            };
+            let path = Path::new(file);
+            let mut p = match dims_core::project::Project::load(path) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if let Ok(c) = p.code() {
+                print_header(&c);
+            }
+            if cmd == "revise" {
+                match dims_core::revision::record(&mut p, path, comment.as_deref().unwrap_or("")) {
+                    Ok(Some(r)) => match p.save(path) {
+                        Ok(()) => println!("{}", tr!("revision {} recorded: {} items, {} kg of steel, {} not dimensioned", r.number, r.items.len(), format!("{:.1}", r.steel_kg), r.not_dimensioned)),
+                        Err(e) => {
+                            eprintln!("{e}");
+                            return ExitCode::FAILURE;
+                        }
+                    },
+                    Ok(None) => println!("{}", tl("nothing changed since the last revision: not recorded")),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            if p.revisions.is_empty() {
+                println!("{}", tl("no revisions yet: `dims revise <file.dims-proj> -m \"comment\"` records one"));
+            }
+            print_lines(dims_core::revision::lines(&p.revisions));
         }
         "project" => {
             let (Some(model), Some(path)) = (args.get(1), out.as_ref()) else { return usage() };
@@ -166,6 +264,7 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
+            print_header(&c);
             let mut st = base();
             if let Some(g) = grade {
                 st.steel.grade = g;
@@ -218,6 +317,7 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
+            print_header(&c);
             let (model, lib) = match load(file) {
                 Ok(x) => x,
                 Err(e) => {
@@ -235,6 +335,7 @@ fn main() -> ExitCode {
             };
             println!("{} — {}", c.country, c.name);
             let details = bridge::detail_beams(&c, &design, &model);
+            print_lines(dims_core::check::skipped_lines(&design, &details, &bridge::detail_slabs(&c, &design, &model)));
             if details.is_empty() {
                 println!("{}", tr!("no rectangular beam spans in {}", file));
             }
@@ -259,6 +360,7 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
+            print_header(&c);
             let (model, lib) = match load(file) {
                 Ok(x) => x,
                 Err(e) => {
@@ -277,7 +379,9 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            let s = dims_core::analysis::analyze(&model, &lib, &c, &st).schedule;
+            let a = dims_core::analysis::analyze(&model, &lib, &c, &st);
+            print_notes(&a);
+            let s = a.schedule;
             if let Some(path) = &out {
                 if let Err(e) = std::fs::write(path, s.csv()) {
                     eprintln!("{path}: {e}");
@@ -318,6 +422,7 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
+            print_header(&c);
             let (model, lib) = match load(file) {
                 Ok(x) => x,
                 Err(e) => {
@@ -327,8 +432,15 @@ fn main() -> ExitCode {
             };
             let st = e3d_design::Settings { fy: c.fy, cover_beam: c.cover_beam + 10.0 + 8.0, ..Default::default() };
             let (beams, slabs) = match e3d_design::run(&model, &lib, &Options::default(), &st) {
-                Ok(d) => (bridge::detail_beams(&c, &d, &model), bridge::detail_slabs(&c, &d, &model)),
-                Err(_) => (vec![], vec![]),
+                Ok(d) => {
+                    let (b, sl) = (bridge::detail_beams(&c, &d, &model), bridge::detail_slabs(&c, &d, &model));
+                    print_lines(dims_core::check::skipped_lines(&d, &b, &sl));
+                    (b, sl)
+                }
+                Err(e) => {
+                    eprintln!("{}", tr!("reinforced concrete design: {}", e));
+                    (vec![], vec![])
+                }
             };
             let columns = dims_core::columns::design(&model, &lib, &c, &base().columns).map(|c| c.columns).unwrap_or_default();
             let mut o = base().steel;
@@ -355,6 +467,7 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
+            print_header(&c);
             let (model, lib) = match load(file) {
                 Ok(x) => x,
                 Err(e) => {
@@ -393,6 +506,7 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
+            print_header(&c);
             let (model, lib) = match load(file) {
                 Ok(x) => x,
                 Err(e) => {
@@ -431,6 +545,7 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
+            print_header(&c);
             let t_web = web.and_then(|w| w.parse().ok()).unwrap_or(8.0);
             let e = ecc.and_then(|w| w.parse().ok()).unwrap_or(50.0);
             let h_beam = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(300.0);

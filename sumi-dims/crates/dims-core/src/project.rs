@@ -34,6 +34,9 @@ pub struct Project {
     pub code_set: Option<CodeSet>,
     #[serde(default)]
     pub settings: Settings,
+    /// One record per dimensioning the user asked to keep, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revisions: Vec<crate::revision::Revision>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -71,6 +74,7 @@ impl Project {
             code: if builtin { code.id.clone() } else { String::new() },
             code_set: if builtin { None } else { Some(code.clone()) },
             settings: settings.clone(),
+            revisions: Vec::new(),
             extra: Default::default(),
         }
     }

@@ -1,5 +1,6 @@
 //! Text of the joint results, shared by the command line and the window.
 
+use crate::code::CodeSet;
 use crate::joints::Plate;
 use crate::columns::ColumnDetail;
 use crate::rebar::{BeamDetail, Bars, SlabBars, SlabDetail};
@@ -128,5 +129,15 @@ pub fn column_lines(d: &ColumnDetail) -> Vec<String> {
         tr!("  laps: compression {:.0} mm, tension (class B) {:.0} mm", d.lap_compression, d.lap_tension),
     ];
     v.extend(d.notes.iter().map(|n| format!("  ! {n}")));
+    v
+}
+
+/// The lines that open every report: which rule set and which standards the results follow.
+pub fn header(c: &CodeSet) -> Vec<String> {
+    let mut v = vec![tr!("Rule set: {} ({}), {}", c.country, c.id, c.name)];
+    for n in &c.normative {
+        v.push(tr!("Normative: {}", n));
+    }
+    v.push(tr!("Materials: reinforcement fy {:.0} MPa, stirrups fy {:.0} MPa", c.fy, c.fy_stirrup));
     v
 }
