@@ -14,6 +14,7 @@ pub mod model;
 pub mod profiles;
 pub mod project;
 pub mod regions;
+pub mod shapes;
 pub mod staad;
 pub mod units;
 

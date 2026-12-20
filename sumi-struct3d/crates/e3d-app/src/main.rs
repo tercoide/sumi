@@ -9,6 +9,7 @@ mod doc;
 mod editors;
 mod modeler;
 mod scene;
+mod section_form;
 mod view;
 
 use doc::Doc;
@@ -215,6 +216,8 @@ struct App {
     shown: Option<Model>,
     /// The units form shown before reading a file that is not a `.ce5`.
     import_dlg: Option<ImportDlg>,
+    /// A file that could not be opened: shown in a dialog, not only in the status line.
+    load_error: Option<String>,
     /// `.ce5` export waiting for the user to accept what it loses: (path, what)
     export_ask: Option<(PathBuf, Vec<String>)>,
 }
@@ -253,6 +256,7 @@ impl Default for App {
             message: tr("Open a .ce5 file or start a new one (File menu)").into(),
             pending: None,
             import_dlg: None,
+            load_error: None,
             export_ask: None,
             allow_close: false,
             gen_ask: None,
@@ -327,7 +331,10 @@ impl App {
                         path,
                     });
                 }
-                Err(e) => self.message = format!("{}: {e}", path.display()),
+                Err(e) => {
+                    self.message = format!("{}: {e}", path.display());
+                    self.load_error = Some(self.message.clone());
+                }
             }
             return;
         }
@@ -338,7 +345,10 @@ impl App {
                     remember(&path);
                     self.set_doc(d, msg);
                 }
-                Err(e) => self.message = format!("{}: {e}", path.display()),
+                Err(e) => {
+                    self.message = format!("{}: {e}", path.display());
+                    self.load_error = Some(self.message.clone());
+                }
             }
             return;
         }
@@ -348,7 +358,10 @@ impl App {
                 remember(&path);
                 self.set_doc(d, msg);
             }
-            Err(e) => self.message = format!("{}: {e}", path.display()),
+            Err(e) => {
+                self.message = format!("{}: {e}", path.display());
+                self.load_error = Some(self.message.clone());
+            }
         }
     }
 
@@ -926,7 +939,7 @@ impl App {
         ui.checkbox(&mut sc.show_values, tr("Values in the drawing"));
         ui.horizontal(|ui| {
             ui.checkbox(&mut sc.show_deformed, tr("Deformed"));
-            ui.add(egui::Slider::new(&mut sc.deform_mult, 0.1..=10.0).logarithmic(true).text("×"));
+            ui.add(egui::Slider::new(&mut sc.deform_mult, 0.05..=10.0).logarithmic(true).text("×"));
         });
         ui.horizontal(|ui| {
             ui.label(tr("Diagram"));
@@ -1158,6 +1171,21 @@ impl App {
         }
     }
 
+    fn load_error_dialog(&mut self, ui: &mut egui::Ui) {
+        let Some(e) = self.load_error.clone() else { return };
+        let mut close = false;
+        egui::Modal::new(egui::Id::unique("load_error")).show(ui.ctx(), |ui| {
+            ui.heading(tr("The file could not be opened"));
+            ui.label(e);
+            if ui.button(tr("Close")).clicked() {
+                close = true;
+            }
+        });
+        if close {
+            self.load_error = None;
+        }
+    }
+
     fn import_dialog(&mut self, ui: &mut egui::Ui) {
         let Some(dlg) = &mut self.import_dlg else { return };
         let (mut go, mut cancel) = (false, false);
@@ -1343,6 +1371,7 @@ impl eframe::App for App {
         }
         self.unsaved_dialog(ui);
         self.import_dialog(ui);
+        self.load_error_dialog(ui);
         self.export_dialog(ui);
         self.load_generation_dialogs(ui);
 

@@ -219,8 +219,46 @@ pub fn fc_of(name: &str) -> Option<f64> {
     })
 }
 
+/// What a load case is: a load state of the model as it is, or a design combination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaseKind {
+    State,
+    Ultimate,
+    Service,
+}
+
+/// One load case of the diagrams: the model's own load states first, then the combinations.
+#[derive(Debug, Clone)]
+pub struct Case {
+    pub id: i32,
+    pub name: String,
+    pub kind: CaseKind,
+}
+
+/// Internal forces along one item for every case.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Diagram {
+    /// Abscissae along the item from its start (model length units); a node between two bars appears twice.
+    pub x: Vec<f64>,
+    /// Per case (the order of `Design.cases`): N, Qy, Qz, T, My, Mz at every abscissa (model units). Signs follow the item's
+    /// direction (shear, axial and torsion are flipped on a bar that runs against it); moments keep the solver's sign.
+    pub v: Vec<[Vec<f64>; 6]>,
+}
+
+/// Moments and shears of one plate of a slab in the slab's own axes (u along its first edge, w along the second).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlateForces {
+    /// Corners in the slab's coordinates, 0..1 along u and w.
+    pub corners: [(f64, f64); 4],
+    /// Per case: muu, mww, muw, qu, qw (model units, per unit width).
+    pub v: Vec<[f64; 5]>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SpanResult {
+    /// The bars of the span in order, and whether each runs against the span's direction.
+    pub chain: Vec<(usize, bool)>,
+    pub diagram: Diagram,
     pub beam: String,
     pub span: usize,
     pub from: String,
@@ -272,10 +310,12 @@ pub struct SlabResult {
     pub z: SlabDir,
     pub deflection: Option<f64>,
     pub warnings: Vec<String>,
+    pub plates: Vec<PlateForces>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Design {
+    pub cases: Vec<Case>,
     pub combos: Vec<Combo>,
     pub notes: Vec<String>,
     pub beams: Vec<SpanResult>,
@@ -283,21 +323,92 @@ pub struct Design {
     pub settings: Settings,
 }
 
+/// The model solved for its own load states and for the design combinations.
+pub struct Solved {
+    pub combos: Vec<Combo>,
+    pub notes: Vec<String>,
+    pub cases: Vec<Case>,
+    /// The model with the combinations added as load states.
+    pub model: Model,
+    pub prepared: Prepared,
+    pub results: HashMap<i32, StateResult>,
+}
+
+impl Solved {
+    /// The results of the ultimate combinations.
+    pub fn ultimate(&self) -> Vec<&StateResult> {
+        self.combos.iter().filter(|c| c.kind == ComboKind::Ultimate).map(|c| &self.results[&c.id]).collect()
+    }
+}
+
+/// Solves the model's load states and the design combinations (one factorization).
+pub fn solve(m: &Model, lib: &MaterialLibrary, opts: &Options) -> Result<Solved, String> {
+    let (combos, notes) = default_combos(m);
+    let model = with_combos(m, &combos);
+    let prepared = e3d_solver::prepare(&model, lib, opts).map_err(|e| e.to_string())?;
+    let mut cases: Vec<Case> = Vec::new();
+    for s in 1..=10 {
+        let loaded = m.nodes.iter().any(|n| n.loads.iter().any(|c| c.state == s)) || m.bars.iter().any(|b| b.loads.iter().any(|c| c.state == s));
+        if loaded {
+            let name = m.state_names.get((s - 1) as usize).filter(|n| !n.trim().is_empty()).cloned().unwrap_or_else(|| tf("State {0}", &[&s]));
+            cases.push(Case { id: s, name, kind: CaseKind::State });
+        }
+    }
+    for c in &combos {
+        cases.push(Case { id: c.id, name: c.name.clone(), kind: if c.kind == ComboKind::Ultimate { CaseKind::Ultimate } else { CaseKind::Service } });
+    }
+    let ids: Vec<i32> = cases.iter().map(|c| c.id).collect();
+    let mut results: HashMap<i32, StateResult> = HashMap::new();
+    for (id, r) in ids.iter().zip(e3d_solver::solve_all(&prepared, &ids, opts)) {
+        results.insert(*id, r.map_err(|e| e.to_string())?);
+    }
+    Ok(Solved { combos, notes, cases, model, prepared, results })
+}
+
 /// Solves the design combinations and post-processes beams and slabs.
 pub fn run(m: &Model, lib: &MaterialLibrary, opts: &Options, st: &Settings) -> Result<Design, String> {
-    let (combos, notes) = default_combos(m);
-    let dm = with_combos(m, &combos);
-    let p = e3d_solver::prepare(&dm, lib, opts).map_err(|e| e.to_string())?;
-    let ids: Vec<i32> = combos.iter().map(|c| c.id).collect();
-    let mut res: HashMap<i32, StateResult> = HashMap::new();
-    for (id, r) in ids.iter().zip(e3d_solver::solve_all(&p, &ids, opts)) {
-        res.insert(*id, r.map_err(|e| e.to_string())?);
+    Ok(design(&solve(m, lib, opts)?, st))
+}
+
+/// Beams and slabs from solved cases.
+pub fn design(sv: &Solved, st: &Settings) -> Design {
+    let ult = sv.ultimate();
+    let srv: Vec<&StateResult> = sv.combos.iter().filter(|c| c.kind == ComboKind::Service).map(|c| &sv.results[&c.id]).collect();
+    let (dm, p) = (&sv.model, &sv.prepared);
+    let mut beams = beams(dm, p, &ult, &srv, st);
+    let steps = ult.first().and_then(|r| r.sections.first()).map_or(0, |s| s[5].len().saturating_sub(1));
+    for b in &mut beams {
+        b.diagram = diagram(p, &sv.cases, &sv.results, &b.chain, steps);
     }
-    let ult: Vec<&StateResult> = combos.iter().filter(|c| c.kind == ComboKind::Ultimate).map(|c| &res[&c.id]).collect();
-    let srv: Vec<&StateResult> = combos.iter().filter(|c| c.kind == ComboKind::Service).map(|c| &res[&c.id]).collect();
-    let beams = beams(&dm, &p, &ult, &srv, st);
-    let slabs = slabs(&dm, &p, &ult, &srv, st);
-    Ok(Design { combos, notes, beams, slabs, settings: st.clone() })
+    let slabs = slabs(dm, p, &ult, &srv, st, &sv.cases, &sv.results);
+    Design { cases: sv.cases.clone(), combos: sv.combos.clone(), notes: sv.notes.clone(), beams, slabs, settings: st.clone() }
+}
+
+/// Forces along a chain of bars for every case.
+pub fn diagram(p: &Prepared, cases: &[Case], res: &HashMap<i32, StateResult>, chain: &[(usize, bool)], steps: usize) -> Diagram {
+    let mut d = Diagram::default();
+    let mut x0 = 0.0;
+    for &(b, _) in chain {
+        for s in 0..=steps {
+            d.x.push(x0 + p.bars[b].l * s as f64 / steps.max(1) as f64);
+        }
+        x0 += p.bars[b].l;
+    }
+    for c in cases {
+        let r = &res[&c.id];
+        let mut v: [Vec<f64>; 6] = Default::default();
+        for (comp, out) in v.iter_mut().enumerate() {
+            for &(b, rev) in chain {
+                for s in 0..=steps {
+                    let k = if rev { steps - s } else { s };
+                    let val = r.sections[b][comp].get(k).copied().unwrap_or(0.0);
+                    out.push(if rev && comp < 4 { -val } else { val });
+                }
+            }
+        }
+        d.v.push(v);
+    }
+    d
 }
 
 // ------------------------------------------------------------------ beams
@@ -341,10 +452,18 @@ pub(crate) fn beam_chains(m: &Model, ends: &[Option<([f64; 3], [f64; 3])>]) -> V
         }
         return out;
     }
-    // no lBeams: chains of collinear beam bars
+    // no lBeams: chains of collinear beam bars. The bar kind is not trusted alone: files from other
+    // programs may leave it generic (0) or wrong, so a bar that is not a slab and not steeper than
+    // 45 degrees counts as a beam
+    let is_beam = |i: usize| {
+        ends[i].is_some_and(|(a, c)| {
+            let d = sub(c, a);
+            m.bars[i].kind == KIND_BEAM || (m.bars[i].kind != KIND_SLAB && d[1].abs() <= 0.7 * dot(d, d).sqrt())
+        })
+    };
     let mut at: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, b) in m.bars.iter().enumerate() {
-        if b.kind == KIND_BEAM && ends[i].is_some() {
+        if is_beam(i) {
             at.entry(b.ni.as_str()).or_default().push(i);
             at.entry(b.nf.as_str()).or_default().push(i);
         }
@@ -356,7 +475,7 @@ pub(crate) fn beam_chains(m: &Model, ends: &[Option<([f64; 3], [f64; 3])>]) -> V
     };
     let mut used = HashSet::new();
     for start in 0..m.bars.len() {
-        if m.bars[start].kind != KIND_BEAM || ends[start].is_none() || used.contains(&start) {
+        if !is_beam(start) || used.contains(&start) {
             continue;
         }
         used.insert(start);
@@ -412,6 +531,7 @@ fn beams(m: &Model, p: &Prepared, ult: &[&StateResult], srv: &[&StateResult], st
         // stations: (bar, k), in beam order; split into spans
         let mut spans: Vec<Vec<(usize, usize)>> = vec![Vec::new()];
         let mut span_nodes: Vec<(String, String)> = Vec::new();
+        let mut span_chain: Vec<Vec<(usize, bool)>> = vec![Vec::new()];
         let mut first_node = None;
         for (ci, &(b, rev)) in chain.iter().enumerate() {
             let bar = &m.bars[b];
@@ -419,6 +539,7 @@ fn beams(m: &Model, p: &Prepared, ult: &[&StateResult], srv: &[&StateResult], st
             if first_node.is_none() {
                 first_node = Some(start.clone());
             }
+            span_chain.last_mut().unwrap().push((b, rev));
             for s in 0..=steps {
                 let k = if rev { steps - s } else { s };
                 spans.last_mut().unwrap().push((b, k));
@@ -428,10 +549,11 @@ fn beams(m: &Model, p: &Prepared, ult: &[&StateResult], srv: &[&StateResult], st
                 span_nodes.push((first_node.take().unwrap(), end.clone()));
                 if !last {
                     spans.push(Vec::new());
+                    span_chain.push(Vec::new());
                 }
             }
         }
-        for (si_, (stations, (from, to))) in spans.into_iter().zip(span_nodes).enumerate() {
+        for (si_, ((stations, (from, to)), chain_of)) in spans.into_iter().zip(span_nodes).zip(span_chain).enumerate() {
             if stations.is_empty() {
                 continue;
             }
@@ -504,7 +626,7 @@ fn beams(m: &Model, p: &Prepared, ult: &[&StateResult], srv: &[&StateResult], st
             });
             let conc = Concrete { fc, fy: st.fy };
             let bh = m.section(b0.section).filter(|s| s.a > 0.0 && s.b > 0.0).map(|s| (s.a, s.b));
-            let mut r = SpanResult { beam: name.clone(), span: si_ + 1, from, to, length, bh, fc, m_neg_i, m_pos, m_neg_f, v_i, v_f, n_max, t_max, deflection, ..Default::default() };
+            let mut r = SpanResult { chain: chain_of, beam: name.clone(), span: si_ + 1, from, to, length, bh, fc, m_neg_i, m_pos, m_neg_f, v_i, v_f, n_max, t_max, deflection, ..Default::default() };
             match bh.filter(|_| concrete) {
                 Some((bw, h)) => {
                     let (bmm, hmm) = (bw * u.mm, h * u.mm);
@@ -554,7 +676,7 @@ fn beams(m: &Model, p: &Prepared, ult: &[&StateResult], srv: &[&StateResult], st
 
 // ------------------------------------------------------------------ slabs
 
-fn slabs(m: &Model, p: &Prepared, ult: &[&StateResult], srv: &[&StateResult], st: &Settings) -> Vec<SlabResult> {
+fn slabs(m: &Model, p: &Prepared, ult: &[&StateResult], srv: &[&StateResult], st: &Settings, cases: &[Case], res: &HashMap<i32, StateResult>) -> Vec<SlabResult> {
     let u = si(m);
     let ends = m.bar_ends_xyz();
     let members = m.slab_members(false);
@@ -602,6 +724,7 @@ fn slabs(m: &Model, p: &Prepared, ult: &[&StateResult], srv: &[&StateResult], st
         });
         let conc = Concrete { fc, fy: st.fy };
         let mut dirs = [SlabDir { l: a11.sqrt(), ..Default::default() }, SlabDir { l: a22.sqrt(), ..Default::default() }];
+        let mut plate_forces: Vec<PlateForces> = Vec::new();
         for &b in &members[si_] {
             let Some((pa, pb)) = ends[b] else { continue };
             // strip width: the bar carries the slab between the middles of its neighbours
@@ -639,6 +762,21 @@ fn slabs(m: &Model, p: &Prepared, ult: &[&StateResult], srv: &[&StateResult], st
             let (rot, _, cen) = e3d_solver::plates::local_frame(&xyz);
             let (cu, su, cw, sw) = (dot(rot[0], ux), dot(rot[1], ux), dot(rot[0], wz), dot(rot[1], wz));
             let (ta, tb) = param(cen);
+            let mut pf = PlateForces { corners: [(0.0, 0.0); 4], v: Vec::new() };
+            for (k, q) in xyz.iter().enumerate() {
+                pf.corners[k] = param(*q);
+            }
+            for c in cases {
+                let [mx, my, mxy, qx, qy] = res[&c.id].plates.get(pi).copied().unwrap_or_default();
+                pf.v.push([
+                    mx * cu * cu + my * su * su + 2.0 * mxy * cu * su,
+                    mx * cw * cw + my * sw * sw + 2.0 * mxy * cw * sw,
+                    mx * cu * cw + my * su * sw + mxy * (cu * sw + su * cw),
+                    qx * cu + qy * su,
+                    qx * cw + qy * sw,
+                ]);
+            }
+            plate_forces.push(pf);
             for r in ult {
                 let Some(&[mx, my, mxy, qx, qy]) = r.plates.get(pi) else { continue };
                 let muu = mx * cu * cu + my * su * su + 2.0 * mxy * cu * su;
@@ -720,7 +858,7 @@ fn slabs(m: &Model, p: &Prepared, ult: &[&StateResult], srv: &[&StateResult], st
         warnings.dedup();
         let [x, z] = dirs;
         let _ = p;
-        out.push(SlabResult { name, d: slab.d, fc, x, z, deflection, warnings });
+        out.push(SlabResult { name, d: slab.d, fc, x, z, deflection, warnings, plates: plate_forces });
     }
     out
 }

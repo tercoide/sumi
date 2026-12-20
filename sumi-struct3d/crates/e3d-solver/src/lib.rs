@@ -401,7 +401,14 @@ pub fn prepare(model: &Model, lib: &MaterialLibrary, opts: &Options) -> Result<P
         let m = lib.resolve(&b.material);
         props.push((l, m.e * f.factor_eg, model.section(b.section), m.g * f.factor_eg));
     }
-    let errs = check(model, kind, &props);
+    let mut errs = check(model, kind, &props);
+    // a material that is not in the library must not be replaced by the first one: the results would be someone else's
+    let mut unknown: Vec<&str> = model.bars.iter().map(|b| b.material.as_str()).filter(|m| !lib.materials.iter().any(|x| x.name == *m || x.handle == *m)).collect();
+    unknown.sort();
+    unknown.dedup();
+    if !unknown.is_empty() {
+        errs.push(format!("material not in the library: {}", unknown.join(", ")));
+    }
     if !errs.is_empty() {
         return Err(SolveError::Check(errs));
     }

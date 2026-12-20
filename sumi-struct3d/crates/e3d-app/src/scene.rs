@@ -445,11 +445,21 @@ impl Scene {
         }
 
         if let (true, Some((p, r))) = (self.show_deformed, results) {
-            let dmax = r.displacements.iter().map(|d| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()).fold(0.0, f64::max);
+            // the largest displacement of any point drawn, not only of the nodes: a beam between stiff columns
+            // barely moves at its nodes but sags in the span, and scaling by the nodes alone exaggerates it
+            let nmax = r.displacements.iter().map(|d| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()).fold(0.0, f64::max);
+            let mut dmax = nmax;
+            for i in 0..p.bars.len() {
+                let (a, b) = (elastic::deflected_polyline(p, r, i, 20, 0.0), elastic::deflected_polyline(p, r, i, 20, 1.0));
+                for (q0, q1) in a.iter().zip(&b) {
+                    let d = [q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]];
+                    dmax = dmax.max((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt());
+                }
+            }
             if dmax > 0.0 {
                 // Gambas: FactorFlecha = longest bar * 0.05 / max displacement
                 let longest = p.bars.iter().map(|b| b.l).fold(0.0, f64::max);
-                let factor = longest * 0.05 / dmax * self.deform_mult as f64 * 2.0;
+                let factor = longest * 0.05 / dmax * self.deform_mult as f64;
                 for i in 0..p.bars.len() {
                     if vis_bar[i] && !(map_slabs && is_slab_bar[i]) {
                         v.polyline(&elastic::deflected_polyline(p, r, i, 20, factor), Stroke::new(1.5, Color32::from_rgb(220, 60, 220)));
@@ -460,12 +470,12 @@ impl Scene {
                     let few = m.nodes.len() <= 150;
                     for (i, d) in r.displacements.iter().enumerate() {
                         let mag = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-                        let is_max = mag == dmax;
-                        if !vis_node[i] || mag <= 1e-9 * dmax || !(few || is_max) {
+                        let is_max = mag == nmax;
+                        if !vis_node[i] || mag <= 1e-9 * nmax || !(few || is_max) {
                             continue;
                         }
                         let at = [m.nodes[i].x + factor * d[0], m.nodes[i].y + factor * d[1], m.nodes[i].z + factor * d[2]];
-                        let parts: Vec<String> = ["dx", "dy", "dz"].iter().enumerate().filter(|(k, _)| d[*k].abs() > 1e-9 * dmax).map(|(k, n)| format!("{n}={}", fmt_val(d[k]))).collect();
+                        let parts: Vec<String> = ["dx", "dy", "dz"].iter().enumerate().filter(|(k, _)| d[*k].abs() > 1e-9 * nmax).map(|(k, n)| format!("{n}={}", fmt_val(d[k]))).collect();
                         let text = if is_max { format!("máx {}", parts.join(" ")) } else { parts.join(" ") };
                         v.value(at, &text, pink);
                     }
