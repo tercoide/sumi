@@ -34,6 +34,10 @@ pub struct Report {
     pub plates: usize,
     pub skipped: Vec<String>,
     pub warnings: Vec<String>,
+    /// Sections the members name that the design does not have: the export is refused rather than invent a size.
+    pub missing_sections: Vec<String>,
+    /// Members with no section or no material, and materials they name that the design does not have.
+    pub missing_other: Vec<String>,
 }
 
 impl Report {
@@ -55,7 +59,8 @@ fn key(p: DVec3) -> (i64, i64, i64) {
     (r(p.x), r(p.y), r(p.z))
 }
 
-/// Area, inertias about the centroid (iy: bending in the vertical plane) and a torsion constant of an outline (m).
+/// Area, inertias about the centroid and a torsion constant of an outline (m). As in estru3D, the strong inertia of a
+/// beam (bending in the vertical plane, local y) is `iz` = ∫y² dA and `iy` = ∫x² dA is the weak one.
 fn properties(outline: &[glam::DVec2], name: &str) -> Section {
     let n = outline.len();
     let (mut a, mut cx, mut cy) = (0.0, 0.0, 0.0);
@@ -86,17 +91,19 @@ fn properties(outline: &[glam::DVec2], name: &str) -> Section {
     let j = a.powi(4) / (40.0 * (ixx + iyy));
     let (bmin, bmax) = outline.iter().fold((f64::MAX, f64::MIN), |m, p| (m.0.min(p.x), m.1.max(p.x)));
     let (hmin, hmax) = outline.iter().fold((f64::MAX, f64::MIN), |m, p| (m.0.min(p.y), m.1.max(p.y)));
+    // a rectangle is exported as one, so the dimensioning programs recognise it
+    let rect = ((bmax - bmin) * (hmax - hmin) - a).abs() <= 1e-6 * a;
     Section {
         handle: String::new(),
         name: name.into(),
-        kind: "General".into(),
+        kind: if rect { "G-Rectangular" } else { "General" }.into(),
         area: a,
         ip: j,
-        iy: ixx,
-        iz: iyy,
+        iy: iyy,
+        iz: ixx,
         wp: 0.0,
-        wy: ixx / ymax,
-        wz: iyy / xmax,
+        wy: iyy / xmax,
+        wz: ixx / ymax,
         a: bmax - bmin,
         b: hmax - hmin,
         ..Default::default()
@@ -231,7 +238,7 @@ pub fn build(p: &Project, entities: &[sumi_file::Entity]) -> (Model, MaterialLib
     let mut lib = library(p);
     if lib.materials.is_empty() {
         lib.materials.push(Material { handle: "0".into(), name: "H21".into(), e: 2.1e5, g: 0.9e5, yield_stress: 210.0, density: 2400.0 });
-        rep.warnings.push("the design has no materials: concrete H21 assumed".into());
+        rep.missing_other.push("the design has no materials".into());
     }
     let fallback = lib.materials[0].name.clone();
     let mat_name = |name: &str, rep: &mut Report| -> String {
@@ -239,11 +246,9 @@ pub fn build(p: &Project, entities: &[sumi_file::Entity]) -> (Model, MaterialLib
         if lib.materials.iter().any(|m| m.name == n) {
             n
         } else {
-            if !name.is_empty() {
-                let w = format!("material {name} is not in the design: {fallback} used");
-                if !rep.warnings.contains(&w) {
-                    rep.warnings.push(w);
-                }
+            let w = if name.is_empty() { "a member has no material".to_string() } else { format!("material {name} is not in the design") };
+            if !rep.missing_other.contains(&w) {
+                rep.missing_other.push(w);
             }
             fallback.clone()
         }
@@ -326,6 +331,15 @@ pub fn build(p: &Project, entities: &[sumi_file::Entity]) -> (Model, MaterialLib
             .collect();
         on.sort_by(|x, y| x.0.total_cmp(&y.0));
         let sec_name = if m.d.section.is_empty() { "unitaria".to_string() } else { m.d.section.clone() };
+        if !sections.contains_key(&sec_name) && !m.d.section.is_empty() && !ctx.sections.contains_key(sec_name.as_str()) && !rep.missing_sections.contains(&sec_name) {
+            rep.missing_sections.push(sec_name.clone());
+        }
+        if !sections.contains_key(&sec_name) && m.d.section.is_empty() {
+            let w = "a member has no section".to_string();
+            if !rep.missing_other.contains(&w) {
+                rep.missing_other.push(w);
+            }
+        }
         let si = *sections.entry(sec_name.clone()).or_insert_with(|| {
             let mut s = if m.d.section.is_empty() { Section::unitaria() } else { properties(&sumi_geom::elements::section_outline(&ctx, &sec_name), &sec_name) };
             s.handle = model.sections.len().to_string();
@@ -349,7 +363,7 @@ pub fn build(p: &Project, entities: &[sumi_file::Entity]) -> (Model, MaterialLib
                 material: material.clone(),
                 section: Some(si),
                 releases,
-                kind: if m.column { 0 } else { 1 },
+                kind: if m.column { 1 } else { 2 }, // e3d bar kinds: 1 column, 2 beam (0 is generic)
                 inverted: m.d.flip != 0,
                 ..Default::default()
             });
@@ -436,6 +450,13 @@ pub fn export(p: &Project, entities: &[sumi_file::Entity], path: &Path, descript
     let (mut model, lib, rep) = build(p, entities);
     if model.bars.is_empty() && model.plates.is_empty() {
         return Err("the design has no columns, beams or slabs".into());
+    }
+    if !rep.missing_sections.is_empty() || !rep.missing_other.is_empty() {
+        let mut why = rep.missing_other.clone();
+        if !rep.missing_sections.is_empty() {
+            why.push(format!("sections that the design does not have: {}", rep.missing_sections.join(", ")));
+        }
+        return Err(format!("nothing is exported, a default would be a different structure: {}", why.join("; ")));
     }
     model.description = description.to_string();
     let mut proj = E3dProject::from_model(model, &lib);
