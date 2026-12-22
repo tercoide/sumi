@@ -2386,7 +2386,7 @@ impl App {
 
 /// La ruta de un dibujo para el título de la ventana: entera, la carpeta personal como ~
 fn shown_path(p: &Path) -> String {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
     match home.as_deref().and_then(|h| p.strip_prefix(h).ok()) {
         Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
         None => p.display().to_string(),
@@ -2597,7 +2597,7 @@ mod title_tests {
 
     #[test]
     fn the_title_shows_the_path_from_home() {
-        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap());
         assert_eq!(shown_path(&home.join("planos").join("casa.dxf")), format!("~{0}planos{0}casa.dxf", std::path::MAIN_SEPARATOR));
         assert_eq!(shown_path(Path::new("/srv/casa.dxf")), "/srv/casa.dxf");
     }

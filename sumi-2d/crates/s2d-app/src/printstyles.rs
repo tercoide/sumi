@@ -16,7 +16,7 @@ pub type Style = (String, Map<String, Value>);
 /// La carpeta de GambasCAD (`~/.config/gambascad/printstyles`) cuando existe, para que los dos programas compartan los
 /// estilos; si no, `printstyles` en la carpeta de configuración de sumi-2d.
 pub fn default_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
     if let Some(g) = home.map(|h| h.join(".config/gambascad/printstyles")).filter(|p| p.is_dir()) {
         return g;
     }
@@ -135,6 +135,10 @@ pub fn check_name(name: &str) -> Result<(), String> {
     if name.contains(['/', '\\']) || name == "." || name == ".." {
         return Err(tr("A style name can't have / or \\"));
     }
+    // the name is the file's name: Windows refuses these (and a ':' there would make a hidden stream, not a file)
+    if cfg!(windows) && (name.contains(['<', '>', ':', '"', '|', '?', '*']) || name.ends_with('.')) {
+        return Err(tr("A style name can't have < > : \" | ? * or end in a dot"));
+    }
     Ok(())
 }
 
@@ -163,17 +167,17 @@ mod tests {
         dlg.placing = 1;
         dlg.area = AreaKind::Window;
         dlg.window = Some((DVec2::new(1.0, 2.0), DVec2::new(30.0, 40.0)));
-        let m = make_style(&dlg, "Plan 1:50", None);
+        let m = make_style(&dlg, "Plan 1-50", None);
         assert_eq!(m["PrintScale"], json!(0.02));
         assert_eq!((m["PaperSizeW"].as_f64(), m["CenteringStyle"].as_i64()), (Some(210.0), Some(1)));
-        save(&dir, "Plan 1:50", &m).unwrap();
+        save(&dir, "Plan 1-50", &m).unwrap();
         assert!(save(&dir, "a/b", &m).is_err());
 
         // un archivo de Gambas, con sus claves extra conservadas
         std::fs::write(dir.join("A3"), r#"{"Name":"A3","PaperName":"A3 297mm X 420mm","PaperSizeW":420,"PaperSizeH":297,"PrintScale":-1,"PrintOrientation":1,"CenteringStyle":2,"ColorStyle":0,"MarginTop":5}"#).unwrap();
         std::fs::write(dir.join("junk"), "not json").unwrap();
         let styles = load_all(&dir);
-        assert_eq!(styles.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["A3", "Plan 1:50"]);
+        assert_eq!(styles.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["A3", "Plan 1-50"]);
 
         let mut shown = PrintDialog::new(0, (DVec2::ZERO, DVec2::ONE), None);
         show_style(&mut shown, &styles[1].1);
