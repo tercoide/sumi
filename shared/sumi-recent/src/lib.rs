@@ -5,6 +5,24 @@
 use serde_json::{Map, Value};
 use std::path::Path;
 
+/// La ruta absoluta y resuelta de `path` (o `path` si no existe). En Windows `canonicalize` da `\\\\?\\C:\\...`, que no
+/// se debe guardar ni mostrar: se quita el prefijo (y `\\\\?\\UNC\\srv\\x` vuelve a `\\\\srv\\x`).
+pub fn canonical(path: &Path) -> std::path::PathBuf {
+    let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    strip_verbatim(&full)
+}
+
+fn strip_verbatim(p: &Path) -> std::path::PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        std::path::PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        std::path::PathBuf::from(rest)
+    } else {
+        p.to_path_buf()
+    }
+}
+
 /// Lo más que guarda la lista.
 pub const RECENT_FILES: usize = 10;
 
@@ -60,6 +78,13 @@ mod tests {
         let d = std::env::temp_dir().join(format!("sumi-recent-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn verbatim_prefix_is_dropped() {
+        assert_eq!(strip_verbatim(Path::new(r"\\?\C:\a\b.ce5")), Path::new(r"C:\a\b.ce5"));
+        assert_eq!(strip_verbatim(Path::new(r"\\?\UNC\srv\x\b.ce5")), Path::new(r"\\srv\x\b.ce5"));
+        assert_eq!(strip_verbatim(Path::new("/a/b.ce5")), Path::new("/a/b.ce5"));
     }
 
     #[test]

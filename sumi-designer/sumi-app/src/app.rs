@@ -2621,7 +2621,7 @@ impl Settings {
         if cfg!(test) {
             return;
         }
-        let p = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let p = sumi_recent::canonical(path);
         // the list is kept in config.json (FilesLastOpen1...), as the other programs of the suite do; the older
         // list of rust-settings.json comes along the first time
         if let Some(dir) = config_dir() {

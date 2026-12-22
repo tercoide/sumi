@@ -277,9 +277,9 @@ impl App {
                 };
                 self.doc = Some(doc);
                 self.uploaded = None;
-                let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                let full = sumi_recent::canonical(path);
                 // no las copias guardadas para recuperar
-                let copy = std::fs::canonicalize(&self.autosave.dir).is_ok_and(|d| full.starts_with(d));
+                let copy = self.autosave.dir.exists() && full.starts_with(sumi_recent::canonical(&self.autosave.dir));
                 if let Err(e) = if copy { Ok(()) } else { crate::settings::add_recent(&full.to_string_lossy()) } {
                     sumi_report::log::warning(&format!("Could not keep the recent files: {e}"), "App::open");
                 }

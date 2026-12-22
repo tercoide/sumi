@@ -1,0 +1,8 @@
+# Same bytes on every system: Windows checkouts must not turn the text files into CRLF (parsers, round-trip tests)
+* text=auto eol=lf
+*.bat text eol=crlf
+*.iss text eol=crlf
+*.png binary
+*.pdf binary
+*.glb binary
+*.ico binary

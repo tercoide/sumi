@@ -214,6 +214,11 @@ mod tests {
         f.set_times(FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(age_secs))).unwrap();
     }
 
+    /// The file name `cargo` gives the program `x`.
+    fn exe_x() -> &'static str {
+        if cfg!(windows) { "x.exe" } else { "x" }
+    }
+
     fn app() -> App {
         App { name: "x".into(), package: "x-app".into(), bin: "x".into(), dir: "x".into(), description: String::new(), description_en: String::new(), gui: true }
     }
@@ -221,11 +226,11 @@ mod tests {
     #[test]
     fn latest_is_the_newer_of_release_and_debug() {
         let root = tmp("latest");
-        touch(&root.join("target/release/x"), 100);
-        touch(&root.join("target/debug/x"), 10);
+        touch(&root.join(format!("target/release/{}", exe_x())), 100);
+        touch(&root.join(format!("target/debug/{}", exe_x())), 10);
         let b = latest_build(&root.join("target"), "x").unwrap();
         assert_eq!(b.profile, "debug");
-        touch(&root.join("target/release/x"), 1);
+        touch(&root.join(format!("target/release/{}", exe_x())), 1);
         assert_eq!(latest_build(&root.join("target"), "x").unwrap().profile, "release");
         fs::remove_dir_all(root).unwrap();
     }
@@ -234,10 +239,10 @@ mod tests {
     fn only_one_profile_and_none() {
         let root = tmp("one");
         assert!(latest_build(&root.join("target"), "x").is_none());
-        touch(&root.join("target/debug/x"), 5);
+        touch(&root.join(format!("target/debug/{}", exe_x())), 5);
         assert_eq!(latest_build(&root.join("target"), "x").unwrap().profile, "debug");
         // a folder with the binary's name is not a build
-        fs::create_dir_all(root.join("target/release/x")).unwrap();
+        fs::create_dir_all(root.join(format!("target/release/{}", exe_x()))).unwrap();
         assert_eq!(latest_build(&root.join("target"), "x").unwrap().profile, "debug");
         fs::remove_dir_all(root).unwrap();
     }
@@ -255,7 +260,7 @@ mod tests {
         assert_eq!(status(&root, &a), Status::Missing);
         let src = root.join("x/src/main.rs");
         touch(&src, 50);
-        touch(&root.join("target/release/x"), 20);
+        touch(&root.join(format!("target/release/{}", exe_x())), 20);
         fs::write(root.join("target/release/x.d"), format!("t: {}\n", src.display())).unwrap();
         assert!(matches!(status(&root, &a), Status::UpToDate(_)));
         touch(&src, 1);
@@ -269,7 +274,7 @@ mod tests {
         let a = app();
         touch(&root.join("x/src/lib.rs"), 50);
         touch(&root.join("x/target/junk"), 0); // ignored
-        touch(&root.join("target/release/x"), 20);
+        touch(&root.join(format!("target/release/{}", exe_x())), 20);
         assert!(matches!(status(&root, &a), Status::UpToDate(_)));
         touch(&root.join("x/Cargo.toml"), 2);
         assert!(matches!(status(&root, &a), Status::Stale(_)));

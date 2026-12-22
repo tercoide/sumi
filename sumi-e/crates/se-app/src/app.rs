@@ -1682,7 +1682,7 @@ pub fn remember(path: &Path) {
     if cfg!(test) {
         return;
     }
-    let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let full = sumi_recent::canonical(path);
     if let Some(dir) = config_dir() {
         let _ = sumi_recent::add_recent(&dir, &full.to_string_lossy());
     }
