@@ -1092,11 +1092,13 @@ mod tests {
                 ed.forms.mat = ed.forms.node;
                 ed.forms.combo = if round == 1 { Mode::Edit(0) } else { Mode::Closed };
                 for _ in 0..2 {
-                    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                         egui::CentralPanel::default().show_inside(ui, |ui| {
                             ed.ui(ui, &mut m, &mut mats, &templates, 1, &mut picked);
                         });
                     });
+                    // egui asserts (debug) that a frame's texture uploads are handled before it is dropped
+                    out.textures_delta.clear();
                 }
             }
         }
@@ -1105,10 +1107,11 @@ mod tests {
         ed.forms.bar = Mode::Edit(99);
         ed.forms.mat = Mode::Edit(99);
         ed.forms.nload = Mode::Edit(99);
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show_inside(ui, |ui| {
                 ed.ui(ui, &mut m, &mut mats, &templates, 1, &mut picked);
             });
         });
+        out.textures_delta.clear();
     }
 }
