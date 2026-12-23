@@ -46,7 +46,7 @@ fn ratio(r: f64) -> Verdict {
     }
 }
 
-fn rule(clause: &str, title: &str, formula: &str, values: String, verdict: Verdict) -> Rule {
+pub(crate) fn rule(clause: &str, title: &str, formula: &str, values: String, verdict: Verdict) -> Rule {
     Rule { clause: clause.into(), title: title.into(), formula: formula.into(), values, verdict }
 }
 
@@ -162,6 +162,7 @@ pub fn beam(c: &CodeSet, cases: &[Case], b: &BeamDetail) -> Form {
         rules.push(rule("12.2, 12.5", tl("Anchorage of the bottom bars"), tl("ld = development length of Tabla 12.2.2 (hook ldh if there is no room)"), tr!("ld ≥ {:.0} mm into the support", b.bottom_anchor), Verdict::Info));
     }
     rules.push(rule("7.7.1", tl("Cover"), tl("clear cover to the stirrups ≥ Tabla 7.7.1"), tr!("{:.0} mm", c.cover_beam), Verdict::Info));
+    rules.extend(crate::bending::rules(c, cases, b));
     Form { title: tr!("{} span {}: {:.0} x {:.0} mm, f'c {:.0} MPa, fy {:.0} MPa, d {:.0} mm", b.beam, b.span, b.b, b.h, fc, fy, d), header: crate::report::header(c), rules }
 }
 

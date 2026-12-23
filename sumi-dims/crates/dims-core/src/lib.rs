@@ -13,6 +13,7 @@
 //! Units: N, mm, MPa, unless a function says otherwise.
 
 pub mod analysis;
+pub mod bending;
 pub mod bridge;
 pub mod check;
 pub mod code;

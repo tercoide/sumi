@@ -473,7 +473,7 @@ impl App {
                 Some(b) => {
                     figs::beam(ui, b, cover);
                     lines(ui, &dims_core::report::beam_lines(b));
-                    egui::CollapsingHeader::new(RichText::new(tl("Forces for every load case")).strong()).default_open(true).show(ui, |ui| forces::show(ui, &a.cases, &b.diagram, &mut diag));
+                    egui::CollapsingHeader::new(RichText::new(tl("Forces for every load case")).strong()).default_open(true).show(ui, |ui| forces::show(ui, &a.cases, &b.diagram, &mut diag, Some(&dims_core::bending::capacity(&self.code, &a.cases, b))));
                     rules_form(ui, &dims_core::rules::beam(&self.code, &a.cases, b));
                 }
                 None => {
@@ -500,7 +500,7 @@ impl App {
                 Some(c) => {
                     figs::column(ui, c, cover);
                     lines(ui, &dims_core::report::column_lines(c));
-                    egui::CollapsingHeader::new(RichText::new(tl("Forces for every load case")).strong()).default_open(true).show(ui, |ui| forces::show(ui, &a.cases, &c.diagram, &mut diag));
+                    egui::CollapsingHeader::new(RichText::new(tl("Forces for every load case")).strong()).default_open(true).show(ui, |ui| forces::show(ui, &a.cases, &c.diagram, &mut diag, None));
                     rules_form(ui, &dims_core::rules::column(&self.code, c));
                 }
                 None => {

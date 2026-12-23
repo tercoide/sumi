@@ -3,7 +3,8 @@
 use dims_i18n::{t as tl, tr};
 use e3d_design::{Case, CaseKind, Diagram};
 use eframe::egui::{self, Color32};
-use sumi_diagrams::{envelope, palette, plot, Plot, Series};
+use dims_core::bending::Capacity;
+use sumi_diagrams::{envelope, palette, plot, Line, Mark, Plot, Series};
 
 /// Which cases are drawn.
 #[derive(Default, Clone)]
@@ -12,6 +13,8 @@ pub struct State {
     pub envelope: bool,
     /// Also the forces about the minor axis (My, Qz).
     pub minor: bool,
+    /// The resisting moment of the bars and the points where they stop, over the bending moment.
+    pub capacity: bool,
     /// Draw the ultimate combinations only after the states: false when the cases are a different set.
     pub ncases: usize,
     /// The slab map: which case and which force.
@@ -40,7 +43,7 @@ const PLOTS: [(usize, &str, &str, f64, bool); 6] = [
     (2, "Shear Qz", "kN", 1e-3, false),
 ];
 
-pub fn show(ui: &mut egui::Ui, cases: &[Case], d: &Diagram, st: &mut State) {
+pub fn show(ui: &mut egui::Ui, cases: &[Case], d: &Diagram, st: &mut State, cap: Option<&Capacity>) {
     st.fit(cases);
     if d.x.len() < 2 || d.v.len() != cases.len() {
         ui.label(tl("No forces for this item."));
@@ -65,6 +68,9 @@ pub fn show(ui: &mut egui::Ui, cases: &[Case], d: &Diagram, st: &mut State) {
         }
         ui.checkbox(&mut st.envelope, tl("envelope of the ultimate combinations"));
         ui.checkbox(&mut st.minor, tl("minor axis too"));
+        if cap.is_some() {
+            ui.checkbox(&mut st.capacity, tl("resisting moment of the bars"));
+        }
     });
     ui.horizontal_wrapped(|ui| {
         for (i, c) in cases.iter().enumerate() {
@@ -89,9 +95,25 @@ pub fn show(ui: &mut egui::Ui, cases: &[Case], d: &Diagram, st: &mut State) {
             .collect();
         let ult: Vec<&[f64]> = cases.iter().enumerate().filter(|(_, c)| c.kind == CaseKind::Ultimate).map(|(i, _)| scaled[i].as_slice()).collect();
         let env = if st.envelope { envelope(&ult) } else { None };
-        plot(ui, 120.0, &Plot { title: tl(title), unit, x: &x, series, envelope: env, flip });
+        // the resisting moment goes over the bending moment about the strong axis only
+        let (mut lines, mut marks) = (Vec::new(), Vec::new());
+        let cx: Vec<f64>;
+        let (cp, cn): (Vec<f64>, Vec<f64>);
+        let labels: Vec<String>;
+        if let (Some(c), 5, true) = (cap, comp, st.capacity) {
+            cx = c.x.iter().map(|v| v / 1000.0).collect();
+            cp = c.pos.iter().map(|v| v * k).collect();
+            cn = c.neg.iter().map(|v| v * k).collect();
+            lines.push(Line { name: tl("φMn bottom bars"), color: Color32::from_rgb(230, 70, 60), x: &cx, y: &cp });
+            lines.push(Line { name: tl("φMn top bars"), color: Color32::from_rgb(70, 130, 230), x: &cx, y: &cn });
+            labels = c.marks.iter().map(|m| m.label.clone()).collect();
+            for (m, l) in c.marks.iter().zip(&labels) {
+                marks.push(Mark { x: m.x / 1000.0, label: l, color: Color32::from_rgb(230, 160, 40) });
+            }
+        }
+        plot(ui, 120.0, &Plot { title: tl(title), unit, x: &x, series, envelope: env, flip, lines, marks });
     }
-    ui.label(egui::RichText::new(tl("Bending moments are drawn on the tension side. Hover a plot for the value of each case. The grey band is the envelope the design uses.")).small().color(Color32::GRAY));
+    ui.label(egui::RichText::new(tl("Bending moments are drawn on the tension side. Hover a plot for the value of each case. The grey band is the envelope the design uses. Dashed: the resisting moment of the bars and where they stop.")).small().color(Color32::GRAY));
 }
 
 const SLAB: [(&str, f64); 5] = [("muu (bending along u)", 1e-3), ("mww (bending along w)", 1e-3), ("muw (twisting)", 1e-3), ("qu (shear along u)", 1.0), ("qw (shear along w)", 1.0)];

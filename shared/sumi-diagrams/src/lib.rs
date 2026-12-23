@@ -11,6 +11,21 @@ pub struct Series<'a> {
     pub width: f32,
 }
 
+/// A reference curve with its own abscissae, drawn dashed over the cases (the resisting moment of the bars in place).
+pub struct Line<'a> {
+    pub name: &'a str,
+    pub color: Color32,
+    pub x: &'a [f64],
+    pub y: &'a [f64],
+}
+
+/// A vertical mark at an abscissa with a short label (where a bar group stops).
+pub struct Mark<'a> {
+    pub x: f64,
+    pub label: &'a str,
+    pub color: Color32,
+}
+
 /// One plot.
 pub struct Plot<'a> {
     pub title: &'a str,
@@ -21,6 +36,17 @@ pub struct Plot<'a> {
     pub envelope: Option<(Vec<f64>, Vec<f64>)>,
     /// Positive values drawn downwards (the bending moment on the tension side).
     pub flip: bool,
+    pub lines: Vec<Line<'a>>,
+    pub marks: Vec<Mark<'a>>,
+}
+
+fn lerp(x: &[f64], y: &[f64], v: f64) -> f64 {
+    for k in 1..x.len().min(y.len()) {
+        if v <= x[k] {
+            return y[k - 1] + (v - x[k - 1]) / (x[k] - x[k - 1]).max(1e-12) * (y[k] - y[k - 1]);
+        }
+    }
+    y.last().copied().unwrap_or(0.0)
 }
 
 /// A colour for the i-th curve: distinct, readable on a dark and a light background.
@@ -85,6 +111,9 @@ pub fn plot(ui: &mut Ui, height: f32, p: &Plot) -> Option<f64> {
     if let Some((l, h)) = &p.envelope {
         l.iter().chain(h).for_each(|&v| see(v));
     }
+    for ln in &p.lines {
+        ln.y.iter().for_each(|&v| see(v));
+    }
     if hi - lo < 1e-9 {
         hi = lo + 1.0;
     }
@@ -124,13 +153,26 @@ pub fn plot(ui: &mut Ui, height: f32, p: &Plot) -> Option<f64> {
         let pts: Vec<Pos2> = p.x.iter().zip(s.y).map(|(&x, &v)| Pos2::new(sx(x), sy(v))).collect();
         painter.add(Shape::line(pts, Stroke::new(s.width, s.color)));
     }
+    // reference curves, dashed
+    for ln in &p.lines {
+        let pts: Vec<Pos2> = ln.x.iter().zip(ln.y).map(|(&x, &v)| Pos2::new(sx(x), sy(v))).collect();
+        painter.extend(Shape::dashed_line(&pts, Stroke::new(1.6, ln.color), 7.0, 4.0));
+    }
+    for m in &p.marks {
+        if m.x < x0 || m.x > x1 {
+            continue;
+        }
+        let px = sx(m.x);
+        painter.extend(Shape::dashed_line(&[Pos2::new(px, area.top()), Pos2::new(px, area.bottom())], Stroke::new(1.0, m.color), 2.0, 3.0));
+        painter.text(Pos2::new(px + 2.0, area.bottom() - 1.0), Align2::LEFT_BOTTOM, m.label, FontId::proportional(9.0), m.color);
+    }
     // hover: the values of every curve at the abscissa
     let hover = resp.hover_pos().filter(|q| area.contains(*q));
     let at = hover.map(|q| x0 + ((q.x - area.left()) / area.width()) as f64 * (x1 - x0));
     if let (Some(q), Some(x)) = (hover, at) {
         painter.line_segment([Pos2::new(q.x, area.top()), Pos2::new(q.x, area.bottom())], Stroke::new(1.0, weak));
         let k = (1..p.x.len()).fold(0, |b, k| if (p.x[k] - x).abs() < (p.x[b] - x).abs() { k } else { b });
-        let tip: Vec<String> = std::iter::once(format!("x = {}", fmt(p.x[k]))).chain(p.series.iter().map(|s| format!("{}: {}", s.name, fmt(s.y[k])))).collect();
+        let tip: Vec<String> = std::iter::once(format!("x = {}", fmt(p.x[k]))).chain(p.series.iter().map(|s| format!("{}: {}", s.name, fmt(s.y[k])))).chain(p.lines.iter().map(|l| format!("{}: {}", l.name, fmt(lerp(l.x, l.y, p.x[k]))))).collect();
         resp.on_hover_text(tip.join("\n"));
     }
     at
