@@ -91,15 +91,14 @@ pub fn parse_depinfo(text: &str) -> Vec<PathBuf> {
     out
 }
 
-/// The newest modification time among `files` (those that don't exist are skipped).
-fn newest_of(files: impl IntoIterator<Item = PathBuf>) -> Option<SystemTime> {
-    files.into_iter().filter_map(|f| std::fs::metadata(f).ok()?.modified().ok()).max()
+/// The files with their modification time (those that don't exist are skipped).
+fn with_times(files: impl IntoIterator<Item = PathBuf>) -> Vec<(PathBuf, SystemTime)> {
+    files.into_iter().filter_map(|f| { let t = std::fs::metadata(&f).ok()?.modified().ok()?; Some((f, t)) }).collect()
 }
 
-/// The newest source file under `dir` (`.rs`, `Cargo.toml`, `.po`, `.svg`... everything but `target`, `.git`
-/// and `node_modules`).
-pub fn newest_in_dir(dir: &Path) -> Option<SystemTime> {
-    let mut newest: Option<SystemTime> = None;
+/// Every file under `dir` but those in `target`, `.git` and `node_modules`, with its modification time.
+pub fn files_in_dir(dir: &Path) -> Vec<(PathBuf, SystemTime)> {
+    let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
@@ -111,23 +110,30 @@ pub fn newest_in_dir(dir: &Path) -> Option<SystemTime> {
                     stack.push(e.path());
                 }
             } else if let Some(t) = e.metadata().ok().and_then(|m| m.modified().ok()) {
-                newest = newest.max(Some(t));
+                out.push((e.path(), t));
             }
         }
     }
-    newest
+    out
 }
 
-/// The newest source of a build, from its dep-info file if there is one, else from the program's folder.
-pub fn newest_source(build: &Build, root: &Path, app: &App) -> Option<SystemTime> {
-    let dep = build.path.with_extension("d");
-    // `foo.exe` -> `foo.d` on Windows, `foo` -> `foo.d` elsewhere
-    if let Ok(text) = std::fs::read_to_string(&dep) {
-        if let Some(t) = newest_of(parse_depinfo(&text)) {
-            return Some(t);
+/// The sources of a build with their times, from its dep-info file if there is one, else from the program's
+/// folder.
+pub fn sources(build: &Build, root: &Path, app: &App) -> Vec<(PathBuf, SystemTime)> {
+    if let Ok(text) = std::fs::read_to_string(build.path.with_extension("d")) {
+        let v = with_times(parse_depinfo(&text));
+        if !v.is_empty() {
+            return v;
         }
     }
-    newest_in_dir(&root.join(&app.dir))
+    files_in_dir(&root.join(&app.dir))
+}
+
+/// The sources changed after the build was made (so, in the code but not in the program), the newest first.
+pub fn pending(build: &Build, root: &Path, app: &App) -> Vec<(PathBuf, SystemTime)> {
+    let mut v: Vec<_> = sources(build, root, app).into_iter().filter(|(_, t)| *t > build.modified).collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1));
+    v
 }
 
 /// What the launcher knows of a program.
@@ -152,10 +158,7 @@ impl Status {
 
 pub fn status(root: &Path, app: &App) -> Status {
     let Some(build) = latest_build(&root.join("target"), &app.bin) else { return Status::Missing };
-    match newest_source(&build, root, app) {
-        Some(src) if src > build.modified => Status::Stale(build),
-        _ => Status::UpToDate(build),
-    }
+    if sources(&build, root, app).iter().any(|(_, t)| *t > build.modified) { Status::Stale(build) } else { Status::UpToDate(build) }
 }
 
 /// The repository root: `SUMI_ROOT` if set, else the first folder, going up from the executable and then from
@@ -278,6 +281,21 @@ mod tests {
         assert!(matches!(status(&root, &a), Status::UpToDate(_)));
         touch(&root.join("x/Cargo.toml"), 2);
         assert!(matches!(status(&root, &a), Status::Stale(_)));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pending_lists_the_newer_sources_newest_first() {
+        let root = tmp("pending");
+        let a = app();
+        touch(&root.join("x/src/old.rs"), 50);
+        touch(&root.join("x/src/a.rs"), 5);
+        touch(&root.join("x/src/b.rs"), 2);
+        touch(&root.join(format!("target/release/{}", exe_x())), 20);
+        let b = latest_build(&root.join("target"), "x").unwrap();
+        let p = pending(&b, &root, &a);
+        let names: Vec<_> = p.iter().map(|(f, _)| f.file_name().unwrap().to_str().unwrap().to_string()).collect();
+        assert_eq!(names, ["b.rs", "a.rs"]);
         fs::remove_dir_all(root).unwrap();
     }
 

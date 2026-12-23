@@ -11,7 +11,7 @@ cargo run --release -p sumi-launcher     # or target/release/sumi-launcher
 Each row: name, date and time of the latest build, **al día** / **desactualizado** / **sin compilar**, the profile it comes from, and the buttons:
 
 - **Abrir** starts the latest build without blocking the launcher. The latest build is the newer, by modification time, of `target/release/<bin>` and `target/debug/<bin>`.
-- **Compilar** runs `cargo build --release -p <package>` in the background and shows cargo's output at the bottom. The dates refresh by themselves (every 3 s, so a build made in a terminal shows up too).
+- **Compilar** runs `cargo build --release -p <package>` in the background and shows cargo's output at the bottom. The dates refresh by themselves when the window is activated and with the *Actualizar* button, so a build made in a terminal shows up too.
 - *Out of date*: a source is newer than the binary. The sources are those cargo recorded in the binary's dep-info (`target/<profile>/<bin>.d`, every file of every crate it uses, shared ones included); without it, the newest file in the program's folder.
 
 ## The list of programs

@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use sumi_launcher::{find_root, format_time, parse_apps, status, App, Status};
+use sumi_launcher::{find_root, format_time, parse_apps, pending, status, App, Status};
 
 fn english() -> bool {
     let l = std::env::var("SUMI_LANG").or_else(|_| std::env::var("LC_ALL")).or_else(|_| std::env::var("LANG")).unwrap_or_default();
@@ -62,6 +62,10 @@ struct Launcher {
     job: Option<BuildJob>,
     message: String,
     last_scan: std::time::Instant,
+    was_focused: bool,
+    /// Programs still to build by "Compilar todo", in order, and how many it began with.
+    queue: std::collections::VecDeque<usize>,
+    queue_total: usize,
 }
 
 impl Launcher {
@@ -72,7 +76,7 @@ impl Launcher {
             Ok(a) => (a, String::new()),
             Err(e) => (parse_apps(include_str!("../apps.json")).unwrap_or_default(), format!("apps.json: {e}")),
         };
-        let mut l = Launcher { root, apps, statuses: vec![], offset: local_offset(), en, job: None, message, last_scan: std::time::Instant::now() };
+        let mut l = Launcher { root, apps, statuses: vec![], offset: local_offset(), en, job: None, message, last_scan: std::time::Instant::now(), was_focused: true, queue: Default::default(), queue_total: 0 };
         l.rescan();
         l
     }
@@ -99,7 +103,8 @@ impl Launcher {
         }
     }
 
-    fn build(&mut self, i: usize, ctx: &egui::Context) {
+    fn build(&mut self, i: usize, ctx: &egui::Context, keep_log: bool) {
+        let prev = if keep_log { self.job.as_ref().map(|j| j.lines.lock().unwrap().clone()) } else { None };
         let app = &self.apps[i];
         let mut cmd = Command::new(cargo_path());
         if let Some(dir) = cargo_path().parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -111,7 +116,9 @@ impl Launcher {
             }
         }
         cmd.args(["build", "--release", "-p", &app.package]).current_dir(&self.root).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        let lines = Arc::new(Mutex::new(vec![format!("$ cargo build --release -p {}", app.package)]));
+        let mut first = prev.unwrap_or_default();
+        first.push(format!("$ cargo build --release -p {}", app.package));
+        let lines = Arc::new(Mutex::new(first));
         let done = Arc::new(Mutex::new(None));
         match cmd.spawn() {
             Ok(mut child) => {
@@ -146,17 +153,21 @@ impl eframe::App for Launcher {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let en = self.en;
-        // look at the files now and then (a build made in another terminal shows up)
-        if self.last_scan.elapsed().as_secs() >= 3 {
+        // look at the files when the window is activated (a build made in a terminal shows up then)
+        let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
+        if focused && !self.was_focused {
             self.rescan();
         }
-        ctx.request_repaint_after(std::time::Duration::from_secs(3));
+        self.was_focused = focused;
         let building = self.building();
-        let (mut open, mut build) = (None, None);
+        let (mut open, mut build, mut build_all) = (None, None, false);
 
         egui::Panel::top("head").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("sumi");
+                if ui.add_enabled(!building, egui::Button::new(t(en, "Compilar todo", "Build all"))).clicked() {
+                    build_all = true;
+                }
                 ui.label(self.root.display().to_string());
                 if ui.button(t(en, "Actualizar", "Refresh")).clicked() {
                     self.rescan();
@@ -171,7 +182,12 @@ impl eframe::App for Launcher {
                     Some(true) => t(en, "terminó bien", "finished"),
                     Some(false) => t(en, "falló", "failed"),
                 };
-                ui.label(format!("{}: {state}", job.app));
+                let step = if self.queue_total > 0 && !self.queue.is_empty() || building && self.queue_total > 0 {
+                    format!(" ({}/{})", self.queue_total - self.queue.len(), self.queue_total)
+                } else {
+                    String::new()
+                };
+                ui.label(format!("{}{step}: {state}", job.app));
                 egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
                     for l in job.lines.lock().unwrap().iter() {
                         ui.add(egui::Label::new(egui::RichText::new(l).monospace()).wrap_mode(egui::TextWrapMode::Extend));
@@ -193,11 +209,40 @@ impl eframe::App for Launcher {
                         Status::Stale(b) => (format_time(b.modified, self.offset), egui::Color32::GOLD),
                     };
                     ui.colored_label(color, text);
-                    ui.label(match st {
-                        Status::Missing => "",
-                        Status::Stale(_) => t(en, "desactualizado", "out of date"),
-                        Status::UpToDate(_) => t(en, "al día", "up to date"),
-                    });
+                    match st {
+                        Status::Missing => {
+                            ui.label("");
+                        }
+                        Status::UpToDate(_) => {
+                            ui.label(t(en, "al día", "up to date"));
+                        }
+                        Status::Stale(b) => {
+                            // what is in the code but not in the program
+                            let p = pending(b, &self.root, app);
+                            let name = |f: &std::path::Path| f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                            let head = match p.first() {
+                                Some((f, tm)) => format!(
+                                    "{}: {} · {} ({})",
+                                    t(en, "sin compilar", "not built"),
+                                    p.len(),
+                                    name(f),
+                                    format_time(*tm, self.offset)
+                                ),
+                                None => t(en, "desactualizado", "out of date").to_string(),
+                            };
+                            let r = ui.add(egui::Label::new(egui::RichText::new(head).color(egui::Color32::GOLD)).wrap_mode(egui::TextWrapMode::Extend));
+                            r.on_hover_ui(|ui| {
+                                ui.label(t(en, "Cambios en el código posteriores a la compilación:", "Changes in the code after the build:"));
+                                for (f, tm) in p.iter().take(25) {
+                                    let rel = f.strip_prefix(&self.root).unwrap_or(f);
+                                    ui.monospace(format!("{}  {}", format_time(*tm, self.offset), rel.display()));
+                                }
+                                if p.len() > 25 {
+                                    ui.label(format!("… +{}", p.len() - 25));
+                                }
+                            });
+                        }
+                    }
                     ui.label(st.build().map(|b| b.profile.as_str()).unwrap_or(""));
                     ui.horizontal(|ui| {
                         if app.gui && ui.add_enabled(st.build().is_some(), egui::Button::new(t(en, "Abrir", "Open"))).clicked() {
@@ -219,7 +264,23 @@ impl eframe::App for Launcher {
             self.open(i);
         }
         if let Some(i) = build {
-            self.build(i, &ctx);
+            self.queue.clear();
+            self.queue_total = 0;
+            self.build(i, &ctx, false);
+        }
+        if build_all && !building {
+            self.queue = (0..self.apps.len()).collect();
+            self.queue_total = self.queue.len();
+            self.job = None;
+        }
+        // "Compilar todo": the next one when the one before finished well; a failure stops the rest
+        if !self.building() && !self.queue.is_empty() {
+            let failed = self.job.as_ref().is_some_and(|j| *j.done.lock().unwrap() == Some(false));
+            if failed {
+                self.queue.clear();
+            } else if let Some(i) = self.queue.pop_front() {
+                self.build(i, &ctx, self.job.is_some());
+            }
         }
         // a finished build changes the dates: look once
         if self.job.as_ref().is_some_and(|j| j.done.lock().unwrap().is_some()) && !building && self.last_scan.elapsed().as_millis() > 500 {
